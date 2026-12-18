@@ -33,6 +33,14 @@ cmake --build build --target examples
 
 The compiler is created at `build/nifec`. The examples are built for both targets under `build/examples/linux-x64/` and `build/examples/windows-x64/`. For a multi-config generator, add `--config Release` to the build commands.
 
+To install the compiler and the Nife libraries:
+
+```sh
+cmake --install build --prefix /usr/local
+```
+
+This installs `nifec` under `bin/` and copies the `.nife` libraries under `share/nife/lib/`.
+
 ## Hello, Nife
 
 Save this as `hello.nife`:
@@ -74,6 +82,16 @@ public i32 Main() {
 Nife keeps the rules small and explicit. Types are `i32`, `i64`, `u32`, `u64`, `f32`, `f64`, `bool`, `str`, and `buffer`. Locals are immutable unless marked `mut`, numbers do not convert implicitly (use `as`), and a `buffer` has one owner. Pass a buffer as `in` to read it or `ref` to change it; it is released when its scope ends. Native calls are declared with `extern` and must be called from an `unsafe` block or an `unsafe` function.
 
 The full API and library reference is in [`lib/README.md`](lib/README.md).
+
+## Command line
+
+```text
+usage: nifec --target <linux-x64|windows-x64> -o <output> <input.nife> [other.nife ...]
+```
+
+`--target` and `-o` are required. Pass all source and library files in one invocation. `--help` prints the usage line.
+
+Exit status is `0` on success, `1` for a compile, emission, or file write error, and `2` for an invalid command line. Compiler diagnostics look like `path:line:column: error[Ecode]: message`. The driver will not overwrite an input file, including through a symlink or hard link.
 
 ## Status
 

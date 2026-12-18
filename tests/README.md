@@ -12,6 +12,8 @@ ctest --test-dir build --output-on-failure
 
 ## CTest targets
 
+CMake registers the three Python-driven tests when Python 3 is found at configure time.
+
 | Test | Entry point | Covers |
 | --- | --- | --- |
 | `binary_emitters` | `tests/unit/binary_tests.cpp` | ELF64 and PE32+ headers, program headers, sections, import tables, and fixups. |
