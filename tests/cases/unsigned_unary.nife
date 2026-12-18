@@ -14,5 +14,12 @@ public i32 Main() {
     i64 neg = -9223372036854775808;
     if (neg >= 0) { return 8; }
     if (neg / -2 != 4611686018427387904) { return 9; }
+    i64 one = 1;
+    if (+1 != one) { return 10; }
+    if (-(-1) != one) { return 11; }
+    u64 oneu = 1;
+    if (+1 != oneu) { return 12; }
+    if (-(-1) != oneu) { return 13; }
+    if (!(+0 != oneu)) { return 14; }
     return 42;
 }

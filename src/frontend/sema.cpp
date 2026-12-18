@@ -56,14 +56,22 @@ const char* opSpelling(TokenKind k) {
 Sema::Sema(Program& program, Diagnostics& diagnostics)
     : program_(program), diags_(diagnostics) {}
 
+const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
+    for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
+        const auto found = it->find(name);
+        if (found != it->end()) return &found->second;
+    }
+    return nullptr;
+}
+
 Type Sema::lookupLocal(const std::string& name, int* slot) const {
-    const auto it = locals_.find(name);
-    if (it == locals_.end()) {
+    const LocalInfo* info = findLocal(name);
+    if (!info) {
         if (slot) *slot = -1;
         return Type::Error;
     }
-    if (slot) *slot = it->second.slot;
-    return it->second.type;
+    if (slot) *slot = info->slot;
+    return info->type;
 }
 
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
@@ -220,14 +228,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
-            const auto it = locals_.find(e.a->name);
-            if (it == locals_.end()) {
+            const LocalInfo* found = findLocal(e.a->name);
+            if (!found) {
                 diags_.error(e.a->loc, "E0321", "use of undeclared identifier '" + e.a->name + "'");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
             }
-            const LocalInfo& info = it->second;
+            const LocalInfo info = *found;
             e.a->symbol = info.slot;
             e.a->type = info.type;
             if (!info.isMutable) {
@@ -302,21 +310,23 @@ Type Sema::checkExpr(Expr& e, Type expected) {
 void Sema::checkStmt(Stmt& s, Function& fn) {
     switch (s.kind) {
         case Stmt::Kind::Block:
+            scopes_.emplace_back();
             for (auto& child : s.stmts) {
                 if (child) checkStmt(*child, fn);
             }
+            scopes_.pop_back();
             break;
         case Stmt::Kind::VarDecl: {
             if (s.declaredType == Type::Void) {
                 diags_.error(s.loc, "E0303", "variable '" + s.name + "' cannot have type 'void'");
             }
-            if (locals_.count(s.name) != 0) {
+            if (findLocal(s.name) != nullptr) {
                 diags_.error(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
             if (s.expr) checkExpr(*s.expr, s.declaredType);
             const int slot = currentLocalCount_++;
             s.localSlot = slot;
-            locals_[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
+            scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
             break;
         }
         case Stmt::Kind::ExprStmt:
@@ -338,13 +348,19 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
         }
         case Stmt::Kind::If:
             if (s.expr) checkExpr(*s.expr, Type::Bool);
+            scopes_.emplace_back();
             if (s.thenBranch) checkStmt(*s.thenBranch, fn);
+            scopes_.pop_back();
+            scopes_.emplace_back();
             if (s.elseBranch) checkStmt(*s.elseBranch, fn);
+            scopes_.pop_back();
             break;
         case Stmt::Kind::While:
             if (s.expr) checkExpr(*s.expr, Type::Bool);
             ++loopDepth_;
+            scopes_.emplace_back();
             if (s.thenBranch) checkStmt(*s.thenBranch, fn);
+            scopes_.pop_back();
             --loopDepth_;
             break;
         case Stmt::Kind::Break:
@@ -372,7 +388,8 @@ bool Sema::alwaysReturns(const Stmt& s) const {
 }
 
 void Sema::checkFunction(Function& fn) {
-    locals_.clear();
+    scopes_.clear();
+    scopes_.emplace_back();
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
@@ -380,12 +397,12 @@ void Sema::checkFunction(Function& fn) {
         if (p.type == Type::Void) {
             diags_.error(p.loc, "E0305", "parameter '" + p.name + "' cannot have type 'void'");
         }
-        if (locals_.count(p.name) != 0) {
+        if (scopes_.back().count(p.name) != 0) {
             diags_.error(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
         const int slot = currentLocalCount_++;
         p.slot = slot;
-        locals_[p.name] = LocalInfo{p.type, false, slot};
+        scopes_.back()[p.name] = LocalInfo{p.type, false, slot};
     }
 
     if (fn.body) checkStmt(*fn.body, fn);

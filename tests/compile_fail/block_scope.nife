@@ -1,0 +1,9 @@
+// expect-error: E0321
+namespace Bad;
+
+public i32 Main() {
+    if (true) {
+        i32 x = 7;
+    }
+    return x;
+}

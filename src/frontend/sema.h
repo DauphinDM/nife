@@ -27,6 +27,7 @@ private:
     Type checkExprNoExpected(Expr& expr) { return checkExpr(expr, Type::Error); }
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
     Type checkIntegerPair(Expr& a, Expr& b, Type expected, SourceLoc loc, const char* opName);
+    const LocalInfo* findLocal(const std::string& name) const;
     bool checkIntLiteralRange(const Expr& expr, Type target, bool negated);
     bool alwaysReturns(const Stmt& stmt) const;
     Type lookupLocal(const std::string& name, int* slot) const;
@@ -34,7 +35,7 @@ private:
     Program& program_;
     Diagnostics& diags_;
     std::unordered_map<std::string, int> functions_;
-    std::unordered_map<std::string, LocalInfo> locals_;
+    std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;
     int mainIndex_ = -1;

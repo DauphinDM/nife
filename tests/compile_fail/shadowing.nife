@@ -1,0 +1,10 @@
+// expect-error: E0304
+namespace Bad;
+
+public i32 Main() {
+    i32 x = 1;
+    {
+        i32 x = 2;
+    }
+    return 0;
+}
