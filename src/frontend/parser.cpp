@@ -116,17 +116,36 @@ Type Parser::parseType() {
     }
     const Token tok = advance();
     if (tok.text == "i32") return Type::I32;
+    if (tok.text == "f32") return Type::F32;
+    if (tok.text == "f64") return Type::F64;
     if (tok.text == "i64" || tok.text == "isize") return Type::I64;
     if (tok.text == "u32") return Type::U32;
     if (tok.text == "u64" || tok.text == "usize") return Type::U64;
     if (tok.text == "bool") return Type::Bool;
     if (tok.text == "void") return Type::Void;
-    if (tok.text == "str" || tok.text == "string") {
+    if (tok.text == "str") return Type::Str;
+    if (tok.text == "buffer") return Type::Buffer;
+    if (tok.text == "string") {
         errorAt(tok, "E0204", "type '" + tok.text + "' is not supported in this compiler slice");
         return Type::Error;
     }
     errorAt(tok, "E0205", "unknown type '" + tok.text + "'");
     return Type::Error;
+}
+
+Mode Parser::parseMode() {
+    if (match(TokenKind::In)) return Mode::In;
+    if (match(TokenKind::Ref)) return Mode::Ref;
+    return Mode::Value;
+}
+
+std::string Parser::parseLibrary() {
+    const Token tok = expect(TokenKind::StringLiteral, "library filename");
+    if (tok.text.empty() || tok.text == "." || tok.text == ".." ||
+        tok.text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+_") != std::string::npos) {
+        errorAt(tok, "E0212", "invalid native library filename");
+    }
+    return tok.text;
 }
 
 void Parser::skipUnsupportedItem() {
@@ -163,18 +182,24 @@ std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     auto fn = std::make_unique<Function>();
     fn->isPublic = isPublic;
     fn->loc = peek().loc;
+    fn->isUnsafe = match(TokenKind::Unsafe);
+    const bool external = match(TokenKind::Extern);
+    if (external) {
+        expect(TokenKind::LParen, "'(' after 'extern'");
+        fn->linuxLibrary = parseLibrary();
+        expect(TokenKind::Comma, "',' between library filenames");
+        fn->windowsLibrary = parseLibrary();
+        expect(TokenKind::RParen, "')' after library filenames");
+    }
     fn->returnType = parseType();
     const Token nameTok = expect(TokenKind::Identifier, "function name");
     fn->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
     expect(TokenKind::LParen, "'(' after function name");
     if (!at(TokenKind::RParen) && !atEnd()) {
         for (;;) {
-            if (at(TokenKind::In) || at(TokenKind::Ref)) {
-                errorHere("E0211", "parameter modes 'in'/'ref' are not supported in this compiler slice");
-                advance();
-            }
             Param p;
             p.loc = peek().loc;
+            p.mode = parseMode();
             p.type = parseType();
             const Token pn = expect(TokenKind::Identifier, "parameter name");
             p.name = pn.kind == TokenKind::Identifier ? pn.text : "<error>";
@@ -188,7 +213,9 @@ std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     }
     expect(TokenKind::RParen, "')' after parameter list");
 
-    if (match(TokenKind::Arrow)) {
+    if (external) {
+        expect(TokenKind::Semicolon, "';' after external declaration");
+    } else if (match(TokenKind::Arrow)) {
         auto ret = makeStmt(Stmt::Kind::Return, peek().loc);
         ret->expr = parseExpr();
         expect(TokenKind::Semicolon, "';' after expression-bodied function");
@@ -231,6 +258,11 @@ std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
 
 std::unique_ptr<Stmt> Parser::parseStatement() {
     if (at(TokenKind::LBrace)) return parseBlock();
+    if (match(TokenKind::Unsafe)) {
+        auto block = parseBlock();
+        block->unsafeBlock = true;
+        return block;
+    }
 
     if (at(TokenKind::If)) {
         const Token kw = advance();
@@ -345,17 +377,35 @@ std::unique_ptr<Expr> Parser::parseUnary() {
         e->a = std::move(operand);
         return e;
     }
-    return parsePrimary();
+    auto operand = parsePrimary();
+    while (at(TokenKind::LBracket) || at(TokenKind::As)) {
+        const Token& op = advance();
+        if (op.kind == TokenKind::LBracket) {
+            auto index = makeExpr(Expr::Kind::Index, op.loc);
+            index->a = std::move(operand);
+            index->b = parseExpr();
+            expect(TokenKind::RBracket, "']' after index");
+            operand = std::move(index);
+        } else {
+            auto cast = makeExpr(Expr::Kind::Cast, op.loc);
+            cast->a = std::move(operand);
+            cast->castType = parseType();
+            operand = std::move(cast);
+        }
+    }
+    return operand;
 }
 
 std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
-    advance();
     expect(TokenKind::LParen, "'('");
     auto e = makeExpr(Expr::Kind::Call, loc);
     e->name = std::move(name);
     if (!at(TokenKind::RParen) && !atEnd()) {
         for (;;) {
-            e->args.push_back(parseExpr());
+            const Mode mode = parseMode();
+            auto arg = parseExpr();
+            arg->mode = mode;
+            e->args.push_back(std::move(arg));
             if (match(TokenKind::Comma)) {
                 if (at(TokenKind::RParen)) break;
                 continue;
@@ -368,6 +418,12 @@ std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
 }
 
 std::unique_ptr<Expr> Parser::parsePrimary() {
+    if (at(TokenKind::FloatLiteral)) {
+        const Token& tok = advance();
+        auto e = makeExpr(Expr::Kind::FloatLit, tok.loc);
+        e->name = tok.text;
+        return e;
+    }
     if (at(TokenKind::Integer)) {
         const Token tok = advance();
         auto e = makeExpr(Expr::Kind::IntLit, tok.loc);
@@ -382,20 +438,18 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
         return e;
     }
     if (at(TokenKind::Identifier)) {
-        if (peek(1).kind == TokenKind::LParen) {
-            const Token& name = peek();
-            return parseCall(name.text, name.loc);
-        }
-        const Token tok = advance();
-        auto e = makeExpr(Expr::Kind::Var, tok.loc);
-        e->name = tok.text;
+        const SourceLoc loc = peek().loc;
+        auto name = parseQualifiedName();
+        if (at(TokenKind::LParen)) return parseCall(std::move(name), loc);
+        if (name.find('.') != std::string::npos) errorHere("E0200", "expected '(' after qualified name");
+        auto e = makeExpr(Expr::Kind::Var, loc);
+        e->name = std::move(name);
         return e;
     }
     if (at(TokenKind::StringLiteral)) {
         const Token tok = advance();
-        errorAt(tok, "E0206", "string literals are not supported in this compiler slice");
-        auto e = makeExpr(Expr::Kind::IntLit, tok.loc);
-        e->type = Type::Error;
+        auto e = makeExpr(Expr::Kind::StringLit, tok.loc);
+        e->name = tok.text;
         return e;
     }
     if (match(TokenKind::LParen)) {
@@ -449,6 +503,10 @@ Program Parser::parse() {
         auto fn = parseFunction(isPublic);
         program.functions.push_back(std::move(fn));
         if (pos_ == before) advance();
+    }
+    for (auto& fn : program.functions) {
+        fn->namespaceName = program.namespaceName;
+        fn->usings = program.usings;
     }
     return program;
 }

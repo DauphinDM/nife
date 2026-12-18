@@ -1,0 +1,33 @@
+// expect-exit: 42
+namespace Tests;
+
+public f32 Twice(f32 value) => value + value;
+
+public f64 Scale(i32 count, f64 value) {
+    if (count == 0) { return value; }
+    return value + Scale(count - 1, value / 2.0);
+}
+
+public f64 Mixed(i32 a, f32 p, f64 q, in f64 baseValue, i64 b, f32 r,
+                 u32 c, f64 s, i32 d, f32 t, i64 e, f64 u, i32 f, f32 v,
+                 f64 w, f32 extra, i32 g, f64 tail, ref f32 result) {
+    if (a != 1 || b != -5000000000 || c != 4294967295 || d != -4) { return -1.0; }
+    if (e != 6000000000 || f != 6 || g != -7) { return -2.0; }
+    if (p != 1.25 || q != 2.5 || r != 3.75 || s != 4.5) { return -3.0; }
+    if (t != 5.25 || u != 6.5 || v != 7.75 || w != 8.5) { return -4.0; }
+    if (extra != 9.25 || tail != 10.5 || baseValue != 20.25) { return -5.0; }
+    result += Twice(extra);
+    return baseValue + tail + (result as f64);
+}
+
+public i32 Main() {
+    f64 start = 20.25;
+    mut f32 outValue = 0.5;
+    f64 answer = Mixed(1, Twice(0.625), 2.5, in start, -5000000000, 3.75,
+                       4294967295, 4.5, -4, 5.25, 6000000000, 6.5, 6, 7.75,
+                       8.5, Twice(Twice(2.3125)), -7, Scale(2, 6.0), ref outValue);
+    if (answer != 49.75) { return 1; }
+    if (outValue != 19.0 || start != 20.25) { return 2; }
+    if (Scale(3, Scale(1, 8.0)) != 22.5) { return 3; }
+    return 42;
+}

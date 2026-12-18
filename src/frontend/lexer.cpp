@@ -69,6 +69,7 @@ Token Lexer::lexIdentifierOrKeyword() {
         {"namespace", TokenKind::Namespace}, {"using", TokenKind::Using},
         {"public", TokenKind::Public}, {"private", TokenKind::Private},
         {"static", TokenKind::Static}, {"struct", TokenKind::Struct},
+        {"extern", TokenKind::Extern}, {"unsafe", TokenKind::Unsafe},
         {"enum", TokenKind::Enum}, {"interface", TokenKind::Interface},
         {"impl", TokenKind::Impl}, {"in", TokenKind::In},
         {"ref", TokenKind::Ref}, {"mut", TokenKind::Mut},
@@ -125,6 +126,37 @@ Token Lexer::lexNumber() {
     if (!anyDigit) {
         diags_.error(t.loc, "E0102", "integer literal has no digits");
     }
+    const bool floating = base == 10 && (peek() == '.' || peek() == 'e' || peek() == 'E');
+    if (floating) {
+        auto digit = [](char c) { return c >= '0' && c <= '9'; };
+        auto digits = [&] {
+            if (!digit(peek()) && peek() != '_') diags_.error(t.loc, "E0107", "expected digits in floating-point literal");
+            while (digit(peek()) || peek() == '_') advance();
+        };
+        if (peek() == '.') {
+            advance();
+            digits();
+        }
+        if (peek() == 'e' || peek() == 'E') {
+            advance();
+            if (peek() == '+' || peek() == '-') advance();
+            digits();
+        }
+        t.kind = TokenKind::FloatLiteral;
+        for (std::size_t i = start; i < pos_; ++i) {
+            if (source_[i] != '_') {
+                t.text.push_back(source_[i]);
+            } else if (!digit(source_[i - 1]) || i + 1 == pos_ || !digit(source_[i + 1])) {
+                diags_.error(t.loc, "E0107", "'_' must separate digits in floating-point literals");
+                break;
+            }
+        }
+    } else {
+        t.kind = TokenKind::Integer;
+        t.text = source_.substr(start, pos_ - start);
+        t.intValue = value;
+        t.intOverflow = overflow;
+    }
     if (!atEnd()) {
         const unsigned char c = static_cast<unsigned char>(peek());
         if (std::isalpha(c) || c == '_') {
@@ -134,13 +166,10 @@ Token Lexer::lexNumber() {
                 if (!std::isalnum(d) && d != '_') break;
                 advance();
             }
-            diags_.error(bad, "E0103", "integer literal suffixes are not supported");
+            diags_.error(bad, "E0103", floating ? "floating-point literal suffixes are not supported"
+                                                : "integer literal suffixes are not supported");
         }
     }
-    t.kind = TokenKind::Integer;
-    t.text = source_.substr(start, pos_ - start);
-    t.intValue = value;
-    t.intOverflow = overflow;
     return t;
 }
 
@@ -162,7 +191,9 @@ Token Lexer::lexString() {
             reported = true;
             break;
         }
-        if (c == '\\') {
+        if (c == '\0') {
+            diags_.error(t.loc, "E0105", "string literal cannot contain NUL");
+        } else if (c == '\\') {
             if (atEnd()) break;
             char e = advance();
             switch (e) {
@@ -171,8 +202,8 @@ Token Lexer::lexString() {
                 case 't': value.push_back('\t'); break;
                 case '\\': value.push_back('\\'); break;
                 case '"': value.push_back('"'); break;
-                case '0': value.push_back('\0'); break;
-                default: value.push_back(e); break;
+                case '0': diags_.error(t.loc, "E0105", "string literal cannot contain NUL"); break;
+                default: diags_.error(t.loc, "E0106", "invalid string escape"); break;
             }
         } else {
             value.push_back(c);

@@ -1,0 +1,11 @@
+using std;
+
+public i32 Main() {
+    mut buffer data = Buffer.New(4);
+    str op = Args.Get(0);
+    if (op == "read") { return data[-1]; }
+    if (op == "write") { data[4] = 1; }
+    if (op == "wide") { return Buffer.Read32(in data, 1); }
+    if (op == "string") { return Str.ByteAt(op, Str.Length(op)); }
+    return 0;
+}

@@ -26,7 +26,9 @@ def run(cmd, timeout, env=None, cwd=None):
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
     except subprocess.TimeoutExpired as exc:
-        return subprocess.CompletedProcess(cmd, 124, exc.stdout or "", (exc.stderr or "") + "\n[timeout]")
+        stdout = (exc.stdout or b"").decode(errors="replace")
+        stderr = (exc.stderr or b"").decode(errors="replace")
+        return subprocess.CompletedProcess(cmd, 124, stdout, stderr + "\n[timeout]")
 
 
 def compile_case(nifec: Path, target: str, source: Path, output: Path):
@@ -57,6 +59,8 @@ def main() -> int:
     temp_root = Path(tempfile.mkdtemp(prefix="nife-tests-"))
     env = os.environ.copy()
     env["WINEDEBUG"] = "-all"
+    if wine:
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml=")
     if wine is not None and "WINEPREFIX" not in env:
         env["WINEPREFIX"] = str(temp_root / "wineprefix")

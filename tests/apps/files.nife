@@ -1,0 +1,13 @@
+using std;
+
+public i32 Main() {
+    if (Args.Count() != 3 || Args.Get(-1) != "" || Args.Get(3) != "") { return 1; }
+    str label = Args.Get(0);
+    if (label != "a 雪🙂" || Str.Length(label) != 9 || Str.ByteAt(label, 2) != 233) { return 2; }
+    Console.WriteLine(label);
+    mut buffer data = Buffer.New(4096);
+    if (File.Read("absent", ref data) != -1) { return 3; }
+    i32 n = File.Read(Args.Get(1), ref data);
+    if (n < 0 || !File.Write(Args.Get(2), in data, n)) { return 4; }
+    return Console.WriteBytes(in data, n) ? 0 : 5;
+}

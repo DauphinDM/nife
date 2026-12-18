@@ -1,0 +1,57 @@
+namespace Bmp;
+using std;
+
+private i32 Grayscale(i32 rgb) {
+    i32 r = rgb >> 16;
+    i32 g = (rgb >> 8) & 255;
+    i32 b = rgb & 255;
+    i32 luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
+    return luma * 0x010101;
+}
+
+private buffer Transform(str mode, str path) {
+    mut buffer image = Graphics.LoadBmp(path);
+    i32 width = Graphics.Width(in image);
+    i32 height = Graphics.Height(in image);
+    if (mode == "rotate") {
+        mut buffer rotated = Graphics.Create(height, width);
+        mut i32 y = 0;
+        while (y < height) {
+            mut i32 x = 0;
+            while (x < width) {
+                i32 rgb = Graphics.GetPixel(in image, x, y);
+                Graphics.SetPixel(ref rotated, height - 1 - y, x, rgb);
+                x += 1;
+            }
+            y += 1;
+        }
+        return rotated;
+    }
+    bool invert = mode == "invert";
+    mut i32 pos = 0;
+    while (pos < width * height * 4) {
+        i32 rgb = Buffer.Read32(in image, pos);
+        i32 color = invert ? (rgb ^ 0xFFFFFF) : Grayscale(rgb);
+        Buffer.Write32(ref image, pos, color);
+        pos += 4;
+    }
+    return image;
+}
+
+public i32 Main() {
+    str mode = Args.Get(0);
+    if (Args.Count() != 3 || (mode != "grayscale" && mode != "invert" && mode != "rotate")) {
+        Console.Error("usage: bmp <grayscale|invert|rotate> <input.bmp> <output.bmp>\n");
+        return 2;
+    }
+    buffer output = Transform(mode, Args.Get(1));
+    if (Graphics.Width(in output) == 0) {
+        Console.Error("bmp: invalid or unreadable input\n");
+        return 1;
+    }
+    if (!Graphics.SaveBmp(in output, Args.Get(2))) {
+        Console.Error("bmp: cannot write output\n");
+        return 1;
+    }
+    return 0;
+}

@@ -1,8 +1,15 @@
 #include "binary/elf_emitter.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "support/byte_buffer.h"
@@ -11,106 +18,235 @@ namespace nife {
 namespace {
 
 constexpr std::uint64_t kBaseAddress = 0x400000;
-constexpr std::uint64_t kTextOffset = 0xB0;
-constexpr std::uint64_t kPageSize = 0x1000;
-constexpr std::uint64_t kTextAlign = 16;
-constexpr std::uint64_t kHeaderSize = 64;
-constexpr std::uint64_t kProgramHeaderSize = 56;
-constexpr std::uint64_t kSectionHeaderSize = 64;
-constexpr char kShstrtab[] = "\0.text\0.shstrtab";
-constexpr std::uint64_t kShstrtabSize = 17;
+constexpr std::size_t kPageSize = 0x1000;
+constexpr std::size_t kTextAlign = 16;
+constexpr std::size_t kHeaderSize = 64;
+constexpr std::size_t kProgramHeaderSize = 56;
+constexpr std::size_t kSectionHeaderSize = 64;
+constexpr std::string_view kInterpreter = "/lib64/ld-linux-x86-64.so.2";
 
-std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
+std::size_t alignUp(std::size_t value, std::size_t alignment) {
     return (value + alignment - 1) / alignment * alignment;
+}
+
+std::uint32_t appendString(ByteBuffer& table, std::string_view value) {
+    const auto offset = table.size();
+    if (offset >= UINT32_MAX || value.size() >= UINT32_MAX - offset) {
+        throw std::runtime_error("ELF string table too large");
+    }
+    for (char c : value) table.u8(static_cast<std::uint8_t>(c));
+    table.u8(0);
+    return static_cast<std::uint32_t>(offset);
+}
+
+struct Sections {
+    ByteBuffer names;
+    ByteBuffer headers;
+
+    Sections() {
+        names.u8(0);
+        headers.zeroes(kSectionHeaderSize);
+    }
+
+    std::uint32_t add(std::string_view name, std::uint32_t type, std::uint64_t flags,
+                      std::size_t offset, std::size_t size, std::size_t alignment,
+                      std::size_t entrySize = 0, std::uint32_t link = 0, std::uint32_t info = 0) {
+        const auto index = headers.size() / kSectionHeaderSize;
+        headers.u32(appendString(names, name));
+        headers.u32(type);
+        headers.u64(flags);
+        headers.u64(flags & 2 ? kBaseAddress + offset : 0);
+        headers.u64(offset);
+        headers.u64(size);
+        headers.u32(link);
+        headers.u32(info);
+        headers.u64(alignment);
+        headers.u64(entrySize);
+        return static_cast<std::uint32_t>(index);
+    }
+};
+
+struct DynamicLayout {
+    std::size_t interpreter = 0;
+    std::size_t readEnd = 0;
+    std::size_t writable = 0;
+    std::size_t dynamic = 0;
+};
+
+DynamicLayout emitImports(const MachineModule& module, ByteBuffer& out, Sections& sections,
+                          std::size_t textOffset) {
+    ByteBuffer strings;
+    strings.u8(0);
+    std::set<std::string> libraries;
+    std::map<std::string, std::string> symbolOwners;
+    std::vector<std::uint32_t> needed;
+    std::map<std::string, std::size_t> slots;
+    std::vector<std::uint32_t> symbols;
+    for (const auto& key : module.imports) {
+        const auto sep = key.find('!');
+        if (sep == std::string::npos || sep == 0 || sep + 1 == key.size() ||
+            key.find('!', sep + 1) != std::string::npos || key.find('\0') != std::string::npos) {
+            throw std::runtime_error("invalid ELF import: " + key);
+        }
+        const auto library = key.substr(0, sep);
+        const auto name = key.substr(sep + 1);
+        const auto owner = symbolOwners.emplace(name, library);
+        if (!owner.second && owner.first->second != library) {
+            throw std::runtime_error("conflicting ELF imports for symbol: " + name);
+        }
+        if (!slots.emplace(key, symbols.size()).second) continue;
+        if (libraries.insert(library).second) needed.push_back(appendString(strings, library));
+        symbols.push_back(appendString(strings, name));
+    }
+
+    DynamicLayout layout;
+    layout.interpreter = appendString(out, kInterpreter);
+    sections.add(".interp", 1, 2, layout.interpreter, kInterpreter.size() + 1, 1);
+    const auto strtab = out.size();
+    out.append(strings.data());
+    const auto strIndex = sections.add(".dynstr", 3, 2, strtab, strings.size(), 1);
+
+    out.zeroes(alignUp(out.size(), 8) - out.size());
+    const auto symtab = out.size();
+    out.zeroes(24);
+    for (auto name : symbols) {
+        out.u32(name);
+        out.u8(0x12);
+        out.zeroes(19);
+    }
+    const auto symIndex = sections.add(".dynsym", 11, 2, symtab, out.size() - symtab, 8, 24, strIndex, 1);
+
+    const auto hash = out.size();
+    out.u32(1);
+    out.u32(static_cast<std::uint32_t>(symbols.size() + 1));
+    out.u32(1);
+    out.u32(0);
+    for (std::size_t i = 1; i <= symbols.size(); ++i) {
+        out.u32(i == symbols.size() ? 0 : static_cast<std::uint32_t>(i + 1));
+    }
+    sections.add(".hash", 5, 2, hash, out.size() - hash, 4, 4, symIndex);
+
+    out.zeroes(alignUp(out.size(), 8) - out.size());
+    const auto rela = out.size();
+    const auto relaSize = symbols.size() * 24;
+    layout.readEnd = rela + relaSize;
+    layout.writable = alignUp(layout.readEnd, kPageSize);
+    for (std::size_t i = 0; i < symbols.size(); ++i) {
+        out.u64(kBaseAddress + layout.writable + i * 8);
+        out.u64((static_cast<std::uint64_t>(i + 1) << 32) | 6);
+        out.u64(0);
+    }
+    sections.add(".rela.dyn", 4, 2, rela, relaSize, 8, 24, symIndex);
+    out.zeroes(layout.writable - out.size());
+    out.zeroes(symbols.size() * 8);
+    sections.add(".got", 1, 3, layout.writable, symbols.size() * 8, 8, 8);
+    for (const auto& fixup : module.iatFixups) {
+        const auto slot = slots.find(fixup.symbol);
+        if (slot == slots.end()) throw std::runtime_error("unknown ELF import: " + fixup.symbol);
+        if (fixup.dispOffset > module.text.size() || module.text.size() - fixup.dispOffset < 4) {
+            throw std::runtime_error("ELF import fixup outside text");
+        }
+        const auto offset = textOffset + fixup.dispOffset;
+        const auto disp = layout.writable + slot->second * 8 - (offset + 4);
+        if (disp > std::numeric_limits<std::int32_t>::max()) {
+            throw std::runtime_error("ELF import displacement out of range");
+        }
+        out.patch_u32(offset, static_cast<std::uint32_t>(disp));
+    }
+
+    layout.dynamic = out.size();
+    auto tag = [&](std::uint64_t type, std::uint64_t value) {
+        out.u64(type);
+        out.u64(value);
+    };
+    for (auto library : needed) tag(1, library);
+    tag(4, kBaseAddress + hash);
+    tag(5, kBaseAddress + strtab);
+    tag(6, kBaseAddress + symtab);
+    tag(10, strings.size());
+    tag(11, 24);
+    tag(7, kBaseAddress + rela);
+    tag(8, relaSize);
+    tag(9, 24);
+    tag(0, 0);
+    sections.add(".dynamic", 6, 3, layout.dynamic, out.size() - layout.dynamic, 8, 16, strIndex);
+    return layout;
 }
 
 }
 
 std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
-    if (!module.iatFixups.empty()) {
+    const bool dynamic = !module.imports.empty();
+    if (!dynamic && !module.iatFixups.empty()) {
         throw std::runtime_error("ELF output does not support IAT fixups");
     }
 
-    const std::uint64_t textSize = static_cast<std::uint64_t>(module.text.size());
-    const std::uint64_t textEnd = kTextOffset + textSize;
-    const std::uint64_t shstrtabOffset = textEnd;
-    const std::uint64_t sectionHeaderOffset = alignUp(shstrtabOffset + kShstrtabSize, 8);
-
+    const std::uint16_t programCount = dynamic ? 6 : 2;
+    const auto programSize = programCount * kProgramHeaderSize;
+    const auto textOffset = alignUp(kHeaderSize + programSize, kTextAlign);
     ByteBuffer out;
-    out.u8(0x7F);
-    out.u8('E');
-    out.u8('L');
-    out.u8('F');
-    out.u8(2);
-    out.u8(1);
-    out.u8(1);
-    out.u8(0);
-    out.zeroes(8);
-    out.u16(2);
-    out.u16(62);
-    out.u32(1);
-    out.u64(kBaseAddress + kTextOffset);
-    out.u64(kHeaderSize);
-    out.u64(sectionHeaderOffset);
-    out.u32(0);
-    out.u16(kHeaderSize);
-    out.u16(kProgramHeaderSize);
-    out.u16(2);
-    out.u16(kSectionHeaderSize);
-    out.u16(3);
-    out.u16(2);
-
-    out.u32(1);
-    out.u32(5);
-    out.u64(0);
-    out.u64(kBaseAddress);
-    out.u64(kBaseAddress);
-    out.u64(textEnd);
-    out.u64(textEnd);
-    out.u64(kPageSize);
-
-    out.u32(0x6474E551u);
-    out.u32(6);
-    out.u64(0);
-    out.u64(0);
-    out.u64(0);
-    out.u64(0);
-    out.u64(0);
-    out.u64(0x10);
-
+    out.zeroes(textOffset);
     out.append(module.text);
+    Sections sections;
+    sections.add(".text", 1, 6, textOffset, module.text.size(), kTextAlign);
+    DynamicLayout layout;
+    layout.readEnd = out.size();
+    if (dynamic) layout = emitImports(module, out, sections, textOffset);
+    const auto loadEnd = out.size();
+    const auto namesIndex = sections.add(".shstrtab", 3, 0, out.size(),
+                                         sections.names.size() + sizeof(".shstrtab"), 1);
+    out.append(sections.names.data());
+    out.zeroes(alignUp(out.size(), 8) - out.size());
+    const auto sectionOffset = out.size();
+    out.append(sections.headers.data());
 
-    for (std::size_t i = 0; i < kShstrtabSize; ++i) {
-        out.u8(static_cast<std::uint8_t>(kShstrtab[i]));
+    ByteBuffer header;
+    header.u8(0x7F);
+    header.u8('E');
+    header.u8('L');
+    header.u8('F');
+    header.u8(2);
+    header.u8(1);
+    header.u8(1);
+    header.zeroes(9);
+    header.u16(2);
+    header.u16(62);
+    header.u32(1);
+    header.u64(kBaseAddress + textOffset + module.entryOffset);
+    header.u64(kHeaderSize);
+    header.u64(sectionOffset);
+    header.u32(0);
+    header.u16(kHeaderSize);
+    header.u16(kProgramHeaderSize);
+    header.u16(programCount);
+    header.u16(kSectionHeaderSize);
+    header.u16(static_cast<std::uint16_t>(namesIndex + 1));
+    header.u16(static_cast<std::uint16_t>(namesIndex));
+
+    auto segment = [&](std::uint32_t type, std::uint32_t flags, std::size_t offset,
+                       std::size_t size, std::size_t alignment) {
+        const auto address = size ? kBaseAddress + offset : 0;
+        header.u32(type);
+        header.u32(flags);
+        header.u64(offset);
+        header.u64(address);
+        header.u64(address);
+        header.u64(size);
+        header.u64(size);
+        header.u64(alignment);
+    };
+    if (dynamic) {
+        segment(6, 4, kHeaderSize, programSize, 8);
+        segment(3, 4, layout.interpreter, kInterpreter.size() + 1, 1);
     }
-
-    out.zeroes(static_cast<std::size_t>(sectionHeaderOffset - out.size()));
-
-    out.zeroes(kSectionHeaderSize);
-
-    out.u32(1);
-    out.u32(1);
-    out.u64(6);
-    out.u64(kBaseAddress + kTextOffset);
-    out.u64(kTextOffset);
-    out.u64(textSize);
-    out.u32(0);
-    out.u32(0);
-    out.u64(kTextAlign);
-    out.u64(0);
-
-    out.u32(7);
-    out.u32(3);
-    out.u64(0);
-    out.u64(0);
-    out.u64(shstrtabOffset);
-    out.u64(kShstrtabSize);
-    out.u32(0);
-    out.u32(0);
-    out.u64(1);
-    out.u64(0);
-
-    return out.data();
+    segment(1, 5, 0, layout.readEnd, kPageSize);
+    if (dynamic) {
+        segment(1, 6, layout.writable, loadEnd - layout.writable, kPageSize);
+        segment(2, 6, layout.dynamic, loadEnd - layout.dynamic, 8);
+    }
+    segment(0x6474E551u, 6, 0, 0, 16);
+    std::copy(header.data().begin(), header.data().end(), out.data().begin());
+    return std::move(out.data());
 }
 
 }

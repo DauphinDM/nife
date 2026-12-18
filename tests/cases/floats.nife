@@ -1,0 +1,54 @@
+// expect-exit: 42
+namespace Tests;
+
+public i32 Main() {
+    mut f32 x = 1.25;
+    x += 2.5;
+    x *= 4.0;
+    x -= 1.0;
+    x /= 2.0;
+    if (+x != 7.0 || -x + x != 0.0) { return 1; }
+    mut f64 y = 125e-2;
+    y *= 1.2E+1;
+    y /= 4.0;
+    y -= 5e-1;
+    y += 0.25;
+    if (y != 3.5 || (y + 0.5) * 3.0 / 2.0 - y != 2.5) { return 2; }
+    if (!(-x < x && x <= x && x > -x && x >= x && x != -x)) { return 3; }
+    if (!(-y < y && y <= y && y > -y && y >= y && y != -y)) { return 4; }
+
+    f32 small = 16777216.0;
+    if (small + 1.0 != small) { return 5; }
+    if (16777216.0 + 1.0 == 16777216.0) { return 6; }
+    f64 wide = (small as f64) + 1.0;
+    if (wide != 16777217.0 || (wide as f32) != small) { return 7; }
+    f32 zero = -0.0;
+    f64 negZero = -0.0;
+    if (zero != 0.0 || !(x / zero < 0.0)) { return 8; }
+    if (negZero != 0.0 || !(y / negZero < 0.0)) { return 9; }
+
+    f32 n = 0.0 / 0.0;
+    f64 nan = 0.0 / 0.0;
+    if (n == n || !(n != n) || n < x || n <= x || n > x || n >= x) { return 10; }
+    if (nan == nan || !(nan != nan) || y < nan || y <= nan || y > nan || y >= nan) { return 11; }
+    if ((n as i32) != 0 || (n as u64) != 0 || (nan as u32) != 0 || (nan as i64) != 0) { return 12; }
+
+    i32 signed32 = -17;
+    i64 signed64 = -5000000000;
+    u32 unsigned32 = 4294967295;
+    u64 unsigned64 = 18446744073709551615;
+    if ((signed32 as f32) != -17.0 || (signed64 as f64) != -5e9) { return 13; }
+    if ((unsigned32 as f64) != 4294967295.0 || (unsigned32 as f32) != 4294967296.0) { return 14; }
+    if ((unsigned64 as f64) != 18446744073709551616.0) { return 15; }
+    f64 high = 9223372036854777856.0;
+    if ((high as u64) != 9223372036854777856 || ((high as u64) as f64) != high) { return 16; }
+    f32 fraction = -3.75;
+    if ((fraction as i32) != -3 || ((-fraction) as u32) != 3) { return 17; }
+    if ((y as u64) != 3 || ((-y) as i64) != -3) { return 18; }
+    f32 large = 1.0e30;
+    if ((large as i32) != 2147483647 || ((-large) as i32) != -2147483648) { return 19; }
+    if ((large as u32) != unsigned32 || (fraction as u32) != 0) { return 20; }
+    if ((high as i64) != 9223372036854775807 || ((-high) as i64) != -9223372036854775808) { return 21; }
+    if ((1e100 as u64) != unsigned64 || ((-y) as u64) != 0) { return 22; }
+    return 42;
+}

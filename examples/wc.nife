@@ -1,0 +1,36 @@
+using std;
+
+public i32 Main() {
+    mut buffer chunk = Buffer.New(16384);
+    mut i64 lines = 0;
+    mut i64 words = 0;
+    mut i64 bytes = 0;
+    mut bool inWord = false;
+    while (true) {
+        i32 count = Console.Read(ref chunk);
+        if (count < 0) {
+            Console.Error("wc: read failed\n");
+            return 1;
+        }
+        if (count == 0) { break; }
+        bytes += count as i64;
+        mut i32 i = 0;
+        while (i < count) {
+            i32 c = chunk[i];
+            if (c == 10) { lines += 1; }
+            if (c == 32 || (c >= 9 && c <= 13)) {
+                inWord = false;
+            } else if (!inWord) {
+                words += 1;
+                inWord = true;
+            }
+            i += 1;
+        }
+    }
+    if (!Console.Write(lines) || !Console.Write(" ") || !Console.Write(words) ||
+        !Console.Write(" ") || !Console.WriteLine(bytes)) {
+        Console.Error("wc: write failed\n");
+        return 1;
+    }
+    return 0;
+}

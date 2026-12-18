@@ -1,0 +1,11 @@
+using std;
+
+extern("libc.so.6", "msvcrt.dll") i32 puts(str text);
+
+public i32 Main() {
+    if (Args.Count() != 2 || Args.Get(0) != "first" || Args.Get(1) != "雪 second") { return 1; }
+    unsafe {
+        if (puts("native flush") < 0) { return 2; }
+    }
+    return 0;
+}

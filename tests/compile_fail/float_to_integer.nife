@@ -1,0 +1,5 @@
+// expect-error: E0310
+namespace Bad;
+public i32 Main() {
+    return 1.5;
+}

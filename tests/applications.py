@@ -1,0 +1,266 @@
+import argparse
+import os
+import platform
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tests"
+APPS = TESTS / "apps"
+EXAMPLES = ROOT / "examples"
+GRAPHICS = ROOT / "lib" / "Graphics.nife"
+WINDOW = ROOT / "lib" / "Window.nife"
+OPENGL = ROOT / "lib" / "OpenGL.nife"
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def run(cmd, cwd, env, stdin=b"", status=0, preexec_fn=None):
+    result = subprocess.run(cmd, cwd=cwd, env=env, input=stdin, capture_output=True, timeout=60,
+                            preexec_fn=preexec_fn)
+    if status is None:
+        check(result.returncode != 0 and result.stderr, f"{cmd}: expected failure with stderr")
+    else:
+        check(result.returncode == status,
+              f"{cmd}: expected exit {status}, got {result.returncode}: "
+              f"{result.stdout[:300]!r} {result.stderr[:1000]!r}")
+    return result
+
+
+def check_rejections(compiler, cwd, env):
+    cases = {
+        "E0362": "public void Main() { buffer b = Buffer.New(1); Console.Read(ref b); }",
+        "E0360": "public i32 Main() { buffer b = Buffer.New(1); return Buffer.Length(b); }",
+        "E0361": "public void Main() { Console.Read(ref Buffer.New(1)); }",
+        "E0363": "private void F(ref buffer a, in buffer b) {} "
+                 "public void Main() { mut buffer b = Buffer.New(1); F(ref b, in b); }",
+        "E0371": "private buffer F(in buffer b) { return b; } public void Main() {}",
+        "E0373": "public i32 Main() { buffer a = Buffer.New(1); buffer b = a; return a[0]; }",
+        "E0380": 'extern("libc.so.6", "kernel32.dll") i32 Foreign(); '
+                 "public i32 Main() { return Foreign(); }",
+        "E0333": "public i32 Main() { return Helpers.Secret(); }",
+    }
+    for code, body in cases.items():
+        source = cwd / (code + ".nife")
+        source.write_text("namespace Invalid;\nusing std;\n" + body, encoding="utf-8")
+        result = run([*compiler, "-o", "invalid", APPS / "helpers.nife", source], cwd, env, status=1)
+        check(source.name.encode() in result.stderr and f"error[{code}]".encode() in result.stderr,
+              f"{code}: expected diagnostic in second input: {result.stderr!r}")
+
+    source = cwd / "library.nife"
+    original = (APPS / "helpers.nife").read_bytes()
+    source.write_bytes(original)
+    alias = cwd / "alias"
+    os.link(source, alias)
+    for output in (source, alias):
+        result = run([*compiler, "-o", output, APPS / "ownership.nife", source], cwd, env, status=1)
+        check(b"overwrite" in result.stderr and source.read_bytes() == alias.read_bytes() == original,
+              f"source alias not protected: {output}: {result.stderr!r}")
+
+    unsafe_source = cwd / "unsafe_handle.nife"
+    unsafe_source.write_text(
+        "namespace Invalid;\nusing std;\npublic void Main() {\n"
+        "    mut u64 window = 1;\n    mut u64 renderer = 0;\n    mut u64 texture = 0;\n"
+        "    Window.Close(ref window, ref renderer, ref texture);\n}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", unsafe_source, GRAPHICS, WINDOW], cwd, env, status=1)
+    check(b"error[E0380]" in result.stderr and unsafe_source.name.encode() in result.stderr,
+          f"E0380: unsafe handle wrapper call was accepted: {result.stderr!r}")
+
+
+def check_io_failures(target, cwd, env):
+    def closed_stdout(exe, prefix=()):
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        try:
+            return subprocess.run([*prefix, str(exe)], stdout=write_fd, stderr=subprocess.DEVNULL,
+                                  timeout=60, env=env)
+        finally:
+            os.close(write_fd)
+
+    pipe_program = cwd / ("pipe_fail" + (".exe" if target == "windows-x64" else ""))
+    prefix = ("wine",) if target == "windows-x64" else ()
+    result = closed_stdout(pipe_program, prefix)
+    check(result.returncode == 7, f"{target} broken stdout: expected exit 7, got {result.returncode}")
+    if target == "linux-x64" and sys.platform == "linux":
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(cwd / "wc")], input=b"hello\n", stdout=full,
+                                    stderr=subprocess.PIPE, timeout=60, env=env)
+        check(result.returncode == 1 and result.stderr == b"wc: write failed\n",
+              f"wc to /dev/full: expected exit 1 and write diagnostic, got {result.returncode}: {result.stderr!r}")
+
+
+def check_bmp(path):
+    data = path.read_bytes()
+    check(len(data) == 54 + 800 * 450 * 4 and data[:2] == b"BM", f"{path}: bad BMP size/signature")
+    check(struct.unpack_from("<I", data, 2)[0] == len(data), f"{path}: wrong file size")
+    header = struct.unpack_from("<IIiiHHI", data, 10)
+    check(header == (54, 40, 800, -450, 1, 32, 0), f"{path}: unexpected BMP header {header}")
+    for x, y, expected in ((0, 0, 0x28275C), (0, 449, 0x14182F), (799, 449, 0x1C1B3A)):
+        pixel = struct.unpack_from("<I", data, 54 + (y * 800 + x) * 4)[0]
+        check(pixel == expected, f"{path}: pixel ({x}, {y}) expected {expected:#x}, got {pixel:#x}")
+    return data
+
+
+def bmp(rows, bits=32, top_down=True, offset=54):
+    width, height = len(rows[0]), len(rows)
+    stride = (width * (bits // 8) + 3) & ~3
+    data = bytearray(offset + height * stride)
+    struct.pack_into("<2sI4xIIiiHHII", data, 0, b"BM", len(data), offset, 40,
+                     width, -height if top_down else height, 1, bits, 0, height * stride)
+    for y, row in enumerate(rows if top_down else reversed(rows)):
+        pixels = b"".join(struct.pack("<I", color)[:bits // 8] for color in row)
+        start = offset + y * stride
+        data[start:start + stride] = pixels.ljust(stride, b"\xcd")
+    return data
+
+
+def check_transforms(command, cwd, env):
+    rows = [[0xff0000, 0x00ff00, 0x0000ff], [0xffffff, 0x123456, 0x010203]]
+
+    def gray(color):
+        r, g, b = color >> 16, (color >> 8) & 255, color & 255
+        return ((299 * r + 587 * g + 114 * b + 500) // 1000) * 0x010101
+
+    transforms = {
+        "grayscale": [[gray(c) for c in row] for row in rows],
+        "invert": [[c ^ 0xffffff for c in row] for row in rows],
+        "rotate": list(zip(*reversed(rows))),
+    }
+    src, dst = cwd / "input.bmp", cwd / "output.bmp"
+    for bits, top_down in ((24, False), (24, True), (32, False), (32, True)):
+        colors = rows if bits == 24 else [[c | 0xa5000000 for c in row] for row in rows]
+        src.write_bytes(bmp(colors, bits, top_down, offset=71))
+        for op, expected in transforms.items():
+            dst.write_bytes(b"old")
+            run([*command, op, src.name, dst.name], cwd, env)
+            check(dst.read_bytes() == bmp(expected), f"{bits}-bit top_down={top_down} {op}: unexpected BMP output")
+
+    valid = bmp(rows)
+    huge = valid.copy()
+    struct.pack_into("<ii", huge, 18, 2147483647, 2147483647)
+    for op, data in (("rotate", huge), ("invert", valid[:-1]), ("grayscale", valid[:26]),
+                     ("unknown", valid)):
+        src.write_bytes(data)
+        dst.write_bytes(b"keep")
+        run([*command, op, src.name, dst.name], cwd, env, status=None)
+        check(dst.read_bytes() == b"keep", f"{op}: modified output after invalid input")
+
+
+def check_cleanup(cwd, env):
+    import resource
+
+    def limit_memory():
+        limit = 16 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    run([cwd / "cleanup"], cwd, env, preexec_fn=limit_memory)
+
+
+def suite(nifec, target, cwd, env, runner):
+    compiler = [nifec, "--target", target]
+    programs = {
+        "graphics": [TESTS / "graphics.nife", GRAPHICS],
+        "wc": [EXAMPLES / "wc.nife"],
+        "console": [APPS / "console.nife"],
+        "files": [APPS / "files.nife"],
+        "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
+        "bounds": [APPS / "bounds.nife"],
+        "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
+        "bmp": [EXAMPLES / "bmp.nife", GRAPHICS],
+        "cleanup": [APPS / "cleanup.nife"],
+        "pipe_fail": [APPS / "pipe_fail.nife"],
+    }
+    if target == "linux-x64":
+        programs["native_flush"] = [APPS / "native_flush.nife"]
+    suffix = ".exe" if target == "windows-x64" else ""
+    for name, sources in programs.items():
+        run([*compiler, "-o", name + suffix, *sources], cwd, env)
+    check_rejections(compiler, cwd, env)
+    if runner is None:
+        print(f"{target}: compile checks passed, execution skipped")
+        return None
+
+    def app(name, *args, stdin=b"", stdout=b"", stderr=b"", status=0):
+        result = run([*runner, cwd / (name + suffix), *args], cwd, env, stdin, status)
+        check(result.stdout == stdout, f"{name}: expected stdout {stdout[:100]!r}, got {result.stdout[:100]!r}")
+        if stderr is not None:
+            check(result.stderr == stderr, f"{name}: expected stderr {stderr!r}, got {result.stderr[:300]!r}")
+
+    app("graphics", stderr=None if runner else b"")
+    app("ownership")
+    if target == "linux-x64" and sys.platform == "linux":
+        check_cleanup(cwd, env)
+    app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"
+                          b"0truefalse\n\xe9\x9b\xaa\n", stderr="é!".encode())
+    for data in (b"", b"\n \r\t\v\f", b"a\x00b\xff\nc", b"x" * 100000 + bytes(range(256)) * 1024):
+        lines = data.count(b"\n")
+        expected = f"{lines} {len(data.split())} {len(data)}\n"
+        app("wc", stdin=data, stdout=expected.encode())
+    src, dst = "entrée 雪.bin", "出力 🙂.bin"
+    payload = bytes(range(256)) * 7
+    (cwd / src).write_bytes(payload)
+    (cwd / dst).write_bytes(payload * 2)
+    app("files", "a 雪🙂", src, dst, stdout="a 雪🙂\n".encode() + payload)
+    check((cwd / dst).read_bytes() == payload, f"{dst}: binary copy mismatch")
+    for op in ("read", "write", "wide", "string"):
+        kind = b"string" if op == "string" else b"buffer"
+        app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
+    app("landscape")
+    image = check_bmp(cwd / "landscape.bmp")
+    check_transforms([*runner, cwd / ("bmp" + suffix)], cwd, env)
+    check_io_failures(target, cwd, env)
+    if target == "linux-x64":
+        app("native_flush", "first", "雪 second", stdout=b"native flush\n")
+    print(f"{target}: application checks passed")
+    return image
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--nifec", type=Path, default=Path("build") / "nifec")
+    windows = parser.add_mutually_exclusive_group()
+    windows.add_argument("--require-windows", action="store_true")
+    windows.add_argument("--no-windows", action="store_true")
+    args = parser.parse_args()
+    nifec = args.nifec.resolve()
+    if not nifec.is_file():
+        parser.error(f"nifec not found: {nifec}")
+    host_windows = platform.system() == "Windows"
+    wine = None if host_windows or args.no_windows else shutil.which("wine")
+    if args.require_windows and not (host_windows or wine):
+        parser.error("windows runtime required but neither Windows host nor wine is available")
+    runners = {"linux-x64": None if host_windows else [],
+               "windows-x64": [wine] if wine else ([] if host_windows and not args.no_windows else None)}
+    with tempfile.TemporaryDirectory(prefix="nife-apps-") as tmp:
+        root = Path(tmp).resolve()
+        env = os.environ.copy()
+        if wine:
+            env["WINEDEBUG"] = "-all"
+            env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml=")
+            env.setdefault("WINEPREFIX", str(root / "wineprefix"))
+        images = []
+        for target, runner in runners.items():
+            cwd = root / target
+            cwd.mkdir()
+            image = suite(nifec, target, cwd, env, runner)
+            if image is not None:
+                images.append(image)
+        if len(images) == 2:
+            check(images[0] == images[1], "landscape BMP differs between targets")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
+        sys.exit(f"FAIL: {exc}")

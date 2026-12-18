@@ -1,13 +1,45 @@
 #include "frontend/sema.h"
+#include "frontend/builtins.h"
+
+#include <bit>
+#include <charconv>
+#include <cmath>
 
 namespace nife {
 
 namespace {
 
-bool isUntypedIntExpr(const Expr& e) {
-    if (e.kind == Expr::Kind::IntLit) return true;
+bool isOutput(std::string_view name) {
+    return name == "Console.Write" || name == "Console.WriteLine";
+}
+
+bool isBuiltin(std::string_view name) {
+    return name.starts_with("std.") && (isOutput(name.substr(4)) || findBuiltin(name.substr(4)));
+}
+
+bool validLibrary(std::string_view name) {
+    return !name.empty() && name.front() != '.' && name.back() != '.' &&
+           name.find("..") == std::string_view::npos &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.+") == std::string_view::npos;
+}
+
+template<typename Float, typename Bits>
+bool parseFloat(Expr& e) {
+    Float value;
+    const char* end = e.name.data() + e.name.size();
+    const auto result = std::from_chars(e.name.data(), end, value);
+    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value)) return false;
+    e.intValue = std::bit_cast<Bits>(value);
+    return true;
+}
+
+bool isUntypedNumericExpr(const Expr& e) {
+    if (e.kind == Expr::Kind::IntLit || e.kind == Expr::Kind::FloatLit) return true;
     if (e.kind == Expr::Kind::Unary && (e.op == TokenKind::Minus || e.op == TokenKind::Plus || e.op == TokenKind::Tilde) && e.a) {
-        return isUntypedIntExpr(*e.a);
+        return isUntypedNumericExpr(*e.a);
+    }
+    if (e.kind == Expr::Kind::Ternary && e.b && e.c) {
+        return isUntypedNumericExpr(*e.b) && isUntypedNumericExpr(*e.c);
     }
     if (e.kind == Expr::Kind::Binary && e.a && e.b) {
         switch (e.op) {
@@ -21,7 +53,7 @@ bool isUntypedIntExpr(const Expr& e) {
             case TokenKind::Caret:
             case TokenKind::LtLt:
             case TokenKind::GtGt:
-                return isUntypedIntExpr(*e.a) && isUntypedIntExpr(*e.b);
+                return isUntypedNumericExpr(*e.a) && isUntypedNumericExpr(*e.b);
             default:
                 return false;
         }
@@ -33,6 +65,7 @@ const char* opSpelling(TokenKind k) {
     switch (k) {
         case TokenKind::Plus: return "+";
         case TokenKind::Minus: return "-";
+        case TokenKind::Tilde: return "~";
         case TokenKind::Star: return "*";
         case TokenKind::Slash: return "/";
         case TokenKind::Percent: return "%";
@@ -64,16 +97,6 @@ const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
     return nullptr;
 }
 
-Type Sema::lookupLocal(const std::string& name, int* slot) const {
-    const LocalInfo* info = findLocal(name);
-    if (!info) {
-        if (slot) *slot = -1;
-        return Type::Error;
-    }
-    if (slot) *slot = info->slot;
-    return info->type;
-}
-
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
     if (expr.intOverflow) return false;
     const std::uint64_t v = expr.intValue;
@@ -95,30 +118,158 @@ Type Sema::finishType(Expr& expr, Type actual, Type expected, SourceLoc loc) {
     return actual;
 }
 
-Type Sema::checkIntegerPair(Expr& a, Expr& b, Type expected, SourceLoc loc, const char* opName) {
-    const bool aUntyped = isUntypedIntExpr(a);
-    const bool bUntyped = isUntypedIntExpr(b);
-    Type t = Type::Error;
-    if (isInteger(expected)) {
-        t = expected;
-        checkExpr(a, t);
-        checkExpr(b, t);
-    } else if (!aUntyped) {
-        t = checkExpr(a, Type::Error);
-        checkExpr(b, t);
-    } else if (!bUntyped) {
-        t = checkExpr(b, Type::Error);
-        checkExpr(a, t);
-    } else {
-        t = Type::I32;
-        checkExpr(a, t);
-        checkExpr(b, t);
+Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
+    if (expected != Type::Error) {
+        checkExpr(a, expected);
+        checkExpr(b, expected);
+        return expected;
     }
-    if (t != Type::Error && !isInteger(t)) {
-        diags_.error(loc, "E0311", std::string("operator '") + opName + "' requires integer operands");
+    if (isUntypedNumericExpr(a)) {
+        const Type t = checkExpr(b, Type::Error);
+        checkExpr(a, t);
+        return t;
+    }
+    const Type t = checkExpr(a, Type::Error);
+    checkExpr(b, t);
+    return t;
+}
+
+void Sema::checkBorrow(const Expr& arg) {
+    if (arg.kind != Expr::Kind::Var) {
+        diags_.error(arg.loc, "E0361", "borrow requires a variable");
+    } else if (arg.mode == Mode::Ref) {
+        const auto* local = findLocal(arg.name);
+        if (local && !local->isMutable) {
+            diags_.error(arg.loc, "E0362", "cannot borrow immutable variable '" + arg.name + "' as 'ref'");
+        }
+    }
+}
+
+void Sema::checkOwner(Expr& e, bool returning) {
+    if (checkExpr(e, Type::Buffer) != Type::Buffer || e.kind == Expr::Kind::Call) return;
+    if (e.kind != Expr::Kind::Var || findLocal(e.name)->mode != Mode::Value) {
+        diags_.error(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
+        return;
+    }
+    auto it = scopes_.back().find(e.name);
+    if (!returning && it == scopes_.back().end()) {
+        diags_.error(e.loc, "E0372", "cannot move a buffer from an outer scope into a nested declaration");
+        return;
+    }
+    e.take = true;
+    if (it != scopes_.back().end()) it->second.moved = true;
+}
+
+Type Sema::checkIndex(Expr& e) {
+    const bool write = e.kind == Expr::Kind::Assign;
+    Expr& index = write ? *e.a : e;
+    Expr& base = *index.a;
+    const Type type = checkExpr(base, Type::Error);
+    if (type == Type::Buffer) {
+        base.mode = write ? Mode::Ref : Mode::In;
+        checkBorrow(base);
+        e.builtin = write ? "$Buffer.WriteByte" : "$Buffer.ReadByte";
+    } else if (type == Type::Str && !write) {
+        e.builtin = "$Str.ByteAt";
+    } else {
+        diags_.error(e.loc, "E0324", write ? "indexed assignment requires a mutable buffer" :
+                                          "indexing requires a buffer or str");
         return Type::Error;
     }
-    return t;
+    checkExpr(*index.b, Type::I32);
+    e.args.push_back(std::move(index.a));
+    e.args.push_back(std::move(index.b));
+    if (write) {
+        if (e.op != TokenKind::Eq) diags_.error(e.loc, "E0325", "compound indexed assignment is not supported");
+        checkExpr(*e.b, Type::I32);
+        e.args.push_back(std::move(e.b));
+        e.a.reset();
+    }
+    e.kind = Expr::Kind::Call;
+    return write ? Type::Void : Type::I32;
+}
+
+Type Sema::checkCall(Expr& e) {
+    const Function& caller = *currentFunction_;
+    std::string target;
+    bool inaccessible = false;
+    bool ambiguous = false;
+    auto consider = [&](const std::string& key) {
+        auto it = functions_.find(key);
+        if (it != functions_.end()) {
+            const auto& fn = *program_.functions[static_cast<std::size_t>(it->second)];
+            if (!fn.isPublic && fn.namespaceName != caller.namespaceName) {
+                inaccessible = true;
+                return;
+            }
+        } else if (!isBuiltin(key)) {
+            return;
+        }
+        if (!target.empty() && target != key) ambiguous = true;
+        target = key;
+    };
+    if (e.name.find('.') != std::string::npos) {
+        consider(e.name);
+    } else {
+        consider(caller.namespaceName.empty() ? e.name : caller.namespaceName + "." + e.name);
+    }
+    if (target.empty()) {
+        for (const auto& ns : caller.usings) consider(ns + "." + e.name);
+    }
+    if (ambiguous || target.empty()) {
+        if (ambiguous) diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
+        else if (inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
+        else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
+        for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+        return Type::Error;
+    }
+
+    auto checkArgs = [&](const auto& params) {
+        if (e.args.size() != params.size()) {
+            diags_.error(e.loc, "E0331", "function '" + e.name + "' expects " + std::to_string(params.size()) +
+                                               " argument(s), got " + std::to_string(e.args.size()));
+        }
+        std::unordered_map<int, Mode> borrows;
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            Expr& arg = *e.args[i];
+            checkExpr(arg, i < params.size() ? params[i].type : Type::Error);
+            if (i < params.size() && arg.mode != params[i].mode) {
+                diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + e.name + "'");
+            }
+            if (arg.mode == Mode::Value) continue;
+            checkBorrow(arg);
+            if (arg.kind != Expr::Kind::Var || arg.symbol < 0) continue;
+            const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
+            if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
+                diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
+            }
+        }
+    };
+    auto it = functions_.find(target);
+    if (it != functions_.end()) {
+        e.symbol = it->second;
+        const auto& fn = *program_.functions[static_cast<std::size_t>(e.symbol)];
+        if ((fn.isExternal() || fn.isUnsafe) && !unsafeDepth_ && !caller.isUnsafe) {
+            diags_.error(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+        }
+        checkArgs(fn.params);
+        return fn.returnType;
+    }
+    const std::string name = target.substr(4);
+    e.builtin = "$" + name;
+    if (isOutput(name)) {
+        if (name == "Console.WriteLine" && e.args.empty()) return Type::Bool;
+        checkArgs(std::vector<BuiltinParam>{{Type::Error}});
+        if (!e.args.empty()) {
+            const Type t = e.args.front()->type;
+            if (isInteger(t) || t == Type::Bool || t == Type::Str) e.builtin += std::string(".") + typeName(t);
+            else if (t != Type::Error) diags_.error(e.loc, "E0334", "console output requires an integer, bool or str");
+        }
+        return Type::Bool;
+    }
+    const auto& builtin = *findBuiltin(name);
+    checkArgs(builtin.params);
+    return builtin.result;
 }
 
 Type Sema::checkExpr(Expr& e, Type expected) {
@@ -137,16 +288,45 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             actual = target;
             break;
         }
+        case Expr::Kind::FloatLit: {
+            const Type target = isFloat(expected) ? expected : Type::F64;
+            const bool valid = target == Type::F32 ? parseFloat<float, std::uint32_t>(e)
+                                                   : parseFloat<double, std::uint64_t>(e);
+            if (!valid) {
+                diags_.error(e.loc, "E0308", std::string("invalid or out-of-range floating literal for '") + typeName(target) + "'");
+            } else {
+                actual = target;
+            }
+            break;
+        }
         case Expr::Kind::BoolLit:
             actual = Type::Bool;
             break;
+        case Expr::Kind::StringLit:
+            if (e.name.find('\0') != std::string::npos) diags_.error(e.loc, "E0307", "str cannot contain NUL bytes");
+            actual = Type::Str;
+            break;
+        case Expr::Kind::Cast: {
+            const Type source = checkExpr(*e.a, Type::Error);
+            if (!isNumeric(source) || !isNumeric(e.castType)) {
+                diags_.error(e.loc, "E0315", "casts require numeric source and target types");
+            } else {
+                actual = e.castType;
+            }
+            break;
+        }
+        case Expr::Kind::Index:
+            actual = checkIndex(e);
+            break;
         case Expr::Kind::Var: {
-            int slot = -1;
-            actual = lookupLocal(e.name, &slot);
-            if (actual == Type::Error) {
+            const auto* local = findLocal(e.name);
+            if (!local) {
                 diags_.error(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
             } else {
-                e.symbol = slot;
+                actual = local->type;
+                e.symbol = local->slot;
+                e.indirect = local->mode != Mode::Value && actual != Type::Buffer;
+                if (local->moved) diags_.error(e.loc, "E0373", "use of moved buffer '" + e.name + "'");
             }
             break;
         }
@@ -171,10 +351,10 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Bool;
                 break;
             }
-            const Type operand = checkExpr(*e.a, isInteger(expected) ? expected : Type::Error);
-            const Type t = isInteger(expected) ? expected : operand;
-            if (t != Type::Error && !isInteger(t)) {
-                diags_.error(e.loc, "E0312", std::string("unary operator '") + opSpelling(e.op) + "' requires an integer operand");
+            const Type t = checkExpr(*e.a, isNumeric(expected) ? expected : Type::Error);
+            if (t != Type::Error && !(e.op == TokenKind::Tilde ? isInteger(t) : isNumeric(t))) {
+                diags_.error(e.loc, "E0312", std::string("unary operator '") + opSpelling(e.op) +
+                             "' cannot be applied to '" + typeName(t) + "'");
                 actual = Type::Error;
             } else {
                 actual = t;
@@ -193,35 +373,36 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 break;
             }
             if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
-                const bool aUntyped = isUntypedIntExpr(*e.a);
-                const bool bUntyped = isUntypedIntExpr(*e.b);
-                Type t = Type::Error;
-                if (!aUntyped) {
-                    t = checkExpr(*e.a, Type::Error);
-                    checkExpr(*e.b, t);
-                } else if (!bUntyped) {
-                    t = checkExpr(*e.b, Type::Error);
-                    checkExpr(*e.a, t);
-                } else {
-                    t = Type::I32;
-                    checkExpr(*e.a, t);
-                    checkExpr(*e.b, t);
-                }
-                if (t != Type::Error && !isInteger(t) && t != Type::Bool) {
-                    diags_.error(e.loc, "E0313", "equality operators require integer or bool operands of the same type");
+                const Type t = checkPair(*e.a, *e.b, Type::Error);
+                if (t == Type::Str) {
+                    e.kind = Expr::Kind::Call;
+                    e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
+                    e.args.push_back(std::move(e.a));
+                    e.args.push_back(std::move(e.b));
+                } else if (t != Type::Error && !isNumeric(t) && t != Type::Bool) {
+                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool or str operands of the same type");
                 }
                 actual = Type::Bool;
                 break;
             }
-            if (e.op == TokenKind::Lt || e.op == TokenKind::Le || e.op == TokenKind::Gt || e.op == TokenKind::Ge) {
-                checkIntegerPair(*e.a, *e.b, Type::Error, e.loc, opSpelling(e.op));
-                actual = Type::Bool;
-                break;
+            const bool comparison = e.op == TokenKind::Lt || e.op == TokenKind::Le ||
+                                    e.op == TokenKind::Gt || e.op == TokenKind::Ge;
+            const bool numeric = comparison || e.op == TokenKind::Plus || e.op == TokenKind::Minus ||
+                                 e.op == TokenKind::Star || e.op == TokenKind::Slash;
+            const Type t = checkPair(*e.a, *e.b, !comparison && isNumeric(expected) ? expected : Type::Error);
+            if (t != Type::Error && !(numeric ? isNumeric(t) : isInteger(t))) {
+                diags_.error(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
+                             (numeric ? "' requires numeric operands" : "' requires integer operands"));
+            } else {
+                actual = comparison ? Type::Bool : t;
             }
-            actual = checkIntegerPair(*e.a, *e.b, expected, e.loc, opSpelling(e.op));
             break;
         }
         case Expr::Kind::Assign: {
+            if (e.a && e.a->kind == Expr::Kind::Index) {
+                actual = checkIndex(e);
+                break;
+            }
             if (!e.a || e.a->kind != Expr::Kind::Var) {
                 diags_.error(e.loc, "E0322", "left side of assignment must be a variable");
                 if (e.b) checkExpr(*e.b, Type::Error);
@@ -238,64 +419,34 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const LocalInfo info = *found;
             e.a->symbol = info.slot;
             e.a->type = info.type;
+            e.a->indirect = info.mode != Mode::Value && info.type != Type::Buffer;
+            if (info.type == Type::Buffer) diags_.error(e.loc, "E0374", "cannot reassign a buffer");
             if (!info.isMutable) {
                 diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name + "'; declare it 'mut'");
             }
-            if (e.op != TokenKind::Eq && info.type != Type::Error && !isInteger(info.type)) {
-                diags_.error(e.loc, "E0323", "compound assignment requires an integer variable");
+            if (e.op != TokenKind::Eq && info.type != Type::Error &&
+                (!isNumeric(info.type) || (e.op == TokenKind::PercentEq && isFloat(info.type)))) {
+                diags_.error(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
+                                                                          "compound assignment requires a numeric variable");
             }
             if (e.b) checkExpr(*e.b, info.type);
             actual = info.type;
             break;
         }
-        case Expr::Kind::Call: {
-            const auto it = functions_.find(e.name);
-            if (it == functions_.end()) {
-                diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
-                for (auto& arg : e.args) checkExpr(*arg, Type::Error);
-                actual = Type::Error;
-                break;
-            }
-            const Function& fn = *program_.functions[static_cast<std::size_t>(it->second)];
-            if (e.args.size() != fn.params.size()) {
-                diags_.error(e.loc, "E0331", "function '" + e.name + "' expects " + std::to_string(fn.params.size()) +
-                                                   " argument(s), got " + std::to_string(e.args.size()));
-            }
-            for (std::size_t i = 0; i < e.args.size(); ++i) {
-                const Type pt = i < fn.params.size() ? fn.params[i].type : Type::Error;
-                checkExpr(*e.args[i], pt);
-            }
-            e.symbol = it->second;
-            actual = fn.returnType;
+        case Expr::Kind::Call:
+            actual = checkCall(e);
             break;
-        }
         case Expr::Kind::Ternary: {
             if (!e.a || !e.b || !e.c) {
                 actual = Type::Error;
                 break;
             }
             checkExpr(*e.a, Type::Bool);
-            Type t = Type::Error;
-            if (expected != Type::Error) {
-                checkExpr(*e.b, expected);
-                checkExpr(*e.c, expected);
-                t = expected;
-            } else {
-                const bool bUntyped = isUntypedIntExpr(*e.b);
-                const bool cUntyped = isUntypedIntExpr(*e.c);
-                if (!bUntyped) {
-                    t = checkExpr(*e.b, Type::Error);
-                    checkExpr(*e.c, t);
-                } else if (!cUntyped) {
-                    t = checkExpr(*e.c, Type::Error);
-                    checkExpr(*e.b, t);
-                } else {
-                    t = Type::I32;
-                    checkExpr(*e.b, t);
-                    checkExpr(*e.c, t);
-                }
-            }
-            if (t == Type::Void) {
+            const Type t = checkPair(*e.b, *e.c, expected);
+            if (t == Type::Buffer) {
+                diags_.error(e.loc, "E0375", "conditional expressions cannot produce a buffer");
+                actual = Type::Error;
+            } else if (t == Type::Void) {
                 diags_.error(e.loc, "E0314", "conditional expression branches must produce a value");
                 actual = Type::Error;
             } else {
@@ -310,11 +461,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
 void Sema::checkStmt(Stmt& s, Function& fn) {
     switch (s.kind) {
         case Stmt::Kind::Block:
+            if (s.unsafeBlock) ++unsafeDepth_;
             scopes_.emplace_back();
             for (auto& child : s.stmts) {
                 if (child) checkStmt(*child, fn);
             }
             scopes_.pop_back();
+            if (s.unsafeBlock) --unsafeDepth_;
             break;
         case Stmt::Kind::VarDecl: {
             if (s.declaredType == Type::Void) {
@@ -323,14 +476,17 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (findLocal(s.name) != nullptr) {
                 diags_.error(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
-            if (s.expr) checkExpr(*s.expr, s.declaredType);
+            if (s.expr && s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
+            else if (s.expr) checkExpr(*s.expr, s.declaredType);
             const int slot = currentLocalCount_++;
             s.localSlot = slot;
             scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
             break;
         }
         case Stmt::Kind::ExprStmt:
-            if (s.expr) checkExpr(*s.expr, Type::Error);
+            if (s.expr && checkExpr(*s.expr, Type::Error) == Type::Buffer) {
+                diags_.error(s.loc, "E0376", "cannot discard a buffer");
+            }
             break;
         case Stmt::Kind::Return: {
             if (fn.returnType == Type::Void) {
@@ -341,6 +497,8 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             } else if (!s.expr) {
                 diags_.error(s.loc, "E0342", "function '" + fn.name + "' must return a value of type '" +
                                                  typeName(fn.returnType) + "'");
+            } else if (fn.returnType == Type::Buffer) {
+                checkOwner(*s.expr, true);
             } else {
                 checkExpr(*s.expr, fn.returnType);
             }
@@ -388,10 +546,23 @@ bool Sema::alwaysReturns(const Stmt& s) const {
 }
 
 void Sema::checkFunction(Function& fn) {
+    currentFunction_ = &fn;
     scopes_.clear();
     scopes_.emplace_back();
     loopDepth_ = 0;
     currentLocalCount_ = 0;
+
+    if (!fn.body || fn.isExternal()) {
+        if (!validLibrary(fn.linuxLibrary) || !validLibrary(fn.windowsLibrary)) {
+            diags_.error(fn.loc, "E0381", "invalid native library name; use a bare library filename");
+        }
+        if (fn.returnType == Type::Str || fn.returnType == Type::Buffer) {
+            diags_.error(fn.loc, "E0382", "native functions cannot return str or buffer");
+        }
+        if (fn.returnType == Type::Bool) {
+            diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
+        }
+    }
 
     for (auto& p : fn.params) {
         if (p.type == Type::Void) {
@@ -400,15 +571,24 @@ void Sema::checkFunction(Function& fn) {
         if (scopes_.back().count(p.name) != 0) {
             diags_.error(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
+        if (p.type == Type::Buffer && p.mode == Mode::Value) {
+            diags_.error(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
+        }
+        if (fn.isExternal() && p.type == Type::Str && p.mode == Mode::Ref) {
+            diags_.error(p.loc, "E0383", "native functions cannot take 'ref str'");
+        }
+        if (fn.isExternal() && p.type == Type::Bool) {
+            diags_.error(p.loc, "E0384", "native functions cannot take bool; use an explicit integer width");
+        }
         const int slot = currentLocalCount_++;
         p.slot = slot;
-        scopes_.back()[p.name] = LocalInfo{p.type, false, slot};
+        scopes_.back()[p.name] = LocalInfo{p.type, p.mode == Mode::Ref, slot, p.mode};
     }
 
     if (fn.body) checkStmt(*fn.body, fn);
     fn.localCount = currentLocalCount_;
 
-    if (fn.returnType != Type::Void && fn.returnType != Type::Error) {
+    if (!fn.isExternal() && fn.returnType != Type::Void && fn.returnType != Type::Error) {
         if (!fn.body || !alwaysReturns(*fn.body)) {
             diags_.error(fn.loc, "E0340", "not all control paths return a value in '" + fn.name + "'");
         }
@@ -418,20 +598,26 @@ void Sema::checkFunction(Function& fn) {
 bool Sema::analyze() {
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
-        if (functions_.count(fn.name) != 0) {
-            diags_.error(fn.loc, "E0306", "duplicate function '" + fn.name + "'");
+        const std::string key = fn.linkName();
+        if (isBuiltin(key) || !functions_.emplace(key, static_cast<int>(i)).second) {
+            diags_.error(fn.loc, "E0306", "duplicate function '" + key + "'");
             continue;
         }
-        functions_[fn.name] = static_cast<int>(i);
-        if (fn.name == "Main") mainIndex_ = static_cast<int>(i);
+        if (fn.name == "Main") {
+            if (mainIndex_ >= 0) diags_.error(fn.loc, "E0306", "duplicate entry point 'Main'");
+            else mainIndex_ = static_cast<int>(i);
+        }
     }
 
     if (mainIndex_ < 0) {
-        diags_.error(SourceLoc{}, "E0350", "program has no 'public i32 Main()' entry point");
+        diags_.error(SourceLoc{}, "E0350", "program has no public 'i32 Main()' or 'void Main()' entry point");
     } else {
         Function& mainFn = *program_.functions[static_cast<std::size_t>(mainIndex_)];
         if (!mainFn.isPublic) {
             diags_.error(mainFn.loc, "E0351", "entry point 'Main' must be public");
+        }
+        if (mainFn.isExternal()) {
+            diags_.error(mainFn.loc, "E0354", "entry point 'Main' cannot be native");
         }
         if (!mainFn.params.empty()) {
             diags_.error(mainFn.loc, "E0352", "entry point 'Main' must not take parameters");

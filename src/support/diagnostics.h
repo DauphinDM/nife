@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nife {
@@ -10,12 +12,17 @@ struct SourceLoc {
     int line = 1;
     int col = 1;
     std::size_t offset = 0;
+    std::size_t fileIndex = 0;
 };
 
 struct Diagnostic {
     SourceLoc loc;
     std::string code;
     std::string message;
+
+    void print(std::ostream& out, const std::string& path) const {
+        out << path << ":" << loc.line << ":" << loc.col << ": error[" << code << "]: " << message << "\n";
+    }
 };
 
 class Diagnostics {
@@ -30,9 +37,11 @@ public:
     const std::vector<Diagnostic>& items() const { return items_; }
 
     void print(std::ostream& out, const std::string& path) const {
-        for (const auto& d : items_) {
-            out << path << ":" << d.loc.line << ":" << d.loc.col << ": error[" << d.code << "]: " << d.message << "\n";
-        }
+        for (const auto& d : items_) d.print(out, path);
+    }
+
+    void print(std::ostream& out, const std::vector<std::string>& paths) const {
+        for (const auto& d : items_) d.print(out, paths.at(d.loc.fileIndex));
     }
 
 private:

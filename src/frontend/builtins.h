@@ -1,0 +1,44 @@
+#pragma once
+
+#include "frontend/ast.h"
+
+#include <string_view>
+
+namespace nife {
+
+struct BuiltinParam {
+    Type type;
+    Mode mode = Mode::Value;
+};
+
+struct Builtin {
+    std::string_view name;
+    Type result;
+    std::vector<BuiltinParam> params;
+};
+
+inline const Builtin* findBuiltin(std::string_view name) {
+    static const Builtin functions[] = {
+        {"Buffer.New", Type::Buffer, {{Type::I32}}},
+        {"Buffer.Length", Type::I32, {{Type::Buffer, Mode::In}}},
+        {"Buffer.ReadByte", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
+        {"Buffer.Read32", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
+        {"Buffer.WriteByte", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
+        {"Buffer.Write32", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
+        {"Str.Length", Type::I32, {{Type::Str}}},
+        {"Str.ByteAt", Type::I32, {{Type::Str}, {Type::I32}}},
+        {"Console.Read", Type::I32, {{Type::Buffer, Mode::Ref}}},
+        {"Console.WriteBytes", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
+        {"Console.Error", Type::Void, {{Type::Str}}},
+        {"File.Write", Type::Bool, {{Type::Str}, {Type::Buffer, Mode::In}, {Type::I32}}},
+        {"File.Read", Type::I32, {{Type::Str}, {Type::Buffer, Mode::Ref}}},
+        {"Args.Count", Type::I32, {}},
+        {"Args.Get", Type::Str, {{Type::I32}}},
+    };
+    for (const Builtin& fn : functions) {
+        if (fn.name == name) return &fn;
+    }
+    return nullptr;
+}
+
+}

@@ -1,0 +1,231 @@
+namespace Graphics;
+using std;
+
+private i32 PixelCount(i32 width, i32 height) {
+    if (width <= 0 || height <= 0 || width > (2147483647 - 54) / 4 / height) {
+        return 0;
+    }
+    return width * height;
+}
+
+public buffer Create(i32 width, i32 height) {
+    i32 bytes = PixelCount(width, height) * 4;
+    mut buffer canvas = Buffer.New(bytes + 8);
+    if (bytes > 0) {
+        Buffer.Write32(ref canvas, bytes, width);
+        Buffer.Write32(ref canvas, bytes + 4, height);
+    }
+    return canvas;
+}
+
+public i32 Width(in buffer canvas) {
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    if (bytes <= 0) { return 0; }
+    i32 width = Buffer.Read32(in canvas, bytes);
+    i32 height = Buffer.Read32(in canvas, bytes + 4);
+    return PixelCount(width, height) * 4 == bytes ? width : 0;
+}
+
+public i32 Height(in buffer canvas) {
+    if (Width(in canvas) == 0) { return 0; }
+    return Buffer.Read32(in canvas, Buffer.Length(in canvas) - 4);
+}
+
+private i32 Offset(in buffer canvas, i32 x, i32 y) {
+    i32 width = Width(in canvas);
+    if (x < 0 || x >= width || y < 0 || y >= Height(in canvas)) { return -1; }
+    return (y * width + x) * 4;
+}
+
+public i32 GetPixel(in buffer canvas, i32 x, i32 y) {
+    i32 offset = Offset(in canvas, x, y);
+    if (offset < 0) { return 0; }
+    return Buffer.Read32(in canvas, offset);
+}
+
+public void SetPixel(ref buffer canvas, i32 x, i32 y, i32 color) {
+    i32 offset = Offset(in canvas, x, y);
+    if (offset >= 0) { Buffer.Write32(ref canvas, offset, color & 0xFFFFFF); }
+}
+
+private void Span(ref buffer canvas, i32 start, i32 end, i32 color) {
+    mut i32 pos = start;
+    while (pos < end) {
+        Buffer.Write32(ref canvas, pos, color & 0xFFFFFF);
+        pos += 4;
+    }
+}
+
+public void Clear(ref buffer canvas, i32 color) {
+    if (Width(in canvas) == 0) { return; }
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    Span(ref canvas, 0, bytes, color);
+}
+
+private i32 Clip(i64 value, i32 limit) {
+    if (value < 0) { return 0; }
+    if (value > (limit as i64)) { return limit; }
+    return value as i32;
+}
+
+public void FillRect(ref buffer canvas, i32 x, i32 y, i32 w, i32 h, i32 color) {
+    i32 width = Width(in canvas);
+    i32 height = Height(in canvas);
+    i32 left = Clip(x as i64, width);
+    i32 right = Clip((x as i64) + (w as i64), width);
+    if (left >= right) { return; }
+    mut i32 row = Clip(y as i64, height);
+    i32 bottom = Clip((y as i64) + (h as i64), height);
+    while (row < bottom) {
+        i32 base = row * width;
+        Span(ref canvas, (base + left) * 4, (base + right) * 4, color);
+        row += 1;
+    }
+}
+
+private i64 Abs(i64 n) => n < 0 ? -n : n;
+
+private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i32 color) {
+    i32 width = Width(in canvas);
+    i32 height = Height(in canvas);
+    i32 limit = steep ? height : width;
+    i32 cross = steep ? width : height;
+    i64 length = c - a;
+    mut i32 pos = Clip(a, limit);
+    i32 end = Clip(c + 1, limit);
+    while (pos < end) {
+        i64 t = (pos as i64) - a;
+        i64 sum = (length - t) * b + t * d;
+        i64 other = (sum + (sum < 0 ? -(length / 2) : length / 2)) / length;
+        if (other >= 0 && other < (cross as i64)) {
+            i32 x = steep ? (other as i32) : pos;
+            i32 y = steep ? pos : (other as i32);
+            Buffer.Write32(ref canvas, (y * width + x) * 4, color & 0xFFFFFF);
+        }
+        pos += 1;
+    }
+}
+
+public void Line(ref buffer canvas, i32 x0, i32 y0, i32 x1, i32 y1, i32 color) {
+    if (x0 == x1 && y0 == y1) {
+        SetPixel(ref canvas, x0, y0, color);
+        return;
+    }
+    i64 ax = x0 as i64;
+    i64 ay = y0 as i64;
+    i64 bx = x1 as i64;
+    i64 by = y1 as i64;
+    if (Abs(bx - ax) >= Abs(by - ay)) {
+        if (ax < bx) { Stroke(ref canvas, ax, ay, bx, by, false, color); }
+        else { Stroke(ref canvas, bx, by, ax, ay, false, color); }
+    } else {
+        if (ay < by) { Stroke(ref canvas, ay, ax, by, bx, true, color); }
+        else { Stroke(ref canvas, by, bx, ay, ax, true, color); }
+    }
+}
+
+public void FillCircle(ref buffer canvas, i32 cx, i32 cy, i32 radius, i32 color) {
+    if (radius < 0) { return; }
+    i32 width = Width(in canvas);
+    i32 height = Height(in canvas);
+    i64 x = cx as i64;
+    i64 y = cy as i64;
+    i64 r = radius as i64;
+    if (x + r < 0 || x - r >= (width as i64)) { return; }
+    mut i32 row = Clip(y - r, height);
+    i32 end = Clip(y + r + 1, height);
+    while (row < end) {
+        i64 dy = (row as i64) - y;
+        i64 square = r * r - dy * dy;
+        mut i64 lo = 0;
+        mut i64 hi = r + 1;
+        while (lo + 1 < hi) {
+            i64 mid = (lo + hi) / 2;
+            if (mid * mid <= square) { lo = mid; }
+            else { hi = mid; }
+        }
+        i32 base = row * width;
+        i32 left = Clip(x - lo, width);
+        i32 right = Clip(x + lo + 1, width);
+        Span(ref canvas, (base + left) * 4, (base + right) * 4, color);
+        row += 1;
+    }
+}
+
+public buffer LoadBmp(str path) {
+    mut buffer header = Buffer.New(54);
+    if (File.Read(path, ref header) != 54 || header[0] != 0x42 || header[1] != 0x4D ||
+        Buffer.Read32(in header, 6) != 0) { return Create(0, 0); }
+    i32 limit = 64 * 1024 * 1024;
+    i32 size = Buffer.Read32(in header, 2);
+    i32 offset = Buffer.Read32(in header, 10);
+    i32 dib = Buffer.Read32(in header, 14);
+    if (dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124) {
+        return Create(0, 0);
+    }
+    if (offset < 14 + dib || size < offset || size > limit) { return Create(0, 0); }
+    i32 colors = Buffer.Read32(in header, 46);
+    if (colors < 0 || colors > (offset - 14 - dib) / 4) { return Create(0, 0); }
+    i32 format = Buffer.Read32(in header, 26);
+    if ((format != 0x00180001 && format != 0x00200001) ||
+        Buffer.Read32(in header, 30) != 0) { return Create(0, 0); }
+    i32 width = Buffer.Read32(in header, 18);
+    i32 rows = Buffer.Read32(in header, 22);
+    if (rows < -limit || rows > limit) { return Create(0, 0); }
+    i32 height = rows < 0 ? -rows : rows;
+    i32 pixels = PixelCount(width, height);
+    if (pixels == 0 || pixels > (limit - 8) / 4) { return Create(0, 0); }
+    i32 step = format == 0x00180001 ? 3 : 4;
+    i32 stride = (width * step + 3) & ~3;
+    i32 bytes = stride * height;
+    i32 declared = Buffer.Read32(in header, 34);
+    if (bytes > size - offset || (declared != 0 && declared != bytes)) {
+        return Create(0, 0);
+    }
+
+    mut buffer bmp = Buffer.New(size + 1);
+    if (File.Read(path, ref bmp) != size) { return Create(0, 0); }
+    mut i32 i = 0;
+    while (i < 54) {
+        if (bmp[i] != header[i]) { return Create(0, 0); }
+        i += 1;
+    }
+    mut buffer canvas = Create(width, height);
+    mut i32 y = 0;
+    while (y < height) {
+        i32 row = rows < 0 ? y : height - 1 - y;
+        mut i32 src = offset + row * stride;
+        mut i32 dst = y * width * 4;
+        i32 end = src + width * step;
+        while (src < end) {
+            i32 rgb = bmp[src] | (bmp[src + 1] << 8) | (bmp[src + 2] << 16);
+            Buffer.Write32(ref canvas, dst, rgb);
+            src += step;
+            dst += 4;
+        }
+        y += 1;
+    }
+    return canvas;
+}
+
+public bool SaveBmp(in buffer canvas, str path) {
+    i32 width = Width(in canvas);
+    if (width == 0) { return false; }
+    i32 height = Height(in canvas);
+    i32 bytes = width * height * 4;
+    mut buffer bmp = Buffer.New(54 + bytes);
+    Buffer.Write32(ref bmp, 0, 0x4D42);
+    Buffer.Write32(ref bmp, 2, 54 + bytes);
+    Buffer.Write32(ref bmp, 10, 54);
+    Buffer.Write32(ref bmp, 14, 40);
+    Buffer.Write32(ref bmp, 18, width);
+    Buffer.Write32(ref bmp, 22, -height);
+    Buffer.Write32(ref bmp, 26, 0x00200001);
+    Buffer.Write32(ref bmp, 34, bytes);
+    mut i32 pos = 0;
+    while (pos < bytes) {
+        Buffer.Write32(ref bmp, 54 + pos, Buffer.Read32(in canvas, pos));
+        pos += 4;
+    }
+    return File.Write(path, in bmp, 54 + bytes);
+}

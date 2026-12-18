@@ -9,11 +9,16 @@
 
 namespace nife {
 
-enum class Type { Error, Void, Bool, I32, I64, U32, U64 };
+enum class Type { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer };
+enum class Mode { Value, In, Ref };
 
 inline bool isInteger(Type t) { return t == Type::I32 || t == Type::I64 || t == Type::U32 || t == Type::U64; }
+inline bool isFloat(Type t) { return t == Type::F32 || t == Type::F64; }
+inline bool isNumeric(Type t) { return isInteger(t) || isFloat(t); }
 inline bool isSigned(Type t) { return t == Type::I32 || t == Type::I64; }
-inline bool is64Bit(Type t) { return t == Type::I64 || t == Type::U64; }
+inline bool is64Bit(Type t) {
+    return t == Type::I64 || t == Type::U64 || t == Type::F64 || t == Type::Str || t == Type::Buffer;
+}
 inline int bitWidth(Type t) { return is64Bit(t) ? 64 : 32; }
 
 inline const char* typeName(Type t) {
@@ -24,15 +29,24 @@ inline const char* typeName(Type t) {
         case Type::I64: return "i64";
         case Type::U32: return "u32";
         case Type::U64: return "u64";
+        case Type::F32: return "f32";
+        case Type::F64: return "f64";
+        case Type::Str: return "str";
+        case Type::Buffer: return "buffer";
         default: return "<error>";
     }
 }
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, Var, Unary, Binary, Assign, Call, Ternary };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, Ternary, Cast, Index };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
+    Type castType = Type::Error;
+    Mode mode = Mode::Value;
+    bool indirect = false;
+    bool take = false;
+    std::string builtin;
     std::uint64_t intValue = 0;
     bool intOverflow = false;
     bool boolValue = false;
@@ -50,6 +64,7 @@ struct Stmt {
     Kind kind = Kind::Block;
     SourceLoc loc;
     bool isMut = false;
+    bool unsafeBlock = false;
     Type declaredType = Type::Error;
     std::string name;
     int localSlot = -1;
@@ -61,6 +76,7 @@ struct Stmt {
 
 struct Param {
     Type type = Type::Error;
+    Mode mode = Mode::Value;
     std::string name;
     SourceLoc loc;
     int slot = -1;
@@ -68,12 +84,20 @@ struct Param {
 
 struct Function {
     std::string name;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    std::string linuxLibrary;
+    std::string windowsLibrary;
     bool isPublic = false;
+    bool isUnsafe = false;
     Type returnType = Type::Error;
     std::vector<Param> params;
     std::unique_ptr<Stmt> body;
     SourceLoc loc;
     int localCount = 0;
+
+    bool isExternal() const { return !linuxLibrary.empty(); }
+    std::string linkName() const { return namespaceName.empty() ? name : namespaceName + "." + name; }
 };
 
 struct Program {

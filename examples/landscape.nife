@@ -1,0 +1,166 @@
+namespace Landscape;
+using std;
+
+private i32 Abs(i32 n) => n < 0 ? -n : n;
+
+private i32 Hash(i32 n) {
+    i32 a = (n * 7919 + 173) & 65535;
+    return ((a * a + a * 137) >> 8) & 65535;
+}
+
+private i32 Mix(i32 a, i32 b, i32 t, i32 scale) {
+    i32 u = scale - t;
+    i32 r = ((a >> 16) * u + (b >> 16) * t) / scale;
+    i32 g = (((a >> 8) & 255) * u + ((b >> 8) & 255) * t) / scale;
+    i32 blue = ((a & 255) * u + (b & 255) * t) / scale;
+    return (r << 16) | (g << 8) | blue;
+}
+
+private void Sky(ref buffer image) {
+    mut i32 y = 0;
+    while (y < 282) {
+        i32 tone = y < 120 ? Mix(0x28275C, 0xC36995, y, 120)
+                           : Mix(0xC36995, 0xFFCA82, y - 120, 162);
+        Graphics.FillRect(ref image, 0, y, 800, 1, tone);
+        i32 dy = y - 196;
+        mut i32 x = 280;
+        while (x <= 760) {
+            i32 dx = x - 520;
+            i32 intensity = 57600 - dx * dx - dy * dy;
+            if (intensity > 0) {
+                i32 glow = intensity / 240;
+                i32 color = Mix(tone, 0xFFAF64, glow * glow, 60000);
+                Graphics.SetPixel(ref image, x, y, color);
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    mut i32 i = 0;
+    while (i < 86) {
+        i32 sx = Hash(i) % 800;
+        i32 sy = Hash(i + 319) % 96;
+        Graphics.SetPixel(ref image, sx, sy, Mix(0xFFF9E6, 0xAE709F, sy, 96));
+        i += 1;
+    }
+    Graphics.FillCircle(ref image, 520, 196, 46, 0xFFF6BD);
+    i = 0;
+    while (i < 48) {
+        i32 left = Hash(i + 39) % 860 - 100;
+        i32 top = 96 + Hash(i + 155) % 120;
+        i32 length = 20 + Hash(i + 76) % 120;
+        i32 tint = Mix(0xBC6996, 0xFFBD86, top - 96, 120);
+        Graphics.FillRect(ref image, left, top, length, 1, tint);
+        Graphics.FillRect(ref image, left + length / 3, top - 2, length / 2, 2, tint);
+        i += 1;
+    }
+}
+
+private i32 Noise(i32 x, i32 step, i32 range) {
+    i32 cell = x / step;
+    i32 t = x % step;
+    return ((Hash(cell) % range) * (step - t) + (Hash(cell + 1) % range) * t) / step;
+}
+
+private void Mountains(ref buffer image) {
+    mut i32 x = 0;
+    while (x < 800) {
+        i32 rough = Noise(x, 19, 13) + Noise(x, 4, 6);
+        i32 far = 235 - Noise(x + 95, 74, 47) - rough;
+        Graphics.Line(ref image, x, far, x, 281, 0xAA6081);
+        i32 west = 89 + Abs(x - 229) * 3 / 5;
+        i32 east = 162 + Abs(x - 707) / 2;
+        i32 peak = west < east ? west : east;
+        i32 ridge = peak + Noise(x, 51, 35) - rough;
+        i32 face = x < 229 || (x > 500 && x < 707) ? 0x554376 : 0x85517E;
+        Graphics.Line(ref image, x, ridge, x, 281, face);
+        i32 snow = 159 - ridge + Noise(x, 11, 16);
+        if (snow > 0) {
+            i32 light = x < 229 ? 0xAC81AB : 0xFFB098;
+            Graphics.Line(ref image, x, ridge, x, ridge + snow / 2, light);
+        }
+        i32 near = 257 - Abs(x - 506) / 7 - Noise(x, 85, 32) - rough / 2;
+        Graphics.Line(ref image, x, near, x, 281, 0x433868);
+        i32 bank = 283 - Abs(x - 500) / 12 - Noise(x, 60, 16);
+        i32 trees = Hash(x) % 9;
+        Graphics.Line(ref image, x, bank - trees, x, 281, 0x292950);
+        x += 1;
+    }
+}
+
+private void Lake(ref buffer image) {
+    mut i32 depth = 0;
+    while (depth < 168) {
+        i32 wave = Hash(depth + 300) % (depth / 4 + 3);
+        mut i32 x = 0;
+        while (x < 800) {
+            i32 jitter = Hash(depth * 800 + x / 11) % (4 + depth / 8);
+            mut i32 sx = Abs(x + wave - jitter);
+            if (sx >= 800) { sx = 1599 - sx; }
+            i32 sample = Graphics.GetPixel(in image, sx, 281 - depth - jitter / 2);
+            i32 water = Mix(sample, 0x29295C, 52 + depth, 256);
+            i32 distance = Abs(sx - 520);
+            mut i32 color = water;
+            if (distance < 19 + depth / 3 + jitter && wave % 4 != 0) {
+                color = Mix(0xFFF8BE, 0xF47D78, depth, 168);
+            }
+            Graphics.SetPixel(ref image, x, 282 + depth, color);
+            x += 1;
+        }
+        depth += 1;
+    }
+    mut i32 i = 0;
+    while (i < 390) {
+        i32 left = Hash(i + 52) % 800;
+        i32 top = 282 + Hash(i + 130) % 168;
+        i32 tint = Abs(left - 520) < 70 ? 0xFFDA96 : 0x8B628F;
+        Graphics.FillRect(ref image, left, top, 2 + Hash(i + 777) % 32, 1, tint);
+        i += 1;
+    }
+}
+
+private void Pine(ref buffer image, i32 x, i32 base, i32 size, i32 color) {
+    Graphics.FillRect(ref image, x - size / 60, base - size, 1 + size / 30, size, color);
+    mut i32 row = 1;
+    while (row < size * 9 / 10) {
+        i32 reach = row * (12 + row * 9 / size % 3) / 60;
+        i32 spread = reach * (70 + Hash(row + x) % 48) / 100;
+        i32 y = base - size + row;
+        Graphics.Line(ref image, x, y, x - spread, y + reach / 2, color);
+        Graphics.Line(ref image, x, y, x + spread, y + reach / 3, color);
+        row += 1;
+    }
+}
+
+private void Shore(ref buffer image, i32 origin, i32 direction, i32 length, i32 color) {
+    mut i32 i = 0;
+    while (i < length) {
+        i32 x = origin + direction * i;
+        i32 y = 337 + i * 113 / length - Noise(i, 35, 18);
+        Graphics.Line(ref image, x, y, x, 449, color);
+        if (i % 13 == 0) {
+            i32 size = (length - i) * (65 + Hash(x) % 165) / length;
+            Pine(ref image, x, y + 3, size, color);
+        }
+        i += 1;
+    }
+}
+
+public i32 Main() {
+    mut buffer image = Graphics.Create(800, 450);
+    Sky(ref image);
+    Mountains(ref image);
+    Lake(ref image);
+    Shore(ref image, 0, 1, 359, 0x14182F);
+    Shore(ref image, 799, -1, 184, 0x1C1B3A);
+    mut i32 i = 0;
+    while (i < 5) {
+        i32 x = 375 + i * 24;
+        i32 y = 111 + Hash(i) % 33;
+        Graphics.Line(ref image, x - 7, y - 3, x, y, 0x312646);
+        Graphics.Line(ref image, x, y, x + 5, y - 5, 0x312646);
+        i += 1;
+    }
+    str path = Args.Count() > 0 ? Args.Get(0) : "landscape.bmp";
+    return Graphics.SaveBmp(in image, path) ? 0 : 1;
+}

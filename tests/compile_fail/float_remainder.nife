@@ -1,0 +1,7 @@
+// expect-error: E0311
+namespace Bad;
+public i32 Main() {
+    f64 x = 3.5;
+    f64 y = x % 2.0;
+    return 0;
+}

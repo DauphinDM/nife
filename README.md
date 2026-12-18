@@ -1,100 +1,128 @@
 # Nife
 
-Nife (`nifec`) is a from-scratch, cross-platform systems programming language compiler written in pure standard C++20. It compiles `.nife` source directly to x86-64 machine code and emits standalone ELF64 Linux executables or PE32+ Windows executables without LLVM, a linker, libc, or a runtime library.
+Nife is a systems programming language. Its compiler, `nifec`, turns `.nife` files directly into x86-64 Linux ELF64 or Windows PE32+ executables. It needs no LLVM, external linker, or target SDK. Core programs are standalone: the compiler emits the routines they need, with no separate Nife runtime or garbage collector.
 
-Current milestone: **v0.2 core vertical slice**. The implementation plan for this slice is in [plans/v0.2-core-compiler.md](plans/v0.2-core-compiler.md).
+The [v0.3 applications milestone](plans/v0.3-applications.md) adds multi-file programs, console and file I/O, owned buffers, floating point, and native library calls. The [examples](examples/) range from a streaming word counter to an interactive OpenGL scene.
 
 ## Build
 
-Requirements: CMake 3.20+, a C++20 compiler (GCC, Clang, or MSVC), and standard library only.
+Use CMake 3.20+ and a C++20 compiler with its standard library. Neither SDL2 nor OpenGL is needed to compile the examples. From the repository root:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
+cmake --build build --target examples
 ```
 
-Compiler targets:
+The last command builds all five programs for **both** targets under `build/examples/`. For a multi-config generator, add `--config Release` to both build commands and look for the compiler in `build/Release/`.
 
-- `nife_core` — static library with frontend, codegen, binary emitters, and driver.
-- `nifec` — compiler executable.
-- `nife_binary_tests` — unit tests for ELF64 and PE32+ emitters.
-
-No OS-specific headers are used in the compiler. Target selection is explicit; there is no host-OS code path inside `nifec`.
-
-## Usage
+To build one application yourself, pass its sources and library files together. `--target` and `-o` are required. The compiler resolves calls and links the executable in one invocation; `using` does not load files.
 
 ```sh
-./build/nifec --target linux-x64 -o hello hello.nife
-./build/nifec --target windows-x64 -o hello.exe hello.nife
+./build/nifec --target linux-x64 -o landscape examples/landscape.nife lib/Graphics.nife
+./build/nifec --target windows-x64 -o landscape.exe examples/landscape.nife lib/Graphics.nife
 ```
 
-`--target` is required. `-o <output>` is required. `using` directives and file-scoped `namespace` declarations are accepted; `using std;` is currently a no-op.
+## Run the examples
 
-### Example
+`wc` counts newlines, whitespace-delimited words, and bytes on stdin. `landscape` draws a BMP, and `bmp` transforms it. Neither the command-line tools nor the software rasterizer requires a graphics driver.
+
+Only `preview` (animated software graphics) and `crystal` (3D graphics) need SDL2 at runtime. Linux uses `libSDL2-2.0.so.0`; on Windows, put an **x64 `SDL2.dll`** beside the executables. Nothing downloads the DLL automatically. `crystal` also needs an OpenGL compatibility context and `libGL.so.1` on Linux or `opengl32.dll` on Windows. Press Space to pause, use the arrow keys to adjust the animation, and press Esc to quit.
+
+Linux (shell):
+
+```sh
+bin=./build/examples/linux-x64
+printf 'hello Nife\n' | "$bin/wc"
+"$bin/landscape" scene.bmp
+"$bin/bmp" grayscale scene.bmp gray.bmp
+"$bin/preview"
+"$bin/crystal"
+```
+
+Windows (PowerShell):
+
+```powershell
+$bin = '.\build\examples\windows-x64'
+'hello Nife' | & "$bin\wc.exe"
+& "$bin\landscape.exe" scene.bmp
+& "$bin\bmp.exe" grayscale scene.bmp gray.bmp
+& "$bin\preview.exe"
+& "$bin\crystal.exe"
+```
+
+`bmp <grayscale|invert|rotate> <input.bmp> <output.bmp>` rotates clockwise by 90° in `rotate` mode. It reads uncompressed 24- or 32-bit BMPs with 40-, 52-, 56-, 108-, or 124-byte DIB headers, including padded rows and either row order. The declared file size must match the file. The file and decoded canvas (four bytes per pixel plus eight bytes) must each fit in 64 MiB. Alpha is ignored. Output is top-down, uncompressed 32-bit BMP. Exit status is `2` for usage errors and `1` for invalid input or I/O errors.
+
+`wc` and the `--test` modes of `preview` and `crystal` exit with status `1` when standard output fails.
+
+## Writing Nife
+
+This program prints `42`. Save it as `answer.nife` and compile it in place of the two source files in either `nifec` command above.
 
 ```nife
 namespace Demo;
 using std;
 
-public i32 Mix(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, i32 g) {
-    return a * b + c * d + e * f + g;
-}
-
-public i32 Main() {
-    mut i32 sum = 0;
-    mut i32 i = 1;
-    while (i <= 5) {
-        sum = sum + Mix(i, 2, 3, 1, 2, 3, 4);
-        i = i + 1;
-    }
-    return sum;
+public void Main() {
+    mut buffer data = Buffer.New(4);
+    Buffer.Write32(ref data, 0, 42);
+    Console.WriteLine(Buffer.Read32(in data, 0));
 }
 ```
 
-Both targets exit with status `95`. The seven-argument call exercises register arguments, stack arguments, Windows shadow space, and stack alignment on both ABIs.
+- **Functions and scope.** Supply exactly one `public i32 Main()` or `public void Main()` across all sources. Functions can have block or expression bodies (`private i32 Twice(i32 x) => x * 2;`). There is no overloading. A file can declare one `namespace`; it and all `using` directives apply to the entire file. Private functions are visible throughout the same exact namespace, even across files, but not in child namespaces. Cross-namespace calls require `public`.
+- **Lookup.** A simple call first searches the caller's namespace. A dotted name first resolves as written. If neither finds a visible match, the compiler tries the file's `using` prefixes; multiple distinct matches are an error. `using std;` enables `Console.WriteLine` and the other built-ins below. `std.Console.WriteLine` works without it.
+- **Values.** Locals are immutable unless declared `mut`. Types include `bool`, `i32`, `i64`, `u32`, `u64`, `isize` (`i64`), `usize` (`u64`), `f32`, `f64`, `str`, and `buffer`. Use `if`/`else`, `while`, `break`, `continue`, and `return`. Integer and decimal floating literals default to `i32` and `f64` without an expected type. Floats support exponent notation, `+ - * /`, and comparisons.
+- **Conversions.** Numeric types do not mix implicitly. Use `count as i64` or `angle as f32`. Integer casts truncate or extend according to the source signedness. Float-to-integer casts truncate toward zero, clamp to the destination range, and map NaN to zero. Console output does not format floats.
+- **Ownership.** A `buffer` owns zero-filled bytes. Initializing another owner in the same scope or returning the buffer moves ownership. Use after move, moving an outer owner into a nested declaration, reassignment, and discarding a returned buffer are errors. Owners are released on lexical scope exit, including `break`, `continue`, and `return`.
+- **Borrows.** Buffer parameters require `in` (read-only) or `ref` (mutable). Scalars can also be borrowed. Repeat the marker at the call site and pass a variable; `ref` requires a mutable local or another `ref` parameter. Borrows last for the call. A variable cannot be borrowed twice in one call if either borrow is `ref`. A borrowed buffer cannot be returned as an owner.
+- **Unsafe calls.** Native functions declared with `extern` are callable only inside `unsafe { ... }` or inside a function declared `unsafe` (`private unsafe bool Draw(...)`). An unsafe function gives its whole body unsafe context, so its callers need an unsafe block or must also be unsafe. Standard-library wrappers that accept raw handles use this rule.
 
-## Language Supported in This Slice
+## APIs
 
-- **Types:** `i32`, `i64`, `u32`, `u64`, `bool`, `void`; aliases `isize` → `i64`, `usize` → `u64`. Explicit types are required; there are no implicit numeric conversions. Unsuffixed integer literals take the expected integer type and are range-checked; a literal-only integer expression with no surrounding typed context defaults to `i32`.
-- **Bindings:** immutable by default (`i32 x = 1;`), mutable with `mut` (`mut i32 x = 1;`). Assignment requires `mut`; parameters are immutable. Locals are lexically scoped to their block or control-flow body; names are not visible after that scope ends, and declaring a local that shadows an enclosing local is an error (disjoint sibling blocks may reuse a name).
-- **Functions:** free functions, visibility modifiers, multiple parameters, recursion, `void` or scalar return types, block bodies and expression-bodied functions (`public i32 F(i32 x) => x * 2;`). No overloading.
-- **Entry point:** exactly one public free function `i32 Main()` or `void Main()`. `public` is enforced for `Main`; other `public`/`private` modifiers are parsed but visibility is not enforced beyond that.
-- **Namespaces:** a file-scoped `namespace` and `using` directives are accepted, but all functions share one flat namespace in this slice; `using` has no semantic effect.
-- **Expressions:** integer/bool literals (decimal, `0x` hex, `0b` binary, underscores), variables, calls, parentheses, unary `- + ! ~`, arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparisons `< <= > >= == !=`, short-circuit `&& ||`, ternary `?:`, assignment `=`, compound assignment `+= -= *= /= %=`.
-- **Control flow:** `{}` blocks, `if`/`else`, `while`, `break`, `continue`, `return`.
-- **Arithmetic:** fixed-width two's-complement wrapping for `+ - *`; signed division truncates toward zero; division by zero and `MIN / -1` trap; shifts use `CL`/x86 masking; unsigned operations use unsigned division, shifts, and comparisons.
-- **Static checking:** undefined names, duplicate declarations, mutability, type matching, integer literal ranges, call arity, `break`/`continue` placement, missing returns, valid `Main`.
-- **Integer widths:** values are slot-canonicalized; 32-bit operations use 32-bit x86 instructions (zero-extending upper halves); 64-bit operations use REX.W instructions.
+The [built-ins](src/frontend/builtins.h) need no extra source files. Lengths, offsets, byte values, and counts below use `i32`.
 
-## Code Generation and Targets
+| API | Behavior |
+| --- | --- |
+| `Args.Count()`, `Args.Get(i)` | Exclude the executable. Indices start at zero; out-of-range lookup returns `""`. |
+| `Str.Length(s)`, `Str.ByteAt(s, i)`, `s[i]` | `str` is immutable, NUL-terminated UTF-8 from literals or arguments. Literal NULs are rejected. Length and indexing use bytes, not characters; `==` compares contents. Windows arguments and file paths use UTF-8 conversion. |
+| `Buffer.New(n)`, `Buffer.Length(in b)` | Allocate an owned buffer or query its byte length. |
+| `Buffer.ReadByte(in b, i)`, `Buffer.WriteByte(ref b, i, value)` | Equivalent to `b[i]` and `b[i] = value`. Reads return 0–255; writes store the low byte. `Read32` and `Write32` use four little-endian bytes at the given byte offset. |
+| `Console.Write(value)`, `Console.WriteLine(value)`, `Console.WriteLine()`, `Console.Error(s)` | Write a string, integer, or boolean to stdout. `WriteLine()` emits a newline. `Write` and `WriteLine` return `bool` success. `Error` writes a string to stderr. |
+| `Console.Read(ref b)`, `File.Read(path, ref b)` | Read one stdin chunk or up to the buffer capacity from a file. Return bytes read, `0` for no bytes, or `-1` on error. |
+| `Console.WriteBytes(in b, n)`, `File.Write(path, in b, n)` | Write the first `n` bytes to stdout or a file. Return `bool` success. |
 
-- **ABI layer:** Windows x64 uses `RCX, RDX, R8, R9` and 32 bytes of shadow space; System V AMD64 uses `RDI, RSI, RDX, RCX, R8, R9`. Stack arguments follow at `[rsp + 0x20 + 8k]` (Windows) or `[rsp + 8k]` (Linux).
-- **Frames:** `push rbp; mov rbp, rsp; sub rsp, frameSize` with `frameSize` always a multiple of 16, so `RSP` is 16-byte aligned before every call. Parameters, locals, temporaries, and outgoing call areas are addressed relative to `rbp`/`rsp`.
-- **Entry stubs:** Linux `_start` calls `Main`, moves the result to `edi`, and invokes `exit_group` (syscall 231). Windows PE entry subtracts `0x28` (32-byte shadow space plus 8-byte alignment), calls `Main`, moves the result to `ecx`, and calls `ExitProcess` through the IAT.
-- **ELF64 emitter:** `ET_EXEC` at `0x400000`, RX `PT_LOAD` covering headers and `.text`, `PT_GNU_STACK` with RW (non-executable stack), no interpreter or dynamic section, plus `.text`/`.shstrtab` section headers for `objdump`.
-- **PE32+ emitter:** DOS/PE headers, PE32+ optional header, `.text` (RX) and `.idata` (RW), one `kernel32.dll` import descriptor with ILT/IAT/hint-name table, `ExitProcess` import, RIP-relative `FF 15 disp32` IAT calls, and a null-terminated import directory. Section RVAs, raw pointers, and `SizeOfImage` are computed for arbitrary `.text` sizes.
-- **Portability:** byte emission uses explicit little-endian writes; output is deterministic (zero PE timestamp, fixed ordering). The Linux target receives execute permission bits via `std::filesystem::permissions`.
+Out-of-bounds string or buffer access, negative buffer length, and allocation failure print a diagnostic to stderr and exit with status `101`.
 
-## Tests
+The reusable libraries are Nife source files:
+
+- [Graphics](lib/Graphics.nife): `Create`, `Width`, `Height`, `GetPixel`, `SetPixel`, `Clear`, `FillRect`, `Line`, `FillCircle`, `LoadBmp`, `SaveBmp`. Colors use `0x00RRGGBB`. Invalid images have zero width and height.
+- [Window](lib/Window.nife): SDL2 `Open`, `Poll`, `Present`, `Delay`, `Close`. `Open`, `Poll`, and `Delay` are safe; `Present` and `Close` use caller-supplied handles and are `unsafe`. Include `Graphics.nife` too.
+- [OpenGL](lib/OpenGL.nife): context setup and teardown, perspective, transforms, triangles, lines, color, vertices, `ReadRGBA`, and `Present`. `Open`, transforms, drawing, and `Clear` are safe; `Perspective`, `ReadRGBA`, `Present`, and `Close` are `unsafe`. The `crystal` example also uses `Window.nife` and `Graphics.nife`. Handles must stay valid; `Close` invalidates them, and calling handle wrappers after that is undefined behavior.
+
+## Native calls and output formats
+
+`extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Init(u32 flags);` declares a fixed-signature import. Calling it requires `unsafe { ... }` or an `unsafe` function. The compiler uses System V AMD64 on Linux and Windows x64 on Windows, including floating-point register arguments. A by-value `str` passes a C string, borrowed buffers pass data pointers without lengths, and scalar references pass addresses. Native signatures cannot use `bool`, return `str` or `buffer`, or take `ref str`.
+
+**Trust the library and verify the signature before calling it.** The compiler cannot check the native ABI declaration, handle validity, buffer sizes, or whether native code writes through a read-only pointer or retains a borrowed address after the call.
+
+Linux programs without native imports are static ELF64 executables using system calls. Explicit native imports require the glibc interpreter `/lib64/ld-linux-x86-64.so.2` and the named shared libraries; their entry point goes through glibc's startup so buffered library output is flushed on exit and command-line arguments work. Linux programs ignore `SIGPIPE` at startup, so output to a closed pipe reports failure instead of terminating the process. Windows PE32+ files import system functions from `kernel32.dll` and any additional DLLs needed by native calls.
+
+## Tests and limits
 
 ```sh
 ctest --test-dir build --output-on-failure
-python3 tests/run_tests.py --nifec build/nifec
-python3 tests/run_tests.py --nifec build/nifec --require-windows
 ```
 
-- `tests/unit/binary_tests.cpp`: standalone ELF64/PE32+ field, section, import, and IAT-fixup checks.
-- `tests/cases/*.nife`: compiled for both targets. Linux binaries run natively; Windows PE binaries run through Wine (or natively on Windows). Exit codes are checked.
-- `tests/compile_fail/*.nife`: must fail compilation on both targets with the expected diagnostic code.
-- Test coverage includes seven- and eight-argument calls, mixed-width stack arguments, 64-bit signed/unsigned arithmetic, short-circuit evaluation that would otherwise trap, nested calls, recursive functions, loops with `break`/`continue`, compound assignment, void functions and void `Main`, and a function large enough to push `.idata` to a later RVA.
+CMake registers binary emitter tests and, when Python 3 is available at configure time, integration, application, and window tests. Linux runs ELF files natively and can run PE files through Wine. Windows runs PE files directly. Unavailable runtimes can be skipped; pass `--require-windows` to `tests/run_tests.py` or `tests/applications.py` with `--nifec build/nifec` to require Windows execution.
 
-If Wine is not installed, the runner still compiles Windows PE files and reports Windows runtime checks as skipped unless `--require-windows` is passed. On Windows hosts the runner executes PE files directly and skips Linux execution.
+`preview --test` and `crystal --test` each render three frames, check RGB or RGBA pixels by readback, and exit. The window test uses SDL's dummy driver. Set `NIFE_SDL2_DLL` to the path of an x64 `SDL2.dll` for Wine. To add the OpenGL test:
 
-## Not Yet Implemented (Planned Later Milestones)
+```sh
+cmake -S . -B build -DNIFE_TEST_OPENGL=ON
+ctest --test-dir build -R opengl --output-on-failure
+```
 
-- Platform-agnostic SSA-lite IR and linear-scan register allocator; current codegen lowers typed AST directly to frame-slot x86-64 with temporary stack slots.
-- Multiple input files, namespace-qualified lookup, module systems, and visibility enforcement beyond `Main`.
-- Structs, enums, interfaces, generics, methods, `impl` blocks, interfaces objects.
-- Ownership, moves, `in`/`ref` borrows, lifetimes, borrow checking, `Drop`.
-- `Option`, `Result`, `match`, `if let`, `?`, string/`str` runtime values, `Console.WriteLine`, `Environment.Exit`, heap allocation, and embedded `std`.
-- C ABI aggregate classification, Windows `.pdata`/`.xdata` unwind metadata, base relocations/ASLR, DWARF source debugging.
+Linux uses SDL's offscreen driver for this test. Wine also needs `NIFE_TEST_DISPLAY` set to an isolated X server with OpenGL support. Linux OpenGL readback has been verified offscreen and under an isolated software X server; Wine OpenGL readback has been verified with an isolated X server. Native Windows execution remains unverified.
+
+The compiler lowers the typed syntax tree directly to x86-64. Later milestones such as an optimizing IR, user-defined structs and destructors, generics, general lifetime analysis, and aggregate or variadic native calls are not implemented.

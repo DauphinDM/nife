@@ -83,17 +83,12 @@ void Assembler::jmpLabel(std::uint32_t label) {
     labelFixups_.push_back({off, label});
 }
 
-void Assembler::jzLabel(std::uint32_t label) {
-    u8(0x0F);
-    u8(0x84);
-    const std::uint32_t off = static_cast<std::uint32_t>(code.size());
-    u32(0);
-    labelFixups_.push_back({off, label});
-}
+void Assembler::jzLabel(std::uint32_t label) { jccLabel(Cond::E, label); }
+void Assembler::jnzLabel(std::uint32_t label) { jccLabel(Cond::NE, label); }
 
-void Assembler::jnzLabel(std::uint32_t label) {
+void Assembler::jccLabel(Cond cond, std::uint32_t label) {
     u8(0x0F);
-    u8(0x85);
+    u8(static_cast<std::uint8_t>(condCode(cond) - 0x10));
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u32(0);
     labelFixups_.push_back({off, label});
@@ -114,8 +109,29 @@ void Assembler::callIat(const std::string& symbol) {
     iatFixups.push_back({off, symbol});
 }
 
+void Assembler::leaSymbol(Reg dst, const std::string& symbol) {
+    rex(true, (regNum(dst) & 8) != 0, false, false);
+    u8(0x8D);
+    u8(static_cast<std::uint8_t>(((regNum(dst) & 7) << 3) | 5));
+    const auto off = static_cast<std::uint32_t>(code.size());
+    u32(0);
+    calls.push_back({off, symbol});
+}
+
+void Assembler::leaString(Reg dst, const std::string& value) {
+    leaSymbol(dst, "$str:" + value);
+}
+
 void Assembler::pushRbp() { u8(0x55); }
 void Assembler::popRbp() { u8(0x5D); }
+void Assembler::pushReg(Reg r) {
+    if ((regNum(r) & 8) != 0) u8(0x41);
+    u8(static_cast<std::uint8_t>(0x50 + (regNum(r) & 7)));
+}
+void Assembler::popReg(Reg r) {
+    if ((regNum(r) & 8) != 0) u8(0x41);
+    u8(static_cast<std::uint8_t>(0x58 + (regNum(r) & 7)));
+}
 void Assembler::movRbpRsp() { u8(0x48); u8(0x89); u8(0xE5); }
 void Assembler::movRspRbp() { u8(0x48); u8(0x89); u8(0xEC); }
 void Assembler::ret() { u8(0xC3); }
@@ -156,6 +172,33 @@ void Assembler::movStore(Reg src, Reg base, std::int32_t disp, bool is64) {
     rex(is64, (regNum(src) & 8) != 0, false, (regNum(base) & 8) != 0);
     u8(0x89);
     modrmMem(regNum(src), base, disp);
+}
+
+void Assembler::movLoad8(Reg dst, Reg base, std::int32_t disp) {
+    rex(false, (regNum(dst) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x0F);
+    u8(0xB6);
+    modrmMem(regNum(dst), base, disp);
+}
+
+void Assembler::movStore8(Reg src, Reg base, std::int32_t disp) {
+    const int s = regNum(src);
+    if (s >= 4 && s < 8 && regNum(base) < 8) u8(0x40);
+    else rex(false, (s & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x88);
+    modrmMem(s, base, disp);
+}
+
+void Assembler::lea(Reg dst, Reg base, std::int32_t disp) {
+    rex(true, (regNum(dst) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x8D);
+    modrmMem(regNum(dst), base, disp);
+}
+
+void Assembler::movsxd(Reg dst, Reg src) {
+    rex(true, (regNum(dst) & 8) != 0, false, (regNum(src) & 8) != 0);
+    u8(0x63);
+    modrmReg(regNum(dst), regNum(src));
 }
 
 void Assembler::addRr(Reg dst, Reg src, bool is64) {

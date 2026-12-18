@@ -1,0 +1,60 @@
+namespace Tests;
+using std;
+
+private i32 Count(in buffer canvas, i32 color) {
+    mut i32 count = 0;
+    mut i32 y = 0;
+    while (y < Graphics.Height(in canvas)) {
+        mut i32 x = 0;
+        while (x < Graphics.Width(in canvas)) {
+            if (Graphics.GetPixel(in canvas, x, y) == color) { count += 1; }
+            x += 1;
+        }
+        y += 1;
+    }
+    return count;
+}
+
+public i32 Main() {
+    i32 max = 2147483647;
+    i32 min = -max - 1;
+    buffer invalid = Graphics.Create(max, max);
+    buffer empty = Graphics.Create(-1, 0);
+    if (Graphics.Width(in invalid) != 0 || Graphics.Height(in empty) != 0) { return 1; }
+    mut buffer short = Buffer.New(3);
+    Graphics.Clear(ref short, 1);
+    if (Graphics.GetPixel(in short, 0, 0) != 0) { return 2; }
+    mut buffer canvas = Graphics.Create(7, 5);
+    if (Buffer.Length(in canvas) != 148 || Buffer.Read32(in canvas, 140) != 7 ||
+        Buffer.Read32(in canvas, 144) != 5 || Count(in canvas, 0) != 35) { return 3; }
+    Graphics.SetPixel(ref canvas, 6, 4, 0x7F123456);
+    if (Buffer.Read32(in canvas, 136) != 0x123456 || canvas[136] != 0x56) { return 4; }
+    Graphics.SetPixel(ref canvas, 7, 4, 99);
+    Graphics.SetPixel(ref canvas, -1, 1, 99);
+    if (Count(in canvas, 0) != 34 || Graphics.GetPixel(in canvas, -1, 5) != 0) { return 5; }
+    Graphics.Clear(ref canvas, 1);
+    Graphics.FillRect(ref canvas, -2, -3, 5, 5, 2);
+    Graphics.FillRect(ref canvas, 5, 3, max, max, 3);
+    Graphics.FillRect(ref canvas, 4, 0, min, 5, 4);
+    if (Count(in canvas, 2) != 6 || Count(in canvas, 3) != 4 ||
+        Count(in canvas, 1) != 25 || Graphics.GetPixel(in canvas, 6, 4) != 3) { return 6; }
+    Graphics.Line(ref canvas, max, max, min, min, 5);
+    if (Count(in canvas, 5) != 5 || Graphics.GetPixel(in canvas, 3, 3) != 5) { return 7; }
+    Graphics.Line(ref canvas, 4, max, 4, min, 6);
+    if (Count(in canvas, 6) != 5 || Graphics.GetPixel(in canvas, 4, 0) != 6) { return 8; }
+    Graphics.Line(ref canvas, max, min, min, min, 7);
+    Graphics.Line(ref canvas, 3, 1, 3, 1, 7);
+    if (Count(in canvas, 7) != 1 || Graphics.GetPixel(in canvas, 3, 1) != 7) { return 9; }
+    Graphics.FillCircle(ref canvas, 0, 0, 2, 8);
+    if (Count(in canvas, 8) != 6 || Graphics.GetPixel(in canvas, 1, 1) != 8) { return 10; }
+    Graphics.FillCircle(ref canvas, 3, 2, 2, 9);
+    Graphics.FillCircle(ref canvas, 3, 2, -1, 10);
+    if (Count(in canvas, 9) != 13) { return 11; }
+    Graphics.FillCircle(ref canvas, 0, 0, max, 11);
+    Graphics.FillCircle(ref canvas, min, min, max, 12);
+    if (Count(in canvas, 11) != 35) { return 12; }
+    Buffer.Write32(ref canvas, 140, max);
+    Graphics.SetPixel(ref canvas, 0, 0, 13);
+    if (Graphics.Height(in canvas) != 0 || Buffer.Read32(in canvas, 0) != 11) { return 13; }
+    return 0;
+}

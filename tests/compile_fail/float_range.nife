@@ -1,0 +1,6 @@
+// expect-error: E0308
+namespace Bad;
+public i32 Main() {
+    f32 x = 1.0e99;
+    return 0;
+}

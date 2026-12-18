@@ -1,0 +1,115 @@
+namespace Window;
+using std;
+
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_SetMainReady();
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_setenv(str name, str value, i32 overwrite);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Init(u32 flags);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_Quit();
+extern("libSDL2-2.0.so.0", "SDL2.dll") u64 SDL_CreateWindow(str title, i32 x, i32 y, i32 width, i32 height, u32 flags);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_DestroyWindow(u64 window);
+extern("libSDL2-2.0.so.0", "SDL2.dll") u64 SDL_CreateRenderer(u64 window, i32 index, u32 flags);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_DestroyRenderer(u64 renderer);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_GetRendererOutputSize(u64 renderer, ref i32 width, ref i32 height);
+extern("libSDL2-2.0.so.0", "SDL2.dll") u64 SDL_CreateTexture(u64 renderer, u32 format, i32 access, i32 width, i32 height);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_DestroyTexture(u64 texture);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_QueryTexture(u64 texture, u64 format, u64 access, ref i32 width, ref i32 height);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_UpdateTexture(u64 texture, u64 rect, in buffer pixels, i32 pitch);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_RenderCopy(u64 renderer, u64 texture, u64 source, u64 destination);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_RenderReadPixels(u64 renderer, u64 rect, u32 format, ref buffer pixels, i32 pitch);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_RenderPresent(u64 renderer);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_PollEvent(ref buffer event);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_free(u64 memory);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_Delay(u32 milliseconds);
+
+private u32 RGB888() => 0x16161804;
+
+public unsafe void Close(ref u64 window, ref u64 renderer, ref u64 texture) {
+    unsafe {
+        if (texture != 0) { SDL_DestroyTexture(texture); }
+        if (renderer != 0) { SDL_DestroyRenderer(renderer); }
+        if (window != 0) { SDL_DestroyWindow(window); }
+        SDL_Quit();
+    }
+    texture = 0;
+    renderer = 0;
+    window = 0;
+}
+
+public bool Open(str title, in buffer canvas, bool headless, ref u64 window, ref u64 renderer, ref u64 texture) {
+    i32 width = Graphics.Width(in canvas);
+    i32 height = Graphics.Height(in canvas);
+    if (width == 0 || window != 0 || renderer != 0 || texture != 0) { return false; }
+    i32 centered = 0x2FFF0000;
+    u32 video = 0x20;
+    u32 software = 1;
+    i32 streaming = 1;
+    unsafe {
+        SDL_SetMainReady();
+        if (headless && SDL_setenv("SDL_VIDEODRIVER", "dummy", 1) != 0) { return false; }
+        if (SDL_Init(video) == 0) {
+            window = SDL_CreateWindow(title, centered, centered, width, height, 0);
+            if (window != 0) { renderer = SDL_CreateRenderer(window, -1, software); }
+            if (renderer != 0) { texture = SDL_CreateTexture(renderer, RGB888(), streaming, width, height); }
+        }
+    }
+    if (texture != 0) { return true; }
+    unsafe { Close(ref window, ref renderer, ref texture); }
+    return false;
+}
+
+public i32 Poll(ref buffer event) {
+    if (Buffer.Length(in event) < 56) { return -1; }
+    unsafe {
+        while (SDL_PollEvent(ref event) != 0) {
+            i32 kind = Buffer.Read32(in event, 0);
+            if (kind == 0x100) { return -1; }
+            if (kind == 0x1000 || kind == 0x1001) {
+                u32 low = Buffer.Read32(in event, 8) as u32;
+                u32 high = Buffer.Read32(in event, 12) as u32;
+                u64 pointer = (low as u64) | ((high as u64) << 32);
+                if (pointer != 0) { SDL_free(pointer); }
+            }
+            if (kind == 0x300 && event[13] == 0) { return Buffer.Read32(in event, 20); }
+        }
+    }
+    return 0;
+}
+
+private bool Matches(u64 renderer, in buffer canvas, i32 width, i32 height) {
+    mut i32 w = 0;
+    mut i32 h = 0;
+    i32 bytes = width * height * 4;
+    mut buffer pixels = Buffer.New(bytes);
+    unsafe {
+        if (SDL_GetRendererOutputSize(renderer, ref w, ref h) != 0 || w != width || h != height) { return false; }
+        if (SDL_RenderReadPixels(renderer, 0, RGB888(), ref pixels, width * 4) != 0) { return false; }
+    }
+    mut i32 pos = 0;
+    while (pos < bytes) {
+        if ((Buffer.Read32(in pixels, pos) & 0xFFFFFF) != (Buffer.Read32(in canvas, pos) & 0xFFFFFF)) {
+            return false;
+        }
+        pos += 4;
+    }
+    return true;
+}
+
+public unsafe bool Present(u64 renderer, u64 texture, in buffer canvas, bool verify) {
+    i32 width = Graphics.Width(in canvas);
+    i32 height = Graphics.Height(in canvas);
+    if (renderer == 0 || texture == 0 || width == 0) { return false; }
+    mut i32 w = 0;
+    mut i32 h = 0;
+    unsafe {
+        if (SDL_QueryTexture(texture, 0, 0, ref w, ref h) != 0 || w != width || h != height) { return false; }
+        if (SDL_UpdateTexture(texture, 0, in canvas, width * 4) != 0) { return false; }
+        if (SDL_RenderCopy(renderer, texture, 0, 0) != 0) { return false; }
+        if (verify && !Matches(renderer, in canvas, width, height)) { return false; }
+        SDL_RenderPresent(renderer);
+    }
+    return true;
+}
+
+public void Delay(u32 milliseconds) {
+    unsafe { SDL_Delay(milliseconds); }
+}

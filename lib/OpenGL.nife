@@ -1,0 +1,134 @@
+namespace OpenGL;
+using std;
+
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_SetMainReady();
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Init(u32 flags);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_Quit();
+extern("libSDL2-2.0.so.0", "SDL2.dll") u64 SDL_CreateWindow(str title, i32 x, i32 y, i32 width, i32 height, u32 flags);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_DestroyWindow(u64 window);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_GL_SetAttribute(i32 attr, i32 value);
+extern("libSDL2-2.0.so.0", "SDL2.dll") u64 SDL_GL_CreateContext(u64 window);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_GL_DeleteContext(u64 context);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_GL_GetDrawableSize(u64 window, ref i32 width, ref i32 height);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_GL_SwapWindow(u64 window);
+
+extern("libGL.so.1", "opengl32.dll") void glViewport(i32 x, i32 y, i32 width, i32 height);
+extern("libGL.so.1", "opengl32.dll") void glEnable(u32 capability);
+extern("libGL.so.1", "opengl32.dll") void glMatrixMode(u32 mode);
+extern("libGL.so.1", "opengl32.dll") void glLoadIdentity();
+extern("libGL.so.1", "opengl32.dll") void glFrustum(f64 left, f64 right, f64 bottom, f64 top, f64 nearPlane, f64 farPlane);
+extern("libGL.so.1", "opengl32.dll") void glClearColor(f32 red, f32 green, f32 blue, f32 alpha);
+extern("libGL.so.1", "opengl32.dll") void glClear(u32 mask);
+extern("libGL.so.1", "opengl32.dll") void glTranslatef(f32 x, f32 y, f32 z);
+extern("libGL.so.1", "opengl32.dll") void glRotatef(f32 angle, f32 x, f32 y, f32 z);
+extern("libGL.so.1", "opengl32.dll") void glBegin(u32 mode);
+extern("libGL.so.1", "opengl32.dll") void glEnd();
+extern("libGL.so.1", "opengl32.dll") void glColor3f(f32 red, f32 green, f32 blue);
+extern("libGL.so.1", "opengl32.dll") void glVertex3f(f32 x, f32 y, f32 z);
+extern("libGL.so.1", "opengl32.dll") void glReadPixels(i32 x, i32 y, i32 width, i32 height, u32 format, u32 pixelType, ref buffer pixels);
+extern("libGL.so.1", "opengl32.dll") u32 glGetError();
+
+public unsafe void Close(ref u64 window, ref u64 context) {
+    unsafe {
+        if (context != 0) { SDL_GL_DeleteContext(context); }
+        if (window != 0) { SDL_DestroyWindow(window); }
+        SDL_Quit();
+    }
+    context = 0;
+    window = 0;
+}
+
+public bool Open(str title, i32 width, i32 height, bool hidden, ref u64 window, ref u64 context) {
+    if (window != 0 || context != 0 || width <= 0 || height <= 0) { return false; }
+    i32 centered = 0x2FFF0000;
+    u32 flags = hidden ? 0x0A : 0x02;
+    i32 doubleBuffer = 5;
+    i32 depthSize = 6;
+    unsafe {
+        SDL_SetMainReady();
+        if (SDL_Init(0x20) == 0 && SDL_GL_SetAttribute(doubleBuffer, 1) == 0 && SDL_GL_SetAttribute(depthSize, 16) == 0) {
+            window = SDL_CreateWindow(title, centered, centered, width, height, flags);
+            if (window != 0) { context = SDL_GL_CreateContext(window); }
+        }
+        if (context != 0) {
+            glEnable(0x0B71);
+            if (glGetError() == 0) { return true; }
+        }
+    }
+    unsafe { Close(ref window, ref context); }
+    return false;
+}
+
+public unsafe bool Perspective(u64 window, f64 halfHeight, f64 nearPlane, f64 farPlane) {
+    if (window == 0 || halfHeight <= 0.0 || nearPlane <= 0.0 || farPlane <= nearPlane) { return false; }
+    mut i32 width = 0;
+    mut i32 height = 0;
+    unsafe {
+        SDL_GL_GetDrawableSize(window, ref width, ref height);
+        if (width <= 0 || height <= 0) { return false; }
+        f64 halfWidth = halfHeight * (width as f64) / (height as f64);
+        glViewport(0, 0, width, height);
+        glMatrixMode(0x1701);
+        glLoadIdentity();
+        glFrustum(-halfWidth, halfWidth, -halfHeight, halfHeight, nearPlane, farPlane);
+        glMatrixMode(0x1700);
+        return glGetError() == 0;
+    }
+}
+
+public void Clear(f32 red, f32 green, f32 blue) {
+    unsafe {
+        glClearColor(red, green, blue, 1.0);
+        glClear(0x4100);
+        glLoadIdentity();
+    }
+}
+
+public void Translate(f32 x, f32 y, f32 z) {
+    unsafe { glTranslatef(x, y, z); }
+}
+
+public void Rotate(f32 angle, f32 x, f32 y, f32 z) {
+    unsafe { glRotatef(angle, x, y, z); }
+}
+
+public void Triangles() {
+    unsafe { glBegin(4); }
+}
+
+public void Lines() {
+    unsafe { glBegin(1); }
+}
+
+public void Color(f32 red, f32 green, f32 blue) {
+    unsafe { glColor3f(red, green, blue); }
+}
+
+public void Vertex(f32 x, f32 y, f32 z) {
+    unsafe { glVertex3f(x, y, z); }
+}
+
+public void End() {
+    unsafe { glEnd(); }
+}
+
+public unsafe bool ReadRGBA(u64 window, i32 x, i32 y, i32 width, i32 height, ref buffer pixels) {
+    if (window == 0 || x < 0 || y < 0 || width <= 0 || height <= 0) { return false; }
+    if (width > Buffer.Length(in pixels) / 4 / height) { return false; }
+    mut i32 w = 0;
+    mut i32 h = 0;
+    unsafe {
+        SDL_GL_GetDrawableSize(window, ref w, ref h);
+        if (x > w - width || y > h - height) { return false; }
+        glReadPixels(x, y, width, height, 0x1908, 0x1401, ref pixels);
+        return glGetError() == 0;
+    }
+}
+
+public unsafe bool Present(u64 window) {
+    unsafe {
+        if (window == 0 || glGetError() != 0) { return false; }
+        SDL_GL_SwapWindow(window);
+        return glGetError() == 0;
+    }
+}

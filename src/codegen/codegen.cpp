@@ -1,6 +1,7 @@
 #include "codegen/codegen.h"
 
-#include "codegen/x64.h"
+#include "codegen/float.h"
+#include "codegen/runtime.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -15,64 +17,63 @@ namespace nife {
 
 namespace {
 
-std::uint32_t alignUp(std::uint32_t v, std::uint32_t a) {
-    return (v + a - 1) / a * a;
-}
-
-struct EmittedFunction {
-    std::vector<std::uint8_t> bytes;
-    std::vector<CallFixup> calls;
-    std::vector<IatFixup> iatFixups;
-};
-
 class FunctionEmitter {
 public:
     FunctionEmitter(const Program& program, const Function& fn, Target target)
-        : program_(program), fn_(fn), target_(target), nextSlot_(fn.localCount) {}
+        : program_(program), fn_(fn), target_(target), maxSlots_(fn.localCount) {}
 
-    EmittedFunction emit() {
+    x64::Assembler emit() {
         emitParamSetup();
-        if (fn_.body) genStmt(*fn_.body);
-        emitEpilogue();
+        genScope(*fn_.body);
+        leaveFrame(asm_);
         asm_.finalizeLabels();
 
-        std::vector<std::uint8_t> prologue;
-        prologue.push_back(0x55);
-        prologue.push_back(0x48);
-        prologue.push_back(0x89);
-        prologue.push_back(0xE5);
-
-        const std::uint32_t slotBytes = static_cast<std::uint32_t>(nextSlot_) * 8u;
-        const std::uint32_t outgoing = alignUp(static_cast<std::uint32_t>(maxOutgoing_), 16u);
-        const std::uint32_t frameSize = alignUp(slotBytes + outgoing, 16u);
-        if (frameSize > 0) {
-            prologue.push_back(0x48);
-            prologue.push_back(0x81);
-            prologue.push_back(0xEC);
-            for (int i = 0; i < 4; ++i) prologue.push_back(static_cast<std::uint8_t>(frameSize >> (8 * i)));
+        x64::Assembler prologue;
+        const auto bytes = (static_cast<std::uint32_t>(maxSlots_) * 8u + maxOutgoing_ + 15u) & ~15u;
+        enterFrame(prologue, 0);
+        if (target_ == Target::WindowsX64) {
+            for (std::uint32_t page = 4096; page <= bytes; page += 4096) {
+                prologue.movLoad(x64::Reg::RAX, x64::Reg::RBP, -static_cast<std::int32_t>(page), false);
+            }
         }
-
-        EmittedFunction out;
-        const std::uint32_t prefix = static_cast<std::uint32_t>(prologue.size());
-        out.bytes = std::move(prologue);
-        out.bytes.insert(out.bytes.end(), asm_.code.begin(), asm_.code.end());
-        for (const auto& c : asm_.calls) out.calls.push_back({c.dispOffset + prefix, c.target});
-        for (const auto& f : asm_.iatFixups) out.iatFixups.push_back({f.dispOffset + prefix, f.symbol});
-        return out;
+        if (bytes != 0) prologue.subRspImm32(bytes);
+        const auto prefix = static_cast<std::uint32_t>(prologue.code.size());
+        asm_.code.insert(asm_.code.begin(), prologue.code.begin(), prologue.code.end());
+        for (auto& c : asm_.calls) c.dispOffset += prefix;
+        for (auto& f : asm_.iatFixups) f.dispOffset += prefix;
+        return std::move(asm_);
     }
 
 private:
     struct LoopLabels {
         std::uint32_t breakLabel = 0;
         std::uint32_t continueLabel = 0;
+        std::size_t ownerCount = 0;
     };
 
-    std::vector<x64::Reg> argRegs() const {
-        if (target_ == Target::WindowsX64) {
-            return {x64::Reg::RCX, x64::Reg::RDX, x64::Reg::R8, x64::Reg::R9};
+    struct ArgLocation {
+        Type type;
+        unsigned reg;
+        int stackOffset = -1;
+    };
+
+    struct ArgLayout {
+        Target target;
+        int outgoing;
+        unsigned gpr = 0;
+        unsigned xmm = 0;
+
+        ArgLocation next(Type type, Mode mode) {
+            if (mode != Mode::Value) type = Type::U64;
+            const bool win = target == Target::WindowsX64;
+            const bool fp = isFloat(type);
+            const unsigned reg = !win && fp ? xmm++ : gpr++;
+            const unsigned limit = win ? 4 : (fp ? 8 : 6);
+            if (reg < limit) return {type, reg};
+            outgoing += 8;
+            return {type, 0, outgoing - 8};
         }
-        return {x64::Reg::RDI, x64::Reg::RSI, x64::Reg::RDX, x64::Reg::RCX, x64::Reg::R8, x64::Reg::R9};
-    }
+    };
 
     int shadowSpace() const { return target_ == Target::WindowsX64 ? 32 : 0; }
 
@@ -86,27 +87,23 @@ private:
         asm_.movStore(src, x64::Reg::RBP, slotDisp(slot), true);
     }
 
-    void emitEpilogue() {
-        asm_.movRspRbp();
-        asm_.popRbp();
-        asm_.ret();
+    int spill() {
+        const int slot = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        storeSlot(x64::Reg::RAX, slot);
+        return slot;
     }
 
     void emitParamSetup() {
-        const auto regs = argRegs();
-        for (std::size_t i = 0; i < fn_.params.size(); ++i) {
-            const Param& p = fn_.params[i];
-            const bool w = is64Bit(p.type);
-            if (i < regs.size()) {
-                asm_.movRr(x64::Reg::RAX, regs[i], w);
+        ArgLayout layout{target_, shadowSpace()};
+        for (const auto& p : fn_.params) {
+            const auto loc = layout.next(p.type, p.mode);
+            if (loc.stackOffset >= 0) {
+                asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, 16 + loc.stackOffset, is64Bit(loc.type));
+            } else if (isFloat(loc.type)) {
+                fromXmm(asm_, x64::Reg::RAX, loc.reg, loc.type);
             } else {
-                std::int32_t off = 0;
-                if (target_ == Target::WindowsX64) {
-                    off = 0x30 + 8 * static_cast<std::int32_t>(i - 4);
-                } else {
-                    off = 0x10 + 8 * static_cast<std::int32_t>(i - 6);
-                }
-                asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, off, w);
+                asm_.movRr(x64::Reg::RAX, argReg(target_, loc.reg), is64Bit(loc.type));
             }
             storeSlot(x64::Reg::RAX, p.slot);
         }
@@ -124,6 +121,7 @@ private:
     }
 
     void emitBinaryOp(TokenKind op, Type operandType) {
+        if (isFloat(operandType)) return emitFloatBinary(asm_, op, operandType);
         const bool w = is64Bit(operandType);
         const bool sgn = isSigned(operandType);
         switch (op) {
@@ -171,20 +169,45 @@ private:
     }
 
     void genExpr(Expr& e) {
+        const int base = nextSlot_;
         switch (e.kind) {
             case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
                 if (is64Bit(e.type)) asm_.movRi(x64::Reg::RAX, e.intValue, true);
                 else asm_.movRi(x64::Reg::RAX, e.intValue & 0xFFFFFFFFULL, false);
                 break;
             case Expr::Kind::BoolLit:
                 asm_.movRi(x64::Reg::RAX, e.boolValue ? 1 : 0, false);
                 break;
+            case Expr::Kind::StringLit:
+                asm_.leaString(x64::Reg::RAX, e.name);
+                break;
+            case Expr::Kind::Index:
+                throw std::logic_error("unlowered index expression");
+            case Expr::Kind::Cast:
+                genExpr(*e.a);
+                if (isFloat(e.type) || isFloat(e.a->type)) emitFloatCast(asm_, e.a->type, e.type);
+                else if (is64Bit(e.type) && e.a->type == Type::I32) asm_.movsxd(x64::Reg::RAX, x64::Reg::RAX);
+                else if (!is64Bit(e.type) || !is64Bit(e.a->type)) asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                break;
             case Expr::Kind::Var:
-                loadSlot(x64::Reg::RAX, e.symbol, e.type);
+                if (e.indirect && e.type != Type::Buffer) {
+                    loadSlot(x64::Reg::RAX, e.symbol, Type::U64);
+                    asm_.movLoad(x64::Reg::RAX, x64::Reg::RAX, 0, is64Bit(e.type));
+                } else {
+                    loadSlot(x64::Reg::RAX, e.symbol, e.type);
+                }
+                if (e.take) {
+                    asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
+                    storeSlot(x64::Reg::RCX, e.symbol);
+                }
                 break;
             case Expr::Kind::Unary: {
                 genExpr(*e.a);
-                if (e.op == TokenKind::Minus) asm_.negR(x64::Reg::RAX, is64Bit(e.type));
+                if (e.op == TokenKind::Minus && isFloat(e.type)) {
+                    asm_.movRi(x64::Reg::RCX, 1ULL << (bitWidth(e.type) - 1), is64Bit(e.type));
+                    asm_.xorRr(x64::Reg::RAX, x64::Reg::RCX, is64Bit(e.type));
+                } else if (e.op == TokenKind::Minus) asm_.negR(x64::Reg::RAX, is64Bit(e.type));
                 else if (e.op == TokenKind::Tilde) asm_.notR(x64::Reg::RAX, is64Bit(e.type));
                 else if (e.op == TokenKind::Bang) asm_.xorEaxImm32(1);
                 break;
@@ -226,8 +249,7 @@ private:
                 if (operandType == Type::Error || operandType == Type::Void) operandType = Type::I32;
                 const bool w = is64Bit(operandType);
                 genExpr(*e.a);
-                const int temp = nextSlot_++;
-                storeSlot(x64::Reg::RAX, temp);
+                const int temp = spill();
                 genExpr(*e.b);
                 asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
                 loadSlot(x64::Reg::RAX, temp, operandType);
@@ -238,56 +260,61 @@ private:
                 const int slot = e.a->symbol;
                 if (e.op == TokenKind::Eq) {
                     genExpr(*e.b);
-                    storeSlot(x64::Reg::RAX, slot);
-                    break;
+                } else {
+                    const Type t = e.a->type;
+                    genExpr(*e.a);
+                    const int temp = spill();
+                    genExpr(*e.b);
+                    asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
+                    loadSlot(x64::Reg::RAX, temp, t);
+                    emitBinaryOp(compoundOp(e.op), t);
                 }
-                const Type t = e.type;
-                const bool w = is64Bit(t);
-                const int temp = nextSlot_++;
-                loadSlot(x64::Reg::RAX, slot, t);
-                storeSlot(x64::Reg::RAX, temp);
-                genExpr(*e.b);
-                asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
-                loadSlot(x64::Reg::RAX, temp, t);
-                emitBinaryOp(compoundOp(e.op), t);
-                storeSlot(x64::Reg::RAX, slot);
+                if (e.a->indirect && e.a->type != Type::Buffer) {
+                    loadSlot(x64::Reg::RCX, slot, Type::U64);
+                    asm_.movStore(x64::Reg::RAX, x64::Reg::RCX, 0, is64Bit(e.a->type));
+                } else {
+                    storeSlot(x64::Reg::RAX, slot);
+                }
                 break;
             }
             case Expr::Kind::Call: {
-                std::vector<int> argSlots;
-                argSlots.reserve(e.args.size());
                 for (auto& arg : e.args) {
-                    genExpr(*arg);
-                    const int t = nextSlot_++;
-                    storeSlot(x64::Reg::RAX, t);
-                    argSlots.push_back(t);
-                }
-                const auto regs = argRegs();
-                const std::size_t n = e.args.size();
-                const std::size_t stackCount = n > regs.size() ? n - regs.size() : 0;
-                const int shadow = shadowSpace();
-                const int need = shadow + 8 * static_cast<int>(stackCount);
-                if (need > maxOutgoing_) maxOutgoing_ = need;
-                for (std::size_t k = 0; k < stackCount; ++k) {
-                    const std::size_t i = regs.size() + k;
-                    asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, slotDisp(argSlots[i]), true);
-                    asm_.movStore(x64::Reg::RAX, x64::Reg::RSP,
-                                  static_cast<std::int32_t>(shadow + 8 * static_cast<int>(k)), true);
-                }
-                const std::size_t regCount = std::min(n, regs.size());
-                for (std::size_t i = 0; i < regCount; ++i) {
-                    Type t = e.args[i]->type;
-                    if (e.symbol >= 0 && static_cast<std::size_t>(e.symbol) < program_.functions.size()) {
-                        const Function& callee = *program_.functions[static_cast<std::size_t>(e.symbol)];
-                        if (i < callee.params.size()) t = callee.params[i].type;
+                    if (arg->mode != Mode::Value && arg->type != Type::Buffer) {
+                        if (arg->indirect) loadSlot(x64::Reg::RAX, arg->symbol, Type::U64);
+                        else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg->symbol));
+                    } else {
+                        genExpr(*arg);
                     }
-                    loadSlot(regs[i], argSlots[i], t);
+                    spill();
                 }
-                std::string calleeName = e.name;
-                if (e.symbol >= 0 && static_cast<std::size_t>(e.symbol) < program_.functions.size()) {
-                    calleeName = program_.functions[static_cast<std::size_t>(e.symbol)]->name;
+                ArgLayout layout{target_, shadowSpace()};
+                for (unsigned i = 0; i < e.args.size(); ++i) {
+                    const int slot = base + static_cast<int>(i);
+                    const Expr& arg = *e.args[i];
+                    const auto loc = layout.next(arg.type, arg.mode);
+                    if (loc.stackOffset >= 0) {
+                        loadSlot(x64::Reg::RAX, slot, Type::U64);
+                        asm_.movStore(x64::Reg::RAX, x64::Reg::RSP, loc.stackOffset, true);
+                    } else if (isFloat(loc.type)) {
+                        loadSlot(x64::Reg::RAX, slot, loc.type);
+                        toXmm(asm_, loc.reg, x64::Reg::RAX, loc.type);
+                    } else {
+                        loadSlot(argReg(target_, loc.reg), slot, loc.type);
+                    }
                 }
-                asm_.callSymbol(calleeName);
+                maxOutgoing_ = std::max(maxOutgoing_, layout.outgoing);
+                if (!e.builtin.empty()) {
+                    asm_.callSymbol(e.builtin);
+                } else {
+                    const auto& fn = *program_.functions.at(static_cast<std::size_t>(e.symbol));
+                    if (fn.isExternal()) {
+                        const auto& library = target_ == Target::LinuxX64 ? fn.linuxLibrary : fn.windowsLibrary;
+                        asm_.callIat(library + '!' + fn.name);
+                    } else {
+                        asm_.callSymbol(fn.linkName());
+                    }
+                }
+                if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
                 break;
             }
             case Expr::Kind::Ternary: {
@@ -304,25 +331,52 @@ private:
                 break;
             }
         }
+        nextSlot_ = base;
+    }
+
+    void dropOwners(std::size_t keep) {
+        for (auto i = owners_.size(); i > keep; --i) {
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
+            asm_.callSymbol("$Buffer.Drop");
+        }
+    }
+
+    void genScope(Stmt& s) {
+        const auto keep = owners_.size();
+        if (s.kind == Stmt::Kind::Block) {
+            for (auto& child : s.stmts) {
+                if (child) genStmt(*child);
+            }
+        } else {
+            genStmt(s);
+        }
+        dropOwners(keep);
+        owners_.resize(keep);
     }
 
     void genStmt(Stmt& s) {
         switch (s.kind) {
             case Stmt::Kind::Block:
-                for (auto& child : s.stmts) {
-                    if (child) genStmt(*child);
-                }
+                genScope(s);
                 break;
             case Stmt::Kind::VarDecl:
                 genExpr(*s.expr);
                 storeSlot(x64::Reg::RAX, s.localSlot);
+                if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
                 break;
             case Stmt::Kind::ExprStmt:
                 genExpr(*s.expr);
                 break;
             case Stmt::Kind::Return:
                 if (s.expr) genExpr(*s.expr);
-                emitEpilogue();
+                if (!owners_.empty()) {
+                    if (s.expr) spill();
+                    dropOwners(0);
+                    if (s.expr) loadSlot(x64::Reg::RAX, --nextSlot_, fn_.returnType);
+                }
+                if (isFloat(fn_.returnType)) toXmm(asm_, 0, x64::Reg::RAX, fn_.returnType);
+                leaveFrame(asm_);
                 break;
             case Stmt::Kind::If: {
                 genExpr(*s.expr);
@@ -331,15 +385,15 @@ private:
                     const std::uint32_t elseLabel = asm_.newLabel();
                     const std::uint32_t endLabel = asm_.newLabel();
                     asm_.jzLabel(elseLabel);
-                    genStmt(*s.thenBranch);
+                    genScope(*s.thenBranch);
                     asm_.jmpLabel(endLabel);
                     asm_.bind(elseLabel);
-                    genStmt(*s.elseBranch);
+                    genScope(*s.elseBranch);
                     asm_.bind(endLabel);
                 } else {
                     const std::uint32_t endLabel = asm_.newLabel();
                     asm_.jzLabel(endLabel);
-                    genStmt(*s.thenBranch);
+                    genScope(*s.thenBranch);
                     asm_.bind(endLabel);
                 }
                 break;
@@ -351,19 +405,20 @@ private:
                 genExpr(*s.expr);
                 asm_.testRr(x64::Reg::RAX, false);
                 asm_.jzLabel(endLabel);
-                loops_.push_back({endLabel, condLabel});
-                genStmt(*s.thenBranch);
+                loops_.push_back({endLabel, condLabel, owners_.size()});
+                genScope(*s.thenBranch);
                 loops_.pop_back();
                 asm_.jmpLabel(condLabel);
                 asm_.bind(endLabel);
                 break;
             }
             case Stmt::Kind::Break:
-                if (!loops_.empty()) asm_.jmpLabel(loops_.back().breakLabel);
+            case Stmt::Kind::Continue: {
+                const auto& loop = loops_.back();
+                dropOwners(loop.ownerCount);
+                asm_.jmpLabel(s.kind == Stmt::Kind::Break ? loop.breakLabel : loop.continueLabel);
                 break;
-            case Stmt::Kind::Continue:
-                if (!loops_.empty()) asm_.jmpLabel(loops_.back().continueLabel);
-                break;
+            }
         }
     }
 
@@ -371,8 +426,10 @@ private:
     const Function& fn_;
     Target target_;
     x64::Assembler asm_;
-    int nextSlot_ = 0;
+    int nextSlot_ = fn_.localCount;
+    int maxSlots_;
     int maxOutgoing_ = 0;
+    std::vector<int> owners_;
     std::vector<LoopLabels> loops_;
 };
 
@@ -383,56 +440,179 @@ Codegen::Codegen(const Program& program, Diagnostics& diagnostics, Target target
 
 MachineModule Codegen::generate() {
     MachineModule module;
-    module.entryOffset = 0;
-
     const Function* mainFn = nullptr;
+    std::unordered_map<std::string, const Function*> functions;
     for (const auto& fn : program_.functions) {
-        if (fn->name == "Main") {
-            mainFn = fn.get();
-            break;
-        }
+        if (fn->isExternal()) continue;
+        functions.emplace(fn->linkName(), fn.get());
+        if (fn->name == "Main" && fn->isPublic) mainFn = fn.get();
     }
-    const Type mainRet = mainFn ? mainFn->returnType : Type::I32;
+    if (!mainFn) {
+        diags_.error(SourceLoc{}, "E9001", "internal error: missing entry point");
+        return module;
+    }
+
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> pending;
+    std::vector<std::string> literals;
+    std::vector<std::pair<std::string, x64::Assembler>> emitted;
+    auto schedule = [&](const std::string& name) {
+        if (!seen.insert(name).second) return;
+        if (name.starts_with("$str:")) literals.push_back(name);
+        else pending.push_back(name);
+    };
+
+    bool usesArgs = false;
+    schedule(mainFn->linkName());
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        const auto name = pending[i];
+        x64::Assembler a;
+        if (const auto it = functions.find(name); it != functions.end()) {
+            a = FunctionEmitter(program_, *it->second, target_).emit();
+        } else {
+            if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMemory(a, target_, name)) {
+                diags_.error(SourceLoc{}, "E9001", "internal error: unresolved call target '" + name + "'");
+                return module;
+            }
+            a.finalizeLabels();
+            if (name.starts_with("$Args.")) {
+                usesArgs = true;
+                if (target_ == Target::WindowsX64) schedule("$Args.Init");
+            }
+        }
+        for (const auto& c : a.calls) schedule(c.target);
+        emitted.emplace_back(name, std::move(a));
+    }
+
+    const Type mainRet = mainFn->returnType;
+    const bool linuxDynamic = target_ == Target::LinuxX64 &&
+        std::any_of(emitted.begin(), emitted.end(), [](const auto& item) { return !item.second.iatFixups.empty(); });
+    if (linuxDynamic) {
+        x64::Assembler crtMain;
+        if (usesArgs) {
+            const auto copyLoop = crtMain.newLabel();
+            const auto copyDone = crtMain.newLabel();
+            crtMain.pushReg(x64::Reg::RBP);
+            crtMain.movRr(x64::Reg::RBP, x64::Reg::RSP, true);
+            crtMain.pushReg(x64::Reg::R15);
+            crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
+            crtMain.movRi(x64::Reg::R10, 8, false);
+            crtMain.imulRr(x64::Reg::RAX, x64::Reg::R10, true);
+            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
+            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 15);
+            crtMain.movRi(x64::Reg::R11, 0xFFFFFFFFFFFFFFF0ULL, true);
+            crtMain.andRr(x64::Reg::RAX, x64::Reg::R11, true);
+            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
+            crtMain.subRr(x64::Reg::RSP, x64::Reg::RAX, true);
+            crtMain.movRr(x64::Reg::R15, x64::Reg::RSP, true);
+            crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
+            crtMain.movStore(x64::Reg::RAX, x64::Reg::R15, 0, true);
+            crtMain.movRr(x64::Reg::R9, x64::Reg::RAX, true);
+            crtMain.movRr(x64::Reg::RDX, x64::Reg::RSI, true);
+            crtMain.lea(x64::Reg::R8, x64::Reg::R15, 8);
+            crtMain.xorRr(x64::Reg::RCX, x64::Reg::RCX, true);
+            crtMain.bind(copyLoop);
+            crtMain.cmpRr(x64::Reg::RCX, x64::Reg::R9, true);
+            crtMain.jccLabel(x64::Cond::AE, copyDone);
+            crtMain.movLoad(x64::Reg::RAX, x64::Reg::RDX, 0, true);
+            crtMain.movStore(x64::Reg::RAX, x64::Reg::R8, 0, true);
+            crtMain.lea(x64::Reg::RDX, x64::Reg::RDX, 8);
+            crtMain.lea(x64::Reg::R8, x64::Reg::R8, 8);
+            crtMain.lea(x64::Reg::RCX, x64::Reg::RCX, 1);
+            crtMain.jmpLabel(copyLoop);
+            crtMain.bind(copyDone);
+            crtMain.callSymbol(mainFn->linkName());
+            if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+            crtMain.lea(x64::Reg::RSP, x64::Reg::RBP, -8);
+            crtMain.popReg(x64::Reg::R15);
+            crtMain.popRbp();
+            crtMain.ret();
+        } else {
+            crtMain.pushRbp();
+            crtMain.movRbpRsp();
+            crtMain.callSymbol(mainFn->linkName());
+            if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+            crtMain.movRspRbp();
+            crtMain.popRbp();
+            crtMain.ret();
+        }
+        crtMain.finalizeLabels();
+        emitted.emplace_back("$crt_main", std::move(crtMain));
+    }
 
     x64::Assembler stub;
     if (target_ == Target::LinuxX64) {
-        stub.callSymbol("Main");
-        if (mainRet == Type::Void) stub.xorRr(x64::Reg::RDI, x64::Reg::RDI, false);
-        else stub.movRr(x64::Reg::RDI, x64::Reg::RAX, false);
-        stub.movRi(x64::Reg::RAX, 231, false);
+        if (usesArgs) stub.movRr(x64::Reg::R15, x64::Reg::RSP, true);
+        if (linuxDynamic) stub.movRr(x64::Reg::R9, x64::Reg::RDX, true);
+        stub.subRspImm8(32);
+        stub.movRi(x64::Reg::RAX, 1, false);
+        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 0, true);
+        stub.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 8, true);
+        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 16, true);
+        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 24, true);
+        stub.movRi(x64::Reg::RAX, 13, false);
+        stub.movRi(x64::Reg::RDI, 13, false);
+        stub.movRr(x64::Reg::RSI, x64::Reg::RSP, true);
+        stub.xorRr(x64::Reg::RDX, x64::Reg::RDX, false);
+        stub.movRi(x64::Reg::R10, 8, false);
         stub.syscall();
-        stub.ud2();
+        stub.lea(x64::Reg::RSP, x64::Reg::RSP, 32);
+        if (linuxDynamic) {
+            stub.movLoad(x64::Reg::RSI, x64::Reg::RSP, 0, false);
+            stub.lea(x64::Reg::RDX, x64::Reg::RSP, 8);
+            stub.code.insert(stub.code.end(), {0x48, 0x83, 0xE4, 0xF0});
+            stub.code.push_back(0x50);
+            stub.code.push_back(0x54);
+            stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
+            stub.xorRr(x64::Reg::R8, x64::Reg::R8, false);
+            stub.leaSymbol(x64::Reg::RDI, "$crt_main");
+            stub.callIat("libc.so.6!__libc_start_main");
+            stub.ud2();
+        } else {
+            stub.callSymbol(mainFn->linkName());
+            if (mainRet == Type::Void) stub.xorRr(x64::Reg::RDI, x64::Reg::RDI, false);
+            else stub.movRr(x64::Reg::RDI, x64::Reg::RAX, false);
+            stub.movRi(x64::Reg::RAX, 231, false);
+            stub.syscall();
+            stub.ud2();
+        }
     } else {
         stub.subRspImm8(0x28);
-        stub.callSymbol("Main");
+        if (usesArgs) {
+            stub.callSymbol("$Args.Init");
+            stub.movRr(x64::Reg::R15, x64::Reg::RAX, true);
+        }
+        stub.callSymbol(mainFn->linkName());
         if (mainRet == Type::Void) stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
         else stub.movRr(x64::Reg::RCX, x64::Reg::RAX, false);
         stub.callIat("ExitProcess");
         stub.ud2();
-        module.imports.push_back("ExitProcess");
     }
 
-    module.text.insert(module.text.end(), stub.code.begin(), stub.code.end());
-    for (const auto& c : stub.calls) module.calls.push_back(c);
-    for (const auto& f : stub.iatFixups) module.iatFixups.push_back(f);
-
-    auto padTo16 = [&]() {
+    module.text = std::move(stub.code);
+    module.calls = std::move(stub.calls);
+    module.iatFixups = std::move(stub.iatFixups);
+    for (const auto& [name, a] : emitted) {
         while ((module.text.size() % 16u) != 0) module.text.push_back(0x90);
-    };
-
-    for (const auto& fn : program_.functions) {
-        padTo16();
         const std::uint32_t base = static_cast<std::uint32_t>(module.text.size());
-        module.symbols.push_back({fn->name, base});
-        FunctionEmitter fe(program_, *fn, target_);
-        EmittedFunction ef = fe.emit();
-        module.text.insert(module.text.end(), ef.bytes.begin(), ef.bytes.end());
-        for (const auto& c : ef.calls) {
+        module.symbols.push_back({name, base});
+        module.text.insert(module.text.end(), a.code.begin(), a.code.end());
+        for (const auto& c : a.calls) {
             module.calls.push_back({base + c.dispOffset, c.target});
         }
-        for (const auto& f : ef.iatFixups) {
+        for (const auto& f : a.iatFixups) {
             module.iatFixups.push_back({base + f.dispOffset, f.symbol});
         }
+    }
+    for (const auto& name : literals) {
+        module.symbols.push_back({name, static_cast<std::uint32_t>(module.text.size())});
+        module.text.insert(module.text.end(), name.begin() + 5, name.end());
+        module.text.push_back(0);
+    }
+    std::unordered_set<std::string> imports;
+    for (const auto& f : module.iatFixups) {
+        if (imports.insert(f.symbol).second) module.imports.push_back(f.symbol);
     }
 
     std::unordered_map<std::string, std::uint32_t> symbolOffsets;

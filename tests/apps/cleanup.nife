@@ -1,0 +1,38 @@
+using std;
+
+private buffer Create(i32 value) {
+    mut buffer data = Buffer.New(1048576);
+    data[1048575] = value;
+    return data;
+}
+
+private bool Exercise(i32 value) {
+    buffer owner = Create(value);
+    buffer moved = owner;
+    mut i32 step = 0;
+    while (step < 3) {
+        buffer outer = Create(step);
+        mut i32 i = 0;
+        while (i < 3) {
+            buffer inner = Create(i);
+            if (inner[1048575] != i) { return false; }
+            i += 1;
+            if (i == 1) { continue; }
+            break;
+        }
+        if (outer[1048575] != step || i != 2) { return false; }
+        step += 1;
+        if (step == 1) { continue; }
+        return moved[1048575] == (value & 255);
+    }
+    return false;
+}
+
+public i32 Main() {
+    mut i32 i = 0;
+    while (i < 1000) {
+        if (!Exercise(i)) { return 1; }
+        i += 1;
+    }
+    return 0;
+}

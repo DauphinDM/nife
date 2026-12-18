@@ -1,0 +1,18 @@
+namespace Helpers;
+using std;
+
+private i32 Secret() => 258;
+public i32 Value() => Secret();
+
+public buffer Create() {
+    mut buffer data = Buffer.New(8);
+    Buffer.Write32(ref data, 1, 0x12345678);
+    return data;
+}
+
+public void Update(ref buffer data, ref i64 count, in i32 value) {
+    data[0] = value;
+    count += data[0] as i64;
+}
+
+public i32 Read(in buffer data) => Buffer.Read32(in data, 1);

@@ -1,0 +1,146 @@
+namespace Preview;
+using std;
+
+private i32 Wave(i32 phase, i32 radius) {
+    i32 t = phase & 255;
+    i32 arc = t * (256 - t);
+    i32 value = radius * 4 * arc / (81920 - arc);
+    return (phase & 256) == 0 ? value : -value;
+}
+
+private void Stars(ref buffer sky, i32 phase) {
+    Graphics.Clear(ref sky, 0x090E26);
+    Graphics.FillCircle(ref sky, 320, 180, 174, 0x101433);
+    Graphics.FillCircle(ref sky, 320, 180, 143, 0x181B42);
+    Graphics.FillCircle(ref sky, 320, 180, 115, 0x242052);
+    mut i32 seed = 41;
+    mut i32 i = 0;
+    while (i < 240) {
+        seed = (seed * 25173 + 13849) & 65535;
+        i32 x = seed * 640 / 65536;
+        seed = (seed * 25173 + 13849) & 65535;
+        i32 y = seed * 360 / 65536;
+        i32 shine = Wave(phase * 3 + i * 31, 44) + 108;
+        Graphics.SetPixel(ref sky, x, y, shine * 0x010101 + 0x102060);
+        if (i % 19 == 0) {
+            i32 size = shine / 42;
+            Graphics.Line(ref sky, x - size, y, x + size, y, 0x8693DF);
+            Graphics.Line(ref sky, x, y - size, x, y + size, 0x8693DF);
+            Graphics.SetPixel(ref sky, x, y, 0xFFFAE3);
+        }
+        i += 1;
+    }
+}
+
+private void Planet(ref buffer sky, i32 phase, bool ice) {
+    i32 light = ice ? 0xB6F9EA : 0xFFE1A8;
+    i32 mid = ice ? 0x53D8DC : 0xFF986A;
+    i32 shade = ice ? 0x368AB8 : 0xD85373;
+    i32 dark = ice ? 0x354784 : 0x772F68;
+    mut i32 y = -88;
+    mut i32 span = 0;
+    while (y <= 88) {
+        i32 square = 88 * 88 - y * y;
+        while ((span + 1) * (span + 1) <= square) { span += 1; }
+        while (span * span > square) { span -= 1; }
+        i32 band = (y + 96 + Wave(phase + y * 9, 3)) % 31;
+        i32 tint = band < 3 || band > 26 ? light : (band < 19 ? mid : shade);
+        i32 left = 320 - span;
+        i32 row = 180 + y;
+        Graphics.FillRect(ref sky, left, row, span * 2 + 1, 1, dark);
+        i32 lit = span * (240 - y) / 160;
+        Graphics.FillRect(ref sky, left, row, lit, 1, shade);
+        Graphics.FillRect(ref sky, left, row, lit * 4 / 5, 1, tint);
+        Graphics.FillRect(ref sky, left, row, span / 15 + 1, 1, light);
+        y += 1;
+    }
+}
+
+private void Ring(ref buffer sky, i32 start, i32 radius, i32 color) {
+    mut i32 t = start;
+    mut i32 lastX = Wave(t + 128, radius);
+    mut i32 lastY = -lastX / 4;
+    while (t < start + 256) {
+        t += 4;
+        i32 x = Wave(t + 128, radius);
+        i32 y = Wave(t, radius / 5) - x / 4;
+        Graphics.Line(ref sky, 320 + lastX, 180 + lastY, 320 + x, 180 + y, color);
+        lastX = x;
+        lastY = y;
+    }
+}
+
+private void Orbit(ref buffer sky, i32 start, i32 phase) {
+    Ring(ref sky, start, 153, 0x7B6DC6);
+    Ring(ref sky, start, 175, 0xE2B9FB);
+    Ring(ref sky, start, 180, 0xFDDEAE);
+    Ring(ref sky, start, 185, 0xB089D8);
+    Ring(ref sky, start, 206, 0x7663B6);
+    if ((phase & 256) == start) {
+        i32 dx = Wave(phase + 128, 206);
+        i32 x = 320 + dx;
+        i32 y = 180 + Wave(phase, 41) - dx / 4;
+        Graphics.FillCircle(ref sky, x, y, 13, 0x302C68);
+        Graphics.FillCircle(ref sky, x, y, 11, 0x7B83CA);
+        Graphics.FillCircle(ref sky, x - 2, y - 2, 9, 0xFFF4D1);
+        Graphics.FillCircle(ref sky, x + 1, y - 5, 2, 0xDFBBAF);
+        Graphics.FillCircle(ref sky, x - 5, y, 3, 0xDFBBAF);
+    }
+}
+
+private unsafe bool Animate(u64 renderer, u64 texture, ref buffer sky, bool test) {
+    mut buffer event = Buffer.New(56);
+    mut i32 phase = 0;
+    mut i32 speed = 2;
+    mut bool paused = false;
+    mut bool ice = false;
+    mut i32 frames = 0;
+    while (!test || frames < 3) {
+        mut i32 key = Window.Poll(ref event);
+        while (key != 0) {
+            if (key == -1 || key == 27) { return !test; }
+            if (key == 32) { paused = !paused; }
+            if (key == 99) { ice = !ice; }
+            if (key == 0x40000050 && speed > -8) { speed -= 1; }
+            if (key == 0x4000004F && speed < 8) { speed += 1; }
+            key = Window.Poll(ref event);
+        }
+        Stars(ref sky, phase);
+        Orbit(ref sky, 256, phase);
+        Planet(ref sky, phase, ice);
+        Orbit(ref sky, 0, phase);
+        if (!Window.Present(renderer, texture, in sky, test)) { return false; }
+        if (test) {
+            frames += 1;
+            phase += 96;
+        } else {
+            if (!paused) { phase = (phase + speed) & 511; }
+            Window.Delay(16);
+        }
+    }
+    return true;
+}
+
+public i32 Main() {
+    bool test = Args.Count() > 0 && Args.Get(0) == "--test";
+    mut buffer sky = Graphics.Create(640, 360);
+    mut u64 window = 0;
+    mut u64 renderer = 0;
+    mut u64 texture = 0;
+    str title = "Orbit  |  Left/Right: speed   Space: pause   C: palette   Esc: quit";
+    if (!Window.Open(title, in sky, test, ref window, ref renderer, ref texture)) {
+        Console.WriteLine("SDL2 window initialization failed");
+        return 1;
+    }
+    mut bool ok = false;
+    unsafe {
+        ok = Animate(renderer, texture, ref sky, test);
+        Window.Close(ref window, ref renderer, ref texture);
+    }
+    if (!ok) {
+        Console.WriteLine("SDL2 frame presentation or readback failed");
+        return 1;
+    }
+    if (test) { return Console.WriteLine("SDL2: verified 3 frames at 640x360 by RGB readback") ? 0 : 1; }
+    return 0;
+}

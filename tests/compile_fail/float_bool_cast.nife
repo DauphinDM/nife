@@ -1,0 +1,6 @@
+// expect-error: E0315
+namespace Bad;
+public i32 Main() {
+    f32 x = true as f32;
+    return 0;
+}

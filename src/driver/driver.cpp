@@ -9,11 +9,13 @@
 #include "frontend/sema.h"
 #include "support/diagnostics.h"
 
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nife {
@@ -23,12 +25,12 @@ namespace {
 struct Options {
     std::optional<Target> target;
     std::string output;
-    std::string input;
+    std::vector<std::string> inputs;
     bool help = false;
 };
 
 void printUsage(std::ostream& out) {
-    out << "usage: nifec --target <linux-x64|windows-x64> -o <output> <input.nife>\n";
+    out << "usage: nifec --target <linux-x64|windows-x64> -o <output> <input.nife> [other.nife ...]\n";
 }
 
 bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
@@ -78,17 +80,13 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
             error = "unknown option '" + arg + "'";
             return false;
         }
-        if (!opts.input.empty()) {
-            error = "multiple input files are not supported in this compiler slice";
-            return false;
-        }
-        opts.input = arg;
+        opts.inputs.push_back(arg);
     }
     if (!opts.target) {
         error = "missing required --target";
         return false;
     }
-    if (opts.input.empty()) {
+    if (opts.inputs.empty()) {
         error = "missing input .nife file";
         return false;
     }
@@ -102,8 +100,14 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
 std::optional<std::string> readFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
-    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!in.good() && !in.eof()) return std::nullopt;
+    std::string data;
+    char chunk[8192];
+    while (in.read(chunk, sizeof chunk)) data.append(chunk, sizeof chunk);
+    if (in.bad() || !in.eof()) return std::nullopt;
+    data.append(chunk, static_cast<std::size_t>(in.gcount()));
+    in.clear();
+    in.close();
+    if (!in) return std::nullopt;
     return data;
 }
 
@@ -111,12 +115,33 @@ bool writeFile(const std::filesystem::path& path, const std::vector<std::uint8_t
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
     return static_cast<bool>(out);
 }
 
+bool parseFile(const std::string& path, std::size_t fileIndex, Program& program) {
+    const auto source = readFile(path);
+    if (!source) {
+        std::cerr << "nifec: cannot read source file '" << path << "'\n";
+        return false;
+    }
+
+    Diagnostics diags;
+    Lexer lexer(*source, diags);
+    auto tokens = lexer.lex();
+    if (!diags.hasErrors()) {
+        for (auto& token : tokens) token.loc.fileIndex = fileIndex;
+        Parser parser(std::move(tokens), diags);
+        Program file = parser.parse();
+        for (auto& fn : file.functions) program.functions.push_back(std::move(fn));
+    }
+    diags.print(std::cerr, path);
+    return !diags.hasErrors();
 }
 
-int runDriver(int argc, char** argv) {
+}
+
+int runDriver(int argc, char** argv) try {
     Options opts;
     std::string cliError;
     if (!parseOptions(argc, argv, opts, cliError)) {
@@ -129,32 +154,17 @@ int runDriver(int argc, char** argv) {
         return 0;
     }
 
-    const std::filesystem::path inputPath(opts.input);
-    const std::filesystem::path outputPath(opts.output);
-    const auto source = readFile(inputPath);
-    if (!source) {
-        std::cerr << "nifec: cannot read source file '" << opts.input << "'\n";
-        return 1;
+    Program program;
+    bool parsed = true;
+    for (std::size_t i = 0; i < opts.inputs.size(); ++i) {
+        if (!parseFile(opts.inputs[i], i, program)) parsed = false;
     }
+    if (!parsed) return 1;
 
     Diagnostics diags;
-    Lexer lexer(*source, diags);
-    std::vector<Token> tokens = lexer.lex();
-    if (diags.hasErrors()) {
-        diags.print(std::cerr, opts.input);
-        return 1;
-    }
-
-    Parser parser(std::move(tokens), diags);
-    Program program = parser.parse();
-    if (diags.hasErrors()) {
-        diags.print(std::cerr, opts.input);
-        return 1;
-    }
-
     Sema sema(program, diags);
     if (!sema.analyze()) {
-        diags.print(std::cerr, opts.input);
+        diags.print(std::cerr, opts.inputs);
         return 1;
     }
 
@@ -162,7 +172,7 @@ int runDriver(int argc, char** argv) {
     Codegen codegen(program, diags, target);
     MachineModule module = codegen.generate();
     if (diags.hasErrors()) {
-        diags.print(std::cerr, opts.input);
+        diags.print(std::cerr, opts.inputs);
         return 1;
     }
 
@@ -175,6 +185,15 @@ int runDriver(int argc, char** argv) {
         return 1;
     }
 
+    const std::filesystem::path outputPath(opts.output);
+    if (std::filesystem::exists(outputPath)) {
+        for (const auto& input : opts.inputs) {
+            if (std::filesystem::equivalent(outputPath, input)) {
+                std::cerr << "nifec: output would overwrite source file '" << input << "'\n";
+                return 1;
+            }
+        }
+    }
     if (!writeFile(outputPath, image)) {
         std::cerr << "nifec: cannot write output file '" << opts.output << "'\n";
         return 1;
@@ -188,6 +207,9 @@ int runDriver(int argc, char** argv) {
             std::filesystem::perm_options::add, ec);
     }
     return 0;
+} catch (const std::exception& e) {
+    std::cerr << "nifec: " << e.what() << "\n";
+    return 1;
 }
 
 }

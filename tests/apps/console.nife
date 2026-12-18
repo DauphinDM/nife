@@ -1,0 +1,18 @@
+using std;
+
+public void Main() {
+    i32 low = -2147483648;
+    i64 wide = -9223372036854775808;
+    u32 high = 4294967295;
+    u64 full = 18446744073709551615;
+    Console.WriteLine(low);
+    Console.WriteLine(wide);
+    Console.WriteLine(high);
+    Console.WriteLine(full);
+    Console.Write(0);
+    Console.Write(true);
+    Console.WriteLine(false);
+    Console.Write("雪");
+    Console.WriteLine();
+    Console.Error("é!");
+}

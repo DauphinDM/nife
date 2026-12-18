@@ -1,0 +1,177 @@
+namespace Crystal;
+using std;
+
+private void Point(f32 x, f32 y, f32 z, i32 rgb) {
+    f32 r = ((rgb >> 16) as f32) / 255.0;
+    f32 g = (((rgb >> 8) & 255) as f32) / 255.0;
+    f32 b = ((rgb & 255) as f32) / 255.0;
+    OpenGL.Color(r, g, b);
+    OpenGL.Vertex(x, y, z);
+}
+
+private void Sky() {
+    OpenGL.Triangles();
+    mut f32 x = 1.0;
+    mut f32 y = 0.0;
+    mut i32 i = 0;
+    while (i < 96) {
+        f32 nx = x * 0.997859 - y * 0.065403;
+        f32 ny = y * 0.997859 + x * 0.065403;
+        Point(0.0, 0.0, -9.0, 0x613588);
+        Point(x * 6.4, y * 6.4, -9.0, 0x08091A);
+        Point(nx * 6.4, ny * 6.4, -9.0, 0x08091A);
+        x = nx;
+        y = ny;
+        i += 1;
+    }
+    OpenGL.End();
+    OpenGL.Lines();
+    i = 0;
+    while (i < 96) {
+        f32 nx = x * 0.997859 - y * 0.065403;
+        f32 ny = y * 0.997859 + x * 0.065403;
+        f32 tick = i % 8 == 0 ? 2.74 : 2.57;
+        Point(x * 2.45, y * 2.45, -7.0, 0xBC87A9);
+        Point(nx * 2.45, ny * 2.45, -7.0, 0xBC87A9);
+        Point(x * 2.52, y * 2.52, -7.0, 0xFFD49D);
+        Point(x * tick, y * tick, -7.0, 0xB67489);
+        x = nx;
+        y = ny;
+        i += 1;
+    }
+    mut i32 seed = 59;
+    i = 0;
+    while (i < 190) {
+        seed = (seed * 25173 + 13849) & 65535;
+        f32 sx = (seed as f32) / 5400.0 - 6.0;
+        seed = (seed * 25173 + 13849) & 65535;
+        f32 sy = (seed as f32) / 8500.0 - 3.85;
+        f32 size = i % 13 == 0 ? 0.062 : 0.012;
+        Point(sx - size, sy, -8.0, 0x7074BD);
+        Point(sx + size, sy, -8.0, 0xFFDCBF);
+        Point(sx, sy - size * 1.6, -8.0, 0x7074BD);
+        Point(sx, sy + size * 1.6, -8.0, 0xFFDCBF);
+        i += 1;
+    }
+    OpenGL.End();
+}
+
+private void Facet(i32 side) {
+    i32 crown = side % 2 == 0 ? 0x4FFFE6 : 0x438CFF;
+    i32 rim = side % 3 == 0 ? 0xFFF9E5 : 0x8DEAFF;
+    i32 core = side % 2 == 0 ? 0x5029BD : 0x1C50B8;
+    i32 base = side % 3 == 0 ? 0xFFB4DB : 0xA472FF;
+    OpenGL.Triangles();
+    Point(0.0, 1.95, 0.0, 0xFCFFEF);
+    Point(0.0, 0.66, 1.0, crown);
+    Point(0.707107, 0.66, 0.707107, rim);
+
+    Point(0.0, 0.66, 1.0, 0x1557A8);
+    Point(0.707107, 0.66, 0.707107, crown);
+    Point(0.352069, -0.62, 0.849969, core);
+
+    Point(0.0, 0.66, 1.0, rim);
+    Point(0.352069, -0.62, 0.849969, base);
+    Point(-0.352069, -0.62, 0.849969, core);
+
+    Point(-0.352069, -0.62, 0.849969, base);
+    Point(0.352069, -0.62, 0.849969, 0x401786);
+    Point(0.0, -1.95, 0.0, 0xEA79FF);
+    OpenGL.End();
+    OpenGL.Lines();
+    Point(0.0, 1.95, 0.0, 0xFFFBD4);
+    Point(0.0, 0.66, 1.003, rim);
+    Point(0.0, 0.66, 1.003, rim);
+    Point(0.353, -0.62, 0.853, base);
+    OpenGL.End();
+}
+
+private void Draw(f32 angle, f32 tilt) {
+    OpenGL.Clear(0.031373, 0.035294, 0.101961);
+    Sky();
+    OpenGL.Translate(0.0, 0.0, -5.0);
+    OpenGL.Rotate(-19.0, 0.0, 0.0, 1.0);
+    OpenGL.Rotate(tilt, 1.0, 0.0, 0.0);
+    OpenGL.Rotate(angle, 0.0, 1.0, 0.0);
+    mut i32 side = 0;
+    while (side < 8) {
+        Facet(side);
+        OpenGL.Rotate(45.0, 0.0, 1.0, 0.0);
+        side += 1;
+    }
+}
+
+private unsafe bool CheckFrame(u64 window, ref buffer previous, bool first) {
+    mut buffer corner = Buffer.New(4);
+    if (!OpenGL.ReadRGBA(window, 0, 0, 1, 1, ref corner)) { return false; }
+    if (corner[0] > 16 || corner[1] > 16 || corner[2] < 16 || corner[2] > 36) { return false; }
+    mut buffer sample = Buffer.New(128 * 128 * 4);
+    if (!OpenGL.ReadRGBA(window, 336, 186, 128, 128, ref sample)) { return false; }
+    mut i32 bright = 0;
+    mut i32 changed = 0;
+    mut i32 pos = 0;
+    while (pos < Buffer.Length(in sample)) {
+        if (sample[pos + 2] > 144 && sample[pos + 1] > corner[1] + 32) { bright += 1; }
+        i32 rgb = Buffer.Read32(in sample, pos) & 0xFFFFFF;
+        if (rgb != Buffer.Read32(in previous, pos)) { changed += 1; }
+        Buffer.Write32(ref previous, pos, rgb);
+        pos += 4;
+    }
+    return bright > 8192 && (first || changed > 8192);
+}
+
+private unsafe bool Animate(u64 window, bool test) {
+    if (!OpenGL.Perspective(window, 0.5, 1.0, 20.0)) { return false; }
+    mut buffer event = Buffer.New(56);
+    mut buffer previous = Buffer.New(test ? 128 * 128 * 4 : 0);
+    mut i32 frames = 0;
+    mut f32 angle = 13.0;
+    mut f32 tilt = 15.0;
+    mut bool paused = false;
+    while (!test || frames < 3) {
+        mut i32 key = Window.Poll(ref event);
+        while (key != 0) {
+            if (key == -1 || key == 27) { return !test; }
+            if (key == 32) { paused = !paused; }
+            if (key == 0x40000050) { angle -= 10.0; }
+            if (key == 0x4000004F) { angle += 10.0; }
+            if (key == 0x40000052) { tilt += 10.0; }
+            if (key == 0x40000051) { tilt -= 10.0; }
+            key = Window.Poll(ref event);
+        }
+        Draw(angle, tilt);
+        if (test && !CheckFrame(window, ref previous, frames == 0)) { return false; }
+        if (!OpenGL.Present(window)) { return false; }
+        if (test) {
+            frames += 1;
+            angle += 32.0;
+        } else {
+            if (!paused) { angle += 0.7; }
+            if (angle >= 360.0) { angle -= 360.0; }
+            Window.Delay(16);
+        }
+    }
+    return true;
+}
+
+public i32 Main() {
+    bool test = Args.Count() > 0 && Args.Get(0) == "--test";
+    mut u64 window = 0;
+    mut u64 context = 0;
+    str title = "Prism  |  Arrows: rotate and tilt   Space: pause   Esc: quit";
+    if (!OpenGL.Open(title, 800, 500, test, ref window, ref context)) {
+        Console.WriteLine("SDL2 OpenGL context initialization failed");
+        return 1;
+    }
+    mut bool ok = false;
+    unsafe {
+        ok = Animate(window, test);
+        OpenGL.Close(ref window, ref context);
+    }
+    if (!ok) {
+        Console.WriteLine("OpenGL rendering or pixel verification failed");
+        return 1;
+    }
+    if (test) { return Console.WriteLine("OpenGL: verified 3 rotating crystal frames by RGBA readback") ? 0 : 1; }
+    return 0;
+}

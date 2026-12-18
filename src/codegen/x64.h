@@ -29,11 +29,16 @@ public:
     void jmpLabel(std::uint32_t label);
     void jzLabel(std::uint32_t label);
     void jnzLabel(std::uint32_t label);
+    void jccLabel(Cond cond, std::uint32_t label);
     void callSymbol(const std::string& target);
     void callIat(const std::string& symbol);
+    void leaSymbol(Reg dst, const std::string& symbol);
+    void leaString(Reg dst, const std::string& value);
 
     void pushRbp();
     void popRbp();
+    void pushReg(Reg r);
+    void popReg(Reg r);
     void movRbpRsp();
     void movRspRbp();
     void ret();
@@ -46,6 +51,10 @@ public:
     void movRi(Reg dst, std::uint64_t imm, bool is64);
     void movLoad(Reg dst, Reg base, std::int32_t disp, bool is64);
     void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
+    void movLoad8(Reg dst, Reg base, std::int32_t disp);
+    void movStore8(Reg src, Reg base, std::int32_t disp);
+    void lea(Reg dst, Reg base, std::int32_t disp);
+    void movsxd(Reg dst, Reg src);
 
     void addRr(Reg dst, Reg src, bool is64);
     void subRr(Reg dst, Reg src, bool is64);

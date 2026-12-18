@@ -1,0 +1,12 @@
+using std;
+
+public i32 Main() {
+    mut buffer data = Buffer.New(1024);
+    if (Console.WriteBytes(in data, 1024)) { return 1; }
+    if (Console.Write("x")) { return 2; }
+    if (Console.Write(123)) { return 3; }
+    if (Console.WriteLine("x")) { return 4; }
+    if (Console.WriteLine()) { return 5; }
+    if (Console.Write(true)) { return 6; }
+    return 7;
+}
