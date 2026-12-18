@@ -14,6 +14,7 @@ formats use rootless `podman`.
 | AppImage | `dist/appimage/Nife-0.5.0-x86_64.AppImage` | `python3 packaging/build_linux.py --format appimage` |
 | Nix package/flake | `flake.nix`, `nix/package.nix` | `nix build .#nife` or `python3 packaging/build_linux.py --format nix --nix-build` |
 | Windows component manager | `dist/windows/NifeInstaller.exe` | `python3 packaging/windows/build_installer.py` |
+| Portable Windows toolchain | `dist/windows/nife-0.5.0-windows-x64.zip` (+ `.sha256`) | `python3 packaging/windows/build_portable.py` |
 
 The release version comes from the root `VERSION` file (`0.5.0`) and is compiled
 into `nifec --version`.
@@ -79,6 +80,27 @@ The root `flake.nix` exposes `packages.x86_64-linux.nife` and
 `nix/package.nix`; `meta.mainProgram` is `nifec`. `flake.lock` pins the
 `nixpkgs` input to a fixed revision. There is no license metadata, because the
 repository has not selected a license.
+
+## Package indexes and repositories
+
+Beyond release assets, Nife publishes package metadata through:
+
+| Index | Location | Notes |
+| --- | --- | --- |
+| Signed APT / DNF / pacman repositories | <https://dauphindm.github.io/nife-packages/> | Source/workflow under `packaging/indexes/nife-packages/`; standalone repo `DauphinDM/nife-packages`; signed by key `6956B753A5C1751DA32C42AB6CB270459AF64E01`; private key stored as repo secret `NIFE_GPG_PRIVATE_KEY`. |
+| Homebrew tap | `DauphinDM/homebrew-nife` | `Formula/nife.rb` builds the release source tarball; source copy under `packaging/indexes/homebrew-nife/`. |
+| Scoop bucket | `DauphinDM/scoop-nife` | `bucket/nife.json` installs the portable Windows ZIP; source copy under `packaging/indexes/scoop-nife/`. |
+| winget | `packaging/winget/` | Manifest set `DauphinDM.Nife` `0.5.0` for the portable ZIP; official `microsoft/winget-pkgs` PR attempt recorded in `plans/v0.7-indexes.md`. |
+| Chocolatey | `packaging/chocolatey/` | nuspec + install/uninstall scripts prepared; publishing needs a Chocolatey API key. |
+| Nix | root `flake.nix` + `flake.lock` | `nix build github:DauphinDM/nife#nife`; official nixpkgs PR blocked by missing LICENSE. |
+
+The repositories are built from release assets by
+`packaging/indexes/nife-packages/.github/workflows/publish.yml` using
+`scripts/build_repo.py`; the public key is served at the Pages root. The
+nife-packages workflow runs on a daily schedule and `workflow_dispatch` (trigger
+it after each release). Signing-key rotation: generate a new key, update
+`NIFE_GPG_PRIVATE_KEY` in `DauphinDM/nife-packages`, update the public key and
+fingerprint files in the repo, then rerun the workflow.
 
 ## Windows component manager
 
@@ -151,7 +173,9 @@ python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe
 ```
 
 The build needs MinGW-w64 (`x86_64-w64-mingw32-g++`, `windres`, `strip`),
-CMake, Git, Wine, Python 3, and the .NET 10 SDK. It cross-builds `nifec.exe`
+CMake, Git, Wine, Python 3, and the .NET 10 SDK. `build_portable.py` installs
+the `0.5.0` components from `NifeInstaller.exe` into a temporary Wine root and
+zips the staging tree for Scoop, winget, and Chocolatey. It cross-builds `nifec.exe`
 from the current worktree and from commit `8f69ed1` (`0.4.0`), publishes the
 engine host for `win-x64`, compiles `gameplay.dll`, embeds all payloads, and
 strips the result. Temporary build files stay outside the repository.

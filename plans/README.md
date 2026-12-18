@@ -7,5 +7,6 @@ These are the working plans and milestone notes kept alongside the code. They de
 - [v0.4 Vulkan](v0.4-vulkan.md) covers the Vulkan 1.0 3D renderer, SPIR-V shaders, swapchain window path, offscreen pixel verification, and the compiler built-ins added for native interop.
 - [v0.5 engine](v0.5-engine.md) covers `nifec --shared`, `export` functions, ELF shared objects, PE32+ DLLs, and the Unity-style C# engine host with its Nife gameplay plugin.
 - [v0.6 distribution](v0.6-distribution.md) covers versioned release metadata, Arch/AUR, Debian, RPM, AppImage, and Nix packages, and the Windows component-manager installer.
+- [v0.7 indexes](v0.7-indexes.md) covers signed GitHub Pages apt/dnf/pacman repositories, the Homebrew tap, Scoop bucket, winget/Chocolatey manifests, and official index submission checks.
 
 For current usage, see the [root README](../README.md), [examples guide](../examples/README.md), [library reference](../lib/README.md), [source map](../src/README.md), and [test notes](../tests/README.md).

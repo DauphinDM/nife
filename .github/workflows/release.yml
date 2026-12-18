@@ -135,10 +135,18 @@ jobs:
         run: python3 packaging/windows/build_installer.py
       - name: Test installer under Wine
         run: python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --require-gui
+      - name: Build portable Windows zip
+        run: |
+          version="$(cat VERSION)"
+          python3 packaging/windows/build_portable.py --installer dist/windows/NifeInstaller.exe
+          sha256sum "dist/windows/nife-${version}-windows-x64.zip" | awk '{print $1}' > "dist/windows/nife-${version}-windows-x64.zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-artifact
-          path: dist/windows/NifeInstaller.exe
+          path: |
+            dist/windows/NifeInstaller.exe
+            dist/windows/nife-*-windows-x64.zip
+            dist/windows/nife-*-windows-x64.zip.sha256
           if-no-files-found: error
 
   release:

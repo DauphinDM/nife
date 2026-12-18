@@ -39,10 +39,10 @@ generated files only go to `dist/`.
 
 `src` is deterministic (sorted entries, mtime 0, uid/gid 0, uname/gname
 `root`, gzip mtime 0). It excludes `.git`, `build`, `dist`, ignored temp
-artifacts, and `packaging/aur`: the AUR PKGBUILD stores the sha256 of this
-tarball, so including the PKGBUILD inside it would make the checksum
-self-referential. Everything else, including the other packaging metadata, is
-included. `dist/src/nife-0.5.0.tar.gz` is the file to upload as the GitHub
+artifacts, `packaging/aur`, and `packaging/indexes`: the AUR PKGBUILD and
+Homebrew formula store the sha256 of this tarball, so including them inside it
+would make the checksums self-referential. Everything else, including the
+other packaging metadata, is included. `dist/src/nife-0.5.0.tar.gz` is the file to upload as the GitHub
 release asset `nife-0.5.0.tar.gz`; its sha256 must match
 `packaging/aur/nife/PKGBUILD`.
 

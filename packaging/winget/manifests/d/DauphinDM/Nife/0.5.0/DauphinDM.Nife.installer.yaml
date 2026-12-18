@@ -1,0 +1,14 @@
+PackageIdentifier: DauphinDM.Nife
+PackageVersion: 0.5.0
+InstallerLocale: en-US
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: bin\nifec.exe
+  PortableCommandAlias: nifec
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/DauphinDM/nife/releases/download/v0.5.0/nife-0.5.0-windows-x64.zip
+  InstallerSha256: "39c4f7f5252cbcdababca4fb305da1ae64c702a523df57f8798bbe96c07bb70a"
+ManifestType: installer
+ManifestVersion: 1.12.0

@@ -39,11 +39,12 @@ NIX_IMAGE = os.environ.get("NIFE_NIX_IMAGE", "docker.io/nixos/nix:latest")
 ALL_FORMATS = ["tarball", "src", "arch", "deb", "rpm", "appimage", "nix"]
 
 # packaging/aur contains PKGBUILD files whose sha256sums identify the source
-# tarball. Including packaging/aur in that tarball would make the checksum
-# self-referential (and impossible to keep valid), so AUR metadata is excluded
-# from the release source archive. The files remain tracked in the repository
-# and in the AUR git repositories.
-SOURCE_EXTRA_PREFIXES = {"packaging/aur"}
+# tarball, and packaging/indexes contains standalone tap/bucket/repository
+# sources (including a Homebrew formula that checksums this tarball). Including
+# either in the source archive would make those checksums self-referential, so
+# they are excluded from the release source archive. The files remain tracked
+# in the repository and in their standalone repositories.
+SOURCE_EXTRA_PREFIXES = {"packaging/aur", "packaging/indexes"}
 
 
 def log(message: str) -> None:

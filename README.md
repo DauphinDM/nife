@@ -74,6 +74,59 @@ python3 packaging/windows/build_installer.py
 
 The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The Windows component manager is a static Win32 executable built with MinGW-w64, with payloads embedded for offline installs. The AUR `PKGBUILD` and `.SRCINFO` files are ready in [`packaging/aur/`](packaging/aur/); uploading them to AUR requires AUR account SSH access. See [`packaging/README.md`](packaging/README.md) for the full package matrix, install instructions, and tests.
 
+### Package repositories and indexes
+
+Signed APT, DNF/RPM, and pacman repositories are hosted on GitHub Pages at
+<https://dauphindm.github.io/nife-packages/> with the public signing key
+`https://dauphindm.github.io/nife-packages/nife-packages.asc` (fingerprint
+`6956B753A5C1751DA32C42AB6CB270459AF64E01`).
+
+Debian / Ubuntu:
+
+```sh
+sudo install -d /etc/apt/keyrings
+curl -fsSL https://dauphindm.github.io/nife-packages/nife-packages.asc | sudo gpg --dearmor -o /etc/apt/keyrings/nife.gpg
+echo "deb [signed-by=/etc/apt/keyrings/nife.gpg] https://dauphindm.github.io/nife-packages/apt stable main" | sudo tee /etc/apt/sources.list.d/nife.list
+sudo apt update && sudo apt install nife
+```
+
+Fedora / RHEL-family:
+
+```sh
+sudo tee /etc/yum.repos.d/nife.repo <<'EOF'
+[nife]
+name=Nife
+baseurl=https://dauphindm.github.io/nife-packages/rpm/x86_64
+enabled=1
+gpgcheck=1
+gpgkey=https://dauphindm.github.io/nife-packages/nife-packages.asc
+EOF
+sudo dnf install nife
+```
+
+Arch Linux:
+
+```sh
+curl -fsSL https://dauphindm.github.io/nife-packages/nife-packages.asc -o /tmp/nife-packages.asc
+sudo pacman-key --add /tmp/nife-packages.asc
+sudo pacman-key --lsign-key 6956B753A5C1751DA32C42AB6CB270459AF64E01
+sudo tee -a /etc/pacman.conf <<'EOF'
+[nife]
+SigLevel = Required DatabaseRequired
+Server = https://dauphindm.github.io/nife-packages/arch/x86_64
+EOF
+sudo pacman -Sy nife
+```
+
+If your keyring was never initialized, run `sudo pacman-key --init && sudo pacman-key --populate archlinux` before adding the key.
+
+Other indexes:
+
+- Homebrew tap: `brew tap DauphinDM/nife && brew install nife`
+- Scoop bucket: `scoop bucket add nife https://github.com/DauphinDM/scoop-nife && scoop install nife`
+- Nix flake: `nix build github:DauphinDM/nife#nife`
+- winget and Chocolatey manifests live under [`packaging/winget/`](packaging/winget/README.md) and [`packaging/chocolatey/`](packaging/chocolatey/README.md); official submissions depend on account/license acceptance.
+
 ## Hello, Nife
 
 Save this as `hello.nife`:

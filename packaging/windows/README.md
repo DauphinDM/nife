@@ -12,7 +12,11 @@ From the repository root on a Linux host:
 python3 packaging/windows/build_installer.py
 ```
 
-Output: `dist/windows/NifeInstaller.exe` (ignored by git).
+Output: `dist/windows/NifeInstaller.exe` (ignored by git). After building the
+installer, `python3 packaging/windows/build_portable.py` installs `0.5.0` with
+all components into a temporary Wine root and writes the portable
+`dist/windows/nife-0.5.0-windows-x64.zip` used by the Scoop, winget, and
+Chocolatey manifests.
 
 Requirements:
 

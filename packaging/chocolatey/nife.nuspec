@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>nife</id>
+    <version>0.5.0</version>
+    <title>Nife</title>
+    <authors>DauphinDM</authors>
+    <owners>DauphinDM</owners>
+    <projectUrl>https://github.com/DauphinDM/nife</projectUrl>
+    <projectSourceUrl>https://github.com/DauphinDM/nife</projectSourceUrl>
+    <packageSourceUrl>https://github.com/DauphinDM/nife</packageSourceUrl>
+    <docsUrl>https://github.com/DauphinDM/nife/blob/main/README.md</docsUrl>
+    <bugTrackerUrl>https://github.com/DauphinDM/nife/issues</bugTrackerUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <license>LicenseRef-Nife</license>
+    <description>Compiler for the Nife programming language. Installs the portable Windows x64 toolchain and exposes nifec on PATH.</description>
+    <summary>Compiler for the Nife programming language</summary>
+    <releaseNotes>https://github.com/DauphinDM/nife/releases/tag/v0.5.0</releaseNotes>
+    <tags>nife compiler programming-language</tags>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
