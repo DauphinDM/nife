@@ -1,0 +1,4 @@
+// expect-error: E0305
+namespace Bad;
+public void F(void x) { }
+public i32 Main() { return 0; }

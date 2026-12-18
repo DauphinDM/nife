@@ -1,0 +1,6 @@
+// expect-error: E0340
+namespace Bad;
+public i32 F(i32 x) {
+    if (x > 0) { return 1; }
+}
+public i32 Main() { return F(1); }

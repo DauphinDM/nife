@@ -1,0 +1,17 @@
+// expect-exit: 42
+namespace Tests;
+
+public bool IsHigh(u32 x) => x >= 0x80000000;
+public u32 TopBit() => 0x80000000;
+public bool Not(bool b) => !b;
+
+public i32 Main() {
+    if (!IsHigh(TopBit())) { return 1; }
+    if (IsHigh(7)) { return 2; }
+    if (Not(true)) { return 3; }
+    if (!Not(false)) { return 4; }
+    bool eq = (1 + 1 == 2) == true;
+    if (!eq) { return 5; }
+    if ((3 != 4) != true) { return 6; }
+    return 42;
+}

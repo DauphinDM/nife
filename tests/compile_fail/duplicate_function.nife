@@ -1,0 +1,5 @@
+// expect-error: E0306
+namespace Bad;
+public i32 F() { return 1; }
+public i32 F() { return 2; }
+public i32 Main() { return 0; }

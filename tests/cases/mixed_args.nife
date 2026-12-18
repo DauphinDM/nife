@@ -1,0 +1,20 @@
+// expect-exit: 42
+namespace Tests;
+
+public i32 Check(bool a, u32 b, i32 c, i64 d, bool e, i32 f, u32 g, i64 h, bool i, i32 j) {
+    if (!a) { return 1; }
+    if (b != 4294967295) { return 2; }
+    if (c != -123456) { return 3; }
+    if (d != -5000000000) { return 4; }
+    if (!e) { return 5; }
+    if (f != 77) { return 6; }
+    if (g != 2147483648) { return 7; }
+    if (h != 9000000000) { return 8; }
+    if (!i) { return 9; }
+    if (j != -9) { return 10; }
+    return 42;
+}
+
+public i32 Main() {
+    return Check(true, 0xFFFFFFFF, -123456, -5000000000, true, 77, 0x80000000, 9000000000, true, -9);
+}

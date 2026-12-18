@@ -1,0 +1,5 @@
+// expect-error: E0330
+namespace Bad;
+public i32 Main() {
+    return Nope(1);
+}

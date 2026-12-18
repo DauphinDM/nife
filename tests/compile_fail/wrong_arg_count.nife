@@ -1,0 +1,4 @@
+// expect-error: E0331
+namespace Bad;
+public i32 F(i32 a) { return a; }
+public i32 Main() { return F(1, 2); }

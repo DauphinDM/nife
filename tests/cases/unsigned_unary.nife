@@ -1,0 +1,18 @@
+// expect-exit: 42
+namespace Tests;
+
+public i32 Main() {
+    u32 x = -1;
+    if (x != 0xFFFFFFFF) { return 1; }
+    if (x + 1 != 0) { return 2; }
+    u64 y = -1;
+    if (y != 18446744073709551615) { return 3; }
+    if (y / 3 != 6148914691236517205) { return 4; }
+    if (+5 != 5) { return 5; }
+    if (-(-5) != 5) { return 6; }
+    if (~x != 0) { return 7; }
+    i64 neg = -9223372036854775808;
+    if (neg >= 0) { return 8; }
+    if (neg / -2 != 4611686018427387904) { return 9; }
+    return 42;
+}

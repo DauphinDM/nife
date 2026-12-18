@@ -1,0 +1,46 @@
+#pragma once
+
+#include "frontend/ast.h"
+#include "frontend/token.h"
+
+#include <vector>
+
+namespace nife {
+
+class Parser {
+public:
+    Parser(std::vector<Token> tokens, Diagnostics& diagnostics);
+
+    Program parse();
+
+private:
+    const Token& peek(std::size_t ahead = 0) const;
+    const Token& advance();
+    bool at(TokenKind kind) const;
+    bool match(TokenKind kind);
+    bool atEnd() const;
+    void errorAt(const Token& tok, const std::string& code, const std::string& message);
+    void errorHere(const std::string& code, const std::string& message);
+    Token expect(TokenKind kind, const std::string& what);
+    std::string parseQualifiedName();
+
+    Type parseType();
+    std::unique_ptr<Function> parseFunction(bool isPublic);
+    std::unique_ptr<Stmt> parseBlock();
+    std::unique_ptr<Stmt> parseStatement();
+    std::unique_ptr<Stmt> parseVarDecl(bool isMut);
+    std::unique_ptr<Expr> parseExpr();
+    std::unique_ptr<Expr> parseAssignment();
+    std::unique_ptr<Expr> parseTernary();
+    std::unique_ptr<Expr> parseBinary(int minPrec);
+    std::unique_ptr<Expr> parseUnary();
+    std::unique_ptr<Expr> parsePrimary();
+    std::unique_ptr<Expr> parseCall(std::string name, SourceLoc loc);
+    void skipUnsupportedItem();
+
+    std::vector<Token> tokens_;
+    std::size_t pos_ = 0;
+    Diagnostics& diags_;
+};
+
+}

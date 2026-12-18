@@ -1,0 +1,6 @@
+// expect-error: E0344
+namespace Bad;
+public i32 Main() {
+    continue;
+    return 0;
+}

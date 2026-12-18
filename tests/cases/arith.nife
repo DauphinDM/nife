@@ -1,0 +1,71 @@
+// expect-exit: 42
+namespace Tests;
+
+public i32 Fib(i32 n) => n < 2 ? n : Fib(n - 1) + Fib(n - 2);
+public i32 Double(i32 x) => x * 2;
+public void Noop() { return; }
+
+public i32 Main() {
+    i32 a = -17;
+    i32 b = 5;
+    if (a / b != -3) { return 1; }
+    if (a % b != -2) { return 2; }
+    if (17 / -5 != -3) { return 3; }
+    if (17 % -5 != 2) { return 4; }
+    if (2147483647 + 1 != -2147483648) { return 5; }
+    if ((1 << 31) != -2147483648) { return 6; }
+    if ((-64) >> 2 != -16) { return 7; }
+    if ((~0) != -1) { return 8; }
+    if ((1 << 4 | 3) != 19) { return 9; }
+    if ((255 & 15) != 15) { return 10; }
+    if ((8 ^ 3) != 11) { return 11; }
+
+    u32 u = 0xFFFFFFFF;
+    if (u / 3 != 1431655765) { return 12; }
+    if (u % 3 != 0) { return 13; }
+    if (!(u > 2147483648)) { return 14; }
+    u32 high = 0x80000000;
+    if ((high >> 1) != 0x40000000) { return 15; }
+
+    i64 big = -9223372036854775807 - 1;
+    if (big / 2 != -4611686018427387904) { return 16; }
+    if (big % 2 != 0) { return 17; }
+    if ((big >> 32) != -2147483648) { return 18; }
+    u64 ubig = 18446744073709551615;
+    if (ubig / 2 != 9223372036854775807) { return 19; }
+    if ((ubig >> 63) != 1) { return 20; }
+
+    bool sc1 = false && (1 / 0 == 0);
+    bool sc2 = true || (1 / 0 == 0);
+    if (sc1) { return 21; }
+    if (!sc2) { return 22; }
+    if (!(true && !false)) { return 23; }
+    if ((11 > 2 ? 7 : 9) != 7) { return 24; }
+
+    mut i32 z = 10;
+    z += 5;
+    z *= 2;
+    z -= 4;
+    z /= 2;
+    z %= 7;
+    if (z != 6) { return 25; }
+
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < 20) {
+        i = i + 1;
+        if (i % 2 != 0) { continue; }
+        if (i > 10) { break; }
+        sum = sum + i;
+    }
+    if (sum != 30) { return 26; }
+
+    if (Fib(10) != 55) { return 27; }
+    if (Double(Fib(6)) != 16) { return 28; }
+    if (Double(21) != 42) { return 29; }
+    Noop();
+    if (0x10 != 16) { return 30; }
+    if (0b1010 != 10) { return 31; }
+    if (1_000 != 1000) { return 32; }
+    return 42;
+}

@@ -1,0 +1,3 @@
+// expect-error: E0353
+namespace Bad;
+public i64 Main() { return 0; }

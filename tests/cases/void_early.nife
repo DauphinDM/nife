@@ -1,0 +1,13 @@
+// expect-exit: 42
+namespace Tests;
+
+public void Pick(bool first) {
+    if (first) { return; }
+    return;
+}
+
+public i32 Main() {
+    Pick(true);
+    Pick(false);
+    return 42;
+}

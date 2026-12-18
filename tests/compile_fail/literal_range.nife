@@ -1,0 +1,6 @@
+// expect-error: E0302
+namespace Bad;
+public i32 Main() {
+    i32 x = 2147483648;
+    return 0;
+}

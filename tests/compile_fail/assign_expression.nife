@@ -1,0 +1,7 @@
+// expect-error: E0322
+namespace Bad;
+public i32 Main() {
+    mut i32 x = 1;
+    (x + 1) = 3;
+    return x;
+}

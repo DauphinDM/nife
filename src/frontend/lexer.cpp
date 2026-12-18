@@ -1,0 +1,271 @@
+#include "frontend/lexer.h"
+
+#include <cctype>
+#include <limits>
+#include <unordered_map>
+
+namespace nife {
+
+Lexer::Lexer(std::string source, Diagnostics& diagnostics)
+    : source_(std::move(source)), diags_(diagnostics) {}
+
+bool Lexer::atEnd() const { return pos_ >= source_.size(); }
+
+char Lexer::peek(std::size_t ahead) const {
+    const std::size_t i = pos_ + ahead;
+    return i < source_.size() ? source_[i] : '\0';
+}
+
+char Lexer::advance() {
+    const char c = source_[pos_++];
+    if (c == '\n') {
+        ++line_;
+        col_ = 1;
+    } else {
+        ++col_;
+    }
+    return c;
+}
+
+void Lexer::skipSpaceAndComments() {
+    for (;;) {
+        while (!atEnd() && std::isspace(static_cast<unsigned char>(peek()))) advance();
+        if (peek() == '/' && peek(1) == '/') {
+            while (!atEnd() && peek() != '\n') advance();
+            continue;
+        }
+        if (peek() == '/' && peek(1) == '*') {
+            const SourceLoc start = {line_, col_, pos_};
+            advance();
+            advance();
+            bool closed = false;
+            while (!atEnd()) {
+                if (peek() == '*' && peek(1) == '/') {
+                    advance();
+                    advance();
+                    closed = true;
+                    break;
+                }
+                advance();
+            }
+            if (!closed) diags_.error(start, "E0101", "unterminated block comment");
+            continue;
+        }
+        break;
+    }
+}
+
+Token Lexer::lexIdentifierOrKeyword() {
+    Token t;
+    t.loc = {line_, col_, pos_};
+    const std::size_t start = pos_;
+    while (!atEnd()) {
+        const unsigned char c = static_cast<unsigned char>(peek());
+        if (!std::isalnum(c) && c != '_') break;
+        advance();
+    }
+    t.text = source_.substr(start, pos_ - start);
+    static const std::unordered_map<std::string, TokenKind> keywords = {
+        {"namespace", TokenKind::Namespace}, {"using", TokenKind::Using},
+        {"public", TokenKind::Public}, {"private", TokenKind::Private},
+        {"static", TokenKind::Static}, {"struct", TokenKind::Struct},
+        {"enum", TokenKind::Enum}, {"interface", TokenKind::Interface},
+        {"impl", TokenKind::Impl}, {"in", TokenKind::In},
+        {"ref", TokenKind::Ref}, {"mut", TokenKind::Mut},
+        {"this", TokenKind::This}, {"as", TokenKind::As},
+        {"match", TokenKind::Match}, {"if", TokenKind::If},
+        {"else", TokenKind::Else}, {"while", TokenKind::While},
+        {"break", TokenKind::Break}, {"continue", TokenKind::Continue},
+        {"return", TokenKind::Return}, {"true", TokenKind::True},
+        {"false", TokenKind::False},
+    };
+    const auto it = keywords.find(t.text);
+    t.kind = it == keywords.end() ? TokenKind::Identifier : it->second;
+    return t;
+}
+
+Token Lexer::lexNumber() {
+    Token t;
+    t.loc = {line_, col_, pos_};
+    const std::size_t start = pos_;
+    int base = 10;
+    if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
+        base = 16;
+        advance();
+        advance();
+    } else if (peek() == '0' && (peek(1) == 'b' || peek(1) == 'B')) {
+        base = 2;
+        advance();
+        advance();
+    }
+
+    std::uint64_t value = 0;
+    bool anyDigit = false;
+    bool overflow = false;
+    while (!atEnd()) {
+        const char c = peek();
+        if (c == '_') {
+            advance();
+            continue;
+        }
+        int digit = -1;
+        if (c >= '0' && c <= '9') digit = c - '0';
+        else if (base == 16 && c >= 'a' && c <= 'f') digit = 10 + (c - 'a');
+        else if (base == 16 && c >= 'A' && c <= 'F') digit = 10 + (c - 'A');
+        if (digit < 0 || digit >= base) break;
+        anyDigit = true;
+        advance();
+        const std::uint64_t v = static_cast<std::uint64_t>(digit);
+        if (value > (std::numeric_limits<std::uint64_t>::max() - v) / static_cast<std::uint64_t>(base)) {
+            overflow = true;
+        } else {
+            value = value * static_cast<std::uint64_t>(base) + v;
+        }
+    }
+    if (!anyDigit) {
+        diags_.error(t.loc, "E0102", "integer literal has no digits");
+    }
+    if (!atEnd()) {
+        const unsigned char c = static_cast<unsigned char>(peek());
+        if (std::isalpha(c) || c == '_') {
+            const SourceLoc bad = {line_, col_, pos_};
+            while (!atEnd()) {
+                const unsigned char d = static_cast<unsigned char>(peek());
+                if (!std::isalnum(d) && d != '_') break;
+                advance();
+            }
+            diags_.error(bad, "E0103", "integer literal suffixes are not supported");
+        }
+    }
+    t.kind = TokenKind::Integer;
+    t.text = source_.substr(start, pos_ - start);
+    t.intValue = value;
+    t.intOverflow = overflow;
+    return t;
+}
+
+Token Lexer::lexString() {
+    Token t;
+    t.loc = {line_, col_, pos_};
+    advance();
+    std::string value;
+    bool closed = false;
+    bool reported = false;
+    while (!atEnd()) {
+        char c = advance();
+        if (c == '"') {
+            closed = true;
+            break;
+        }
+        if (c == '\n') {
+            diags_.error(t.loc, "E0104", "unterminated string literal");
+            reported = true;
+            break;
+        }
+        if (c == '\\') {
+            if (atEnd()) break;
+            char e = advance();
+            switch (e) {
+                case 'n': value.push_back('\n'); break;
+                case 'r': value.push_back('\r'); break;
+                case 't': value.push_back('\t'); break;
+                case '\\': value.push_back('\\'); break;
+                case '"': value.push_back('"'); break;
+                case '0': value.push_back('\0'); break;
+                default: value.push_back(e); break;
+            }
+        } else {
+            value.push_back(c);
+        }
+    }
+    if (!closed && !reported) diags_.error(t.loc, "E0104", "unterminated string literal");
+    t.kind = TokenKind::StringLiteral;
+    t.text = std::move(value);
+    return t;
+}
+
+std::vector<Token> Lexer::lex() {
+    std::vector<Token> tokens;
+    for (;;) {
+        skipSpaceAndComments();
+        if (atEnd()) {
+            Token eof;
+            eof.kind = TokenKind::End;
+            eof.loc = {line_, col_, pos_};
+            tokens.push_back(std::move(eof));
+            break;
+        }
+        const char c = peek();
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            tokens.push_back(lexIdentifierOrKeyword());
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+            tokens.push_back(lexNumber());
+            continue;
+        }
+        if (c == '"') {
+            tokens.push_back(lexString());
+            continue;
+        }
+
+        Token t;
+        t.loc = {line_, col_, pos_};
+        auto emit = [&](TokenKind kind, std::size_t len) {
+            t.kind = kind;
+            t.text = source_.substr(pos_, len);
+            for (std::size_t i = 0; i < len; ++i) advance();
+            tokens.push_back(std::move(t));
+        };
+
+        const char n = peek(1);
+        if (c == '&' && n == '&') { emit(TokenKind::AmpAmp, 2); continue; }
+        if (c == '|' && n == '|') { emit(TokenKind::PipePipe, 2); continue; }
+        if (c == '=' && n == '=') { emit(TokenKind::EqEq, 2); continue; }
+        if (c == '!' && n == '=') { emit(TokenKind::BangEq, 2); continue; }
+        if (c == '<' && n == '=') { emit(TokenKind::Le, 2); continue; }
+        if (c == '>' && n == '=') { emit(TokenKind::Ge, 2); continue; }
+        if (c == '<' && n == '<') { emit(TokenKind::LtLt, 2); continue; }
+        if (c == '>' && n == '>') { emit(TokenKind::GtGt, 2); continue; }
+        if (c == '=' && n == '>') { emit(TokenKind::Arrow, 2); continue; }
+        if (c == '+' && n == '=') { emit(TokenKind::PlusEq, 2); continue; }
+        if (c == '-' && n == '=') { emit(TokenKind::MinusEq, 2); continue; }
+        if (c == '*' && n == '=') { emit(TokenKind::StarEq, 2); continue; }
+        if (c == '/' && n == '=') { emit(TokenKind::SlashEq, 2); continue; }
+        if (c == '%' && n == '=') { emit(TokenKind::PercentEq, 2); continue; }
+
+        switch (c) {
+            case '+': emit(TokenKind::Plus, 1); break;
+            case '-': emit(TokenKind::Minus, 1); break;
+            case '*': emit(TokenKind::Star, 1); break;
+            case '/': emit(TokenKind::Slash, 1); break;
+            case '%': emit(TokenKind::Percent, 1); break;
+            case '&': emit(TokenKind::Amp, 1); break;
+            case '|': emit(TokenKind::Pipe, 1); break;
+            case '^': emit(TokenKind::Caret, 1); break;
+            case '~': emit(TokenKind::Tilde, 1); break;
+            case '!': emit(TokenKind::Bang, 1); break;
+            case '=': emit(TokenKind::Eq, 1); break;
+            case '<': emit(TokenKind::Lt, 1); break;
+            case '>': emit(TokenKind::Gt, 1); break;
+            case '?': emit(TokenKind::Question, 1); break;
+            case ':': emit(TokenKind::Colon, 1); break;
+            case '.': emit(TokenKind::Dot, 1); break;
+            case ',': emit(TokenKind::Comma, 1); break;
+            case ';': emit(TokenKind::Semicolon, 1); break;
+            case '(': emit(TokenKind::LParen, 1); break;
+            case ')': emit(TokenKind::RParen, 1); break;
+            case '{': emit(TokenKind::LBrace, 1); break;
+            case '}': emit(TokenKind::RBrace, 1); break;
+            case '[': emit(TokenKind::LBracket, 1); break;
+            case ']': emit(TokenKind::RBracket, 1); break;
+            default:
+                diags_.error(t.loc, "E0100", std::string("unexpected character '") + c + "'");
+                advance();
+                break;
+        }
+    }
+    return tokens;
+}
+
+}

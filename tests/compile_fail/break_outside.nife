@@ -1,0 +1,6 @@
+// expect-error: E0343
+namespace Bad;
+public i32 Main() {
+    break;
+    return 0;
+}

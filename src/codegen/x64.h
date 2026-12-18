@@ -1,0 +1,85 @@
+#pragma once
+
+#include "machine/module.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace nife::x64 {
+
+enum class Reg : std::uint8_t {
+    RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7,
+    R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15
+};
+
+enum class Cond { E, NE, L, LE, G, GE, B, BE, A, AE };
+enum class ShiftOp { Shl, Shr, Sar };
+
+class Assembler {
+public:
+    std::vector<std::uint8_t> code;
+    std::vector<CallFixup> calls;
+    std::vector<IatFixup> iatFixups;
+
+    std::uint32_t newLabel();
+    void bind(std::uint32_t label);
+    void finalizeLabels();
+
+    void jmpLabel(std::uint32_t label);
+    void jzLabel(std::uint32_t label);
+    void jnzLabel(std::uint32_t label);
+    void callSymbol(const std::string& target);
+    void callIat(const std::string& symbol);
+
+    void pushRbp();
+    void popRbp();
+    void movRbpRsp();
+    void movRspRbp();
+    void ret();
+    void ud2();
+    void syscall();
+    void subRspImm8(std::uint8_t imm);
+    void subRspImm32(std::uint32_t imm);
+
+    void movRr(Reg dst, Reg src, bool is64);
+    void movRi(Reg dst, std::uint64_t imm, bool is64);
+    void movLoad(Reg dst, Reg base, std::int32_t disp, bool is64);
+    void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
+
+    void addRr(Reg dst, Reg src, bool is64);
+    void subRr(Reg dst, Reg src, bool is64);
+    void andRr(Reg dst, Reg src, bool is64);
+    void orRr(Reg dst, Reg src, bool is64);
+    void xorRr(Reg dst, Reg src, bool is64);
+    void cmpRr(Reg dst, Reg src, bool is64);
+    void testRr(Reg r, bool is64);
+    void imulRr(Reg dst, Reg src, bool is64);
+    void cqo();
+    void cdq();
+    void idivR(Reg src, bool is64);
+    void divR(Reg src, bool is64);
+    void negR(Reg dst, bool is64);
+    void notR(Reg dst, bool is64);
+    void shiftCl(ShiftOp op, Reg dst, bool is64);
+    void setccAl(Cond cond);
+    void xorEaxImm32(std::uint32_t imm);
+
+private:
+    struct LabelFixup {
+        std::uint32_t dispOffset = 0;
+        std::uint32_t label = 0;
+    };
+
+    void u8(std::uint8_t v);
+    void u32(std::uint32_t v);
+    void rex(bool w, bool r, bool x, bool b);
+    void modrmReg(int regField, int rmField);
+    void modrmMem(int regField, Reg base, std::int32_t disp);
+    void patchU32(std::uint32_t offset, std::uint32_t v);
+
+    std::vector<std::uint32_t> labelOffsets_;
+    std::vector<LabelFixup> labelFixups_;
+};
+
+}

@@ -1,0 +1,21 @@
+// expect-exit: 42
+namespace Tests;
+
+public i32 Main() {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < 5) {
+        i = i + 1;
+        mut i32 j = 0;
+        while (j < 5) {
+            j = j + 1;
+            if (j == 2) { continue; }
+            if (j == 4) { break; }
+            total = total + i * 10 + j;
+        }
+        if (i == 3) { continue; }
+        total = total + 1;
+    }
+    if (total != 324) { return 1; }
+    return 42;
+}

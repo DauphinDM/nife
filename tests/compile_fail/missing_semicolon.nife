@@ -1,0 +1,6 @@
+// expect-error: E0200
+namespace Bad;
+public i32 Main() {
+    i32 x = 1
+    return x;
+}
