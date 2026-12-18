@@ -1,0 +1,52 @@
+# Compiler source
+
+`nifec` is a C++20 compiler with no third-party dependencies and no OS-specific headers. It uses only the C++ standard library. It parses and type-checks `.nife` files, lowers the checked syntax tree to x86-64 machine code, and emits an executable image directly.
+
+```text
+.nife files
+    -> lexer -> parser -> typed AST -> semantic analysis
+                                              -> x86-64 code generation
+                                                    -> ELF64 (Linux) or PE32+ (Windows)
+```
+
+## Source map
+
+| Path | Role |
+| --- | --- |
+| `src/main.cpp` | Calls the driver and returns its exit status. |
+| `src/driver/` | Parses command-line options, reads all source files, reports diagnostics per file, protects source files from being overwritten, and writes the output executable. |
+| `src/frontend/` | Lexer, tokens, recursive-descent parser, AST, semantic analysis, and the compiler built-in signatures. |
+| `src/codegen/` | x86-64 instruction encoder, SSE2 float operations, AST lowering, and emitters for compiler runtime routines. |
+| `src/binary/` | ELF64 and PE32+ image layout, sections, segments, imports, and relocations. |
+| `src/machine/` | Small shared `MachineModule` contract between code generation and the binary emitters. |
+| `src/support/` | Diagnostic formatting, source locations, and little-endian byte writing. |
+
+## What happens to a program
+
+The frontend reads each input file with its own `namespace` and `using` directives. It checks names, types, mutability, buffer ownership and borrows, unsafe-call rules, and return paths. Function calls are resolved to either a local function, a compiler built-in, or a native import.
+
+Code generation keeps function values in stack slots. Calls follow the target ABI: System V AMD64 on Linux and Windows x64 on Windows, including floating-point register arguments. Temporary slots are reused between expressions to keep frames small, and larger frames get stack probes on Windows. Only runtime routines that are actually reachable from `Main` are emitted.
+
+The result is a `MachineModule` containing `.text`, entry information, symbols, call fixups, and import records. The target emitters turn that into standalone binary bytes:
+
+- `src/binary/elf_emitter.cpp` writes static ELF64 executables when no native imports are present. Explicit native imports produce a dynamic ELF64 that enters through glibc and uses eager `GLOB_DAT` relocations.
+- `src/binary/pe_emitter.cpp` writes PE32+ executables with `.text` and `.idata`, one import descriptor per DLL, and patched IAT call sites.
+
+The driver writes the bytes itself. Linux output gets execute permission bits on the host filesystem; no linker or system compiler runs as part of `nifec`.
+
+## Runtime routines
+
+Some built-ins have small machine-code implementations emitted into the output only when called:
+
+- `runtime_io.cpp` handles console and file I/O, UTF-8 Windows paths, formatted integers, and booleans.
+- `runtime_args.cpp` reads UTF-8 arguments from the process stack on Linux and builds a decoded argument block on Windows.
+- `runtime_memory.cpp` implements buffer allocation, release, bounds-checked access, and string operations.
+- `float.cpp` implements SSE/SSE2 scalar conversions, arithmetic, and comparisons for `f32` and `f64`.
+
+On Linux, startup ignores `SIGPIPE` before calling `Main`. Static programs then leave with the `exit_group` syscall. Dynamic programs go through glibc's startup with a small C `main` wrapper so libc buffered output is flushed normally. Windows startup calls `Main` and then `ExitProcess`.
+
+## Known limits
+
+The compiler does not have an intermediate representation or register allocator yet; it lowers typed syntax directly to frame slots. It has no DWARF debug info, Windows unwind metadata, base relocations, or support for aggregate/variadic native calls.
+
+The compiler recognizes and rejects `struct`, `enum`, `interface`, and `impl` items for now. Generics, `match`, `Option`, and `Result` are not implemented. See [`plans/README.md`](../plans/README.md) for milestone notes and [`lib/README.md`](../lib/README.md) for the language and library reference.
