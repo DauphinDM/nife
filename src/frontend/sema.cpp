@@ -6,7 +6,27 @@ namespace {
 
 bool isUntypedIntExpr(const Expr& e) {
     if (e.kind == Expr::Kind::IntLit) return true;
-    return e.kind == Expr::Kind::Unary && e.op == TokenKind::Minus && e.a && e.a->kind == Expr::Kind::IntLit;
+    if (e.kind == Expr::Kind::Unary && (e.op == TokenKind::Minus || e.op == TokenKind::Plus || e.op == TokenKind::Tilde) && e.a) {
+        return isUntypedIntExpr(*e.a);
+    }
+    if (e.kind == Expr::Kind::Binary && e.a && e.b) {
+        switch (e.op) {
+            case TokenKind::Plus:
+            case TokenKind::Minus:
+            case TokenKind::Star:
+            case TokenKind::Slash:
+            case TokenKind::Percent:
+            case TokenKind::Amp:
+            case TokenKind::Pipe:
+            case TokenKind::Caret:
+            case TokenKind::LtLt:
+            case TokenKind::GtGt:
+                return isUntypedIntExpr(*e.a) && isUntypedIntExpr(*e.b);
+            default:
+                return false;
+        }
+    }
+    return false;
 }
 
 const char* opSpelling(TokenKind k) {

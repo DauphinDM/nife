@@ -55,7 +55,7 @@ Both targets exit with status `95`. The seven-argument call exercises register a
 
 ## Language Supported in This Slice
 
-- **Types:** `i32`, `i64`, `u32`, `u64`, `bool`, `void`; aliases `isize` → `i64`, `usize` → `u64`.
+- **Types:** `i32`, `i64`, `u32`, `u64`, `bool`, `void`; aliases `isize` → `i64`, `usize` → `u64`. Explicit types are required; there are no implicit numeric conversions. Unsuffixed integer literals take the expected integer type and are range-checked; a literal-only integer expression with no surrounding typed context defaults to `i32`.
 - **Bindings:** immutable by default (`i32 x = 1;`), mutable with `mut` (`mut i32 x = 1;`). Assignment requires `mut`; parameters are immutable. No shadowing within a function.
 - **Functions:** free functions, visibility modifiers, multiple parameters, recursion, `void` or scalar return types, block bodies and expression-bodied functions (`public i32 F(i32 x) => x * 2;`). No overloading.
 - **Entry point:** exactly one public free function `i32 Main()` or `void Main()`. `public` is enforced for `Main`; other `public`/`private` modifiers are parsed but visibility is not enforced beyond that.

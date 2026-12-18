@@ -1,0 +1,13 @@
+// expect-exit: 42
+namespace T;
+public i32 Main() {
+    i32 a = -5; i32 b = 3;
+    if (!(a < b && a <= a && b > a && b >= b && !(a > b) && !(b < a) && !(a == b) && a != b)) { return 1; }
+    u32 x = 5; u32 y = 7;
+    if (!(x < y && x <= x && y > x && y >= y && !(x > y) && !(y < x) && x != y && !(x == y))) { return 2; }
+    i64 c = -5000000000; i64 d = 3;
+    if (!(c < d && c <= c && d > c && d >= d && !(c > d) && !(d < c))) { return 3; }
+    u64 p = 9000000000; u64 q = 3;
+    if (!(p < 9000000001 && p > q && p >= p && q <= q && !(p < q))) { return 4; }
+    return 42;
+}
