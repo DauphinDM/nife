@@ -1,0 +1,48 @@
+namespace Statistics;
+using std;
+
+public bool MinMax(in buffer data, ref i32 minimum, ref i32 maximum) {
+    i32 bytes = Buffer.Length(in data);
+    if (bytes == 0 || bytes % 4 != 0) { return false; }
+    minimum = Buffer.Read32(in data, 0);
+    maximum = minimum;
+    mut i32 pos = 4;
+    while (pos < bytes) {
+        i32 value = Buffer.Read32(in data, pos);
+        if (value < minimum) { minimum = value; }
+        if (value > maximum) { maximum = value; }
+        pos += 4;
+    }
+    return true;
+}
+
+public bool Mean(in buffer data, ref f64 result) {
+    i32 bytes = Buffer.Length(in data);
+    if (bytes == 0 || bytes % 4 != 0) { return false; }
+    mut i64 sum = 0;
+    mut i32 pos = 0;
+    while (pos < bytes) {
+        sum += Buffer.Read32(in data, pos) as i64;
+        pos += 4;
+    }
+    result = (sum as f64) / ((bytes / 4) as f64);
+    return true;
+}
+
+public bool Variance(in buffer data, ref f64 result) {
+    mut f64 mean = 0.0;
+    if (!Mean(in data, ref mean)) { return false; }
+    mut f64 sum = 0.0;
+    mut f64 correction = 0.0;
+    mut i32 pos = 0;
+    while (pos < Buffer.Length(in data)) {
+        f64 delta = (Buffer.Read32(in data, pos) as f64) - mean;
+        f64 term = delta * delta - correction;
+        f64 total = sum + term;
+        correction = (total - sum) - term;
+        sum = total;
+        pos += 4;
+    }
+    result = sum / ((pos / 4) as f64);
+    return true;
+}

@@ -1,0 +1,55 @@
+namespace DateTime;
+using std;
+
+public bool IsLeapYear(i32 year) {
+    return year >= 1 && year <= 9999 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+}
+
+public i32 DaysInMonth(i32 year, i32 month) {
+    if (year < 1 || year > 9999 || month < 1 || month > 12) { return 0; }
+    if (month == 2) { return IsLeapYear(year) ? 29 : 28; }
+    if (month == 4 || month == 6 || month == 9 || month == 11) { return 30; }
+    return 31;
+}
+
+public bool IsValid(i32 year, i32 month, i32 day) {
+    return day > 0 && day <= DaysInMonth(year, month);
+}
+
+private i32 StartOfYear(i32 year) {
+    i32 y = year - 1;
+    return y * 365 + y / 4 - y / 100 + y / 400 - 719162;
+}
+
+public bool ToEpochDay(i32 year, i32 month, i32 day, ref i32 result) {
+    if (!IsValid(year, month, day)) { return false; }
+    mut i32 days = StartOfYear(year) + day - 1;
+    mut i32 m = 1;
+    while (m < month) {
+        days += DaysInMonth(year, m);
+        m += 1;
+    }
+    result = days;
+    return true;
+}
+
+public bool FromEpochDay(i32 days, ref i32 year, ref i32 month, ref i32 day) {
+    if (days < StartOfYear(1) || days >= StartOfYear(10000)) { return false; }
+    mut i32 lo = 1;
+    mut i32 hi = 10000;
+    while (hi - lo > 1) {
+        i32 mid = (lo + hi) / 2;
+        if (StartOfYear(mid) <= days) { lo = mid; }
+        else { hi = mid; }
+    }
+    mut i32 rest = days - StartOfYear(lo);
+    mut i32 m = 1;
+    while (rest >= DaysInMonth(lo, m)) {
+        rest -= DaysInMonth(lo, m);
+        m += 1;
+    }
+    year = lo;
+    month = m;
+    day = rest + 1;
+    return true;
+}

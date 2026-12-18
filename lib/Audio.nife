@@ -1,0 +1,68 @@
+namespace Audio;
+using std;
+
+public i32 SampleCount(in buffer pcm) {
+    i32 bytes = Buffer.Length(in pcm);
+    return bytes % 2 == 0 ? bytes / 2 : 0;
+}
+
+private i32 Read(in buffer pcm, i32 offset) {
+    i32 bits = pcm[offset] | (pcm[offset + 1] << 8);
+    return bits >= 32768 ? bits - 65536 : bits;
+}
+
+private void Write(ref buffer pcm, i32 offset, i32 value) {
+    i32 sample = value < -32768 ? -32768 : (value > 32767 ? 32767 : value);
+    pcm[offset] = sample & 255;
+    pcm[offset + 1] = (sample >> 8) & 255;
+}
+
+public bool GetSample(in buffer pcm, i32 index, ref i32 value) {
+    if (index < 0 || index >= SampleCount(in pcm)) { return false; }
+    value = Read(in pcm, index * 2);
+    return true;
+}
+
+public bool SetSample(ref buffer pcm, i32 index, i32 value) {
+    if (index < 0 || index >= SampleCount(in pcm)) { return false; }
+    Write(ref pcm, index * 2, value);
+    return true;
+}
+
+public buffer Square(i32 sampleRate, i32 frequency, i32 samples, i32 amplitude) {
+    if (sampleRate <= 0 || sampleRate > 1073741823 || frequency <= 0 || frequency > sampleRate / 2 ||
+        samples <= 0 || samples > 32 * 1024 * 1024 || amplitude < 0 || amplitude > 32767) {
+        return Buffer.New(0);
+    }
+    mut buffer pcm = Buffer.New(samples * 2);
+    mut i32 phase = 0;
+    mut i32 i = 0;
+    while (i < samples) {
+        Write(ref pcm, i * 2, phase * 2 < sampleRate ? amplitude : -amplitude);
+        phase = (phase + frequency) % sampleRate;
+        i += 1;
+    }
+    return pcm;
+}
+
+public bool Volume(ref buffer pcm, i32 percent) {
+    if (percent < 0 || SampleCount(in pcm) == 0) { return false; }
+    mut i32 i = 0;
+    while (i < Buffer.Length(in pcm)) {
+        i64 value = (Read(in pcm, i) as i64) * (percent as i64) / 100;
+        Write(ref pcm, i, value < -32768 ? -32768 : (value > 32767 ? 32767 : (value as i32)));
+        i += 2;
+    }
+    return true;
+}
+
+public bool Mix(ref buffer pcm, in buffer other) {
+    if (SampleCount(in pcm) == 0 || Buffer.Length(in pcm) != Buffer.Length(in other)) { return false; }
+    mut i32 i = 0;
+    while (i < Buffer.Length(in pcm)) {
+        i32 sum = Read(in pcm, i) + Read(in other, i);
+        Write(ref pcm, i, sum);
+        i += 2;
+    }
+    return true;
+}

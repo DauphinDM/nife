@@ -1,0 +1,50 @@
+namespace Terrain;
+using std;
+using Noise;
+using Color;
+using Graphics;
+using Ppm;
+
+private f64 Elevation(f64 x, f64 y) {
+    f64 dx = (x - 160.0) / 160.0;
+    f64 dy = (y - 90.0) / 90.0;
+    f64 hills = Noise.Fbm2D(42, x / 43.0, y / 43.0, 6);
+    return hills - 0.30 - 0.48 * (dx * dx + dy * dy);
+}
+
+private i32 Palette(f64 height) {
+    if (height < -0.07) { return Color.Blend(0x19678A, 0x092746, ((-height - 0.07) * 640.0) as i32); }
+    if (height < 0.0) { return Color.Blend(0x79E1CD, 0x19678A, (-height * 3640.0) as i32); }
+    if (height < 0.025) { return 0xF5D99A; }
+    if (height < 0.20) { return Color.Blend(0xABC967, 0x24654E, ((height - 0.025) * 1457.0) as i32); }
+    if (height < 0.32) { return Color.Blend(0x24654E, 0x877A76, ((height - 0.20) * 2125.0) as i32); }
+    return Color.Blend(0x877A76, 0xF4FCFF, ((height - 0.32) * 2400.0) as i32);
+}
+
+public i32 Main() {
+    str usage = "usage: terrain [output.ppm]\n";
+    if (Args.Count() > 1) { Console.Error(usage); return 2; }
+    str path = Args.Count() == 0 ? "terrain.ppm" : Args.Get(0);
+    if (path == "--help" || path == "-h") { Console.Write(usage); return 0; }
+
+    mut buffer image = Graphics.Create(320, 180);
+    mut i32 y = 0;
+    while (y < 180) {
+        mut f64 previous = 0.0;
+        mut i32 x = 0;
+        while (x < 320) {
+            f64 height = Elevation(x as f64, y as f64);
+            mut i32 color = Palette(height);
+            if (height > 0.0) {
+                i32 light = ((height - previous) * 4200.0) as i32;
+                color = light > 0 ? Color.Blend(color, 0xFFF2BB, light) : Color.Blend(color, 0x132344, -light);
+            }
+            Graphics.SetPixel(ref image, x, y, color);
+            previous = height;
+            x += 1;
+        }
+        y += 1;
+    }
+    if (!Ppm.Save(in image, path)) { Console.Error("terrain: write failed\n"); return 1; }
+    return 0;
+}

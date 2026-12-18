@@ -29,8 +29,8 @@ target_compile_definitions(nife_core PRIVATE NIFE_VERSION="${NIFE_VERSION}")
 
 add_executable(nifec src/main.cpp)
 target_link_libraries(nifec PRIVATE nife_core)
-install(TARGETS nifec RUNTIME DESTINATION bin)
-install(DIRECTORY lib/ DESTINATION share/nife/lib FILES_MATCHING PATTERN "*.nife")
+install(TARGETS nifec RUNTIME DESTINATION bin COMPONENT compiler)
+include(cmake/Libraries.cmake)
 install(DIRECTORY examples/ DESTINATION share/nife/examples FILES_MATCHING PATTERN "*.nife")
 install(DIRECTORY shaders/ DESTINATION share/nife/shaders FILES_MATCHING PATTERN "*.vert" PATTERN "*.frag")
 install(FILES
@@ -60,8 +60,7 @@ else()
 endif()
 
 function(nife_example name)
-    set(sources examples/${name}.nife ${ARGN})
-    list(TRANSFORM sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.nife")
     foreach(target IN ITEMS linux-x64 windows-x64)
         set(dir "${CMAKE_CURRENT_BINARY_DIR}/examples/${target}")
         set(output "${dir}/${name}")
@@ -70,8 +69,8 @@ function(nife_example name)
         endif()
         add_custom_command(OUTPUT "${output}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
-            COMMAND nifec --target ${target} -o "${output}" ${sources}
-            DEPENDS nifec ${sources}
+            COMMAND nifec --target ${target} -o "${output}" "${source}"
+            DEPENDS nifec "${source}" ${nife_library_sources}
             VERBATIM)
         list(APPEND outputs "${output}")
     endforeach()
@@ -81,11 +80,15 @@ endfunction()
 
 add_custom_target(examples)
 nife_example(wc)
-nife_example(landscape lib/Graphics.nife)
-nife_example(bmp lib/Graphics.nife)
-nife_example(preview lib/Graphics.nife lib/Window.nife)
-nife_example(crystal lib/Graphics.nife lib/Window.nife lib/OpenGL.nife)
-nife_example(vulkan_scene lib/Vulkan.nife lib/Window.nife lib/Graphics.nife)
+nife_example(codec)
+nife_example(stats)
+nife_example(terrain)
+nife_example(tone)
+nife_example(landscape)
+nife_example(bmp)
+nife_example(preview)
+nife_example(crystal)
+nife_example(vulkan_scene)
 
 set(engine_linux_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64/libgameplay.so")
 set(engine_windows_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64/gameplay.dll")
@@ -142,11 +145,17 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/run_tests.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME applications
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/applications.py --nifec $<TARGET_FILE:nifec>)
+        add_test(NAME library_driver
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/library_driver.py
+                    --nifec $<TARGET_FILE:nifec> --build-dir "${CMAKE_BINARY_DIR}"
+                    --cmake "${CMAKE_COMMAND}" --config "$<CONFIG>")
+        add_test(NAME libraries
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/libraries.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME window
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME engine
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
-        set_tests_properties(integration applications window engine PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
+        set_tests_properties(integration applications libraries window engine PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
         set_tests_properties(window engine PROPERTIES SKIP_RETURN_CODE 77)
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl

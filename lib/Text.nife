@@ -1,0 +1,99 @@
+namespace Text;
+using std;
+
+private bool MatchesAt(str text, str part, i32 offset) {
+    i32 size = Str.Length(part);
+    if (offset < 0 || size > Str.Length(text) - offset) { return false; }
+    if (size == 0) { return true; }
+    buffer bytes = Str.ToBuffer(text);
+    buffer pattern = Str.ToBuffer(part);
+    mut i32 i = 0;
+    while (i < size) {
+        if (pattern[i] != bytes[offset + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public bool StartsWith(str text, str prefix) => MatchesAt(text, prefix, 0);
+public bool EndsWith(str text, str suffix) => MatchesAt(text, suffix, Str.Length(text) - Str.Length(suffix));
+
+private i32 FindBytes(in buffer text, in buffer part, i32 offset) {
+    i32 length = Buffer.Length(in part);
+    i32 last = Buffer.Length(in text) - length;
+    mut i32 pos = offset;
+    while (pos <= last) {
+        if (length > 0 && text[pos + length - 1] != part[length - 1]) {
+            pos += 1;
+            continue;
+        }
+        mut i32 i = 0;
+        while (i < length && text[pos + i] == part[i]) { i += 1; }
+        if (i == length) { return pos; }
+        pos += 1;
+    }
+    return -1;
+}
+
+public i32 Find(in buffer text, str part, i32 offset) {
+    if (offset < 0 || offset > Buffer.Length(in text)) { return -1; }
+    buffer pattern = Str.ToBuffer(part);
+    return FindBytes(in text, in pattern, offset);
+}
+
+public i32 IndexOf(str text, str part) {
+    buffer bytes = Str.ToBuffer(text);
+    return Find(in bytes, part, 0);
+}
+
+private bool Space(i32 c) => c == 32 || (c >= 9 && c <= 13);
+
+public buffer Trim(in buffer text) {
+    mut i32 end = Buffer.Length(in text);
+    mut i32 start = 0;
+    while (start < end && Space(text[start])) { start += 1; }
+    while (end > start && Space(text[end - 1])) { end -= 1; }
+    mut buffer result = Buffer.New(end - start);
+    mut i32 i = 0;
+    while (i < end - start) {
+        result[i] = text[start + i];
+        i += 1;
+    }
+    return result;
+}
+
+public i32 Replace(in buffer text, str part, str replacement, ref buffer output) {
+    buffer pattern = Str.ToBuffer(part);
+    i32 length = Buffer.Length(in pattern);
+    if (length == 0) { return -1; }
+    i32 size = Buffer.Length(in text);
+    i32 added = Str.Length(replacement);
+    mut i64 needed = size as i64;
+    mut i32 found = FindBytes(in text, in pattern, 0);
+    while (found >= 0) {
+        needed += (added - length) as i64;
+        found = FindBytes(in text, in pattern, found + length);
+    }
+    if (needed > (Buffer.Length(in output) as i64)) { return -1; }
+    buffer insert = Str.ToBuffer(replacement);
+    mut i32 pos = 0;
+    mut i32 written = 0;
+    while (pos < size) {
+        found = FindBytes(in text, in pattern, pos);
+        i32 end = found < 0 ? size : found;
+        while (pos < end) {
+            output[written] = text[pos];
+            written += 1;
+            pos += 1;
+        }
+        if (found < 0) { break; }
+        mut i32 i = 0;
+        while (i < added) {
+            output[written] = insert[i];
+            written += 1;
+            i += 1;
+        }
+        pos += length;
+    }
+    return written;
+}

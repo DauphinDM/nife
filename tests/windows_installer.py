@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import shutil
@@ -28,7 +29,11 @@ REPO = Path(__file__).resolve().parents[1]
 DEFAULT_INSTALLER = REPO / "dist" / "windows" / "NifeInstaller.exe"
 PREVIOUS_REF = "8f69ed1"
 PREVIOUS_VERSION = "0.4.0"
-LATEST_VERSION = "0.5.0"
+LATEST_VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+CATALOG = json.loads((REPO / "lib/catalog.json").read_text(encoding="utf-8"))
+LIBRARIES = {entry["name"]: "lib-" + entry["name"].lower() for entry in CATALOG}
+LATEST_COMPONENTS = ["compiler", *LIBRARIES.values(), "examples", "engine", "docs"]
+REF_05 = "569af62"
 
 EXPECTED_05_COMPONENTS = ["compiler", "libraries", "examples", "engine", "docs"]
 EXPECTED_04_COMPONENTS = ["compiler", "libraries", "examples", "docs"]
@@ -304,11 +309,11 @@ def check_mz(path: Path, what: str) -> None:
     check(path.read_bytes()[:2] == b"MZ", f"{what} is not a PE executable: {path}")
 
 
-def git_show(rel_path: str) -> bytes | None:
+def git_show(rel_path: str, ref: str = PREVIOUS_REF) -> bytes | None:
     if shutil.which("git") is None:
         return None
     proc = subprocess.run(
-        ["git", "-C", str(REPO), "show", f"{PREVIOUS_REF}:{rel_path}"],
+        ["git", "-C", str(REPO), "show", f"{ref}:{rel_path}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=60,
@@ -318,43 +323,50 @@ def git_show(rel_path: str) -> bytes | None:
     return proc.stdout
 
 
-def verify_050_full(root: Path) -> None:
-    version_dir = root / LATEST_VERSION
+def verify_selection(root: Path, names: list[str], extras: tuple[str, ...] = ()) -> list[str]:
+    selected = ["compiler", *(cid for name, cid in LIBRARIES.items() if name in names), *extras]
     markers = marker_set(root, LATEST_VERSION)
-    check(markers == sorted(EXPECTED_05_COMPONENTS),
-          f"0.5.0 markers mismatch: {markers}")
+    check(markers == sorted(selected), f"expected {selected}, got markers {markers}")
+    lib_dir = root / LATEST_VERSION / "share" / "nife" / "lib"
+    installed = sorted(p.stem for p in lib_dir.glob("*.nife"))
+    check(installed == sorted(names), f"expected libraries {names}, got {installed}")
+    for path in lib_dir.glob("*.nife"):
+        check(path.read_bytes() == (REPO / "lib" / path.name).read_bytes(),
+              f"library differs from worktree: {path}")
+    return selected
+
+
+def verify_full(root: Path, version: str = "0.5.0") -> None:
+    version_dir = root / version
+    latest = version == LATEST_VERSION
+    if latest:
+        verify_selection(root, list(LIBRARIES), ("examples", "engine", "docs"))
+    else:
+        markers = marker_set(root, version)
+        check(markers == sorted(EXPECTED_05_COMPONENTS), f"{version} markers mismatch: {markers}")
 
     compiler = version_dir / "bin" / "nifec.exe"
-    check_mz(compiler, "0.5.0 compiler")
+    check_mz(compiler, f"{version} compiler")
     check(compiler.stat().st_size > 1_000_000,
-          f"0.5.0 compiler unexpectedly small: {compiler.stat().st_size}")
+          f"{version} compiler unexpectedly small: {compiler.stat().st_size}")
 
-    repo_libs = sorted(p.name for p in (REPO / "lib").glob("*.nife"))
-    installed_libs = sorted(p.name for p in (version_dir / "share" / "nife" / "lib").glob("*.nife"))
-    check(installed_libs == repo_libs,
-          f"0.5.0 libraries mismatch: {installed_libs} != {repo_libs}")
-    for name in repo_libs:
-        installed = version_dir / "share" / "nife" / "lib" / name
-        expected = (REPO / "lib" / name).read_bytes()
-        check(installed.read_bytes() == expected,
-              f"0.5.0 library content differs from worktree: {name}")
-
-    repo_examples = sorted(p.name for p in (REPO / "examples").glob("*.nife"))
-    installed_examples = sorted(
-        p.name for p in (version_dir / "share" / "nife" / "examples").glob("*.nife"))
-    check(installed_examples == repo_examples,
-          f"0.5.0 examples mismatch: {installed_examples} != {repo_examples}")
-    for name in repo_examples:
-        installed = version_dir / "share" / "nife" / "examples" / name
-        expected = (REPO / "examples" / name).read_bytes()
-        check(installed.read_bytes() == expected,
-              f"0.5.0 example content differs from worktree: {name}")
-
-    for shader in ("vulkan.frag", "vulkan.vert"):
-        installed = version_dir / "share" / "nife" / "shaders" / shader
-        check(installed.is_file(), f"0.5.0 shader missing: {shader}")
-        check(installed.read_bytes() == (REPO / "shaders" / shader).read_bytes(),
-              f"0.5.0 shader content differs from worktree: {shader}")
+    examples = (sorted(p.name for p in (REPO / "examples").glob("*.nife")) if latest else
+                ["bmp.nife", "crystal.nife", "landscape.nife", "preview.nife", "vulkan_scene.nife", "wc.nife"])
+    payload = {"examples": examples, "shaders": ["vulkan.frag", "vulkan.vert"]}
+    if not latest:
+        payload["lib"] = EXPECTED_04_LIBS
+    for folder, names in payload.items():
+        directory = version_dir / "share" / "nife" / folder
+        if folder != "shaders":
+            installed = sorted(p.name for p in directory.glob("*.nife"))
+            check(installed == names, f"{version} {folder} mismatch: {installed} != {names}")
+        for name in names:
+            path = directory / name
+            check_regular_file(path)
+            rel = f"{folder}/{name}"
+            expected = (REPO / rel).read_bytes() if latest else git_show(rel, REF_05)
+            if expected is not None:
+                check(path.read_bytes() == expected, f"{version} payload mismatch: {rel}")
     check_regular_file(version_dir / "share" / "nife" / "shaders" / "README.md")
 
     engine_dir = version_dir / "engine"
@@ -394,7 +406,7 @@ def verify_050_full(root: Path) -> None:
     ):
         check_regular_file(docs / rel, 20)
     check("# Nife" in (docs / "README.md").read_text(encoding="utf-8", errors="replace"),
-          "0.5.0 docs README.md does not look like the Nife README")
+          f"{version} docs README.md does not look like the Nife README")
 
 
 def verify_040_libraries(version_dir: Path) -> None:
@@ -486,6 +498,106 @@ def verify_nifec_help(harness: Harness, exe: Path) -> None:
 # CLI lifecycle tests
 # ---------------------------------------------------------------------------
 
+def verify_catalog(listing: str) -> None:
+    lines = [line.strip() for line in listing.splitlines() if line.strip()]
+    headers = [f"{LATEST_VERSION} (Latest)", "0.5.0", "0.4.0"]
+    check(all(header in lines for header in headers), f"missing release in --list:\n{listing}")
+    start, prev, last = map(lines.index, headers)
+    latest = lines[start + 1:prev]
+    for rows, expected in ((latest, LATEST_COMPONENTS),
+                           (lines[prev + 1:last], EXPECTED_05_COMPONENTS),
+                           (lines[last + 1:], EXPECTED_04_COMPONENTS)):
+        check([row.split()[0] for row in rows] == expected, f"wrong components: {rows}")
+    check(sorted(LIBRARIES) == sorted(p.stem for p in (REPO / "lib").glob("*.nife")),
+          "catalog does not match library sources")
+    for entry, line in zip(CATALOG, latest[1:]):
+        name = entry["name"]
+        expected = f"{LIBRARIES[name]} - {name}: {entry['description']}"
+        if entry["requires"]:
+            expected += "; requires " + ", ".join(LIBRARIES[dep] for dep in entry["requires"])
+        check(line.rpartition(" (")[0] == expected, f"expected {expected!r}, got {line!r}")
+
+
+def verify_compiler_libraries(harness: Harness, exe: Path, names: list[str]) -> None:
+    work = harness.work_dir / "installed sample"
+    work.mkdir(exist_ok=True)
+    proc = harness.run([harness.wine, str(exe), "--list-libs"], env=harness.cli_env, cwd=work)
+    if proc.returncode:
+        raise Failure(describe_failure(f"{exe} --list-libs", proc))
+    check(proc.stdout.splitlines() == sorted(names), f"{exe} --list-libs: {proc.stdout!r}")
+    (work / "sample.nife").write_text(
+        'using std;\nusing Base64;\nusing Json;\n'
+        'public i32 Main() {\n'
+        '    buffer raw = Str.ToBuffer("abc");\n'
+        '    buffer text = Base64.Encode(in raw);\n'
+        '    if (!Json.IsValid("[1]") || Json.IsValid("[1,]")) { return 1; }\n'
+        '    return Console.WriteBytes(in text, Buffer.Length(in text)) ? 0 : 2;\n'
+        '}\n', encoding="utf-8")
+    (work / "sample.exe").unlink(missing_ok=True)
+    proc = harness.run([harness.wine, str(exe), "--target", "windows-x64",
+                        "-o", "sample.exe", "sample.nife"], env=harness.cli_env, cwd=work)
+    if proc.returncode:
+        raise Failure(describe_failure(f"{exe} compile with installed libraries", proc))
+    check_mz(work / "sample.exe", "installed library sample")
+    proc = harness.run([harness.wine, "sample.exe"], env=harness.cli_env, cwd=work)
+    if proc.returncode or proc.stdout != "YWJj":
+        raise Failure(describe_failure("installed library sample (expected YWJj)", proc))
+
+
+def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: str) -> None:
+    version_dir = root / LATEST_VERSION
+    compiler = version_dir / "bin" / "nifec.exe"
+    default_copy = root / "bin" / "nifec.exe"
+
+    def status(components: list[str], default: str) -> None:
+        proc = harness.cli_ok(installer, "--status", root_win)
+        verify_status(root_win, proc.stdout, default, {
+            LATEST_VERSION: components, "0.5.0": EXPECTED_05_COMPONENTS,
+            "0.4.0": ["compiler", "libraries"],
+        })
+
+    proc = harness.cli_ok(installer, "--install", root_win, LATEST_VERSION, "all")
+    check(f"Installed Nife {LATEST_VERSION}" in proc.stdout, proc.stdout)
+    verify_full(root, LATEST_VERSION)
+    status(LATEST_COMPONENTS, "0.5.0")
+    verify_nifec_version(harness, compiler, LATEST_VERSION)
+    harness.cli_ok(installer, "--default", root_win, LATEST_VERSION)
+    check(read_default(root) == LATEST_VERSION and default_copy.read_bytes() == compiler.read_bytes(),
+          "latest default compiler copy mismatch")
+    verify_compiler_libraries(harness, compiler, list(LIBRARIES))
+    for requested, required in (
+        (["Window", "Vector"], ["Graphics", "Math"]),
+        (["Image", "Quaternion"], ["Graphics", "Math"]),
+        (["Ppm", "Base64", "Json"], ["Graphics", "Utf8"]),
+    ):
+        ids = ",".join(["compiler", *(LIBRARIES[name] for name in requested)])
+        proc = harness.cli_ok(installer, "--install", root_win, LATEST_VERSION, ids)
+        check(f"Modified Nife {LATEST_VERSION}" in proc.stdout, proc.stdout)
+        names = requested + required
+        status(verify_selection(root, names), LATEST_VERSION)
+    check(not (version_dir / "engine").exists(), "partial modification left engine files")
+    for name in ("Base64", "Utf8"):
+        (version_dir / "share" / "nife" / "lib" / f"{name}.nife").unlink()
+    default_copy.unlink()
+    harness.cli_ok(installer, "--repair", root_win, LATEST_VERSION)
+    status(verify_selection(root, names), LATEST_VERSION)
+    check(default_copy.read_bytes() == compiler.read_bytes(), "repair missed default copy")
+    for exe in (compiler, default_copy):
+        verify_compiler_libraries(harness, exe, names)
+    harness.cli_ok(installer, "--install", root_win, LATEST_VERSION, "compiler,libraries")
+    status(verify_selection(root, list(LIBRARIES)), LATEST_VERSION)
+    harness.cli_ok(installer, "--install", root_win, LATEST_VERSION, "compiler")
+    status(verify_selection(root, []), LATEST_VERSION)
+    harness.cli_ok(installer, "--uninstall", root_win, LATEST_VERSION)
+    check(not version_dir.exists() and not default_copy.exists() and not read_default(root),
+          "latest uninstall left version or default behind")
+    status([], "")
+    verify_full(root)
+    verify_040_libraries(root / PREVIOUS_VERSION)
+    harness.cli_ok(installer, "--default", root_win, "0.5.0")
+    ok("catalog selection, dependencies, installed compilers, repair, alias and removal")
+
+
 def run_cli_tests(harness: Harness, installer: Path) -> None:
     print("== CLI: catalog, install, default, modify, repair, uninstall, errors ==",
           flush=True)
@@ -503,36 +615,25 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
 
     # --list
     proc = harness.cli_ok(installer, "--list")
-    listing = proc.stdout.replace("\r", "")
-    lines = [line.strip() for line in listing.splitlines()]
-    check("0.5.0 (Latest)" in lines, f"--list missing 0.5.0 (Latest):\n{listing}")
-    check("0.4.0" in lines, f"--list missing 0.4.0:\n{listing}")
-    idx052 = lines.index("0.5.0 (Latest)")
-    idx04 = lines.index("0.4.0")
-    comps_05 = [line.split()[0] for line in lines[idx052 + 1:idx04] if line]
-    comps_04 = [line.split()[0] for line in lines[idx04 + 1:] if line]
-    check(comps_05 == EXPECTED_05_COMPONENTS,
-          f"--list 0.5.0 components wrong: {comps_05}")
-    check(comps_04 == EXPECTED_04_COMPONENTS,
-          f"--list 0.4.0 components wrong: {comps_04}")
-    ok("--list prints both releases and their components")
+    verify_catalog(proc.stdout)
+    ok("--list matches catalog and both legacy releases")
 
     # Empty status.
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "", {
-        "0.5.0": [], "0.4.0": [],
+        LATEST_VERSION: [], "0.5.0": [], "0.4.0": [],
     })
     ok("--status reports an empty root")
 
     # Install all 0.5.0 components.
     proc = harness.cli_ok(
-        installer, "--install", root_win, LATEST_VERSION,
+        installer, "--install", root_win, "0.5.0",
         "compiler,libraries,examples,engine,docs",
     )
     check("Installed Nife 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected --install output: {proc.stdout!r}")
-    verify_050_full(root)
-    ok("0.5.0 installed; payload files and markers match expected worktree files")
+    verify_full(root)
+    ok("0.5.0 installed; legacy payload files and markers verified")
 
     # Compiler and default copy.
     verify_nifec_version(harness, root / "0.5.0" / "bin" / "nifec.exe", "0.5.0")
@@ -586,7 +687,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     verify_040_libraries(root / "0.4.0")
     verify_nifec_help(harness, checksum_040)
     # 0.5.0 remains untouched and still the default.
-    verify_050_full(root)
+    verify_full(root)
     check(read_default(root) == "0.5.0",
           f"installing 0.4.0 changed default to {read_default(root)!r}")
     check(default_copy.read_bytes() == (root / "0.5.0" / "bin" / "nifec.exe").read_bytes(),
@@ -601,6 +702,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
         "0.4.0": ["compiler", "libraries"],
     })
     ok("--status reports both installed versions and default")
+    run_catalog_tests(harness, installer, root, root_win)
 
     # Default switching.
     proc = harness.cli_ok(installer, "--default", root_win, PREVIOUS_VERSION)
@@ -615,7 +717,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
         "0.5.0": EXPECTED_05_COMPONENTS,
         "0.4.0": ["compiler", "libraries"],
     })
-    proc = harness.cli_ok(installer, "--default", root_win, LATEST_VERSION)
+    proc = harness.cli_ok(installer, "--default", root_win, "0.5.0")
     check("Default version set to 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected --default output: {proc.stdout!r}")
     check(read_default(root) == "0.5.0", "default file was not updated to 0.5.0")
@@ -625,13 +727,13 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     ok("--default switches the default file and <root>\\bin\\nifec.exe copy")
 
     # Modify 0.5.0: remove engine, then restore it.
-    proc = harness.cli_ok(installer, "--install", root_win, LATEST_VERSION,
+    proc = harness.cli_ok(installer, "--install", root_win, "0.5.0",
                           "compiler,libraries,examples,docs")
     check("Modified Nife 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected modify output: {proc.stdout!r}")
-    check(marker_set(root, LATEST_VERSION) == sorted(
+    check(marker_set(root, "0.5.0") == sorted(
         ["compiler", "libraries", "examples", "docs"]),
-        f"modify remove did not update markers: {marker_set(root, LATEST_VERSION)}")
+        f"modify remove did not update markers: {marker_set(root, '0.5.0')}")
     check(not (root / "0.5.0" / "engine").exists(),
           "removed engine directory still exists")
     check((root / "0.5.0" / "share" / "nife" / "lib" / "Graphics.nife").is_file(),
@@ -641,11 +743,11 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
         "0.5.0": ["compiler", "libraries", "examples", "docs"],
         "0.4.0": ["compiler", "libraries"],
     })
-    proc = harness.cli_ok(installer, "--install", root_win, LATEST_VERSION,
+    proc = harness.cli_ok(installer, "--install", root_win, "0.5.0",
                           "compiler,libraries,examples,engine,docs")
     check("Modified Nife 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected modify output: {proc.stdout!r}")
-    verify_050_full(root)
+    verify_full(root)
     ok("modify removes unticked components and adds newly ticked ones (engine)")
 
     # Modify 0.4.0: remove compiler while 0.5.0 is default; default is unaffected.
@@ -685,28 +787,29 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
           "expected auto-default after compiler install with no default")
     check(default_copy.read_bytes() == (root / "0.4.0" / "bin" / "nifec.exe").read_bytes(),
           "auto-default copy does not match 0.4.0 after restore")
-    harness.cli_ok(installer, "--default", root_win, LATEST_VERSION)
-    check(read_default(root) == LATEST_VERSION, "failed to restore default 0.5.0")
+    harness.cli_ok(installer, "--default", root_win, "0.5.0")
+    check(read_default(root) == "0.5.0", "failed to restore default 0.5.0")
     ok("removing a default version's compiler clears the default copy; reinstall auto-defaults")
 
     # Repair overwrites deleted files and restores the default copy.
     deleted_lib = root / "0.5.0" / "share" / "nife" / "lib" / "Graphics.nife"
     deleted_engine = root / "0.5.0" / "engine" / "NifeEngine.exe"
     deleted_default = root / "bin" / "nifec.exe"
+    expected_lib = deleted_lib.read_bytes()
     deleted_lib.unlink()
     deleted_engine.unlink()
     deleted_default.unlink()
-    proc = harness.cli_ok(installer, "--repair", root_win, LATEST_VERSION)
+    proc = harness.cli_ok(installer, "--repair", root_win, "0.5.0")
     check("Repaired Nife 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected --repair output: {proc.stdout!r}")
     check(deleted_lib.is_file() and
-          deleted_lib.read_bytes() == (REPO / "lib" / "Graphics.nife").read_bytes(),
+           deleted_lib.read_bytes() == expected_lib,
           "repair did not restore Graphics.nife")
     check_mz(deleted_engine, "repaired NifeEngine.exe")
     check(deleted_default.is_file() and
           deleted_default.read_bytes() == (root / "0.5.0" / "bin" / "nifec.exe").read_bytes(),
           "repair did not restore the default compiler copy")
-    check(marker_set(root, LATEST_VERSION) == sorted(EXPECTED_05_COMPONENTS),
+    check(marker_set(root, "0.5.0") == sorted(EXPECTED_05_COMPONENTS),
           "repair altered installed markers")
     ok("--repair re-extracts installed components and restores the default copy")
 
@@ -714,7 +817,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     verify_path_registry(harness, root_win)
 
     # Uninstall default 0.5.0: removes files, markers and default copy; 0.4.0 stays.
-    proc = harness.cli_ok(installer, "--uninstall", root_win, LATEST_VERSION)
+    proc = harness.cli_ok(installer, "--uninstall", root_win, "0.5.0")
     check("Uninstalled Nife 0.5.0" in proc.stdout.replace("\r", ""),
           f"unexpected --uninstall output: {proc.stdout!r}")
     check(not (root / "0.5.0").exists(), "0.5.0 version directory still exists")
@@ -751,6 +854,10 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
                              "unknown version")
     harness.expect_cli_error(installer, ("--install", err_win, "0.5.0", "compiler,nope"),
                              "unknown component")
+    for version, component in ((LATEST_VERSION, "lib-nope"), ("0.5.0", "lib-base64"),
+                               ("0.4.0", "lib-window")):
+        harness.expect_cli_error(installer, ("--install", err_win, version, component),
+                                 "unknown component")
     harness.expect_cli_error(installer, ("--install", err_win, "0.4.0", "engine"),
                              "unknown component")
     harness.expect_cli_error(installer, ("--install", err_win, "0.5.0", ""),
@@ -1021,8 +1128,8 @@ def run_gui_tests(
 
         local_app_data = local_appdata_linux(harness, gui_env)
         default_root = local_app_data / "Nife"
-        if default_root.exists():
-            shutil.rmtree(default_root)
+        check(default_root.resolve().is_relative_to(gui_prefix.resolve()),
+              f"GUI install root outside isolated prefix: {default_root}")
         check(not default_root.exists(), f"GUI default root is not clean: {default_root}")
 
         gui_log = gui_log_path.open("wb")
@@ -1080,7 +1187,6 @@ def run_gui_tests(
             f"size={width}x{height}",
             flush=True,
         )
-        # (click_client re-reads geometry and scales from it on every click.)
         xdo("windowfocus", window_id, check_return=False)
         time.sleep(1.0)
 
@@ -1131,11 +1237,10 @@ def run_gui_tests(
             raise Failure(f"failed to capture screenshot {path}: {last_error}")
 
         def click_client(cx: float, cy: float) -> None:
-            refresh_geometry()
-            scale = geometry["WIDTH"] / 1040.0
-            scale_h = geometry["HEIGHT"] / 700.0
-            sx = geometry["X"] + int(round(cx * scale))
-            sy = geometry["Y"] + int(round(cy * scale_h))
+            check(refresh_geometry(), "installer window disappeared")
+            border = (geometry["WIDTH"] - 1040) // 2
+            sx = geometry["X"] + border + int(cx)
+            sy = geometry["Y"] + geometry["HEIGHT"] - 700 - border + int(cy)
             # Move off-target first so Wine sees fresh motion/hover events
             # before the button press; this makes synthetic clicks reliable.
             xdo("mousemove", str(sx - 10), str(sy - 6))
@@ -1183,29 +1288,75 @@ def run_gui_tests(
 
         screenshot("initial")
 
-        # Click Install for the preselected 0.5.0 components.
         click_and_wait(
             954, 642,
             lambda: all(marker_exists(LATEST_VERSION, comp)
-                        for comp in EXPECTED_05_COMPONENTS)
+                        for comp in LATEST_COMPONENTS)
             and (default_root / ".default").is_file()
             and (default_root / "bin" / "nifec.exe").is_file()
             and (default_root / LATEST_VERSION / "bin" / "nifec.exe").is_file(),
-            "GUI 0.5.0 install to finish",
+            f"GUI {LATEST_VERSION} install to finish",
         )
         time.sleep(0.6)
         screenshot("installed")
-        verify_050_full(default_root)
+        verify_full(default_root, LATEST_VERSION)
         check(read_default(default_root) == LATEST_VERSION,
               f"GUI install default was {read_default(default_root)!r}")
         check((default_root / "bin" / "nifec.exe").read_bytes() ==
               (default_root / LATEST_VERSION / "bin" / "nifec.exe").read_bytes(),
-              "GUI default compiler copy does not match installed 0.5.0 compiler")
+              "GUI default compiler copy does not match installed compiler")
         print(f"  [gui] installed root: {default_root}", flush=True)
-        ok("GUI click Install installed 0.5.0 with default copy and embedded payload")
+        ok(f"GUI installed {LATEST_VERSION} with default copy and embedded payload")
+
+        groups: dict[str, list[str]] = {}
+        for entry in CATALOG:
+            groups.setdefault(entry["group"], []).append(entry["name"])
+
+        def category(group: str) -> None:
+            click_client(126, 166 + 50 * list(groups).index(group))
+
+        def module(group: str, name: str) -> None:
+            click_client(600, 168 + 53 * groups[group].index(name))
+
+        def keys(*sequence: str) -> None:
+            xdo("key", "--delay", "100", *sequence)
+            time.sleep(0.35)
+
+        keys(*(["Tab"] * 5), "Right")
+        click_client(950, 124)
+        category("Math")
+        click_client(815, 124)
+        category("Data formats")
+        module("Data formats", "Json")
+        category("Text & paths")
+        module("Text & paths", "Utf8")
+        category("Binary")
+        module("Binary", "Hex")
+        click_client(345, 60)
+        click_client(600, 235)
+        keys("Up", "Down", "Right", *(["Down"] * groups["Binary"].index("Base64")),
+             "space", "Left")
+        screenshot("picker")
+        keys("Escape")
+        screenshot("changes")
+        subset = [*groups["Math"], "Hex", "Base64", "Json", "Utf8"]
+        extras = ("examples", "engine", "docs")
+        expected = sorted(["compiler", *extras, *(LIBRARIES[name] for name in subset)])
+        click_client(954, 642)
+        wait_until(lambda: marker_set(default_root, LATEST_VERSION) == expected,
+                   f"GUI subset markers {expected}")
+        verify_selection(default_root, subset, extras)
+        screenshot("modified")
+        ok("GUI picker selected group, individual libraries and required Utf8")
+
+        click_client(310, 235)
+        click_client(954, 642)
+        wait_until(lambda: marker_set(default_root, LATEST_VERSION) == sorted(LATEST_COMPONENTS),
+                   "GUI overview restore all libraries")
+        verify_full(default_root, LATEST_VERSION)
 
         # Select 0.4.0 in the sidebar, untick Examples and shaders, click Install.
-        click_client(126, 256)
+        click_client(126, 334)
         time.sleep(0.3)
         screenshot("release-040")
         click_client(600, 298)
@@ -1227,12 +1378,12 @@ def run_gui_tests(
         check(not (default_root / PREVIOUS_VERSION / "share" / "nife" / "examples").exists(),
               "GUI 0.4.0 examples directory exists even though the row was unticked")
         verify_040_libraries(default_root / PREVIOUS_VERSION)
-        verify_050_full(default_root)
+        verify_full(default_root, LATEST_VERSION)
         check(read_default(default_root) == LATEST_VERSION,
               "GUI 0.4.0 install unexpectedly changed the default")
         check((default_root / "bin" / "nifec.exe").read_bytes() ==
               (default_root / LATEST_VERSION / "bin" / "nifec.exe").read_bytes(),
-              "GUI 0.4.0 install changed the 0.5.0 default copy")
+              "GUI 0.4.0 install changed the latest default copy")
         ok("GUI selected 0.4.0, unticked a component, clicked Install, and verified files")
 
         # Escape closes the window.

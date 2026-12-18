@@ -1,0 +1,28 @@
+namespace Ascii;
+using std;
+
+public bool IsAscii(i32 c) => c >= 0 && c <= 127;
+public bool IsControl(i32 c) => (c >= 0 && c < 32) || c == 127;
+public bool IsPrintable(i32 c) => c >= 32 && c <= 126;
+public bool IsSpace(i32 c) => c == 32 || (c >= 9 && c <= 13);
+public bool IsDigit(i32 c) => c >= 48 && c <= 57;
+public bool IsLower(i32 c) => c >= 97 && c <= 122;
+public bool IsUpper(i32 c) => c >= 65 && c <= 90;
+public bool IsLetter(i32 c) => IsLower(c) || IsUpper(c);
+public bool IsAlphaNumeric(i32 c) => IsLetter(c) || IsDigit(c);
+public bool IsHexDigit(i32 c) => IsDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+public i32 ToLower(i32 c) => IsUpper(c) ? c + 32 : c;
+public i32 ToUpper(i32 c) => IsLower(c) ? c - 32 : c;
+
+public bool EqualsIgnoreCase(str left, str right) {
+    i32 size = Str.Length(left);
+    if (size != Str.Length(right)) { return false; }
+    buffer a = Str.ToBuffer(left);
+    buffer b = Str.ToBuffer(right);
+    mut i32 i = 0;
+    while (i < size) {
+        if (ToLower(a[i]) != ToLower(b[i])) { return false; }
+        i += 1;
+    }
+    return true;
+}

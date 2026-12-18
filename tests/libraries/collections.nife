@@ -1,0 +1,113 @@
+namespace Tests;
+using std;
+using IntList;
+using IntMap;
+using BitSet;
+using Queue;
+using Heap;
+using Sort;
+
+public i32 Main() {
+    i32 max = 2147483647;
+    i32 min = -max - 1;
+    mut i32 value = 99;
+    mut buffer badList = IntList.Create(max);
+    mut buffer list = IntList.Create(3);
+    if (IntList.Add(ref badList, 0) || IntList.Get(in list, 0, ref value) || value != 99) { return 1; }
+    if (!IntList.Add(ref list, max) || !IntList.Add(ref list, -4) || !IntList.Add(ref list, min) ||
+        IntList.Add(ref list, 7) || IntList.Count(in list) != 3) { return 2; }
+    if (IntList.RemoveAt(ref list, -1) || IntList.Set(ref list, 3, 5) ||
+        !IntList.RemoveAt(ref list, 0) || !IntList.Get(in list, 1, ref value) || value != min) { return 3; }
+    if (!IntList.Set(ref list, 0, min) || !IntList.Add(ref list, -1) ||
+        !Sort.Ascending(ref list, 3) || IntList.Count(in list) != 3 ||
+        !IntList.Get(in list, 0, ref value) || value != min) { return 4; }
+    Buffer.Write32(ref list, 12, 4);
+    if (IntList.Count(in list) != -1 || IntList.RemoveAt(ref list, 0)) { return 5; }
+
+    mut buffer badMap = IntMap.Create(max);
+    mut buffer map = IntMap.Create(3);
+    if (IntMap.Put(ref badMap, 0, 0) || IntMap.Get(in map, 0, ref value)) { return 6; }
+    if (!IntMap.Put(ref map, -1, min) || !IntMap.Put(ref map, 2, 0) || !IntMap.Put(ref map, 5, max) ||
+        IntMap.Put(ref map, 8, 1) || IntMap.Get(in map, 8, ref value)) { return 7; }
+    if (!IntMap.Put(ref map, 2, -7) || !IntMap.Remove(ref map, -1) || IntMap.Remove(ref map, -1) ||
+        !IntMap.Get(in map, 2, ref value) || value != -7) { return 8; }
+    if (!IntMap.Put(ref map, 5, -8) || IntMap.Count(in map) != 2 || !IntMap.Put(ref map, min, max) ||
+        !IntMap.Get(in map, 5, ref value) || value != -8 ||
+        !IntMap.Get(in map, min, ref value) || value != max) { return 9; }
+    if (!IntMap.Remove(ref map, min) || !IntMap.Remove(ref map, 2) || !IntMap.Remove(ref map, 5) ||
+        !IntMap.Put(ref map, 0, min) || !IntMap.Get(in map, 0, ref value) || value != min) { return 10; }
+    map[4] = 3;
+    if (IntMap.Put(ref map, 0, 2) || IntMap.Get(in map, 0, ref value)) { return 11; }
+    Buffer.Write32(ref map, 0, -1);
+    if (IntMap.Remove(ref map, 2) || IntMap.Put(ref map, 1, 0)) { return 12; }
+
+    mut bool bit = true;
+    mut buffer badBits = BitSet.Create(-1);
+    mut buffer bits = BitSet.Create(17);
+    if (BitSet.Set(ref badBits, 0, true) || BitSet.Get(in bits, -1, ref bit) || !bit ||
+        BitSet.Set(ref bits, 17, true) || BitSet.Capacity(in bits) != 17) { return 13; }
+    if (!BitSet.Set(ref bits, 7, true) || !BitSet.Set(ref bits, 8, true) ||
+        !BitSet.Set(ref bits, 16, true) || !BitSet.Set(ref bits, 8, true) ||
+        BitSet.Count(in bits) != 3) { return 14; }
+    if (!BitSet.Set(ref bits, 8, false) || !BitSet.Get(in bits, 8, ref bit) || bit ||
+        !BitSet.Get(in bits, 7, ref bit) || !bit || BitSet.Count(in bits) != 2) { return 15; }
+    Buffer.Write32(ref bits, 0, max);
+    if (BitSet.Count(in bits) != -1 || BitSet.Set(ref bits, 100, true)) { return 16; }
+
+    mut buffer badQueue = Queue.Create(max);
+    mut buffer queue = Queue.Create(3);
+    if (Queue.Enqueue(ref badQueue, 1) || Queue.Dequeue(ref queue, ref value)) { return 17; }
+    if (!Queue.Enqueue(ref queue, min) || !Queue.Enqueue(ref queue, -1) ||
+        !Queue.Enqueue(ref queue, -1) || Queue.Enqueue(ref queue, max)) { return 18; }
+    if (!Queue.Peek(in queue, ref value) || value != min || Queue.Count(in queue) != 3 ||
+        !Queue.Dequeue(ref queue, ref value) || value != min || !Queue.Enqueue(ref queue, max)) { return 19; }
+    if (!Queue.Dequeue(ref queue, ref value) || value != -1 ||
+        !Queue.Dequeue(ref queue, ref value) || value != -1 ||
+        !Queue.Dequeue(ref queue, ref value) || value != max || Queue.Peek(in queue, ref value)) { return 20; }
+    Buffer.Write32(ref queue, 0, 3);
+    if (Queue.Count(in queue) != -1 || Queue.Enqueue(ref queue, 1)) { return 21; }
+
+    mut buffer badHeap = Heap.Create(0);
+    mut buffer heap = Heap.Create(66);
+    if (Heap.Push(ref badHeap, 1) || Heap.Pop(ref heap, ref value)) { return 22; }
+    if (!Heap.Push(ref heap, max) || !Heap.Push(ref heap, min)) { return 23; }
+    mut i32 i = 63;
+    while (i >= 0) {
+        if (!Heap.Push(ref heap, i / 2 - 16)) { return 24; }
+        i -= 1;
+    }
+    if (Heap.Push(ref heap, 0) || !Heap.Peek(in heap, ref value) || value != min ||
+        Heap.Count(in heap) != 66 || !Heap.Pop(ref heap, ref value) || value != min) { return 25; }
+    i = 0;
+    while (i < 64) {
+        if (!Heap.Pop(ref heap, ref value) || value != i / 2 - 16) { return 26; }
+        i += 1;
+    }
+    if (!Heap.Pop(ref heap, ref value) || value != max || Heap.Pop(ref heap, ref value)) { return 27; }
+    Buffer.Write32(ref heap, 0, max);
+    if (Heap.Pop(ref heap, ref value) || Heap.Push(ref heap, 0)) { return 28; }
+
+    mut buffer data = Buffer.New(259);
+    data[256] = 123;
+    if (!Sort.Ascending(ref data, 0) || Sort.Ascending(ref data, -1) || Sort.Ascending(ref data, 65) ||
+        Sort.BinarySearch(in data, max, 0) != -1 || Sort.BinarySearch(in data, 0, 0) != -1) { return 29; }
+    i = 0;
+    while (i < 64) {
+        Buffer.Write32(ref data, i * 4, (i * 13) % 32 - 16);
+        i += 1;
+    }
+    if (!Sort.Ascending(ref data, 64) || data[256] != 123) { return 30; }
+    i = 0;
+    while (i < 64) {
+        i32 expected = i / 2 - 16;
+        if (Buffer.Read32(in data, i * 4) != expected ||
+            Sort.BinarySearch(in data, 64, expected) != i / 2 * 2) { return 31; }
+        i += 1;
+    }
+    if (Sort.BinarySearch(in data, 64, min) != -1 || Sort.BinarySearch(in data, 64, max) != -1) { return 32; }
+    Buffer.Write32(ref data, 0, max);
+    Buffer.Write32(ref data, 252, min);
+    if (!Sort.Ascending(ref data, 64) || Sort.BinarySearch(in data, 64, min) != 0 ||
+        Sort.BinarySearch(in data, 64, max) != 63) { return 33; }
+    return 0;
+}

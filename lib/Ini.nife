@@ -1,0 +1,70 @@
+namespace Ini;
+using std;
+
+private i32 Skip(in buffer text, i32 start, i32 end) {
+    mut i32 i = start;
+    while (i < end && (text[i] == 32 || text[i] == 9)) { i += 1; }
+    return i;
+}
+
+private i32 TrimEnd(in buffer text, i32 start, i32 end) {
+    mut i32 i = end;
+    while (i > start && (text[i - 1] == 32 || text[i - 1] == 9)) { i -= 1; }
+    return i;
+}
+
+private bool Matches(in buffer text, i32 start, i32 end, in buffer name) {
+    if (end - start != Buffer.Length(in name)) { return false; }
+    mut i32 i = 0;
+    while (i < end - start) {
+        if (text[start + i] != name[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public i32 GetBytes(in buffer text, str section, str key, ref buffer dest) {
+    i32 n = Buffer.Length(in text);
+    buffer group = Str.ToBuffer(section);
+    buffer name = Str.ToBuffer(key);
+    mut bool active = Buffer.Length(in group) == 0;
+    mut i32 pos = 0;
+    mut i32 value = 0;
+    mut i32 size = -1;
+    while (pos < n) {
+        i32 line = pos;
+        while (pos < n && text[pos] != 10 && text[pos] != 13) { pos += 1; }
+        i32 start = Skip(in text, line, pos);
+        i32 end = TrimEnd(in text, start, pos);
+        if (pos < n) { pos += 1; }
+        if (start == end || text[start] == 59 || text[start] == 35) { continue; }
+        if (text[start] == 91) {
+            mut i32 close = start + 1;
+            while (close < end && text[close] != 93) { close += 1; }
+            if (close != end - 1) { return -1; }
+            i32 first = Skip(in text, start + 1, close);
+            if (first == close) { return -1; }
+            active = Matches(in text, first, TrimEnd(in text, first, close), in group);
+        } else {
+            mut i32 eq = start;
+            while (eq < end && text[eq] != 61) { eq += 1; }
+            if (eq == start || eq == end) { return -1; }
+            if (active && Matches(in text, start, TrimEnd(in text, start, eq), in name)) {
+                value = Skip(in text, eq + 1, end);
+                size = end - value;
+            }
+        }
+    }
+    if (size > Buffer.Length(in dest)) { return -1; }
+    mut i32 i = 0;
+    while (i < size) {
+        dest[i] = text[value + i];
+        i += 1;
+    }
+    return size;
+}
+
+public i32 Get(str text, str section, str key, ref buffer dest) {
+    buffer bytes = Str.ToBuffer(text);
+    return GetBytes(in bytes, section, key, ref dest);
+}

@@ -1,5 +1,6 @@
 namespace Landscape;
 using std;
+using Graphics;
 
 private i32 Abs(i32 n) => n < 0 ? -n : n;
 

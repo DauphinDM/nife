@@ -1,0 +1,60 @@
+namespace Image;
+using std;
+using Graphics;
+
+public buffer Crop(in buffer canvas, i32 x, i32 y, i32 width, i32 height) {
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+        width > Graphics.Width(in canvas) - x || height > Graphics.Height(in canvas) - y) {
+        return Graphics.Create(0, 0);
+    }
+    mut buffer result = Graphics.Create(width, height);
+    mut i32 row = 0;
+    while (row < height) {
+        mut i32 col = 0;
+        while (col < width) {
+            Graphics.SetPixel(ref result, col, row, Graphics.GetPixel(in canvas, x + col, y + row));
+            col += 1;
+        }
+        row += 1;
+    }
+    return result;
+}
+
+public buffer Resize(in buffer canvas, i32 width, i32 height) {
+    i32 w = Graphics.Width(in canvas);
+    i32 h = Graphics.Height(in canvas);
+    if (w == 0 || width <= 0 || height <= 0 || width > (64 * 1024 * 1024 - 8) / 4 / height) {
+        return Graphics.Create(0, 0);
+    }
+    mut buffer result = Graphics.Create(width, height);
+    mut i32 y = 0;
+    while (y < height) {
+        i32 row = ((y as i64) * (h as i64) / (height as i64)) as i32;
+        mut i32 x = 0;
+        while (x < width) {
+            i32 col = ((x as i64) * (w as i64) / (width as i64)) as i32;
+            Graphics.SetPixel(ref result, x, y, Graphics.GetPixel(in canvas, col, row));
+            x += 1;
+        }
+        y += 1;
+    }
+    return result;
+}
+
+public bool FlipHorizontal(ref buffer canvas) {
+    i32 w = Graphics.Width(in canvas);
+    i32 h = Graphics.Height(in canvas);
+    mut i32 y = 0;
+    while (y < h) {
+        mut i32 x = 0;
+        while (x < w / 2) {
+            i32 other = w - 1 - x;
+            i32 pixel = Graphics.GetPixel(in canvas, x, y);
+            Graphics.SetPixel(ref canvas, x, y, Graphics.GetPixel(in canvas, other, y));
+            Graphics.SetPixel(ref canvas, other, y, pixel);
+            x += 1;
+        }
+        y += 1;
+    }
+    return w > 0;
+}

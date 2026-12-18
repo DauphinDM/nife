@@ -15,7 +15,7 @@
 | Path | Role |
 | --- | --- |
 | `src/main.cpp` | Calls the driver and returns its exit status. |
-| `src/driver/` | Parses command-line options (`--target`, `-o`, `--shared`, `--version`, `--help`), reads all source files, reports diagnostics per file, protects source files from being overwritten, and writes the output image. |
+| `src/driver/` | Parses command-line options, discovers libraries, loads sources, reports diagnostics per file, protects inputs from being overwritten, and writes the output image. |
 | `src/frontend/` | Lexer, tokens, recursive-descent parser, AST, semantic analysis, and the compiler built-in signatures. |
 | `src/codegen/` | x86-64 instruction encoder, SSE2 float operations, AST lowering, and emitters for compiler runtime routines. |
 | `src/binary/` | ELF64 and PE32+ image layout, sections, segments, imports, and relocations. |
@@ -24,7 +24,11 @@
 
 ## What happens to a program
 
-The frontend reads each input file with its own `namespace` and `using` directives. It checks names, types, mutability, buffer ownership and borrows, unsafe-call rules, return paths, and the scalar-only rules for `export` functions.
+The driver parses explicit inputs first, recording their namespaces and queuing `using` directives alongside any `--lib Name` requests. For each missing namespace it loads `Name.nife`, checks the namespace declaration, and queues that file's imports. Already provided namespaces, including built-in `std`, are skipped, so repeated imports and cycles do not reload modules.
+
+The driver locates `share/nife/lib` relative to the compiler, not the application source. `--lib-dir DIR` replaces that directory. `--list-libs` lists valid module filenames without their extension in sorted order, without compiling them. The [catalog](../lib/catalog.json) describes the 42 bundled modules for packaging; the compiler reads the source files directly.
+
+The frontend checks names, types, mutability, buffer ownership and borrows, unsafe-call rules, return paths, and the scalar-only rules for `export` functions.
 
 Code generation keeps function values in stack slots. Calls follow the target ABI: System V AMD64 on Linux and Windows x64 on Windows, including floating-point register arguments. Temporary slots are reused between expressions to keep frames small, and larger frames get stack probes on Windows. Normally only runtime routines that are actually reachable from `Main` are emitted. With `--shared`, `Main` is not required, the reachable graph starts at every `export` function, and a small `mov eax, 1; ret` stub occupies the entry slot for the PE loader.
 

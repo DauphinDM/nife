@@ -1,0 +1,49 @@
+namespace Numbers;
+using std;
+
+public bool ParseI64(str text, ref i64 value) {
+    i32 size = Str.Length(text);
+    if (size == 0) { return false; }
+    bool negative = text[0] == 45;
+    mut i32 pos = (negative || text[0] == 43) ? 1 : 0;
+    if (pos == size) { return false; }
+    mut i64 result = 0;
+    while (pos < size) {
+        i64 digit = (text[pos] - 48) as i64;
+        if (digit < 0 || digit > 9 || result < -922337203685477580) { return false; }
+        if (result == -922337203685477580 && (digit > 8 || (!negative && digit == 8))) { return false; }
+        result = result * 10 - digit;
+        pos += 1;
+    }
+    value = negative ? result : -result;
+    return true;
+}
+
+public bool ParseI32(str text, ref i32 value) {
+    mut i64 wide = 0;
+    if (!ParseI64(text, ref wide) || wide < -2147483648 || wide > 2147483647) { return false; }
+    value = wide as i32;
+    return true;
+}
+
+public i32 FormatI64(i64 value, ref buffer output, i32 offset) {
+    mut i64 remaining = value > 0 ? -value : value;
+    mut i64 scan = remaining;
+    mut i32 size = value < 0 ? 2 : 1;
+    while (scan <= -10) {
+        scan /= 10;
+        size += 1;
+    }
+    if (offset < 0 || size > Buffer.Length(in output) - offset) { return -1; }
+    if (value < 0) { output[offset] = 45; }
+    mut i32 pos = offset + size;
+    while (pos > offset) {
+        pos -= 1;
+        output[pos] = 48 - ((remaining % 10) as i32);
+        remaining /= 10;
+        if (remaining == 0) { break; }
+    }
+    return size;
+}
+
+public i32 FormatI32(i32 value, ref buffer output, i32 offset) => FormatI64(value as i64, ref output, offset);

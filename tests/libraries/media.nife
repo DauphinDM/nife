@@ -1,0 +1,74 @@
+using std;
+using Graphics;
+using Color;
+using Image;
+using Ppm;
+using Audio;
+using Wav;
+
+public i32 Main() {
+    i32 rgb = Color.Rgb(10, 35, 255);
+    if (rgb != 0x0A23FF || Color.Red(rgb) != 10 || Color.Green(rgb) != 35 || Color.Blue(rgb) != 255) { return 1; }
+    if (Color.Gray(0xFF0000) != 76 || Color.Blend(0, 0xFFFFFF, 128) != 0x808080) { return 2; }
+    if (Color.Rgb(-1, 999, 0) != 0x00FF00 || Color.Blend(rgb, 0, -1) != rgb ||
+        Color.Blend(rgb, 0, 256) != 0) { return 3; }
+
+    mut buffer canvas = Graphics.Create(12, 2);
+    Graphics.SetPixel(ref canvas, 11, 0, rgb);
+    Graphics.SetPixel(ref canvas, 10, 1, 0xFF0011);
+    if (!Image.FlipHorizontal(ref canvas) || Graphics.GetPixel(in canvas, 0, 0) != rgb) { return 4; }
+    buffer part = Image.Crop(in canvas, 1, 1, 1, 1);
+    if (Graphics.GetPixel(in part, 0, 0) != 0xFF0011) { return 5; }
+    buffer scaled = Image.Resize(in canvas, 24, 4);
+    if (Graphics.GetPixel(in scaled, 3, 3) != 0xFF0011) { return 6; }
+    buffer badCrop = Image.Crop(in canvas, 2147483647, 0, 2, 1);
+    buffer huge = Image.Resize(in canvas, 2147483647, 2);
+    if (Graphics.Width(in badCrop) != 0 || Graphics.Width(in huge) != 0) { return 7; }
+
+    mut buffer ppm = Ppm.Encode(in canvas);
+    if (Buffer.Length(in ppm) != 84 || ppm[12] != 10 || ppm[13] != 35 || ppm[14] != 255) { return 8; }
+    buffer decoded = Ppm.Decode(in ppm);
+    if (Graphics.Width(in decoded) != 12 || Graphics.GetPixel(in decoded, 0, 0) != rgb) { return 9; }
+    if (!Ppm.Save(in canvas, "media.ppm")) { return 10; }
+    buffer loaded = Ppm.Load("media.ppm");
+    if (Graphics.GetPixel(in loaded, 1, 1) != 0xFF0011) { return 11; }
+    ppm[4] = 51;
+    buffer truncated = Ppm.Decode(in ppm);
+    if (Graphics.Width(in truncated) != 0) { return 12; }
+    ppm[1] = 51;
+    buffer wrong = Ppm.Decode(in ppm);
+    if (Graphics.Width(in wrong) != 0 || Ppm.Save(in wrong, "media.ppm")) { return 13; }
+
+    mut buffer pcm = Audio.Square(8000, 2000, 8, 24000);
+    buffer tone = Audio.Square(8000, 2000, 8, 24000);
+    if (Audio.SampleCount(in pcm) != 8 || !Audio.Volume(ref pcm, 50)) { return 14; }
+    mut i32 value = 0;
+    if (!Audio.GetSample(in pcm, 2, ref value) || value != -12000) { return 15; }
+    if (!Audio.Mix(ref pcm, in tone) || !Audio.GetSample(in pcm, 1, ref value) || value != 32767) { return 16; }
+    if (!Audio.GetSample(in pcm, 3, ref value) || value != -32768) { return 17; }
+    if (!Audio.SetSample(ref pcm, 0, -1234) || Audio.SetSample(ref pcm, -1, 0)) { return 18; }
+    mut buffer odd = Buffer.New(3);
+    buffer badTone = Audio.Square(8000, 2000, 2147483647, 1);
+    if (Audio.SampleCount(in badTone) != 0 || Audio.Volume(ref odd, 50) ||
+        Audio.Volume(ref pcm, -1) || Audio.Mix(ref pcm, in odd)) { return 19; }
+
+    mut buffer wav = Wav.Encode(in pcm, 8000);
+    if (Buffer.Length(in wav) != 60 || wav[44] != 46 || wav[45] != 251 ||
+        Buffer.Read32(in wav, 28) != 16000) { return 20; }
+    mut i32 rate = 0;
+    mut buffer samples = Wav.Decode(in wav, ref rate);
+    if (rate != 8000 || !Audio.GetSample(in samples, 0, ref value) || value != -1234) { return 21; }
+    if (!Audio.Volume(ref samples, 2147483647) || !Audio.GetSample(in samples, 0, ref value) ||
+        value != -32768) { return 22; }
+    buffer badRate = Wav.Encode(in pcm, 2147483647);
+    buffer shortFile = Wav.Decode(in odd, ref rate);
+    if (Buffer.Length(in badRate) != 0 || Buffer.Length(in shortFile) != 0 || rate != 0) { return 23; }
+    Buffer.Write32(ref wav, 40, 2147483647);
+    buffer badSize = Wav.Decode(in wav, ref rate);
+    if (Buffer.Length(in badSize) != 0) { return 24; }
+    Buffer.Write32(ref wav, 40, 16);
+    wav[22] = 2;
+    buffer stereo = Wav.Decode(in wav, ref rate);
+    if (Buffer.Length(in stereo) != 0) { return 25; }
+    return 0;
+}

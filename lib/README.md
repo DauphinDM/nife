@@ -1,6 +1,6 @@
 # Libraries and built-ins
 
-Nife has a small set of compiler built-ins and four reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive.
+Nife has a small set of compiler built-ins and 42 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
 
 ## Built-ins
 
@@ -14,6 +14,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Args.Get(index)` | Argument at a zero-based index, or `""` when out of range. |
 | `Str.Length(s)` | Byte length of a string. |
 | `Str.ByteAt(s, index)` | Byte value at `index`; `s[index]` is shorthand. |
+| `Str.ToBuffer(s) -> buffer` | Copy all bytes of `s` into a new owned buffer without a NUL terminator. Linear time. |
 | `s == t`, `s != t` | Compare string contents. |
 
 `str` values are immutable, NUL-terminated UTF-8. Literal NUL bytes are rejected. Lengths and indices are bytes, not characters. Windows arguments and paths are converted from UTF-16 to UTF-8.
@@ -67,7 +68,117 @@ On Linux, `SIGPIPE` is ignored at startup so writes to a closed pipe return fail
 
 ## Reusable libraries
 
-The libraries are plain Nife source files under `lib/`. Pass them alongside your program when invoking `nifec`; they are not compiled into the compiler.
+The libraries are plain Nife source files under `lib/`. A complete toolchain installs them with the compiler, and `nifec` finds `using` imports automatically. `nifec --list-libs` prints the sorted module names. For example:
+
+```nife
+using std;
+using Json;
+using Base64;
+
+public i32 Main() {
+    buffer text = Str.ToBuffer(Args.Get(0));
+    if (!Json.IsValidBytes(in text)) { return 1; }
+    buffer encoded = Base64.Encode(in text);
+    return Console.WriteBytes(in encoded, Buffer.Length(in encoded)) ? 0 : 2;
+}
+```
+
+```sh
+./build/nifec --target linux-x64 -o inspect inspect.nife
+# Or use an explicit source directory (including with a compiler outside the repo):
+./build/nifec --lib-dir lib --target windows-x64 -o inspect.exe inspect.nife
+# Load a module explicitly, even without a using directive:
+./build/nifec --lib Base64 --target linux-x64 -o inspect inspect.nife
+```
+
+Libraries have no hidden native dependencies. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`. The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
+
+The catalog is in [`lib/catalog.json`](catalog.json). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
+
+### Utilities for strings and files
+
+Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(text)` to copy a string once when processing it repeatedly. The text functions are byte-oriented: a buffer index is a byte offset, not a Unicode character index. All buffer reads and writes are bounded by the buffer length.
+
+| Module | Public operations |
+| --- | --- |
+| `Ascii` | `IsAscii`, `IsControl`, `IsPrintable`, `IsSpace`, `IsDigit`, `IsLower`, `IsUpper`, `IsLetter`, `IsAlphaNumeric`, `IsHexDigit` classify an `i32` code unit. `ToLower`/`ToUpper` change ASCII letters; `EqualsIgnoreCase(str, str)` compares ASCII case-insensitively. |
+| `Utf8` | `Width(scalar)` returns 1–4 code units or `-1` for invalid scalars. `Decode(in data, offset, ref scalar)` returns bytes consumed or `-1`; it rejects overlong forms, surrogates and values above U+10FFFF. `Encode(ref data, offset, scalar)` writes at the offset and returns bytes written or `-1`. `Count(in data)` returns code points or `-1`; `Validate(in data)` is its boolean form. |
+| `Text` | `StartsWith`/`EndsWith`, `Find(in buffer, part, offset) -> i32` (first byte index or `-1`), `IndexOf(str, str)`, `Trim(in buffer) -> buffer` (trims spaces and tab/line-break whitespace), and `Replace(in buffer, part, replacement, ref output) -> i32` (non-overlapping replacements; bytes written or `-1` for an empty part or short output). |
+| `Numbers` | `ParseI64(str, ref i64)` and `ParseI32(str, ref i32)` accept an optional `+`/`-` and ASCII digits, check the destination range, and leave the output unchanged on failure. `FormatI64`/`FormatI32` write decimal digits at an offset without a terminator and return bytes written or `-1`. |
+| `Path` | Syntactic path helpers without filesystem access: `IsSeparator`, `HasDrive` (`C:`), `IsAbsolute`, `FileNameStart`, `DirectoryLength`, and `ExtensionStart` (`-1` if none). Both `/` and `\` count as separators; the offsets are byte positions. |
+| `Glob` | `Matches(pattern, text) -> bool`: case-sensitive byte wildcard match with `*` and `?`, using an iterative matcher with no recursive backtracking. |
+
+### Math, random numbers and animation
+
+| Module | Public operations |
+| --- | --- |
+| `Math` | `Pi`, `Abs(f64)`, `Clamp(x, low, high)`, `Lerp(a, b, t)`, `Sqrt(f64)`, `Sin(f64 radians)`, `Cos(f64 radians)`. Negative `Sqrt` and nonfinite trig arguments return NaN; nonfinite or inverted bounds return NaN where noted. `Lerp` avoids losing the midpoint for opposite large signs but does not clamp `t`. |
+| `Random` | Deterministic SplitMix64: `Next(ref u64 state)` advances the state and returns the next raw `u64`; `Unit(ref state)` returns `[0, 1)`; `Range(ref state, low, high, ref i32 value)` returns a uniform integer in `[low, high)` and `false` when `low >= high` (state unchanged). Used for simulation, not cryptography. |
+| `Statistics` | Operate on a nonempty packed little-endian `i32` buffer whose length is a multiple of 4: `MinMax(in data, ref i32 min, ref i32 max)`, `Mean(in data, ref f64)`, and population `Variance(in data, ref f64)`. Return `false` for an empty or misaligned buffer; `Variance` uses a compensated sum. |
+| `Noise` | `Value2D(seed, x, y) -> f64` interpolates a seeded 2D lattice value in `[0, 1]`; `Fbm2D(seed, x, y, octaves) -> f64` combines 1–24 octaves, normalized. Nonfinite or out-of-range inputs return NaN. Both are deterministic and continuous across integer lattice cells. |
+| `Easing` | Clamp the input to `[0, 1]` and evaluate `SmoothStep`, `InCubic`, `OutCubic`, `InOutCubic`, or `OutBounce` with `f64`. Nonfinite inputs propagate NaN. |
+
+### Geometry and collision
+
+Vector and quaternion operations take and return scalar components rather than structs. Angles are radians; points use `f32`.
+
+| Module | Public operations |
+| --- | --- |
+| `Vector` | `Dot`, `Cross` (three `ref f32` outputs), `Length`, `Distance`, `Normalize` (returns `false` for zero or nonfinite length and leaves outputs unchanged), and `Lerp`. |
+| `Quaternion` | Buffers store 16 bytes of four `f32` components `x, y, z, w` at offsets 0, 4, 8, 12. `Set`, `Identity`, `AxisAngle` (axis and radians), `Normalize`, `Conjugate`, `Multiply(out, left, right)`, and `Rotate(in q, vx, vy, vz, ref rx, ref ry, ref rz)`. Invalid lengths, zero axes or nonfinite values return `false`. |
+| `Matrix` | Buffers store a 64-byte column-major `4×4` `f32` matrix. `Identity`, `Translation`, `Scale`, `Rotation(out, in quaternion)`, `Frustum(out, nearWidth, nearHeight, nearPlane, farPlane)` (Vulkan-style `0..1` depth, inverted Y), `Multiply(out, left, right)`, and `TransformPoint(in m, x, y, z, ref rx, ref ry, ref rz)` (divides by `w`; fails when `w == 0`). Outputs and matrix operands require at least 64 bytes; quaternion operands require 16 bytes. |
+| `Geometry` | 2D predicates and queries: `Orient`, `InTriangle` (rejects degenerate triangles; includes boundaries), `ClosestOnSegment` (returns the interpolated parameter `t` in `[0, 1]`), and `SegmentsIntersect` (including endpoints and collinear overlaps). Exact `f32` comparisons are used. |
+| `Collision` | Bounds are `(x, y, width, height)` rectangles or center/radius circles: `Circles`, `Boxes` (touching counts), `CircleBox`, `RayBox` (first nonnegative hit parameter in `ref time`), and `SweepBox` (first contact parameter in `[0, 1]` for a moving box; touching at time 0 counts). Negative sizes/radii and zero-length rays return `false`. |
+
+### Binary data and codecs
+
+| Module | Public operations |
+| --- | --- |
+| `Bytes` | `FromString(str) -> buffer` copies the exact UTF-8 bytes without a terminator. `Copy(in source, start, ref dest, offset, count)`, overlap-safe `Move(ref data, start, offset, count)`, `Slice(in source, start, count) -> buffer` (empty on invalid range), and `Compare(in left, in right) -> i32` (`-1`, `0`, or `1`). |
+| `Endian` | `TryRead16`/`TryRead32`/`TryRead64(in data, offset, bool littleEndian, ref value)` read unsigned integers with bounds checks; `Write16`/`Write32`/`Write64` write them. Invalid offsets or an out-of-range 16-bit value return `false` without writing. |
+| `Hex` | `Encode(in data) -> buffer` writes lowercase hexadecimal; `TryDecode(in text, ref dest) -> i32` accepts upper or lower case, requires an even number of digits, returns bytes decoded or `-1` (validation happens before writing). |
+| `Base64` | RFC 4648 standard alphabet with mandatory `=` padding, no whitespace or URL-safe variant. `Encode(in data) -> buffer`; `TryDecode(in text, ref dest) -> i32` returns bytes decoded or `-1` for invalid length, noncanonical padding bits, invalid characters or short output. Empty input decodes to 0 bytes. |
+| `Checksum` | `Crc32(in data) -> u32` (IEEE/reflected polynomial `0xEDB88320`) and `Adler32(in data) -> u32` (modulus 65521). |
+| `VarInt` | Unsigned canonical LEB128 up to ten bytes: `Size(u64) -> i32`, `Write(ref dest, offset, value) -> i32` (bytes written or `-1`), and `TryRead(in data, offset, ref u64 value) -> i32` (bytes consumed, next offset, or `-1` on truncation, overflow or overlong encodings). |
+
+### Collections
+
+Collections use packed `i32` buffers. `Create` returns an empty buffer for an invalid capacity; `Count`/`Capacity` return `-1`/`0` for malformed metadata. Mutating methods return `false` on full, empty, invalid or out-of-range operations and leave data unchanged.
+
+| Module | Public operations and layout |
+| --- | --- |
+| `IntList` | Fixed-capacity indexed list: `Create(capacity)`, `Capacity`, `Count`, `Get`, `Set`, `Add`, `RemoveAt` (shifts later values). The last `i32` slot stores the count. |
+| `IntMap` | Fixed-capacity integer-to-integer hash map with linear probing, tombstones and key reuse: `Create(capacity)`, `Capacity`, `Count`, `Put`, `Get`, `Remove`. Keys and values are `i32`. |
+| `BitSet` | Fixed number of bits: `Create(bits)`, `Capacity`, `Get`, `Set`, `Count` (number of set bits). |
+| `Queue` | Fixed-capacity FIFO: `Create(capacity)`, `Capacity`, `Count`, `Enqueue`, `Peek`, `Dequeue`. |
+| `Heap` | Fixed-capacity min-heap: `Create(capacity)`, `Capacity`, `Count`, `Push`, `Peek`, `Pop`. Smaller integers are popped first. |
+| `Sort` | `Ascending(ref buffer data, i32 count) -> bool` sorts the packed `i32` values in place with heapsort. `BinarySearch(in data, i32 count, value) -> i32` returns a matching index in a sorted range or `-1`; invalid counts return `false`/`-1`. |
+
+### Data formats
+
+JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and field processing is byte-oriented.
+
+| Module | Public operations |
+| --- | --- |
+| `Json` | `IsValid(str)` / `IsValidBytes(in buffer)` validate JSON syntax and UTF-8, rejecting trailing data and container nesting deeper than 64. `Quote(str, ref dest)` / `QuoteBytes(in text, ref dest)` write a quoted JSON string (escaping control characters) and return bytes written or `-1`; invalid UTF-8 or short output fails. `TryGet(in source, key, ref offset, ref length) -> bool` finds the first top-level object member with a matching decoded key (including `\u` escapes and UTF-8) and returns the raw value's byte range. It validates the whole document and leaves outputs unchanged on `false`. Escaped surrogate pairs in keys are decoded; validation checks `\uXXXX` syntax without rejecting lone escaped surrogates. |
+| `Csv` | `Count(str)` / `CountBytes(in row)` and `Field(str, index, ref dest)` / `FieldBytes(in row, index, ref dest)`. One record per call (no line terminator); quotes may contain commas, newlines and doubled quotes. Count returns number of fields or `-1`; Field returns bytes written or `-1` for invalid input, missing field or short output. |
+| `Ini` | `Get(str, section, key, ref dest) -> i32` and `GetBytes(in text, section, key, ref dest) -> i32`. Section and key names are case-sensitive; `""` is the global section. Whole-line `#`/`;` comments, surrounding spaces/tabs, and `key = value` are supported. Returns value bytes or `-1` for malformed input, a missing key, or short output. |
+| `Url` | `Encode`/`EncodeBytes(in text, ref dest) -> i32` percent-encode every byte except RFC 3986 unreserved `A-Z a-z 0-9 - . _ ~`; `Decode`/`DecodeBytes` decode `%XX`, leave `+` literal, and accept arbitrary decoded bytes. Encode/decode return bytes or `-1` on malformed escapes or short output. |
+| `DateTime` | Proleptic Gregorian calendar years 1–9999: `IsLeapYear`, `DaysInMonth`, `IsValid`, `ToEpochDay(year, month, day, ref result)` (days since 1970-01-01, which is day 0), and `FromEpochDay(days, ref year, ref month, ref day)`. Conversion failures return `false` without changing outputs. |
+
+### Graphics and media
+
+`Graphics`, `Window`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [OpenGL](#opengl), and [Vulkan](#vulkan) sections above. The newer media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
+
+| Module | Public operations |
+| --- | --- |
+| `Color` | Packed `0xRRGGBB` helpers: `Rgb(r, g, b)` clamps each channel to 0–255; `Red`/`Green`/`Blue` extract channels; `Gray(rgb)` uses integer luminance `(299R + 587G + 114B + 500) / 1000`; `Blend(background, foreground, alpha)` mixes channels with `alpha` clamped to 0–255. |
+| `Image` | Requires `Graphics`. `Crop(in canvas, x, y, width, height) -> buffer`, `Resize(in canvas, width, height) -> buffer` (nearest neighbor), and `FlipHorizontal(ref canvas) -> bool`. Invalid ranges or sizes return an empty canvas; `FlipHorizontal` returns `false` for an empty canvas. |
+| `Ppm` | Requires `Graphics`. `Encode(in canvas) -> buffer` and `Decode(in data) -> buffer` are binary PPM `P6`, 8-bit RGB, maxval 255; `Save(in canvas, str path)` and `Load(str path)` read/write files. Invalid headers, unsupported dimensions, truncated files and files over 64 MiB fail with an empty canvas or `false`. |
+| `Audio` | Raw mono signed 16-bit little-endian PCM: `SampleCount(in pcm)` (`0` for an odd byte count), `GetSample`/`SetSample` (bounded; writes clamp to `-32768..32767`), `Square(sampleRate, frequency, samples, amplitude) -> buffer` (valid rates/frequencies, up to 32M samples, amplitude 0–32767), `Volume(ref pcm, i32 percent)` (saturating; returns `false` for negative percent or empty audio), and `Mix(ref pcm, in other)` (equal lengths, saturating sum). |
+| `Wav` | `Encode(in pcm, sampleRate) -> buffer` writes a 44-byte-header mono 16-bit PCM WAV at any valid sample rate; `Decode(in data, ref sampleRate) -> buffer` returns the raw PCM and sample rate, accepting standard `fmt ` and `data` chunks plus padded metadata chunks. Invalid headers, formats or truncated data return an empty buffer and set `sampleRate` to `0`. |
+
+## Shared libraries and exports
 
 ### Graphics
 

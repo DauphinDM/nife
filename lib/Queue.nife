@@ -1,0 +1,46 @@
+namespace Queue;
+using std;
+
+public buffer Create(i32 capacity) {
+    if (capacity <= 0 || capacity > (2147483647 - 8) / 4) { return Buffer.New(0); }
+    return Buffer.New(8 + capacity * 4);
+}
+
+public i32 Capacity(in buffer queue) {
+    i32 bytes = Buffer.Length(in queue);
+    return bytes >= 12 && bytes % 4 == 0 ? bytes / 4 - 2 : 0;
+}
+
+public i32 Count(in buffer queue) {
+    i32 capacity = Capacity(in queue);
+    if (capacity == 0) { return -1; }
+    i32 head = Buffer.Read32(in queue, 0);
+    i32 count = Buffer.Read32(in queue, 4);
+    if (head < 0 || head >= capacity || count < 0 || count > capacity) { return -1; }
+    return count;
+}
+
+public bool Enqueue(ref buffer queue, i32 value) {
+    i32 count = Count(in queue);
+    i32 capacity = Capacity(in queue);
+    if (count < 0 || count == capacity) { return false; }
+    i32 tail = (Buffer.Read32(in queue, 0) + count) % capacity;
+    Buffer.Write32(ref queue, 8 + tail * 4, value);
+    Buffer.Write32(ref queue, 4, count + 1);
+    return true;
+}
+
+public bool Peek(in buffer queue, ref i32 value) {
+    if (Count(in queue) <= 0) { return false; }
+    value = Buffer.Read32(in queue, 8 + Buffer.Read32(in queue, 0) * 4);
+    return true;
+}
+
+public bool Dequeue(ref buffer queue, ref i32 value) {
+    if (!Peek(in queue, ref value)) { return false; }
+    i32 head = (Buffer.Read32(in queue, 0) + 1) % Capacity(in queue);
+    i32 count = Buffer.Read32(in queue, 4);
+    Buffer.Write32(ref queue, 0, head);
+    Buffer.Write32(ref queue, 4, count - 1);
+    return true;
+}

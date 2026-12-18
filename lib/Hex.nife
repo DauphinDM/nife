@@ -1,0 +1,39 @@
+namespace Hex;
+using std;
+
+public buffer Encode(in buffer data) {
+    i32 length = Buffer.Length(in data);
+    if (length > 2147483647 / 2) { return Buffer.New(0); }
+    str digits = "0123456789abcdef";
+    mut buffer result = Buffer.New(length * 2);
+    mut i32 i = 0;
+    while (i < length) {
+        result[i * 2] = digits[data[i] >> 4];
+        result[i * 2 + 1] = digits[data[i] & 15];
+        i += 1;
+    }
+    return result;
+}
+
+private i32 Digit(i32 c) {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return -1;
+}
+
+public i32 TryDecode(in buffer text, ref buffer dest) {
+    i32 length = Buffer.Length(in text);
+    if (length % 2 != 0 || length / 2 > Buffer.Length(in dest)) { return -1; }
+    mut i32 i = 0;
+    while (i < length) {
+        if (Digit(text[i]) < 0) { return -1; }
+        i += 1;
+    }
+    i = 0;
+    while (i < length) {
+        dest[i / 2] = Digit(text[i]) * 16 + Digit(text[i + 1]);
+        i += 2;
+    }
+    return length / 2;
+}

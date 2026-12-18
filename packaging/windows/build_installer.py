@@ -2,7 +2,7 @@
 """Build dist/windows/NifeInstaller.exe (offline Win32 component manager).
 
 The script stages nifec for the current worktree (VERSION) and for the previous
-release commit (0.4.0 / 8f69ed1), publishes the framework-dependent Windows
+releases, publishes the framework-dependent Windows
 engine host, builds gameplay.dll with the cross-compiled compiler under Wine,
 then generates the catalog header, payload blob, catalog JSON and resource
 script in a temporary directory. Everything generated is removed on exit.
@@ -13,6 +13,7 @@ Run from anywhere; paths are resolved relative to the repository root.
 from __future__ import annotations
 
 import argparse
+import graphlib
 import json
 import os
 import re
@@ -25,8 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
-PREVIOUS_VERSION = "0.4.0"
-PREVIOUS_REF = "8f69ed1"
+PREVIOUS_RELEASES = {"0.5.0": "569af62", "0.4.0": "8f69ed1"}
 PAYLOAD_MAGIC = b"NIFEPAY1"
 
 REQUIRED_TOOLS = (
@@ -157,13 +157,14 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path, dest: Pat
     return dest
 
 
-def archive_previous_tree(temp_root: Path) -> Path:
-    src = temp_root / "src-0.4.0"
+def archive_previous_tree(temp_root: Path, version: str) -> Path:
+    ref = PREVIOUS_RELEASES[version]
+    src = temp_root / f"src-{version}"
     src.mkdir(parents=True, exist_ok=True)
-    archive = run(["git", "-C", str(REPO), "archive", PREVIOUS_REF],
-                  what=f"git archive {PREVIOUS_REF}")
+    archive = run(["git", "-C", str(REPO), "archive", ref],
+                  what=f"git archive {ref}")
     run(["tar", "-x", "-C", str(src)], input_bytes=archive.stdout,
-        what=f"extract {PREVIOUS_REF} archive")
+        what=f"extract {ref} archive")
     if not (src / "CMakeLists.txt").is_file():
         raise BuildError("previous release archive has no top-level CMakeLists.txt")
     return src
@@ -174,6 +175,51 @@ def component_libraries(tree: Path) -> list[tuple[str, bytes]]:
     if not paths:
         raise BuildError(f"no libraries found in {tree / 'lib'}")
     return [(f"share/nife/lib/{p.name}", p.read_bytes()) for p in paths]
+
+
+def library_components(tree: Path) -> list[dict]:
+    try:
+        catalog = json.loads((tree / "lib/catalog.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise BuildError(f"invalid library catalog: {exc}") from exc
+    if not isinstance(catalog, list) or not catalog:
+        raise BuildError("expected a nonempty library catalog array")
+    files = {Path(path).stem: (path, data) for path, data in component_libraries(tree)}
+    components = []
+    groups: dict[str, int] = {}
+    graph: dict[str, list[str]] = {}
+    ids = set()
+    for entry in catalog:
+        if not isinstance(entry, dict) or set(entry) != {"name", "group", "description", "requires"}:
+            raise BuildError(f"invalid library entry: {entry!r}")
+        name, group, desc, deps = (entry[key] for key in ("name", "group", "description", "requires"))
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+                or name not in files or name.lower() in ids):
+            raise BuildError(f"invalid, missing or duplicate library: {name!r}")
+        if not all(isinstance(s, str) and s.strip() and s.isprintable() for s in (group, desc)):
+            raise BuildError(f"invalid group or description for {name}")
+        groups[group] = groups.get(group, 0) + 1
+        if len(groups) > 8 or groups[group] > 6:
+            raise BuildError("library picker supports eight groups of up to six modules each")
+        if (not isinstance(deps, list) or not all(isinstance(d, str) and d in files for d in deps)
+                or len(set(deps)) != len(deps)):
+            raise BuildError(f"invalid dependencies for {name}: {deps!r}")
+        source = files[name][1].decode("utf-8-sig")
+        imports = set(re.findall(r"(?m)^\s*using\s+(\w+)\s*;", source)) - {"std"}
+        if re.findall(r"(?m)^\s*namespace\s+(\w+)\s*;", source) != [name] or imports != set(deps):
+            raise BuildError(f"namespace or imports of {name}.nife do not match the catalog")
+        graph[name] = deps
+        ids.add(name.lower())
+        components.append({"id": "lib-" + name.lower(), "name": name, "group": group,
+                           "description": desc, "requires": ["lib-" + d.lower() for d in deps],
+                           "files": [files[name]]})
+    if graph.keys() != files.keys():
+        raise BuildError(f"libraries missing from catalog: {sorted(files.keys() - graph.keys())}")
+    try:
+        graphlib.TopologicalSorter(graph).prepare()
+    except graphlib.CycleError as exc:
+        raise BuildError(f"cyclic library dependencies: {exc}") from exc
+    return components
 
 
 def component_examples(tree: Path) -> list[tuple[str, bytes]]:
@@ -209,22 +255,22 @@ def component_docs(tree: Path) -> list[tuple[str, bytes]]:
 
 
 def build_engine(args: argparse.Namespace, temp_root: Path, nifec_exe: Path,
-                 engine_compiler: Path, wineprefix: Path) -> list[tuple[str, bytes]]:
+                 tree: Path, wineprefix: Path) -> list[tuple[str, bytes]]:
     log(args, "==> publishing Windows NifeEngine host")
     pub = temp_root / "engine-pub"
     artifacts = temp_root / "engine-artifacts"
     run([
-        "dotnet", "publish", str(REPO / "engine" / "NifeEngine.csproj"),
+        "dotnet", "publish", str(tree / "engine" / "NifeEngine.csproj"),
         "-c", "Release", "-r", "win-x64", "--self-contained", "false",
         "-o", str(pub), "--artifacts-path", str(artifacts),
         "--nologo", "-v", "q",
-    ], cwd=REPO, verbose=args.verbose, what="dotnet publish (NifeEngine)")
+    ], cwd=tree, verbose=args.verbose, what="dotnet publish (NifeEngine)")
 
     log(args, "==> building Windows gameplay.dll with nifec under Wine")
     gameplay_dir = temp_root / "gameplay"
     gameplay_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(nifec_exe, gameplay_dir / "nifec.exe")
-    shutil.copy2(REPO / "engine" / "gameplay.nife", gameplay_dir / "gameplay.nife")
+    shutil.copy2(tree / "engine" / "gameplay.nife", gameplay_dir / "gameplay.nife")
     env = wine_env(wineprefix)
     proc = run(
         ["wine", "nifec.exe", "--target", "windows-x64", "--shared",
@@ -243,7 +289,7 @@ def build_engine(args: argparse.Namespace, temp_root: Path, nifec_exe: Path,
                        env=env, timeout=120, verbose=args.verbose,
                        what="wine nifec.exe --version")
     version_text = version_proc.stdout.decode("utf-8", "replace")
-    latest = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+    latest = (tree / "VERSION").read_text(encoding="utf-8").strip()
     if f"nifec {latest}" not in version_text:
         raise BuildError(
             f"cross-built nifec.exe reported unexpected --version output: {version_text!r}")
@@ -260,7 +306,7 @@ def build_engine(args: argparse.Namespace, temp_root: Path, nifec_exe: Path,
             raise BuildError(f"dotnet publish did not produce {name}")
         files.append((f"engine/{name}", path.read_bytes()))
     files.append(("engine/gameplay.dll", gameplay.read_bytes()))
-    readme = REPO / "engine" / "README.md"
+    readme = tree / "engine" / "README.md"
     if not readme.is_file():
         raise BuildError("engine/README.md is missing")
     files.append(("engine/README.md", readme.read_bytes()))
@@ -285,15 +331,18 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
     for vi, version in enumerate(catalog):
         version_defs.append({"id": version["id"], "latest": version["latest"]})
         json_components: list[dict] = []
+        seen: set[str] = set()
+        indices = {c["id"]: i for i, c in enumerate(version["components"])}
+        if len(indices) != len(version["components"]):
+            raise BuildError(f"duplicate component id in {version['id']}")
         for ci, comp in enumerate(version["components"]):
             comp_size = 0
             comp_files: list[dict] = []
-            seen: set[str] = set()
             for rel, data in sorted(comp["files"], key=lambda item: item[0]):
-                if rel in seen:
-                    raise BuildError(f"duplicate payload path {rel} in {version['id']}/{comp['id']}")
-                seen.add(rel)
                 win_rel = rel.replace("/", "\\")
+                if win_rel.casefold() in seen:
+                    raise BuildError(f"duplicate payload path {rel} in {version['id']}/{comp['id']}")
+                seen.add(win_rel.casefold())
                 offset = len(payload)
                 payload.extend(data)
                 comp_size += len(data)
@@ -308,11 +357,14 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
             component_defs.append({
                 "version": vi, "component": ci, "id": comp["id"],
                 "name": comp["name"], "description": comp["description"],
+                "group": comp.get("group", ""),
+                "dependencies": [indices[d] for d in comp.get("requires", [])],
                 "size": comp_size,
             })
             json_components.append({
                 "id": comp["id"], "name": comp["name"],
                 "description": comp["description"], "size": comp_size,
+                "group": comp.get("group", ""), "requires": comp.get("requires", []),
                 "files": comp_files,
             })
         json_versions.append({
@@ -339,6 +391,7 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
         "// Generated by packaging/windows/build_installer.py. Do not edit.",
         "#pragma once",
         "#include <cstdint>",
+        "#include <initializer_list>",
         "",
         "namespace nife_catalog {",
         "struct VersionDef { const wchar_t* id; bool latest; };",
@@ -348,6 +401,8 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
         "    const wchar_t* id;",
         "    const wchar_t* name;",
         "    const wchar_t* description;",
+        "    const wchar_t* group;",
+        "    std::initializer_list<int> dependencies;",
         "    std::uint32_t size;",
         "};",
         "struct FileDef {",
@@ -369,7 +424,8 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
     for c in component_defs:
         header_lines.append(
             "    {" + f"{c['version']}, {c['component']}, {cpp_wide(c['id'])}, "
-            f"{cpp_wide(c['name'])}, {cpp_wide(c['description'])}, {c['size']}u" + "},")
+            f"{cpp_wide(c['name'])}, {cpp_wide(c['description'])}, {cpp_wide(c['group'])}, "
+            + "{" + ", ".join(map(str, c["dependencies"])) + "}, " + f"{c['size']}u" + "},")
     header_lines += ["};", "inline constexpr FileDef kFiles[] = {"]
     for f in file_defs:
         header_lines.append(
@@ -451,55 +507,35 @@ END
     return path
 
 
-def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str,
-                  tree_latest: Path, tree_previous: Path,
-                  nifec_latest: Path, nifec_previous: Path,
-                  engine_files: list[tuple[str, bytes]]) -> tuple[list[dict], int]:
-    log(args, "==> staging component payloads")
-    compiler_latest = [("bin/nifec.exe", nifec_latest.read_bytes())]
-    compiler_previous = [("bin/nifec.exe", nifec_previous.read_bytes())]
-    catalog = [
-        {
-            "id": latest,
-            "latest": True,
-            "components": [
-                {"id": "compiler", "name": "Nife compiler",
-                 "description": "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.",
-                 "files": compiler_latest},
-                {"id": "libraries", "name": "Standard libraries",
-                 "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
-                 "files": component_libraries(tree_latest)},
-                {"id": "examples", "name": "Examples and shaders",
-                 "description": "Runnable .nife examples, shaders, and support library files.",
-                 "files": component_examples(tree_latest)},
-                {"id": "engine", "name": "NifeEngine host",
-                 "description": "NifeEngine.exe, gameplay.dll, and docs (needs the .NET 10 Windows runtime).",
-                 "files": engine_files},
-                {"id": "docs", "name": "Documentation",
-                 "description": "README guides, component notes, and milestone plans.",
-                 "files": component_docs(tree_latest)},
-            ],
-        },
-        {
-            "id": PREVIOUS_VERSION,
-            "latest": False,
-            "components": [
-                {"id": "compiler", "name": "Nife compiler",
-                 "description": "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.",
-                 "files": compiler_previous},
-                {"id": "libraries", "name": "Standard libraries",
-                 "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
-                 "files": component_libraries(tree_previous)},
-                {"id": "examples", "name": "Examples and shaders",
-                 "description": "Runnable .nife examples, shaders, and support library files.",
-                 "files": component_examples(tree_previous)},
-                {"id": "docs", "name": "Documentation",
-                 "description": "README guides, component notes, and milestone plans.",
-                 "files": component_docs(tree_previous)},
-            ],
-        },
-    ]
-    return catalog, 0
+def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, wineprefix: Path) -> list[dict]:
+    catalog = []
+    for version in (latest, *PREVIOUS_RELEASES):
+        current = version == latest
+        tree = REPO if current else archive_previous_tree(temp_root, version)
+        libraries = library_components(tree) if current else [
+            {"id": "libraries", "name": "Standard libraries",
+             "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
+             "files": component_libraries(tree)}]
+        stage = temp_root / version
+        nifec = build_nifec(args, tree, stage / "build", stage / "nifec.exe")
+        components = [
+            {"id": "compiler", "name": "Nife compiler",
+             "description": "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.",
+             "files": [("bin/nifec.exe", nifec.read_bytes())]},
+            *libraries,
+            {"id": "examples", "name": "Examples and shaders",
+             "description": "Runnable .nife examples, shaders, and support library files.",
+             "files": component_examples(tree)},
+        ]
+        if version != "0.4.0":
+            components.append({"id": "engine", "name": "NifeEngine host",
+                               "description": "NifeEngine.exe and gameplay.dll (needs .NET 10 for Windows).",
+                               "files": build_engine(args, stage, nifec, tree, wineprefix)})
+        components.append({"id": "docs", "name": "Documentation",
+                           "description": "README guides, component notes, and milestone plans.",
+                           "files": component_docs(tree)})
+        catalog.append({"id": version, "latest": current, "components": components})
+    return catalog
 
 
 def main() -> int:
@@ -530,22 +566,13 @@ def main() -> int:
     failed = False
     try:
         latest = (REPO / "VERSION").read_text(encoding="utf-8").strip()
-        if latest == PREVIOUS_VERSION:
-            raise BuildError("VERSION must differ from the previous 0.4.0 release")
+        if latest in PREVIOUS_RELEASES or not re.fullmatch(r"\d+\.\d+\.\d+", latest):
+            raise BuildError("VERSION must be a new x.y.z release")
         # Do not leave an older executable lying around if this build fails.
         if output.exists():
             output.unlink()
 
-        tree_previous = archive_previous_tree(temp_root)
-        build_latest = temp_root / "build-latest"
-        build_previous = temp_root / "build-previous"
-        nifec_latest = build_nifec(args, REPO, build_latest, temp_root / "nifec-latest.exe")
-        nifec_previous = build_nifec(args, tree_previous, build_previous,
-                                     temp_root / "nifec-previous.exe")
-        engine_files = build_engine(args, temp_root, nifec_latest, REPO, wineprefix)
-
-        catalog, _ = build_catalog(args, temp_root, latest, REPO, tree_previous,
-                                   nifec_latest, nifec_previous, engine_files)
+        catalog = build_catalog(args, temp_root, latest, wineprefix)
 
         gen_dir = temp_root / "gen"
         payload_path, json_path, n_versions, n_components, n_files = generate_catalog(

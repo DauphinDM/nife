@@ -1,0 +1,43 @@
+namespace Noise;
+using std;
+
+private f64 Lattice(u64 seed, i64 x, i64 y) {
+    u64 key = seed + (x as u64) * 0x9E3779B97F4A7C15 + (y as u64) * 0xD1B54A32D192ED03;
+    u64 a = (key ^ (key >> 30)) * 0xBF58476D1CE4E5B9;
+    u64 b = (a ^ (a >> 27)) * 0x94D049BB133111EB;
+    return (((b ^ (b >> 31)) >> 11) as f64) / 9007199254740992.0;
+}
+
+private i64 Floor(f64 x) {
+    i64 whole = x as i64;
+    return (whole as f64) > x ? whole - 1 : whole;
+}
+
+private f64 Smooth(f64 t) => t * t * (3.0 - 2.0 * t);
+
+public f64 Value2D(u64 seed, f64 x, f64 y) {
+    f64 limit = 4503599627370496.0;
+    if (!(x >= -limit && x <= limit && y >= -limit && y <= limit)) { return 0.0 / 0.0; }
+    i64 ix = Floor(x);
+    i64 iy = Floor(y);
+    f64 u = Smooth(x - (ix as f64));
+    f64 v = Smooth(y - (iy as f64));
+    f64 top = (1.0 - u) * Lattice(seed, ix, iy) + u * Lattice(seed, ix + 1, iy);
+    f64 bottom = (1.0 - u) * Lattice(seed, ix, iy + 1) + u * Lattice(seed, ix + 1, iy + 1);
+    return (1.0 - v) * top + v * bottom;
+}
+
+public f64 Fbm2D(u64 seed, f64 x, f64 y, i32 octaves) {
+    if (octaves < 1 || octaves > 24) { return 0.0 / 0.0; }
+    mut f64 amplitude = 1.0;
+    mut f64 sum = 0.0;
+    mut f64 weight = 0.0;
+    mut i32 i = 0;
+    while (i < octaves) {
+        sum += amplitude * Value2D(seed + (i as u64), x / amplitude, y / amplitude);
+        weight += amplitude;
+        amplitude *= 0.5;
+        i += 1;
+    }
+    return sum / weight;
+}

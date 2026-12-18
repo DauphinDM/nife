@@ -39,6 +39,24 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_staging(staged: Path, wine: str, env: dict[str, str]) -> None:
+    compiler = staged / "bin" / "nifec.exe"
+    if not compiler.is_file():
+        raise SystemExit("portable staging did not produce bin/nifec.exe")
+    expected = {p.name: p for p in (REPO / "lib").glob("*.nife") if p.is_file()}
+    lib = staged / "share" / "nife" / "lib"
+    actual = {p.relative_to(lib).as_posix() for p in lib.rglob("*") if p.is_file()}
+    if not expected or actual != expected.keys():
+        raise SystemExit(f"portable library files differ: {sorted(actual ^ expected.keys())}")
+    for name, source in expected.items():
+        if (lib / name).read_bytes() != source.read_bytes():
+            raise SystemExit(f"portable library content differs: {name}")
+    proc = run([wine, str(compiler), "--list-libs"], env=env)
+    names = proc.stdout.decode("utf-8").splitlines()
+    if names != sorted(p.stem for p in expected.values()):
+        raise SystemExit(f"unexpected portable nifec --list-libs output: {names!r}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", type=Path, default=REPO / "dist" / "windows" / "NifeInstaller.exe")
@@ -65,15 +83,15 @@ def main() -> int:
             env.pop(key, None)
         env.update(WINEPREFIX=str(prefix), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
         win_root = "Z:" + str(root).replace("/", "\\")
-        run([args.wine, str(installer), "--install", win_root, VERSION, "all"], env=env)
-        wineserver = shutil.which("wineserver")
-        if wineserver:
-            subprocess.run([wineserver, "-k"], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=30)
-
         staged = root / VERSION
-        if not (staged / "bin" / "nifec.exe").is_file():
-            raise SystemExit("portable staging did not produce bin/nifec.exe")
+        try:
+            run([args.wine, str(installer), "--install", win_root, VERSION, "all"], env=env)
+            verify_staging(staged, args.wine, env)
+        finally:
+            wineserver = shutil.which("wineserver")
+            if wineserver:
+                subprocess.run([wineserver, "-k"], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30)
         files = sorted(
             path for path in staged.rglob("*")
             if path.is_file() and ".installed" not in path.relative_to(staged).parts
@@ -89,8 +107,10 @@ def main() -> int:
                 info.external_attr = (0o755 if rel.endswith(".exe") else 0o644) << 16
                 archive.writestr(info, path.read_bytes(), compresslevel=9)
         temp_zip.replace(output)
+        digest = sha256_file(output)
+        output.with_name(output.name + ".sha256").write_text(digest + "\n", encoding="ascii")
         print(f"Built {output.relative_to(REPO) if output.is_relative_to(REPO) else output}")
-        print(f"  files: {len(files)}  size: {output.stat().st_size}  sha256: {sha256_file(output)}")
+        print(f"  files: {len(files)}  size: {output.stat().st_size}  sha256: {digest}")
     finally:
         if args.keep_temp:
             print(f"kept {temp}")

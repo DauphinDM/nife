@@ -1,0 +1,41 @@
+namespace Path;
+using std;
+
+public bool IsSeparator(i32 c) => c == 47 || c == 92;
+
+public bool HasDrive(str path) {
+    if (Str.Length(path) < 2 || path[1] != 58) { return false; }
+    i32 letter = path[0] | 32;
+    return letter >= 97 && letter <= 122;
+}
+
+public bool IsAbsolute(str path) {
+    i32 start = HasDrive(path) ? 2 : 0;
+    return Str.Length(path) > start && IsSeparator(path[start]);
+}
+
+public i32 FileNameStart(str path) {
+    i32 start = HasDrive(path) ? 2 : 0;
+    mut i32 pos = Str.Length(path);
+    while (pos > start && !IsSeparator(path[pos - 1])) { pos -= 1; }
+    return pos;
+}
+
+public i32 DirectoryLength(str path) {
+    mut i32 root = HasDrive(path) ? 2 : 0;
+    if (IsAbsolute(path)) { root += 1; }
+    mut i32 end = FileNameStart(path);
+    while (end > root && IsSeparator(path[end - 1])) { end -= 1; }
+    return end;
+}
+
+public i32 ExtensionStart(str path) {
+    i32 start = FileNameStart(path);
+    mut i32 pos = Str.Length(path);
+    if (pos == start || path[pos - 1] == 46) { return -1; }
+    while (pos - start > 1) {
+        pos -= 1;
+        if (path[pos] == 46) { return pos; }
+    }
+    return -1;
+}

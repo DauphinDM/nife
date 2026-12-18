@@ -1,0 +1,31 @@
+namespace Easing;
+using std;
+
+private f64 Unit(f64 t) => t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+
+public f64 SmoothStep(f64 t) {
+    f64 x = Unit(t);
+    return x * x * (3.0 - 2.0 * x);
+}
+
+public f64 InCubic(f64 t) {
+    f64 x = Unit(t);
+    return x * x * x;
+}
+
+public f64 OutCubic(f64 t) => 1.0 - InCubic(1.0 - t);
+
+public f64 InOutCubic(f64 t) {
+    if (t < 0.5) { return 0.5 * InCubic(2.0 * t); }
+    return 1.0 - 0.5 * InCubic(2.0 * (1.0 - t));
+}
+
+private f64 BounceArc(f64 t, f64 base) => 7.5625 * t * t + base;
+
+public f64 OutBounce(f64 t) {
+    f64 x = Unit(t);
+    if (x < 1.0 / 2.75) { return BounceArc(x, 0.0); }
+    if (x < 2.0 / 2.75) { return BounceArc(x - 1.5 / 2.75, 0.75); }
+    if (x < 2.5 / 2.75) { return BounceArc(x - 2.25 / 2.75, 0.9375); }
+    return BounceArc(x - 2.625 / 2.75, 0.984375);
+}

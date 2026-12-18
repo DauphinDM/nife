@@ -1,0 +1,71 @@
+namespace IntMap;
+using std;
+
+public buffer Create(i32 capacity) {
+    if (capacity <= 0 || capacity > (2147483647 - 4) / 9) { return Buffer.New(0); }
+    return Buffer.New(4 + capacity * 9);
+}
+
+public i32 Capacity(in buffer map) {
+    i32 bytes = Buffer.Length(in map) - 4;
+    return bytes >= 9 && bytes % 9 == 0 ? bytes / 9 : 0;
+}
+
+public i32 Count(in buffer map) {
+    i32 capacity = Capacity(in map);
+    if (capacity == 0) { return -1; }
+    i32 count = Buffer.Read32(in map, 0);
+    return count >= 0 && count <= capacity ? count : -1;
+}
+
+private i32 Slot(in buffer map, i32 key) {
+    i32 capacity = Capacity(in map);
+    mut i32 index = key % capacity;
+    if (index < 0) { index += capacity; }
+    mut i32 vacant = -1;
+    mut i32 probes = 0;
+    while (probes < capacity) {
+        i32 pos = 4 + index * 9;
+        i32 state = map[pos];
+        if (state == 0) { return vacant < 0 ? pos : vacant; }
+        if (state == 1 && Buffer.Read32(in map, pos + 1) == key) { return pos; }
+        if (state == 2 && vacant < 0) { vacant = pos; }
+        if (state > 2) { return -1; }
+        index = (index + 1) % capacity;
+        probes += 1;
+    }
+    return vacant;
+}
+
+public bool Put(ref buffer map, i32 key, i32 value) {
+    i32 count = Count(in map);
+    if (count < 0) { return false; }
+    i32 pos = Slot(in map, key);
+    if (pos < 0) { return false; }
+    if (map[pos] != 1) {
+        if (count == Capacity(in map)) { return false; }
+        map[pos] = 1;
+        Buffer.Write32(ref map, pos + 1, key);
+        Buffer.Write32(ref map, 0, count + 1);
+    }
+    Buffer.Write32(ref map, pos + 5, value);
+    return true;
+}
+
+public bool Get(in buffer map, i32 key, ref i32 value) {
+    if (Count(in map) <= 0) { return false; }
+    i32 pos = Slot(in map, key);
+    if (pos < 0 || map[pos] != 1) { return false; }
+    value = Buffer.Read32(in map, pos + 5);
+    return true;
+}
+
+public bool Remove(ref buffer map, i32 key) {
+    i32 count = Count(in map);
+    if (count <= 0) { return false; }
+    i32 pos = Slot(in map, key);
+    if (pos < 0 || map[pos] != 1) { return false; }
+    map[pos] = 2;
+    Buffer.Write32(ref map, 0, count - 1);
+    return true;
+}

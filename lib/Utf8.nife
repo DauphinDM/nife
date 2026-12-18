@@ -1,0 +1,63 @@
+namespace Utf8;
+using std;
+
+public i32 Width(i32 scalar) {
+    if (scalar < 0 || scalar > 0x10FFFF || (scalar >= 0xD800 && scalar <= 0xDFFF)) { return -1; }
+    if (scalar < 128) { return 1; }
+    if (scalar < 2048) { return 2; }
+    return scalar < 65536 ? 3 : 4;
+}
+
+public i32 Decode(in buffer data, i32 offset, ref i32 scalar) {
+    i32 size = Buffer.Length(in data);
+    if (offset < 0 || offset >= size) { return -1; }
+    i32 lead = data[offset];
+    if (lead < 128) {
+        scalar = lead;
+        return 1;
+    }
+    if (lead < 0xC2 || lead > 0xF4) { return -1; }
+    i32 width = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
+    if (width > size - offset) { return -1; }
+    mut i32 value = lead & (127 >> width);
+    mut i32 i = 1;
+    while (i < width) {
+        i32 next = data[offset + i];
+        if ((next & 192) != 128) { return -1; }
+        value = (value << 6) | (next & 63);
+        i += 1;
+    }
+    if (Width(value) != width) { return -1; }
+    scalar = value;
+    return width;
+}
+
+public i32 Count(in buffer data) {
+    mut i32 scalar = 0;
+    mut i32 offset = 0;
+    mut i32 count = 0;
+    while (offset < Buffer.Length(in data)) {
+        i32 width = Decode(in data, offset, ref scalar);
+        if (width < 0) { return -1; }
+        offset += width;
+        count += 1;
+    }
+    return count;
+}
+
+public bool Validate(in buffer data) => Count(in data) >= 0;
+
+public i32 Encode(ref buffer data, i32 offset, i32 scalar) {
+    i32 width = Width(scalar);
+    if (width < 0 || offset < 0 || width > Buffer.Length(in data) - offset) { return -1; }
+    mut i32 value = scalar;
+    mut i32 i = width - 1;
+    while (i > 0) {
+        data[offset + i] = 128 | (value & 63);
+        value = value >> 6;
+        i -= 1;
+    }
+    i32 prefix = width == 1 ? 0 : (256 - (256 >> width));
+    data[offset] = prefix | value;
+    return width;
+}

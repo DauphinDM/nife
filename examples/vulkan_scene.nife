@@ -1,4 +1,6 @@
 using std;
+using Vulkan;
+using Window;
 
 private f32 GetF32(in buffer data, i32 offset) => F32.FromBits(Buffer.Read32(in data, offset) as u32);
 

@@ -1,5 +1,6 @@
 namespace Window;
 using std;
+using Graphics;
 
 extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_SetMainReady();
 extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_setenv(str name, str value, i32 overwrite);

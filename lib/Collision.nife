@@ -1,0 +1,54 @@
+namespace Collision;
+using std;
+
+public bool Circles(f32 ax, f32 ay, f32 ar, f32 bx, f32 by, f32 br) {
+    if (ar < 0.0 || br < 0.0) { return false; }
+    f32 dx = ax - bx;
+    f32 dy = ay - by;
+    f32 radius = ar + br;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+public bool Boxes(f32 ax, f32 ay, f32 aw, f32 ah, f32 bx, f32 by, f32 bw, f32 bh) {
+    if (aw < 0.0 || ah < 0.0 || bw < 0.0 || bh < 0.0) { return false; }
+    return ax <= bx + bw && bx <= ax + aw && ay <= by + bh && by <= ay + ah;
+}
+
+private f32 Clamp(f32 x, f32 low, f32 high) => x < low ? low : (x > high ? high : x);
+
+public bool CircleBox(f32 cx, f32 cy, f32 radius, f32 x, f32 y, f32 width, f32 height) {
+    if (width < 0.0 || height < 0.0) { return false; }
+    return Circles(cx, cy, radius, Clamp(cx, x, x + width), Clamp(cy, y, y + height), 0.0);
+}
+
+private bool Slab(f32 origin, f32 delta, f32 low, f32 high, ref f32 enter, ref f32 leave) {
+    if (delta == 0.0) { return low <= origin && origin <= high; }
+    f32 first = ((delta > 0.0 ? low : high) - origin) / delta;
+    f32 last = ((delta > 0.0 ? high : low) - origin) / delta;
+    if (first > enter) { enter = first; }
+    if (last < leave) { leave = last; }
+    return enter <= leave;
+}
+
+public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 height, ref f32 time) {
+    if (width < 0.0 || height < 0.0 || (dx == 0.0 && dy == 0.0)) { return false; }
+    mut f32 enter = 0.0;
+    mut f32 leave = F32.FromBits(0x7f7fffff as u32);
+    if (!Slab(ox, dx, x, x + width, ref enter, ref leave)) { return false; }
+    if (!Slab(oy, dy, y, y + height, ref enter, ref leave)) { return false; }
+    time = enter;
+    return true;
+}
+
+public bool SweepBox(f32 ax, f32 ay, f32 aw, f32 ah, f32 dx, f32 dy,
+                     f32 bx, f32 by, f32 bw, f32 bh, ref f32 time) {
+    if (aw < 0.0 || ah < 0.0 || bw < 0.0 || bh < 0.0) { return false; }
+    if (Boxes(ax, ay, aw, ah, bx, by, bw, bh)) {
+        time = 0.0;
+        return true;
+    }
+    mut f32 hit = 0.0;
+    if (!RayBox(ax, ay, dx, dy, bx - aw, by - ah, bw + aw, bh + ah, ref hit) || hit > 1.0) { return false; }
+    time = hit;
+    return true;
+}

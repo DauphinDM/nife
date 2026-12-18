@@ -1,0 +1,21 @@
+namespace Random;
+using std;
+
+public u64 Next(ref u64 state) {
+    state += 0x9E3779B97F4A7C15;
+    u64 a = (state ^ (state >> 30)) * 0xBF58476D1CE4E5B9;
+    u64 b = (a ^ (a >> 27)) * 0x94D049BB133111EB;
+    return b ^ (b >> 31);
+}
+
+public f64 Unit(ref u64 state) => ((Next(ref state) >> 11) as f64) / 9007199254740992.0;
+
+public bool Range(ref u64 state, i32 low, i32 high, ref i32 value) {
+    if (low >= high) { return false; }
+    u64 width = ((high as i64) - (low as i64)) as u64;
+    u64 threshold = (0 - width) % width;
+    mut u64 sample = Next(ref state);
+    while (sample < threshold) { sample = Next(ref state); }
+    value = ((low as i64) + ((sample % width) as i64)) as i32;
+    return true;
+}

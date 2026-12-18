@@ -1,0 +1,68 @@
+namespace Wav;
+using std;
+
+private void Copy(in buffer src, i32 start, ref buffer dst, i32 offset, i32 count) {
+    mut i32 i = 0;
+    while (i < count) {
+        dst[offset + i] = src[start + i];
+        i += 1;
+    }
+}
+
+public buffer Encode(in buffer pcm, i32 sampleRate) {
+    i32 bytes = Buffer.Length(in pcm);
+    if (bytes == 0 || bytes % 2 != 0 || bytes > 2147483647 - 44 ||
+        sampleRate <= 0 || sampleRate > 1073741823) { return Buffer.New(0); }
+    mut buffer data = Buffer.New(bytes + 44);
+    Buffer.Write32(ref data, 0, 0x46464952);
+    Buffer.Write32(ref data, 4, bytes + 36);
+    Buffer.Write32(ref data, 8, 0x45564157);
+    Buffer.Write32(ref data, 12, 0x20746D66);
+    Buffer.Write32(ref data, 16, 16);
+    Buffer.Write32(ref data, 20, 0x00010001);
+    Buffer.Write32(ref data, 24, sampleRate);
+    Buffer.Write32(ref data, 28, sampleRate * 2);
+    Buffer.Write32(ref data, 32, 0x00100002);
+    Buffer.Write32(ref data, 36, 0x61746164);
+    Buffer.Write32(ref data, 40, bytes);
+    Copy(in pcm, 0, ref data, 44, bytes);
+    return data;
+}
+
+public buffer Decode(in buffer data, ref i32 sampleRate) {
+    sampleRate = 0;
+    i32 size = Buffer.Length(in data);
+    if (size < 44 || Buffer.Read32(in data, 0) != 0x46464952 ||
+        Buffer.Read32(in data, 4) != size - 8 || Buffer.Read32(in data, 8) != 0x45564157) {
+        return Buffer.New(0);
+    }
+    mut i32 pos = 12;
+    mut i32 rate = 0;
+    mut i32 start = 0;
+    mut i32 bytes = 0;
+    while (pos <= size - 8) {
+        i32 id = Buffer.Read32(in data, pos);
+        i32 length = Buffer.Read32(in data, pos + 4);
+        pos += 8;
+        if (length < 0 || length > size - pos - length % 2) { return Buffer.New(0); }
+        if (id == 0x20746D66) {
+            if (rate != 0 || length < 16 || Buffer.Read32(in data, pos) != 0x00010001 ||
+                Buffer.Read32(in data, pos + 12) != 0x00100002) { return Buffer.New(0); }
+            rate = Buffer.Read32(in data, pos + 4);
+            if (rate <= 0 || rate > 1073741823 || Buffer.Read32(in data, pos + 8) != rate * 2) {
+                return Buffer.New(0);
+            }
+        }
+        if (id == 0x61746164) {
+            if (rate == 0 || start != 0 || length == 0 || length % 2 != 0) { return Buffer.New(0); }
+            start = pos;
+            bytes = length;
+        }
+        pos += length + length % 2;
+    }
+    if (pos != size || start == 0) { return Buffer.New(0); }
+    mut buffer pcm = Buffer.New(bytes);
+    Copy(in data, start, ref pcm, 0, bytes);
+    sampleRate = rate;
+    return pcm;
+}

@@ -1,5 +1,7 @@
 namespace Crystal;
 using std;
+using OpenGL;
+using Window;
 
 private void Point(f32 x, f32 y, f32 z, i32 rgb) {
     f32 r = ((rgb >> 16) as f32) / 255.0;

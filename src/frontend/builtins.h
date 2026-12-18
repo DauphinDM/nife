@@ -28,6 +28,7 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Buffer.Write32", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
         {"Str.Length", Type::I32, {{Type::Str}}},
         {"Str.ByteAt", Type::I32, {{Type::Str}, {Type::I32}}},
+        {"Str.ToBuffer", Type::Buffer, {{Type::Str}}},
         {"Console.Read", Type::I32, {{Type::Buffer, Mode::Ref}}},
         {"Console.WriteBytes", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Console.Error", Type::Void, {{Type::Str}}},

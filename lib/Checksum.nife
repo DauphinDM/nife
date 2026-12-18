@@ -1,0 +1,31 @@
+namespace Checksum;
+using std;
+
+public u32 Crc32(in buffer data) {
+    mut u32 crc = 0xffffffff;
+    i32 length = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < length) {
+        crc = crc ^ (data[i] as u32);
+        mut i32 bit = 0;
+        while (bit < 8) {
+            crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xedb88320;
+            bit += 1;
+        }
+        i += 1;
+    }
+    return ~crc;
+}
+
+public u32 Adler32(in buffer data) {
+    mut u32 a = 1;
+    mut u32 b = 0;
+    i32 length = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < length) {
+        a = (a + (data[i] as u32)) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    return (b << 16) | a;
+}

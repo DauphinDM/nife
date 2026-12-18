@@ -1,0 +1,111 @@
+namespace Matrix;
+using std;
+
+private f32 Read(in buffer data, i32 offset) => F32.FromBits(Buffer.Read32(in data, offset) as u32);
+
+private void Write(ref buffer data, i32 offset, f32 value) {
+    Buffer.Write32(ref data, offset, F32.Bits(value) as i32);
+}
+
+public bool Identity(ref buffer out) {
+    if (Buffer.Length(in out) < 64) { return false; }
+    mut i32 offset = 0;
+    while (offset < 64) {
+        Write(ref out, offset, offset % 20 == 0 ? 1.0 : 0.0);
+        offset += 4;
+    }
+    return true;
+}
+
+public bool Translation(ref buffer out, f32 x, f32 y, f32 z) {
+    if (!Identity(ref out)) { return false; }
+    Write(ref out, 48, x);
+    Write(ref out, 52, y);
+    Write(ref out, 56, z);
+    return true;
+}
+
+public bool Scale(ref buffer out, f32 x, f32 y, f32 z) {
+    if (!Identity(ref out)) { return false; }
+    Write(ref out, 0, x);
+    Write(ref out, 20, y);
+    Write(ref out, 40, z);
+    return true;
+}
+
+public bool Rotation(ref buffer out, in buffer quaternion) {
+    if (Buffer.Length(in quaternion) < 16) { return false; }
+    f32 x = Read(in quaternion, 0);
+    f32 y = Read(in quaternion, 4);
+    f32 z = Read(in quaternion, 8);
+    f32 w = Read(in quaternion, 12);
+    f32 square = x*x + y*y + z*z + w*w;
+    i32 bits = F32.Bits(square) as i32;
+    if (bits < 0x00800000 || bits >= 0x7f800000 || !Identity(ref out)) { return false; }
+    f32 s = 2.0 / square;
+    Write(ref out, 0, 1.0 - s * (y*y + z*z));
+    Write(ref out, 4, s * (x*y + w*z));
+    Write(ref out, 8, s * (x*z - w*y));
+    Write(ref out, 16, s * (x*y - w*z));
+    Write(ref out, 20, 1.0 - s * (x*x + z*z));
+    Write(ref out, 24, s * (y*z + w*x));
+    Write(ref out, 32, s * (x*z + w*y));
+    Write(ref out, 36, s * (y*z - w*x));
+    Write(ref out, 40, 1.0 - s * (x*x + y*y));
+    return true;
+}
+
+private bool PositiveFinite(f32 value) => F32.Bits(value) > 0 && F32.Bits(value) < 0x7f800000;
+
+public bool Frustum(ref buffer out, f32 nearWidth, f32 nearHeight, f32 nearPlane, f32 farPlane) {
+    if (!PositiveFinite(nearWidth) || !PositiveFinite(nearHeight) || !PositiveFinite(nearPlane) ||
+        !PositiveFinite(farPlane) || farPlane <= nearPlane) { return false; }
+    f64 diameter = 2.0 * (nearPlane as f64);
+    f32 sx = (diameter / (nearWidth as f64)) as f32;
+    f32 sy = (diameter / (nearHeight as f64)) as f32;
+    f32 depth = farPlane / (nearPlane - farPlane);
+    f32 offset = nearPlane * depth;
+    if (!PositiveFinite(sx) || !PositiveFinite(sy) || !PositiveFinite(-offset)) { return false; }
+    if (!Identity(ref out)) { return false; }
+    Write(ref out, 0, sx);
+    Write(ref out, 20, -sy);
+    Write(ref out, 40, depth);
+    Write(ref out, 44, -1.0);
+    Write(ref out, 56, offset);
+    Write(ref out, 60, 0.0);
+    return true;
+}
+
+public bool Multiply(ref buffer out, in buffer left, in buffer right) {
+    if (Buffer.Length(in out) < 64 || Buffer.Length(in left) < 64 || Buffer.Length(in right) < 64) { return false; }
+    mut i32 column = 0;
+    while (column < 64) {
+        mut i32 row = 0;
+        while (row < 16) {
+            mut f32 sum = 0.0;
+            mut i32 k = 0;
+            while (k < 16) {
+                sum += Read(in left, k * 4 + row) * Read(in right, column + k);
+                k += 4;
+            }
+            Write(ref out, column + row, sum);
+            row += 4;
+        }
+        column += 16;
+    }
+    return true;
+}
+
+private f32 Row(in buffer m, i32 offset, f32 x, f32 y, f32 z) {
+    return Read(in m, offset) * x + Read(in m, offset + 16) * y + Read(in m, offset + 32) * z + Read(in m, offset + 48);
+}
+
+public bool TransformPoint(in buffer m, f32 x, f32 y, f32 z, ref f32 rx, ref f32 ry, ref f32 rz) {
+    if (Buffer.Length(in m) < 64) { return false; }
+    f32 w = Row(in m, 12, x, y, z);
+    if (w == 0.0) { return false; }
+    rx = Row(in m, 0, x, y, z) / w;
+    ry = Row(in m, 4, x, y, z) / w;
+    rz = Row(in m, 8, x, y, z) / w;
+    return true;
+}

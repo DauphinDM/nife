@@ -1,0 +1,49 @@
+namespace BitSet;
+using std;
+
+public buffer Create(i32 bits) {
+    if (bits <= 0) { return Buffer.New(0); }
+    mut buffer data = Buffer.New(5 + (bits - 1) / 8);
+    Buffer.Write32(ref data, 0, bits);
+    return data;
+}
+
+public i32 Capacity(in buffer data) {
+    i32 bytes = Buffer.Length(in data);
+    if (bytes < 5) { return 0; }
+    i32 bits = Buffer.Read32(in data, 0);
+    return bits > 0 && 5 + (bits - 1) / 8 == bytes ? bits : 0;
+}
+
+public bool Get(in buffer data, i32 index, ref bool value) {
+    if (index < 0 || index >= Capacity(in data)) { return false; }
+    value = (data[4 + index / 8] & (1 << (index % 8))) != 0;
+    return true;
+}
+
+public bool Set(ref buffer data, i32 index, bool value) {
+    if (index < 0 || index >= Capacity(in data)) { return false; }
+    i32 pos = 4 + index / 8;
+    i32 mask = 1 << (index % 8);
+    data[pos] = value ? data[pos] | mask : data[pos] & ~mask;
+    return true;
+}
+
+public i32 Count(in buffer data) {
+    i32 bits = Capacity(in data);
+    if (bits == 0) { return -1; }
+    mut i32 count = 0;
+    mut i32 pos = 4;
+    while (pos < Buffer.Length(in data)) {
+        mut i32 byte = data[pos];
+        if (pos == Buffer.Length(in data) - 1 && bits % 8 != 0) {
+            byte = byte & ((1 << (bits % 8)) - 1);
+        }
+        while (byte != 0) {
+            byte = byte & (byte - 1);
+            count += 1;
+        }
+        pos += 1;
+    }
+    return count;
+}

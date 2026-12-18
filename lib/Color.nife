@@ -1,0 +1,25 @@
+namespace Color;
+using std;
+
+private i32 Clamp(i32 value) => value < 0 ? 0 : (value > 255 ? 255 : value);
+
+public i32 Rgb(i32 red, i32 green, i32 blue) {
+    return (Clamp(red) << 16) | (Clamp(green) << 8) | Clamp(blue);
+}
+
+public i32 Red(i32 rgb) => (rgb >> 16) & 255;
+public i32 Green(i32 rgb) => (rgb >> 8) & 255;
+public i32 Blue(i32 rgb) => rgb & 255;
+
+public i32 Gray(i32 rgb) {
+    return (299 * Red(rgb) + 587 * Green(rgb) + 114 * Blue(rgb) + 500) / 1000;
+}
+
+private i32 Channel(i32 a, i32 b, i32 alpha) => (a * (255 - alpha) + b * alpha + 127) / 255;
+
+public i32 Blend(i32 background, i32 foreground, i32 alpha) {
+    i32 t = Clamp(alpha);
+    return Rgb(Channel(Red(background), Red(foreground), t),
+               Channel(Green(background), Green(foreground), t),
+               Channel(Blue(background), Blue(foreground), t));
+}

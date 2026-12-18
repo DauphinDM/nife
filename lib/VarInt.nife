@@ -1,0 +1,45 @@
+namespace VarInt;
+using std;
+
+public i32 Size(u64 value) {
+    mut u64 remaining = value;
+    mut i32 size = 1;
+    while (remaining >= 128) {
+        remaining = remaining >> 7;
+        size += 1;
+    }
+    return size;
+}
+
+public i32 Write(ref buffer dest, i32 offset, u64 value) {
+    i32 count = Size(value);
+    if (offset < 0 || offset > Buffer.Length(in dest) - count) { return -1; }
+    mut u64 remaining = value;
+    mut i32 i = 0;
+    while (i < count - 1) {
+        dest[offset + i] = ((remaining & 127) as i32) | 128;
+        remaining = remaining >> 7;
+        i += 1;
+    }
+    dest[offset + i] = remaining as i32;
+    return count;
+}
+
+public i32 TryRead(in buffer data, i32 offset, ref u64 value) {
+    i32 length = Buffer.Length(in data);
+    if (offset < 0 || offset >= length) { return -1; }
+    mut u64 result = 0;
+    mut i32 i = 0;
+    while (i < length - offset) {
+        i32 part = data[offset + i];
+        if (i == 9 && part > 1) { return -1; }
+        result = result | (((part & 127) as u64) << ((i * 7) as u64));
+        if (part < 128) {
+            if (i > 0 && part == 0) { return -1; }
+            value = result;
+            return i + 1;
+        }
+        i += 1;
+    }
+    return -1;
+}

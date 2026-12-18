@@ -1,0 +1,44 @@
+namespace Geometry;
+using std;
+
+public f32 Orient(f32 ax, f32 ay, f32 bx, f32 by, f32 px, f32 py) {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+public bool InTriangle(f32 px, f32 py, f32 ax, f32 ay, f32 bx, f32 by, f32 cx, f32 cy) {
+    if (Orient(ax, ay, bx, by, cx, cy) == 0.0) { return false; }
+    f32 a = Orient(ax, ay, bx, by, px, py);
+    f32 b = Orient(bx, by, cx, cy, px, py);
+    f32 c = Orient(cx, cy, ax, ay, px, py);
+    return (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0);
+}
+
+public f32 ClosestOnSegment(f32 px, f32 py, f32 ax, f32 ay, f32 bx, f32 by, ref f32 x, ref f32 y) {
+    f32 dx = bx - ax;
+    f32 dy = by - ay;
+    f32 square = dx * dx + dy * dy;
+    mut f32 t = 0.0;
+    if (square > 0.0) {
+        t = ((px - ax) * dx + (py - ay) * dy) / square;
+        if (t < 0.0) { t = 0.0; }
+        if (t > 1.0) { t = 1.0; }
+    }
+    x = ax + dx * t;
+    y = ay + dy * t;
+    return t;
+}
+
+private bool Between(f32 a, f32 b, f32 p) => (a <= p && p <= b) || (b <= p && p <= a);
+
+public bool SegmentsIntersect(f32 ax, f32 ay, f32 bx, f32 by, f32 cx, f32 cy, f32 dx, f32 dy) {
+    f32 c = Orient(ax, ay, bx, by, cx, cy);
+    f32 d = Orient(ax, ay, bx, by, dx, dy);
+    f32 a = Orient(cx, cy, dx, dy, ax, ay);
+    f32 b = Orient(cx, cy, dx, dy, bx, by);
+    if (c == 0.0 && Between(ax, bx, cx) && Between(ay, by, cy)) { return true; }
+    if (d == 0.0 && Between(ax, bx, dx) && Between(ay, by, dy)) { return true; }
+    if (a == 0.0 && Between(cx, dx, ax) && Between(cy, dy, ay)) { return true; }
+    if (b == 0.0 && Between(cx, dx, bx) && Between(cy, dy, by)) { return true; }
+    return ((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) &&
+           ((c < 0.0 && d > 0.0) || (c > 0.0 && d < 0.0));
+}

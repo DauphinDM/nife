@@ -1,5 +1,5 @@
 Name:           nife
-Version:        0.5.0
+Version:        0.6.0
 Release:        1
 Summary:        Compiler for the Nife programming language
 License:        LicenseRef-Nife
@@ -30,5 +30,8 @@ DESTDIR=%{buildroot} cmake --install build
 %{_datadir}/doc/nife
 
 %changelog
+* Fri Dec 18 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.6.0-1
+- Include the expanded library catalog and automatic library discovery.
+
 * Fri Dec 18 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.5.0-1
 - Release 0.5.0.

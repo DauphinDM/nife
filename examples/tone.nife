@@ -1,0 +1,34 @@
+namespace Tone;
+using std;
+using Audio;
+using Wav;
+
+private i32 Note(i32 frame, i32 rate, i32 frequency) {
+    if (frame < 0 || frame >= rate) { return 0; }
+    i32 phase = frame * frequency % rate;
+    i32 triangle = phase < rate / 2 ? phase : rate - phase;
+    i32 wave = triangle * 32000 / rate - 8000;
+    i32 attack = rate / 100;
+    if (frame < attack) { return wave * frame / attack; }
+    return wave * (rate - frame) / (rate - attack);
+}
+
+public i32 Main() {
+    str usage = "usage: tone [output.wav]\n";
+    if (Args.Count() > 1) { Console.Error(usage); return 2; }
+    str path = Args.Count() == 0 ? "tone.wav" : Args.Get(0);
+    if (path == "--help" || path == "-h") { Console.Write(usage); return 0; }
+
+    i32 rate = 44100;
+    i32 beat = rate / 4;
+    mut buffer pcm = Buffer.New(2 * (rate + 2 * beat));
+    mut i32 i = 0;
+    while (i < Audio.SampleCount(in pcm)) {
+        i32 chord = Note(i, rate, 262) + Note(i - beat, rate, 330) + Note(i - 2 * beat, rate, 392);
+        Audio.SetSample(ref pcm, i, chord);
+        i += 1;
+    }
+    buffer wav = Wav.Encode(in pcm, rate);
+    if (!File.Write(path, in wav, Buffer.Length(in wav))) { Console.Error("tone: write failed\n"); return 1; }
+    return 0;
+}

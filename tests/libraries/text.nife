@@ -1,0 +1,89 @@
+using std;
+using Ascii;
+using Utf8;
+using Text;
+using Numbers;
+using Path;
+using Glob;
+
+public i32 Main() {
+    if (!Ascii.IsAscii(127) || Ascii.IsAscii(-1) || Ascii.IsAscii(128)) { return 1; }
+    if (!Ascii.IsControl(127) || !Ascii.IsPrintable(32) || Ascii.IsPrintable(127)) { return 2; }
+    if (!Ascii.IsSpace(9) || !Ascii.IsSpace(13) || Ascii.IsSpace(8)) { return 3; }
+    if (!Ascii.IsAlphaNumeric(48) || !Ascii.IsLetter(90) || Ascii.IsDigit(58)) { return 4; }
+    if (!Ascii.IsHexDigit(102) || Ascii.IsHexDigit(71) || Ascii.ToUpper(97) != 65) { return 5; }
+    if (!Ascii.EqualsIgnoreCase("Az雪", "aZ雪") || Ascii.EqualsIgnoreCase("a", "ab") || Ascii.ToLower(200) != 200) { return 6; }
+
+    mut buffer bytes = Str.ToBuffer("aé雪🙂");
+    mut i32 scalar = 0;
+    if (Utf8.Count(in bytes) != 4 || Utf8.Decode(in bytes, 6, ref scalar) != 4 || scalar != 0x1F642) { return 7; }
+    if (Utf8.Decode(in bytes, 2, ref scalar) != -1 || Utf8.Decode(in bytes, -1, ref scalar) != -1 || scalar != 0x1F642) { return 8; }
+    if (Utf8.Encode(ref bytes, 6, 0x10FFFF) != 4 || bytes[6] != 244 || bytes[9] != 191) { return 9; }
+    if (Utf8.Encode(ref bytes, 7, 0x10000) != -1 || Utf8.Encode(ref bytes, 0, 0xD800) != -1 || bytes[0] != 97) { return 10; }
+    if (Utf8.Encode(ref bytes, 0, 0) != 1 || Utf8.Encode(ref bytes, 1, 128) != 2 || Utf8.Encode(ref bytes, 3, 2048) != 3 || !Utf8.Validate(in bytes)) { return 11; }
+    bytes[7] = 144;
+    if (Utf8.Validate(in bytes)) { return 12; }
+    mut buffer bad = Buffer.New(3);
+    bad[0] = 237;
+    bad[1] = 160;
+    bad[2] = 128;
+    if (Utf8.Validate(in bad)) { return 13; }
+    bad[0] = 224;
+    bad[1] = 159;
+    if (Utf8.Count(in bad) != -1) { return 14; }
+    bad[0] = 240;
+    if (Utf8.Validate(in bad)) { return 15; }
+    bad[0] = 225;
+    bad[1] = 65;
+    if (Utf8.Validate(in bad)) { return 16; }
+
+    if (!Text.StartsWith("abc", "ab") || !Text.EndsWith("abc", "bc") || Text.EndsWith("", "x")) { return 17; }
+    if (Text.IndexOf("雪abc", "ab") != 3 || Text.IndexOf("a", "aa") != -1) { return 18; }
+    buffer spaced = Str.ToBuffer(" \taaaa!\n");
+    buffer clean = Text.Trim(in spaced);
+    if (Buffer.Length(in clean) != 5 || Text.Find(in clean, "aa", 1) != 1 || Text.Find(in clean, "", 5) != 5) { return 19; }
+    if (Text.Find(in clean, "", 6) != -1 || Text.Find(in clean, "a", -1) != -1) { return 20; }
+    mut buffer outBytes = Buffer.New(7);
+    if (Text.Replace(in clean, "aa", "xyz", ref outBytes) != 7 || Text.Find(in outBytes, "xyzxyz!", 0) != 0) { return 21; }
+    if (Text.Replace(in clean, "a", "bb", ref outBytes) != -1 || Text.Replace(in clean, "", "x", ref outBytes) != -1 || outBytes[0] != 120) { return 22; }
+    if (Text.Replace(in clean, "aa", "", ref outBytes) != 1 || outBytes[0] != 33) { return 23; }
+    buffer blank = Str.ToBuffer(" \n");
+    buffer empty = Text.Trim(in blank);
+    if (Buffer.Length(in empty) != 0 || !Utf8.Validate(in empty)) { return 24; }
+
+    mut i32 n = 0;
+    mut i64 wide = 0;
+    if (!Numbers.ParseI32("-2147483648", ref n) || n != -2147483648) { return 25; }
+    if (!Numbers.ParseI32("+2147483647", ref n) || Numbers.ParseI32("2147483648", ref n) || Numbers.ParseI32("-2147483649", ref n) || n != 2147483647) { return 26; }
+    if (Numbers.ParseI32("", ref n) || Numbers.ParseI32("-", ref n) || Numbers.ParseI32("1 ", ref n) || Numbers.ParseI32("++0", ref n)) { return 27; }
+    if (!Numbers.ParseI64("-9223372036854775808", ref wide) || wide != -9223372036854775808) { return 28; }
+    mut buffer decimal = Buffer.New(20);
+    if (Numbers.FormatI64(wide, ref decimal, 0) != 20 || Text.Find(in decimal, "-9223372036854775808", 0) != 0) { return 29; }
+    if (!Numbers.ParseI64("09223372036854775807", ref wide) || wide != 9223372036854775807) { return 30; }
+    if (Numbers.ParseI64("9223372036854775808", ref wide) || Numbers.ParseI64("-9223372036854775809", ref wide) || Numbers.ParseI64("99999999999999999999", ref wide)) { return 31; }
+    if (Numbers.FormatI64(wide, ref decimal, 1) != 19 || Text.Find(in decimal, "9223372036854775807", 1) != 1) { return 32; }
+    if (Numbers.FormatI32(-123, ref decimal, 17) != -1 || decimal[17] != 56 || Numbers.FormatI32(0, ref decimal, -1) != -1) { return 33; }
+    if (Numbers.FormatI32(0, ref decimal, 19) != 1 || decimal[19] != 48) { return 34; }
+
+    if (!Path.IsAbsolute("C:\\foo/bar") || !Path.IsAbsolute("/tmp") || !Path.IsAbsolute("\\\\host\\share")) { return 35; }
+    if (Path.HasDrive("1:/") || Path.IsAbsolute("c:file") || Path.IsAbsolute("") || Path.FileNameStart("c:file") != 2) { return 36; }
+    if (Path.DirectoryLength("C:\\file") != 3 || Path.DirectoryLength("/file") != 1 || Path.DirectoryLength("x//y") != 1) { return 37; }
+    if (Path.FileNameStart("a\\b/c") != 4 || Path.FileNameStart("dir/") != 4 || Path.ExtensionStart("a.tar.gz") != 5) { return 38; }
+    if (Path.ExtensionStart("a.b/.env") != -1 || Path.ExtensionStart("a.") != -1 || Path.ExtensionStart("") != -1) { return 39; }
+
+    if (!Glob.Matches("a**b?c*", "abbbc") || !Glob.Matches("*", "") || !Glob.Matches("", "")) { return 40; }
+    if (Glob.Matches("?", "") || Glob.Matches("a", "ab") || Glob.Matches("*A", "a")) { return 41; }
+    if (Glob.Matches("*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) { return 42; }
+    mut buffer large = Buffer.New(65536);
+    mut i32 i = 0;
+    while (i < 65536) {
+        large[i] = 97;
+        i += 1;
+    }
+    large[65535] = 98;
+    if (Text.Find(in large, "aaaaaaab", 0) != 65528) { return 43; }
+    mut buffer result = Buffer.New(49153);
+    if (Text.Replace(in large, "aaaa", "雪", ref result) != 49153 || Text.Find(in result, "雪aaab", 49146) != 49146) { return 44; }
+    if (large[0] != 97 || large[65535] != 98 || !Ascii.EqualsIgnoreCase("", "")) { return 45; }
+    return 0;
+}

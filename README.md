@@ -10,7 +10,7 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
 
-It is currently at the working v0.5 milestone. You can write command-line tools, process files and images, build SDL2, OpenGL, and Vulkan programs, and load Nife gameplay code as a native plugin in a Unity-style C# engine host. The compiler is C++20; the reusable libraries and the gameplay plugin are written in Nife.
+This checkout builds **0.6.0** for local development. It includes 42 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
 
 ## Examples
 
@@ -19,7 +19,7 @@ It is currently at the working v0.5 milestone. You can write command-line tools,
 | [<img src="assets/screenshots/landscape.png" width="190" alt="Procedural landscape rendered by Nife">](examples/README.md#landscape) | [<img src="assets/screenshots/orbit.png" width="190" alt="Orbit demo in an SDL2 window">](examples/README.md#preview) | [<img src="assets/screenshots/prism.png" width="190" alt="Prism OpenGL crystal demo">](examples/README.md#crystal) | [<img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan crystal scene with orbiting shards">](examples/README.md#vulkan) |
 | Software rasterizer | SDL2 window | OpenGL | Vulkan |
 
-Six runnable examples live in [`examples/`](examples/README.md), from a streaming `wc` clone to those graphical demos.
+The [ten examples](examples/README.md) include `codec` for Base64, hex and CRC-32, `stats` for integer summaries, `terrain` for procedural maps, and `tone` for WAV synthesis.
 
 ## Engine plugin
 
@@ -55,24 +55,42 @@ This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shad
 
 ## Install and packages
 
-Release `0.5.0` packages are built from source with the scripts under [`packaging/`](packaging/README.md). Generated artifacts go under the ignored `dist/` directory.
+The public release is **0.5.0**. For the library catalog and commands below, build from this checkout. The [packaging scripts](packaging/README.md) write local **0.6.0** artifacts under the ignored `dist/` directory; they do not publish a release or upload to AUR.
 
 | Format | Build / artifact |
 | --- | --- |
-| Arch / AUR | `packaging/aur/nife/` (release source build) and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.5.0-1-x86_64.pkg.tar.zst` |
-| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.5.0-1_amd64.deb` |
-| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.5.0-1.x86_64.rpm` |
-| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.5.0-x86_64.AppImage` |
+| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.6.0-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.6.0-1_amd64.deb` |
+| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.6.0-1.x86_64.rpm` |
+| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.6.0-x86_64.AppImage` |
 | Nix | root `flake.nix` + `nix/package.nix`; `nix build .#nife` |
-| Portable Linux | `dist/linux/nife-0.5.0-linux-x64.tar.gz` |
-| Windows | `dist/windows/NifeInstaller.exe` — native component manager with ticks for releases `0.5.0` and `0.4.0` and their compiler, libraries, examples, and docs (plus the engine host in `0.5.0`) |
+| Portable Linux | `dist/linux/nife-0.6.0-linux-x64.tar.gz` |
+| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.6.0` and the original components for `0.5.0` and `0.4.0` |
 
 ```sh
 python3 packaging/build_linux.py --format all --update-aur-checksum
 python3 packaging/windows/build_installer.py
 ```
 
-The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The Windows component manager is a static Win32 executable built with MinGW-w64, with payloads embedded for offline installs. The AUR `PKGBUILD` and `.SRCINFO` files are ready in [`packaging/aur/`](packaging/aur/); uploading them to AUR requires AUR account SSH access. See [`packaging/README.md`](packaging/README.md) for the full package matrix, install instructions, and tests.
+The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The Windows component manager is a static Win32 executable built with MinGW-w64, with payloads embedded for offline installs.
+
+### Selecting libraries
+
+Full Linux installs and the portable Windows ZIP include all 42 modules. For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
+
+```sh
+cmake --install build --prefix "$PWD/build/minimal" --component compiler
+cmake --install build --prefix "$PWD/build/minimal" --component lib-ppm
+./build/minimal/bin/nifec --list-libs
+```
+
+On Windows, choose libraries in the installer or use Command Prompt with a fresh install root. **Reusing a version and root replaces its selection and removes omitted components.** Use `compiler,libraries` for the compiler and every module, or `all` for every component.
+
+```bat
+dist\windows\NifeInstaller.exe --list
+dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.6.0 compiler,lib-ppm
+"%LOCALAPPDATA%\NifeDev\0.6.0\bin\nifec.exe" --list-libs
+```
 
 ### Package repositories and indexes
 
@@ -172,10 +190,20 @@ The full API and library reference is in [`lib/README.md`](lib/README.md).
 ## Command line
 
 ```text
-usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] <input.nife> [other.nife ...]
+usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir DIR] [--lib Name ...] <input.nife> [other.nife ...]
+       nifec --list-libs [--lib-dir DIR]
 ```
 
-`--target` and `-o` are required. Pass all source and library files in one invocation. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars only (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`), and `Args` built-ins are unavailable in shared mode. `--help` prints the usage line and `--version` prints the release version (`nifec 0.5.0`).
+`using Base64;` loads `Base64.nife` from the toolchain. The compiler follows dependencies automatically, skips namespaces supplied by explicit source files, and treats `std` as built in. `--list-libs` lists available names in sorted order. Repeat `--lib Name` to load modules explicitly. `--lib-dir DIR` replaces the default library directory for listing or compilation.
+
+```sh
+./build/nifec --list-libs
+./build/nifec --target linux-x64 -o codec examples/codec.nife
+./codec base64 Nife
+./build/nifec --lib-dir ./lib --target windows-x64 -o codec.exe examples/codec.nife
+```
+
+Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars only (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`), and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.6.0` in this checkout).
 
 Exit status is `0` on success, `1` for a compile, emission, or file write error, and `2` for an invalid command line. Compiler diagnostics look like `path:line:column: error[Ecode]: message`. The driver will not overwrite an input file, including through a symlink or hard link.
 
@@ -194,7 +222,7 @@ GitHub renders the README in each directory as you browse it. The main ones are:
 | Directory | Contents |
 | --- | --- |
 | [`engine/`](engine/README.md) | Unity-style C# engine host, Nife gameplay plugin, plugin ABI, and Unity notes |
-| [`examples/`](examples/README.md) | Commands, controls, and notes for the six sample programs |
+| [`examples/`](examples/README.md) | Commands, controls, and notes for the ten sample programs |
 | [`lib/`](lib/README.md) | Built-ins, buffer rules, native calls, and reusable libraries |
 | [`shaders/`](shaders/README.md) | GLSL shader sources compiled to SPIR-V and embedded in `lib/Vulkan.nife` |
 | [`src/`](src/README.md) | Compiler architecture and source map |

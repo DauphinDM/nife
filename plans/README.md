@@ -1,6 +1,8 @@
 # Design notes
 
-These are the working plans and milestone notes kept alongside the code. They describe what was built and how it was checked at the time, not a final language specification.
+The [library catalog plan](library-catalog.md) covers local 0.6.0 development: 42 modules, automatic loading with `using`, selective installation, and planned verification.
+
+The following historical milestone labels are not package versions:
 
 - [v0.2 core compiler](v0.2-core-compiler.md) covers the first vertical slice: scalar types and expressions, functions, control flow, ELF64 and PE32+ output, and the original test harness.
 - [v0.3 applications](v0.3-applications.md) covers multi-file builds, console and file I/O, owned buffers, floating point, native library calls, the graphics libraries, and the example applications.

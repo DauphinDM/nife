@@ -1,3 +1,9 @@
+nife (0.6.0-1) unstable; urgency=medium
+
+  * Include the expanded library catalog and automatic library discovery.
+
+ -- Nife Maintainers <noreply@users.noreply.github.com>  Fri, 18 Dec 2026 13:00:00 +0000
+
 nife (0.5.0-1) unstable; urgency=medium
 
   * Release 0.5.0.

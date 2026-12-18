@@ -22,6 +22,8 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 | `shared_emitters` | `tests/unit/shared_tests.cpp` | Shared ELF `ET_DYN` segments, hashes, dynamic symbols, GLOB_DAT/GOT layout, PE32+ DLL flags, `.edata` export tables, base relocation blocks, and shared-emitter rejection paths. |
 | `integration` | `tests/run_tests.py` | Positive programs in `tests/cases/`, expected failures in `tests/compile_fail/`, and CLI argument checks. |
 | `applications` | `tests/applications.py` | Console and file I/O, UTF-8 arguments and paths, ownership, bounds checks, BMP transforms, graphics tests, broken pipes, and native output flushing. |
+| `library_driver` | `tests/library_driver.py` | `--list-libs`, `--lib`, `--lib-dir`, transitive imports, toolchain and PATH discovery, library diagnostics and overwrite protection, plus selective and full CMake installs when given `--build-dir`. |
+| `libraries` | `tests/libraries.py` | Catalog consistency, all 42 library modules and seven isolated group programs, `Str.ToBuffer` on a 64 KiB string, `--lib` standalone compiles, shared-library use of a module, the four new example programs, and installed-toolchain execution. |
 | `window` | `tests/window.py` | Builds and runs `preview --test` on Linux and Windows targets, checking three frames by RGB readback. |
 | `engine` | `tests/engine.py` | Builds `engine/gameplay.nife` with `nifec --shared` for both targets, validates ELF/PE export tables, loads the plugin with `ctypes` on Linux and a native test loader under Wine, and runs the C# engine host `--test` plus default-path and error cases. |
 | `opengl` | `tests/window.py --opengl` | Optional; builds and runs `crystal --test`, checking three frames by RGBA readback. |
@@ -32,8 +34,9 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 - `tests/cases/*.nife` are positive programs. Each starts with `// expect-exit: <code>` and is compiled for both targets.
 - `tests/compile_fail/*.nife` are negative programs. Each starts with `// expect-error: <diagnostic code>` and must fail on both targets with that code.
 - `tests/apps/*.nife` are test applications compiled by `tests/applications.py`.
+- `tests/libraries/*.nife` are group test programs for the reusable libraries; `lib/catalog.json` lists every library and its dependencies.
 - `tests/unit/*.cpp` are standalone C++ unit tests linked against the compiler library.
-- `tests/run_tests.py`, `tests/applications.py`, `tests/window.py`, `tests/engine.py`, and `tests/vulkan.py` are the Python test drivers.
+- `tests/run_tests.py`, `tests/applications.py`, `tests/library_driver.py`, `tests/libraries.py`, `tests/window.py`, `tests/engine.py`, and `tests/vulkan.py` are the Python test drivers.
 
 The runners put build products in temporary directories. They do not modify source files.
 
@@ -48,7 +51,15 @@ python3 tests/run_tests.py --nifec build/nifec --require-windows
 python3 tests/applications.py --nifec build/nifec --require-windows
 ```
 
-Both scripts also accept `--no-windows` to compile Windows targets without running them. `tests/window.py` uses `--require-both` to require both the Linux and Windows runtime checks.
+Both scripts also accept `--no-windows` to compile Windows targets without running them. `tests/window.py` uses `--require-both` to require both the Linux and Windows runtime checks. `tests/libraries.py` runs both targets by default and also accepts `--no-windows` or `--require-windows`:
+
+```sh
+python3 tests/library_driver.py --nifec build/nifec --build-dir build --cmake cmake
+python3 tests/libraries.py --nifec build/nifec
+python3 tests/libraries.py --nifec build/nifec --require-windows
+```
+
+`tests/library_driver.py --build-dir` installs the compiler and selected components (`lib-ppm`, `lib-json`, `lib-vector`, then a full install) into a temporary prefix and compiles with the installed compiler. In `ctest`, library checks run without forcing Wine when it is absent; installed compiler and example programs are also checked under Wine when available.
 
 Linux execution and Wine checks have been run in development. Native Windows execution of the compiler and generated PE binaries has not been verified yet.
 
@@ -84,7 +95,7 @@ python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe
 
 `packaging/build_linux.py` produces `dist/linux`, `dist/src`, `dist/arch`, `dist/deb`, `dist/rpm`, and `dist/appimage` artifacts. The source tarball checksum is synced into `packaging/aur/nife/{PKGBUILD,.SRCINFO}` with `--update-aur-checksum`; rebuild it after any source change outside `packaging/aur`. See [`packaging/README.md`](../packaging/README.md) and [`packaging/linux/README.md`](../packaging/linux/README.md).
 
-`tests/windows_installer.py` drives `NifeInstaller.exe` through Wine: it verifies the headless CLI lifecycle for versions `0.5.0` and `0.4.0`, installs and compiles with the installed compiler, checks default-version/PATH handling, and drives the Win32 GUI on a fresh private Xvfb display when `Xvfb`, `xdotool`, and ImageMagick `import` are available. It never uses the caller's display. Requirements: MinGW-w64, Wine, Python 3, .NET 10 (already needed for the build), and optionally `xvfb`, `xauth`, `xdotool`, and ImageMagick. Pass `--no-gui` to run only the CLI checks.
+`tests/windows_installer.py` drives `NifeInstaller.exe` through Wine: it verifies the headless CLI lifecycle for releases `0.6.0`, `0.5.0`, and `0.4.0`, checks every catalog module and its dependencies, default selection and `<root>\bin\nifec.exe`, `--list-libs`, compiling with installed libraries, repair, partial modify/uninstall, PATH handling, and legacy payloads. When `Xvfb`, `xdotool`, and ImageMagick `import` are available it drives the real Win32 picker and legacy release UI on a fresh private display, captures screenshots, verifies group/individual selection, and checks that Escape closes the window. It never uses the caller's display. Requirements: MinGW-w64, Wine, Python 3, .NET 10 (already needed for the build), and optionally `xvfb`, `xauth`, `xdotool`, and ImageMagick. Pass `--no-gui` to run only the CLI checks or `--require-gui` to fail if GUI tools are unavailable.
 
 ## SDL2 and OpenGL checks
 

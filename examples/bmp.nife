@@ -1,5 +1,6 @@
 namespace Bmp;
 using std;
+using Graphics;
 
 private i32 Grayscale(i32 rgb) {
     i32 r = rgb >> 16;

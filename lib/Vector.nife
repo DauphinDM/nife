@@ -1,0 +1,34 @@
+namespace Vector;
+using std;
+using Math;
+
+public f32 Dot(f32 ax, f32 ay, f32 az, f32 bx, f32 by, f32 bz) => ax * bx + ay * by + az * bz;
+
+public void Cross(f32 ax, f32 ay, f32 az, f32 bx, f32 by, f32 bz, ref f32 x, ref f32 y, ref f32 z) {
+    x = ay * bz - az * by;
+    y = az * bx - ax * bz;
+    z = ax * by - ay * bx;
+}
+
+private f64 Norm(f64 x, f64 y, f64 z) => Math.Sqrt(x * x + y * y + z * z);
+
+public f32 Length(f32 x, f32 y, f32 z) {
+    return Norm(x as f64, y as f64, z as f64) as f32;
+}
+
+public f32 Distance(f32 ax, f32 ay, f32 az, f32 bx, f32 by, f32 bz) => Length(bx - ax, by - ay, bz - az);
+
+public bool Normalize(f32 x, f32 y, f32 z, ref f32 nx, ref f32 ny, ref f32 nz) {
+    f64 length = Norm(x as f64, y as f64, z as f64);
+    if (length == 0.0 || (F64.Bits(length) >> 52) >= 2047) { return false; }
+    nx = ((x as f64) / length) as f32;
+    ny = ((y as f64) / length) as f32;
+    nz = ((z as f64) / length) as f32;
+    return true;
+}
+
+public void Lerp(f32 ax, f32 ay, f32 az, f32 bx, f32 by, f32 bz, f32 t, ref f32 x, ref f32 y, ref f32 z) {
+    x = ax + (bx - ax) * t;
+    y = ay + (by - ay) * t;
+    z = az + (bz - az) * t;
+}

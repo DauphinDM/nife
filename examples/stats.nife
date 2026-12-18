@@ -1,0 +1,42 @@
+using std;
+using Numbers;
+using Sort;
+
+private bool WriteMedian(in buffer values, i32 count) {
+    i64 left = Buffer.Read32(in values, (count - 1) / 2 * 4) as i64;
+    i64 right = Buffer.Read32(in values, count / 2 * 4) as i64;
+    i64 sum = left + right;
+    if (sum == -1) { return Console.Write("-0.5"); }
+    return Console.Write(sum / 2) && (sum % 2 == 0 || Console.Write(".5"));
+}
+
+public i32 Main() {
+    i32 count = Args.Count();
+    if (count == 0) {
+        Console.Error("usage: stats INTEGER [INTEGER ...]\n");
+        return 2;
+    }
+    mut buffer values = Buffer.New(count * 4);
+    mut i32 i = 0;
+    while (i < count) {
+        mut i32 value = 0;
+        if (!Numbers.ParseI32(Args.Get(i), ref value)) {
+            Console.Error("stats: expected a signed 32-bit integer\n");
+            return 2;
+        }
+        Buffer.Write32(ref values, i * 4, value);
+        i += 1;
+    }
+    if (!Sort.Ascending(ref values, count)) {
+        Console.Error("stats: sort failed\n");
+        return 1;
+    }
+    if (!Console.Write("count=") || !Console.Write(count) ||
+        !Console.Write(" min=") || !Console.Write(Buffer.Read32(in values, 0)) ||
+        !Console.Write(" median=") || !WriteMedian(in values, count) ||
+        !Console.Write(" max=") || !Console.WriteLine(Buffer.Read32(in values, (count - 1) * 4))) {
+        Console.Error("stats: write failed\n");
+        return 1;
+    }
+    return 0;
+}

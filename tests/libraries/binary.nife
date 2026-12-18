@@ -1,0 +1,113 @@
+namespace BinaryTest;
+using std;
+using Bytes;
+using Endian;
+using Hex;
+using Base64;
+using Checksum;
+using VarInt;
+
+private bool Matches(in buffer data, str text) {
+    buffer expected = Bytes.FromString(text);
+    return Bytes.Compare(in data, in expected) == 0;
+}
+
+private bool Base64Vector(str plain, str encoded) {
+    buffer source = Bytes.FromString(plain);
+    buffer text = Base64.Encode(in source);
+    if (!Matches(in text, encoded)) { return false; }
+    mut buffer dest = Buffer.New(Str.Length(plain));
+    return Base64.TryDecode(in text, ref dest) == Str.Length(plain) &&
+           Bytes.Compare(in source, in dest) == 0;
+}
+
+private bool RejectBase64(str encoded) {
+    buffer text = Bytes.FromString(encoded);
+    mut buffer dest = Bytes.FromString("unchanged");
+    return Base64.TryDecode(in text, ref dest) == -1 && Matches(in dest, "unchanged");
+}
+
+public i32 Main() {
+    buffer blank = Bytes.FromString("");
+    if (Buffer.Length(in blank) != 0) { return 29; }
+    str original = "Aé";
+    mut buffer first = Bytes.FromString(original);
+    mut buffer second = Bytes.FromString(original);
+    if (Buffer.Length(in first) != 3 || first[0] != 65 || first[1] != 195 || first[2] != 169 ||
+        Bytes.Compare(in first, in second) != 0) { return 30; }
+    first[0] = 66;
+    second[1] = 67;
+    if (first[0] != 66 || first[1] != 195 || second[0] != 65 || second[1] != 67 ||
+        original[0] != 65 || original[1] != 195) { return 31; }
+
+    mut buffer data = Bytes.FromString("abcdef");
+    buffer part = Bytes.Slice(in data, 1, 3);
+    if (!Matches(in part, "bcd") || Bytes.Compare(in part, in data) != 1) { return 1; }
+    if (!Bytes.Move(ref data, 0, 2, 4) || !Matches(in data, "ababcd")) { return 2; }
+    if (!Bytes.Move(ref data, 2, 0, 4) || !Matches(in data, "abcdcd")) { return 3; }
+    if (!Bytes.Copy(in part, 0, ref data, 3, 3) || !Matches(in data, "abcbcd")) { return 4; }
+    if (Bytes.Move(ref data, -1, 2, 1) || Bytes.Move(ref data, 1, 2, 2147483647) ||
+        Bytes.Copy(in part, 0, ref data, 2147483647, 1) || !Matches(in data, "abcbcd")) { return 5; }
+    buffer empty = Bytes.Slice(in data, 2147483647, 2);
+    if (Buffer.Length(in empty) != 0 || Bytes.Compare(in empty, in part) != -1 ||
+        !Bytes.Copy(in empty, 0, ref data, 6, 0)) { return 6; }
+
+    mut buffer bytes = Buffer.New(9);
+    mut u32 word = 0;
+    mut u64 wide = 0;
+    if (!Endian.Write16(ref bytes, 7, true, 0xabcd) ||
+        !Endian.TryRead16(in bytes, 7, false, ref word) || word != 0xcdab) { return 7; }
+    if (!Endian.Write32(ref bytes, 1, false, 0x89abcdef) ||
+        !Endian.TryRead32(in bytes, 1, true, ref word) || word != 0xefcdab89) { return 8; }
+    if (!Endian.Write64(ref bytes, 1, true, 0xff0123456789abcd) ||
+        !Endian.TryRead64(in bytes, 1, false, ref wide) || wide != 0xcdab8967452301ff) { return 9; }
+    if (Endian.Write16(ref bytes, 0, false, 65536) || Endian.Write32(ref bytes, -1, true, 1) ||
+        Endian.Write64(ref bytes, 2, true, 1) || Endian.TryRead16(in bytes, 8, true, ref word) ||
+        Endian.TryRead32(in bytes, 2147483647, true, ref word) || word != 0xefcdab89 ||
+        Endian.TryRead64(in bytes, -1, true, ref wide) || wide != 0xcdab8967452301ff) { return 10; }
+
+    buffer hex = Hex.Encode(in bytes);
+    if (!Matches(in hex, "00cdab8967452301ff")) { return 11; }
+    buffer mixed = Bytes.FromString("00CdAb8967452301FF");
+    mut buffer decoded = Buffer.New(9);
+    if (Hex.TryDecode(in mixed, ref decoded) != 9 || Bytes.Compare(in decoded, in bytes) != 0) { return 12; }
+    buffer invalid = Bytes.FromString("ffff0g");
+    if (Hex.TryDecode(in invalid, ref decoded) != -1 || Hex.TryDecode(in part, ref decoded) != -1 ||
+        Hex.TryDecode(in mixed, ref data) != -1 || Bytes.Compare(in decoded, in bytes) != 0) { return 13; }
+    buffer nothing = Hex.Encode(in empty);
+    if (Hex.TryDecode(in nothing, ref data) != 0) { return 14; }
+    if (!Base64Vector("", "") || !Base64Vector("f", "Zg==") || !Base64Vector("fo", "Zm8=") ||
+        !Base64Vector("foobar", "Zm9vYmFy")) { return 15; }
+    if (!RejectBase64("Zm8") || !RejectBase64("====") || !RejectBase64("Z=9v") ||
+        !RejectBase64("Zh==") || !RejectBase64("Zm9=") || !RejectBase64("Zm9v AA=")) { return 16; }
+    buffer special = Bytes.FromString("+/8=");
+    mut buffer pair = Buffer.New(2);
+    mut buffer single = Buffer.New(1);
+    if (Base64.TryDecode(in special, ref single) != -1 || Base64.TryDecode(in special, ref pair) != 2 ||
+        pair[0] != 251 || pair[1] != 255) { return 17; }
+    buffer encoded = Base64.Encode(in pair);
+    if (!Matches(in encoded, "+/8=")) { return 18; }
+
+    buffer digits = Bytes.FromString("123456789");
+    if (Checksum.Crc32(in digits) != 0xcbf43926 || Checksum.Crc32(in empty) != 0) { return 19; }
+    if (Checksum.Adler32(in digits) != 0x091e01de || Checksum.Adler32(in empty) != 1) { return 20; }
+
+    mut buffer varints = Buffer.New(10);
+    if (VarInt.Size(127) != 1 || VarInt.Size(128) != 2 || VarInt.Write(ref varints, 7, 624485) != 3 ||
+        varints[7] != 229 || varints[8] != 142 || varints[9] != 38) { return 21; }
+    if (VarInt.TryRead(in varints, 7, ref wide) != 3 || wide != 624485) { return 22; }
+    if (VarInt.Write(ref varints, 9, 0) != 1 || VarInt.TryRead(in varints, 9, ref wide) != 1 ||
+        wide != 0) { return 23; }
+    u64 maximum = 0xffffffffffffffff;
+    if (VarInt.Write(ref varints, 0, maximum) != 10 || VarInt.TryRead(in varints, 0, ref wide) != 10 ||
+        wide != maximum) { return 24; }
+    if (VarInt.Write(ref varints, 1, maximum) != -1 || VarInt.Write(ref varints, 2147483647, 0) != -1 ||
+        VarInt.TryRead(in varints, -1, ref wide) != -1 || VarInt.TryRead(in empty, 0, ref wide) != -1) { return 25; }
+    varints[9] = 2;
+    if (VarInt.TryRead(in varints, 0, ref wide) != -1 || wide != maximum) { return 26; }
+    varints[9] = 128;
+    if (VarInt.TryRead(in varints, 0, ref wide) != -1 || VarInt.TryRead(in varints, 9, ref wide) != -1) { return 27; }
+    varints[9] = 0;
+    if (VarInt.TryRead(in varints, 8, ref wide) != -1) { return 28; }
+    return 0;
+}

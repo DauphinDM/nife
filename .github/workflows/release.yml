@@ -35,6 +35,11 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ python3 curl tar gzip
       - name: Build portable tarball, source tarball, deb, and AppImage
         run: python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers --update-aur-checksum
+      - name: Test libraries from the portable Linux toolchain
+        run: |
+          toolchain="nife-$(cat VERSION)-linux-x64"
+          tar -xzf "dist/linux/$toolchain.tar.gz" -C "$RUNNER_TEMP"
+          python3 tests/libraries.py --nifec "$RUNNER_TEMP/$toolchain/bin/nifec" --no-windows
       - name: Verify AUR checksum is in sync
         run: git diff --exit-code packaging/aur
       - uses: actions/upload-artifact@v4
@@ -136,10 +141,7 @@ jobs:
       - name: Test installer under Wine
         run: python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --require-gui
       - name: Build portable Windows zip
-        run: |
-          version="$(cat VERSION)"
-          python3 packaging/windows/build_portable.py --installer dist/windows/NifeInstaller.exe
-          sha256sum "dist/windows/nife-${version}-windows-x64.zip" | awk '{print $1}' > "dist/windows/nife-${version}-windows-x64.zip.sha256"
+        run: python3 packaging/windows/build_portable.py --installer dist/windows/NifeInstaller.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-artifact

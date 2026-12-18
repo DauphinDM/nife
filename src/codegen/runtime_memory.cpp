@@ -136,6 +136,38 @@ void scanString(x64::Assembler& a, Target target, bool byteAt) {
     }
 }
 
+void stringToBuffer(x64::Assembler& a, Target target) {
+    const auto arg = argReg(target, 0);
+    const auto invalid = a.newLabel();
+    const auto loop = a.newLabel();
+    const auto done = a.newLabel();
+    enterFrame(a, target == Target::WindowsX64 ? 48 : 16);
+    a.movStore(arg, RBP, -8, true);
+    a.callSymbol("$Str.Length");
+    a.movRi(R10, 0x7fffffff, false);
+    a.cmpRr(RAX, R10, true);
+    a.jccLabel(Cond::A, invalid);
+    a.movRr(arg, RAX, false);
+    a.callSymbol("$Buffer.New");
+    a.movLoad(RCX, RAX, -8, true);
+    a.testRr(RCX, true);
+    a.jzLabel(done);
+    a.movLoad(R10, RBP, -8, true);
+    a.movRr(R11, RAX, true);
+    a.bind(loop);
+    a.movLoad8(RDX, R10, 0);
+    a.movStore8(RDX, R11, 0);
+    a.lea(R10, R10, 1);
+    a.lea(R11, R11, 1);
+    a.lea(RCX, RCX, -1);
+    a.testRr(RCX, true);
+    a.jnzLabel(loop);
+    a.bind(done);
+    leaveFrame(a);
+    a.bind(invalid);
+    fail(a, target, "string too long for buffer\n");
+}
+
 void compareStrings(x64::Assembler& a, Target target, bool equal) {
     const auto left = argReg(target, 0);
     const auto right = argReg(target, 1);
@@ -173,6 +205,8 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol) {
         a.ret();
     } else if (symbol == "$Str.Length" || symbol == "$Str.ByteAt") {
         scanString(a, target, symbol == "$Str.ByteAt");
+    } else if (symbol == "$Str.ToBuffer") {
+        stringToBuffer(a, target);
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {
         compareStrings(a, target, symbol == "$Str.Equal");
     } else {

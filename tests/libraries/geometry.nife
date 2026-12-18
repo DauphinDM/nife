@@ -1,0 +1,86 @@
+namespace GeometryTests;
+using std;
+using Vector;
+using Matrix;
+using Quaternion;
+using Geometry;
+using Collision;
+
+private bool Near(f32 a, f32 b) => a - b < 0.00001 && b - a < 0.00001;
+
+public i32 Main() {
+    mut f32 x = 0.0;
+    mut f32 y = 0.0;
+    mut f32 z = 0.0;
+    if (Vector.Dot(1.0, 2.0, 3.0, -4.0, 5.0, 3.0) != 15.0) { return 1; }
+    Vector.Cross(1.0, 2.0, 3.0, -4.0, 5.0, 3.0, ref x, ref y, ref z);
+    if (x != -9.0 || y != -15.0 || z != 13.0) { return 2; }
+    if (!Vector.Normalize(0.0, -30000.0, 40000.0, ref x, ref y, ref z)) { return 3; }
+    if (x != 0.0 || !Near(y, -0.6) || !Near(z, 0.8)) { return 4; }
+    if (Vector.Normalize(0.0, 0.0, 0.0, ref x, ref y, ref z) || !Near(z, 0.8)) { return 5; }
+    if (!Near(Vector.Distance(1.0, 2.0, 3.0, 4.0, 6.0, 3.0), 5.0)) { return 6; }
+    Vector.Lerp(1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 0.25, ref x, ref y, ref z);
+    if (x != 2.0 || y != 3.0 || z != 4.0) { return 7; }
+
+    mut buffer shortQ = Buffer.New(15);
+    mut buffer q = Buffer.New(16);
+    mut buffer product = Buffer.New(16);
+    mut buffer a = Buffer.New(64);
+    mut buffer b = Buffer.New(64);
+    mut buffer m = Buffer.New(64);
+    mut buffer shortM = Buffer.New(63);
+    if (Quaternion.Identity(ref shortQ) || Quaternion.Normalize(ref q)) { return 8; }
+    if (Quaternion.Rotate(in q, 1.0, 0.0, 0.0, ref x, ref y, ref z) || Matrix.Rotation(ref m, in q)) { return 9; }
+    if (Quaternion.AxisAngle(ref q, 0.0, 0.0, 0.0, 1.0)) { return 10; }
+    if (!Quaternion.AxisAngle(ref q, 0.0, 0.0, 2.0, 1.570796327)) { return 11; }
+    if (!Quaternion.Rotate(in q, 2.0, 0.0, 1.0, ref x, ref y, ref z)) { return 12; }
+    if (!Near(x, 0.0) || !Near(y, 2.0) || !Near(z, 1.0)) { return 13; }
+    if (!Matrix.Rotation(ref m, in q) || !Matrix.TransformPoint(in m, 2.0, 0.0, 1.0, ref x, ref y, ref z)) { return 14; }
+    if (!Near(x, 0.0) || !Near(y, 2.0) || !Near(z, 1.0)) { return 15; }
+    if (!Quaternion.Multiply(ref product, in q, in q) || !Quaternion.Normalize(ref product)) { return 16; }
+    if (!Quaternion.Rotate(in product, 0.0, 1.0, 0.0, ref x, ref y, ref z) || !Near(y, -1.0)) { return 17; }
+    if (!Quaternion.Conjugate(ref q) || !Quaternion.Rotate(in q, 1.0, 0.0, 0.0, ref x, ref y, ref z) || !Near(y, -1.0)) { return 18; }
+    if (Matrix.Identity(ref shortM) || Matrix.Multiply(ref m, in shortM, in b)) { return 19; }
+    if (!Matrix.Translation(ref a, 1.0, 2.0, -3.0) || !Matrix.Scale(ref b, 2.0, 3.0, 4.0)) { return 20; }
+    if (!Matrix.Multiply(ref m, in a, in b) || !Matrix.TransformPoint(in m, 2.0, 3.0, 4.0, ref x, ref y, ref z)) { return 21; }
+    if (x != 5.0 || y != 11.0 || z != 13.0) { return 22; }
+    if (Matrix.Frustum(ref m, 2.0, 2.0, 1.0, 1.0) || !Matrix.Frustum(ref m, 4.0, 2.0, 1.0, 5.0)) { return 23; }
+    if (Matrix.TransformPoint(in m, 1.0, 1.0, 0.0, ref x, ref y, ref z)) { return 24; }
+    if (!Matrix.TransformPoint(in m, 5.0, 5.0, -5.0, ref x, ref y, ref z) || x != 0.5 || y != -1.0 || z != 1.0) { return 25; }
+
+    if (!Geometry.InTriangle(1.0, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, 0.0)) { return 26; }
+    if (Geometry.InTriangle(1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0)) { return 27; }
+    if (Geometry.ClosestOnSegment(3.0, 1.0, 0.0, 0.0, 4.0, 4.0, ref x, ref y) != 0.5 || x != 2.0 || y != 2.0) { return 28; }
+    if (Geometry.ClosestOnSegment(3.0, 1.0, 2.0, 4.0, 2.0, 4.0, ref x, ref y) != 0.0 || x != 2.0 || y != 4.0) { return 29; }
+    if (!Geometry.SegmentsIntersect(0.0, 0.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0)) { return 30; }
+    if (!Geometry.SegmentsIntersect(0.0, 0.0, 2.0, 2.0, 1.0, 1.0, 3.0, 3.0)) { return 31; }
+    if (Geometry.SegmentsIntersect(0.0, 0.0, 2.0, 2.0, 4.0, 4.0, 3.0, 3.0)) { return 32; }
+
+    mut f32 time = -1.0;
+    if (!Collision.Circles(0.0, 0.0, 2.0, 3.0, 4.0, 3.0)) { return 33; }
+    if (Collision.CircleBox(0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0)) { return 34; }
+    if (Collision.Boxes(0.0, 0.0, -1.0, 1.0, -1.0, 0.0, 2.0, 2.0)) { return 35; }
+    if (!Collision.RayBox(7.0, 1.0, -2.0, 0.0, 1.0, 1.0, 2.0, 2.0, ref time) || time != 2.0) { return 36; }
+    if (Collision.RayBox(7.0, 0.0, -2.0, 0.0, 1.0, 1.0, 2.0, 2.0, ref time) || time != 2.0) { return 37; }
+    if (Collision.RayBox(2.0, 2.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, ref time)) { return 38; }
+    if (!Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 8.0, 4.0, 5.0, 2.0, 1.0, 1.0, ref time) || time != 0.5) { return 39; }
+    if (Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 3.0, 2.0, 5.0, 2.0, 1.0, 1.0, ref time)) { return 40; }
+    if (!Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, ref time) || time != 0.0) { return 41; }
+    f32 infinity = F32.FromBits(0x7f800000);
+    f32 nan = F32.FromBits(0x7fc00000);
+    f32 largest = F32.FromBits(0x7f7fffff);
+    if (!Vector.Normalize(largest, largest, 0.0, ref x, ref y, ref z) || !Near(x, 0.70710678)) { return 42; }
+    if (Vector.Normalize(nan, 1.0, 0.0, ref x, ref y, ref z)) { return 43; }
+    if (Vector.Normalize(2.0, -infinity, 3.0, ref x, ref y, ref z)) { return 44; }
+    if (!Near(x, 0.70710678) || !Near(y, 0.70710678) || z != 0.0) { return 45; }
+    if (!Quaternion.Set(ref q, 1.0, infinity, 2.0, 3.0) || Quaternion.Normalize(ref q)) { return 46; }
+    if (Quaternion.AxisAngle(ref q, 1.0, 0.0, 0.0, nan) || Quaternion.AxisAngle(ref q, infinity, 0.0, 1.0, 1.0)) { return 47; }
+    if (Buffer.Read32(in q, 0) != 0x3f800000 || Buffer.Read32(in q, 4) != 0x7f800000 || Buffer.Read32(in q, 12) != 0x40400000) { return 48; }
+    if (!Quaternion.AxisAngle(ref q, 0.0, 0.0, largest, 1099511627776.0)) { return 49; }
+    if (!Quaternion.Rotate(in q, 1.0, 0.0, 0.0, ref x, ref y, ref z) || !Near(x, -0.91400407) || !Near(y, -0.40570501)) { return 50; }
+    if (Matrix.Frustum(ref m, nan, 2.0, 1.0, 3.0) || Matrix.Frustum(ref m, 2.0, infinity, 1.0, 3.0)) { return 51; }
+    if (Matrix.Frustum(ref m, 2.0, 2.0, nan, 3.0) || Matrix.Frustum(ref m, 2.0, 2.0, 1.0, infinity)) { return 52; }
+    if (Matrix.Frustum(ref m, F32.FromBits(1), 2.0, 1.0, 3.0)) { return 53; }
+    if (!Matrix.TransformPoint(in m, 5.0, 5.0, -5.0, ref x, ref y, ref z) || x != 0.5 || y != -1.0 || z != 1.0) { return 54; }
+    return 0;
+}

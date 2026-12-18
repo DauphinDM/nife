@@ -1,5 +1,7 @@
 namespace Preview;
 using std;
+using Graphics;
+using Window;
 
 private i32 Wave(i32 phase, i32 radius) {
     i32 t = phase & 255;

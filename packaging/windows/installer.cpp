@@ -28,7 +28,6 @@
 #include <shlobj.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -691,13 +690,24 @@ struct Component {
     std::wstring id;
     std::wstring name;
     std::wstring description;
+    std::vector<int> dependencies;
     std::uint32_t size = 0;
 };
+
+struct LibraryGroup {
+    std::wstring name;
+    std::vector<int> members;
+};
+
+constexpr int library_picker = -1;
 
 struct Version {
     std::wstring id;
     bool latest = false;
     std::vector<Component> components;
+    std::vector<int> overview;
+    std::vector<int> libraries;
+    std::vector<LibraryGroup> groups;
 };
 
 struct Catalog {
@@ -718,10 +728,42 @@ Catalog make_catalog() {
         comp.id = def.id;
         comp.name = def.name;
         comp.description = def.description;
+        comp.dependencies = def.dependencies;
         comp.size = def.size;
-        catalog.versions[def.version].components.push_back(std::move(comp));
+        auto& version = catalog.versions[def.version];
+        version.components.push_back(std::move(comp));
+        if (!*def.group) {
+            version.overview.push_back(def.component);
+            continue;
+        }
+        if (version.libraries.empty()) version.overview.push_back(library_picker);
+        version.libraries.push_back(def.component);
+        auto& groups = version.groups;
+        auto group = std::find_if(groups.begin(), groups.end(),
+                                  [&](const LibraryGroup& g) { return g.name == def.group; });
+        if (group == groups.end()) {
+            groups.push_back({def.group, {def.component}});
+        } else {
+            group->members.push_back(def.component);
+        }
     }
     return catalog;
+}
+
+void include_dependencies(const Version& version, std::vector<bool>& selected) {
+    bool added;
+    do {
+        added = false;
+        for (int i : version.libraries) {
+            if (!selected[i]) continue;
+            for (int dep : version.components[i].dependencies) {
+                if (!selected[dep]) {
+                    selected[dep] = true;
+                    added = true;
+                }
+            }
+        }
+    } while (added);
 }
 
 int find_version(const Catalog& catalog, const std::wstring& id) {
@@ -988,7 +1030,8 @@ bool apply_repair(const Catalog& catalog, const std::wstring& root, int version_
     }
     const Version& version = catalog.versions[static_cast<size_t>(version_index)];
     if (!validate_root_target(root, err)) return false;
-    const std::vector<bool> installed = read_installed(root, version);
+    auto installed = read_installed(root, version);
+    include_dependencies(version, installed);
     if (!any_true(installed)) {
         err = L"Nife " + version.id + L" is not installed under " + root + L".";
         return false;
@@ -1132,8 +1175,10 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.5.0)\n"
+    L"  <version>     Release id from --list (for example 0.6.0)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
+    L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
+    L"                Required libraries are included automatically.\n"
     L"\n"
     L"--install on an already installed release applies the given set: newly listed\n"
     L"components are installed and installed components not listed are removed.\n"
@@ -1170,17 +1215,22 @@ bool parse_component_list(const Version& version, const std::wstring& spec,
             return false;
         }
         const int index = find_component(version, token);
-        if (index < 0) {
+        if (token == L"libraries" && !version.libraries.empty()) {
+            for (int i : version.libraries) desired[i] = true;
+        } else if (index < 0) {
             std::vector<std::wstring> available;
             for (const auto& component : version.components) available.push_back(component.id);
+            if (!version.libraries.empty()) available.push_back(L"libraries");
             err = L"Unknown component '" + token + L"' for version " + version.id +
                   L" (available: " + join_strings(available, L", ") + L").";
             return false;
+        } else {
+            desired[static_cast<size_t>(index)] = true;
         }
-        desired[static_cast<size_t>(index)] = true;
         if (comma == std::wstring::npos) break;
         start = comma + 1;
     }
+    include_dependencies(version, desired);
     return true;
 }
 
@@ -1200,8 +1250,11 @@ int run_cli(const std::vector<std::wstring>& args) {
         for (const auto& version : catalog.versions) {
             out_line(version.id + (version.latest ? L" (Latest)" : L""));
             for (const auto& component : version.components) {
+                std::vector<std::wstring> deps;
+                for (int dep : component.dependencies) deps.push_back(version.components[dep].id);
                 out_line(L"  " + component.id + L" - " + component.name + L": " +
-                         component.description + L" (" + std::to_wstring(component.size) +
+                         component.description + (deps.empty() ? L"" : L"; requires " + join_strings(deps, L", ")) +
+                         L" (" + std::to_wstring(component.size) +
                          L" bytes)");
             }
         }
@@ -1382,6 +1435,10 @@ struct Target {
     enum class Type {
         None,
         Version,
+        Group,
+        ToggleGroup,
+        ToggleLibraries,
+        Back,
         Component,
         SelectAll,
         Browse,
@@ -1408,15 +1465,16 @@ struct Layout {
     RECT brandIcon{};
     RECT brandText{};
     RECT releasesLabel{};
-    std::array<RECT, 8> versionRows{};
+    std::vector<RECT> sidebarRows;
     RECT eyebrow{};
     RECT heading{};
     RECT subtitle{};
     RECT componentsLabel{};
     RECT selectAll{};
-    RECT selectAllBox{};
-    std::array<RECT, 8> compRows{};
-    std::array<RECT, 8> compChecks{};
+    RECT groupToggle{};
+    RECT back{};
+    std::vector<RECT> compRows;
+    std::vector<RECT> compChecks;
     RECT pathLabel{};
     RECT pathField{};
     RECT browse{};
@@ -1440,7 +1498,8 @@ struct Layout {
     int editChildH = 0;
 };
 
-Layout compute_layout(int w, int h, double scale, size_t version_count, size_t component_count) {
+Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t row_count,
+                      bool picking) {
     Layout L;
     L.w = w;
     L.h = h;
@@ -1450,9 +1509,9 @@ Layout compute_layout(int w, int h, double scale, size_t version_count, size_t c
     L.brandIcon = {P(24), P(26), P(58), P(60)};
     L.brandText = {P(68), P(22), P(236), P(64)};
     L.releasesLabel = {P(24), P(110), P(228), P(128)};
-    for (size_t i = 0; i < version_count && i < L.versionRows.size(); ++i) {
-        const int top = P(144) + static_cast<int>(i) * P(78);
-        L.versionRows[i] = {P(16), top, P(236), top + P(68)};
+    for (size_t i = 0; i < sidebar_count; ++i) {
+        const int top = P(144) + static_cast<int>(i) * P(picking ? 50 : 78);
+        L.sidebarRows.push_back({P(16), top, P(236), top + P(picking ? 44 : 68)});
     }
     L.contentX = P(252) + P(32);
     L.contentRight = w - P(32);
@@ -1460,14 +1519,16 @@ Layout compute_layout(int w, int h, double scale, size_t version_count, size_t c
     L.eyebrow = {L.contentX, P(27), L.contentRight, P(43)};
     L.heading = {L.contentX, P(43), L.contentRight, P(82)};
     L.subtitle = {L.contentX, P(84), L.contentRight, P(104)};
-    L.componentsLabel = {L.contentX, P(113), L.contentX + P(180), P(138)};
-    L.selectAll = {L.contentRight - P(104), P(111), L.contentRight, P(137)};
-    L.selectAllBox = {L.selectAll.left, P(115), L.selectAll.left + P(18), P(133)};
-    for (size_t i = 0; i < component_count && i < L.compRows.size(); ++i) {
-        const int top = P(144) + static_cast<int>(i) * P(63);
-        L.compRows[i] = {L.contentX, top, L.contentRight, top + P(56)};
-        const int cy = top + P(28);
-        L.compChecks[i] = {L.contentX + P(16), cy - P(10), L.contentX + P(36), cy + P(10)};
+    L.componentsLabel = {L.contentX, P(113), L.contentRight - P(280), P(138)};
+    L.selectAll = {L.contentRight - P(picking ? 124 : 104), P(111), L.contentRight, P(137)};
+    L.groupToggle = {L.selectAll.left - P(136), P(111), L.selectAll.left - P(16), P(137)};
+    L.back = {L.contentX, P(44), L.contentX + P(134), P(80)};
+    if (picking) L.heading.left = L.back.right + P(16);
+    for (size_t i = 0; i < row_count; ++i) {
+        const int top = P(144) + static_cast<int>(i) * P(picking ? 53 : 63);
+        L.compRows.push_back({L.contentX, top, L.contentRight, top + P(picking ? 48 : 56)});
+        const int cy = top + P(picking ? 24 : 28);
+        L.compChecks.push_back({L.contentX + P(16), cy - P(10), L.contentX + P(36), cy + P(10)});
     }
     L.pathLabel = {L.contentX, P(472), L.contentRight, P(492)};
     L.pathField = {L.contentX, P(496), L.contentRight - P(92) - P(8), P(534)};
@@ -1662,6 +1723,8 @@ private:
     std::vector<bool> version_installed;
     std::vector<bool> ticks;
     int selected_version = 0;
+    bool picking = false;
+    int selected_group = 0;
     std::wstring default_version;
     std::wstring root_abs;
     std::wstring root_error;
@@ -1807,8 +1870,7 @@ private:
         RECT rc{};
         GetClientRect(hwnd, &rc);
         return compute_layout(rc.right - rc.left, rc.bottom - rc.top, scale,
-                              catalog.versions.size(),
-                              selected_component_count());
+                              sidebar_count(), rows().size(), picking);
     }
 
     const Version& selected_version_ref() const {
@@ -1820,7 +1882,27 @@ private:
         return selected_version_ref().components.size();
     }
 
-    int comp_count() const { return static_cast<int>(selected_component_count()); }
+    int sidebar_count() const {
+        return static_cast<int>(picking ? selected_version_ref().groups.size() : catalog.versions.size());
+    }
+
+    const std::vector<int>& rows() const {
+        const auto& version = selected_version_ref();
+        return picking ? version.groups[selected_group].members : version.overview;
+    }
+
+    static int checked_count(const std::vector<int>& members, const std::vector<bool>& values) {
+        return static_cast<int>(std::count_if(members.begin(), members.end(),
+                                              [&](int i) { return values[i]; }));
+    }
+
+    static int check_state(int count, size_t total) {
+        return count == 0 ? 0 : (static_cast<size_t>(count) == total ? 1 : 2);
+    }
+
+    std::wstring selection_count(const std::vector<int>& members) const {
+        return std::to_wstring(checked_count(members, ticks)) + L"/" + std::to_wstring(members.size());
+    }
 
     void layout_edit() {
         if (!hEdit) return;
@@ -1860,6 +1942,7 @@ private:
         ticks.assign(count, true);
         if (selected_installed() && ticks.size() == comp_installed[static_cast<size_t>(selected_version)].size()) {
             ticks = comp_installed[static_cast<size_t>(selected_version)];
+            include_dependencies(selected_version_ref(), ticks);
         }
     }
 
@@ -1944,7 +2027,14 @@ private:
                 return target.index >= 0 &&
                        target.index < static_cast<int>(catalog.versions.size());
             case Target::Type::Component:
-                return target.index >= 0 && target.index < comp_count();
+                return target.index >= 0 && target.index < static_cast<int>(rows().size());
+            case Target::Type::Group:
+                return picking && target.index >= 0 && target.index < sidebar_count();
+            case Target::Type::Back:
+            case Target::Type::ToggleGroup:
+                return picking;
+            case Target::Type::ToggleLibraries:
+                return !selected_version_ref().libraries.empty();
             case Target::Type::SelectAll:
             case Target::Type::Browse:
             case Target::Type::Primary:
@@ -1962,18 +2052,22 @@ private:
     Target hit_test(int x, int y) const {
         const POINT pt{x, y};
         const Layout L = layout();
-        for (int i = 0; i < static_cast<int>(catalog.versions.size()) &&
-                        i < static_cast<int>(L.versionRows.size()); ++i) {
-            if (PtInRect(&L.versionRows[static_cast<size_t>(i)], pt)) {
-                return {Target::Type::Version, i};
+        for (int i = 0; i < sidebar_count(); ++i) {
+            if (PtInRect(&L.sidebarRows[i], pt)) {
+                return {picking ? Target::Type::Group : Target::Type::Version, i};
             }
         }
-        for (int i = 0; i < comp_count() && i < static_cast<int>(L.compRows.size()); ++i) {
+        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
             if (PtInRect(&L.compRows[static_cast<size_t>(i)], pt)) {
+                if (rows()[i] == library_picker && x < L.compChecks[i].right + L.px(10))
+                    return {Target::Type::ToggleLibraries};
                 return {Target::Type::Component, i};
             }
         }
-        if (PtInRect(&L.selectAll, pt)) return {Target::Type::SelectAll, 0};
+        if (picking && PtInRect(&L.back, pt)) return {Target::Type::Back};
+        if (picking && PtInRect(&L.groupToggle, pt)) return {Target::Type::ToggleGroup};
+        if (PtInRect(&L.selectAll, pt))
+            return {picking ? Target::Type::ToggleLibraries : Target::Type::SelectAll};
         if (PtInRect(&L.browse, pt)) return {Target::Type::Browse, 0};
         if (PtInRect(&L.primary, pt)) return {Target::Type::Primary, 0};
         if (PtInRect(&L.repair, pt)) return {Target::Type::Repair, 0};
@@ -1985,13 +2079,16 @@ private:
 
     std::vector<Target> focus_order() const {
         std::vector<Target> order;
-        for (int i = 0; i < static_cast<int>(catalog.versions.size()); ++i) {
-            order.push_back({Target::Type::Version, i});
+        if (picking) order.push_back({Target::Type::Back});
+        for (int i = 0; i < sidebar_count(); ++i) {
+            order.push_back({picking ? Target::Type::Group : Target::Type::Version, i});
         }
-        for (int i = 0; i < comp_count(); ++i) {
+        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
             order.push_back({Target::Type::Component, i});
+            if (rows()[i] == library_picker) order.push_back({Target::Type::ToggleLibraries});
         }
-        order.push_back({Target::Type::SelectAll, 0});
+        if (picking) order.push_back({Target::Type::ToggleGroup});
+        order.push_back({picking ? Target::Type::ToggleLibraries : Target::Type::SelectAll});
         order.push_back({Target::Type::EditPath, 0});
         order.push_back({Target::Type::Browse, 0});
         order.push_back({Target::Type::SetDefault, 0});
@@ -2040,21 +2137,28 @@ private:
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
-    void toggle_component(int index) {
-        if (index < 0 || static_cast<size_t>(index) >= ticks.size()) return;
-        ticks[static_cast<size_t>(index)] = !ticks[static_cast<size_t>(index)];
-        reset_progress_idle();
-        update_idle_status();
+    void show_picker(bool open) {
+        picking = open;
+        const auto& overview = selected_version_ref().overview;
+        const auto row = std::find(overview.begin(), overview.end(), library_picker);
+        focus_target = open ? Target{Target::Type::Group, selected_group}
+                            : Target{Target::Type::Component, static_cast<int>(row - overview.begin())};
+        hover = {};
+        SetFocus(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
-    void toggle_select_all() {
-        if (ticks.empty()) return;
-        const bool all = std::all_of(ticks.begin(), ticks.end(),
-                                     [](bool v) { return v; });
-        std::fill(ticks.begin(), ticks.end(), !all);
+    void toggle_selection(const std::vector<int>& members = {}) {
+        const bool select = members.empty() ? std::find(ticks.begin(), ticks.end(), false) != ticks.end()
+                                           : checked_count(members, ticks) != static_cast<int>(members.size());
+        if (members.empty()) std::fill(ticks.begin(), ticks.end(), select);
+        else for (int i : members) ticks[i] = select;
+        include_dependencies(selected_version_ref(), ticks);
         reset_progress_idle();
         update_idle_status();
+        if (!select && checked_count(members, ticks)) {
+            status_text = L"Kept required libraries selected.";
+        }
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
@@ -2305,10 +2409,24 @@ private:
                 select_version(target.index);
                 break;
             case Target::Type::Component:
-                toggle_component(target.index);
+                if (rows()[target.index] == library_picker) show_picker(true);
+                else toggle_selection({rows()[target.index]});
+                break;
+            case Target::Type::Group:
+                selected_group = target.index;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                break;
+            case Target::Type::ToggleGroup:
+                toggle_selection(rows());
+                break;
+            case Target::Type::ToggleLibraries:
+                toggle_selection(selected_version_ref().libraries);
+                break;
+            case Target::Type::Back:
+                show_picker(false);
                 break;
             case Target::Type::SelectAll:
-                toggle_select_all();
+                toggle_selection();
                 break;
             case Target::Type::Browse:
                 do_browse();
@@ -2339,50 +2457,50 @@ private:
 
     void on_key_down(WPARAM key) {
         if (key == VK_ESCAPE) {
-            if (!busy) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            close_if_idle();
             return;
         }
         if (busy) return;
-        if (key == VK_RETURN) {
-            do_primary();
+        const auto type = focus_target.type;
+        const bool picker_row = type == Target::Type::Component &&
+                                rows()[focus_target.index] == library_picker;
+        if (key == VK_SPACE || key == VK_RETURN) {
+            if (key == VK_RETURN && !picking && !picker_row && type != Target::Type::ToggleLibraries)
+                do_primary();
+            else
+                activate(focus_target);
             return;
         }
         if (key == VK_TAB) {
             move_focus((GetKeyState(VK_SHIFT) & 0x8000) != 0);
             return;
         }
-        if (key == VK_SPACE) {
-            if (focus_target.type == Target::Type::Component) {
-                toggle_component(focus_target.index);
-            } else if (focus_target.type == Target::Type::SelectAll) {
-                toggle_select_all();
-            } else if (focus_target.type == Target::Type::Version) {
-                select_version(focus_target.index);
-            }
+        if (key == VK_RIGHT && picker_row) {
+            show_picker(true);
+        } else if (key == VK_RIGHT && type == Target::Type::Group) {
+            activate(focus_target);
+            focus_target = {Target::Type::Component, 0};
+        } else if (key == VK_LEFT && picking) {
+            focus_target = {Target::Type::Group, selected_group};
+        } else if (key == VK_UP || key == VK_DOWN) {
+            const int direction = key == VK_DOWN ? 1 : -1;
+            if (type != Target::Type::Component && type != Target::Type::Version &&
+                type != Target::Type::Group) return;
+            const Target next{type, focus_target.index + direction};
+            if (!enabled_for(next)) return;
+            focus_target = next;
+            if (type == Target::Type::Group) activate(next);
+        } else {
             return;
         }
-        if (key == VK_UP || key == VK_DOWN) {
-            const int direction = key == VK_DOWN ? 1 : -1;
-            if (focus_target.type == Target::Type::Component) {
-                const int next = focus_target.index + direction;
-                if (next >= 0 && next < comp_count()) {
-                    focus_target = {Target::Type::Component, next};
-                    show_focus = true;
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            } else if (focus_target.type == Target::Type::Version) {
-                const int next = focus_target.index + direction;
-                if (next >= 0 && next < static_cast<int>(catalog.versions.size())) {
-                    focus_target = {Target::Type::Version, next};
-                    show_focus = true;
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            }
-        }
+        show_focus = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
     }
 
     void close_if_idle() {
-        if (!busy) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        if (busy) return;
+        if (picking) show_picker(false);
+        else PostMessageW(hwnd, WM_CLOSE, 0, 0);
     }
 
     // ---- painting ----
@@ -2464,8 +2582,7 @@ private:
 
     int draw_pill(HDC dc, int x, int y, const std::wstring& text, HFONT font,
                   COLORREF bg, COLORREF fg, bool outline = false) {
-        const Layout L = layout();
-        const int h = L.px(20);
+        const int h = static_cast<int>(std::lround(20 * scale));
         const int w = pill_width(dc, text, font);
         RECT r{x, y, x + w, y + h};
         fill_round(dc, r, h / 2, bg, outline ? kButtonBorder : CLR_NONE_VALUE);
@@ -2547,6 +2664,19 @@ private:
                   DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     }
 
+    void draw_toggle(HDC dc, const Layout& L, const RECT& r, Target target,
+                     int state, const std::wstring& label) {
+        const bool hov = enabled_for(target) && hover == target;
+        if (hov) fill_round(dc, r, L.px(6), pressed == target ? kCardPressed : kCardHover,
+                            kCardBorder);
+        RECT box{r.left + L.px(6), r.top + L.px(4), r.left + L.px(24), r.bottom - L.px(4)};
+        draw_checkbox(dc, box, state, hov, !busy);
+        draw_text(dc, label, {box.right + L.px(8), r.top, r.right, r.bottom},
+                  fonts.hint, hov ? kText : kTextSecondary);
+        if (show_focus && focus_target == target)
+            outline_round(dc, r, L.px(6), kAccent, std::max(1, L.px(2)));
+    }
+
     void paint(HDC dc, int w, int h) {
         const Layout L = layout();
         fill_rect(dc, {0, 0, w, h}, kMain);
@@ -2566,24 +2696,23 @@ private:
         draw_text(dc, L"INSTALLER", {L.px(69), L.px(49), L.px(232), L.px(63)},
                   fonts.eyebrow, kTextMuted);
 
-        draw_text(dc, L"RELEASES", L.releasesLabel, fonts.eyebrow, kTextMuted);
+        const Version& version = selected_version_ref();
+        draw_text(dc, picking ? L"CATEGORIES" : L"RELEASES", L.releasesLabel, fonts.eyebrow, kTextMuted);
 
-        for (int i = 0; i < static_cast<int>(catalog.versions.size()) &&
-                        i < static_cast<int>(L.versionRows.size()); ++i) {
-            const RECT r = L.versionRows[static_cast<size_t>(i)];
-            const Version& version = catalog.versions[static_cast<size_t>(i)];
-            const Target target{Target::Type::Version, i};
-            const bool selected = i == selected_version;
+        for (int i = 0; i < sidebar_count(); ++i) {
+            const RECT r = L.sidebarRows[i];
+            const Target target{picking ? Target::Type::Group : Target::Type::Version, i};
+            const bool selected = i == (picking ? selected_group : selected_version);
             const bool enabled = enabled_for(target);
             const bool hov = enabled && hover == target;
             const bool press = enabled && pressed == target && hover == target;
             COLORREF fill = kSidebarItem;
             COLORREF border = kSidebarBorder;
-            if (selected) {
-                fill = kSidebarSelected;
-                border = kSidebarSelectedBorder;
-            } else if (press) {
+            if (selected) border = kSidebarSelectedBorder;
+            if (press) {
                 fill = kSidebarPressed;
+            } else if (selected) {
+                fill = kSidebarSelected;
             } else if (hov) {
                 fill = kSidebarHover;
             }
@@ -2598,6 +2727,17 @@ private:
                 outline_round(dc, ring, L.px(7), kAccent, std::max(1, L.px(2)));
             }
 
+            if (picking) {
+                const auto& group = version.groups[i];
+                draw_text(dc, group.name, {r.left + L.px(16), r.top, r.right - L.px(56), r.bottom},
+                          fonts.component, selected ? kText : kTextSecondary);
+                draw_text(dc, selection_count(group.members),
+                          {r.right - L.px(56), r.top, r.right - L.px(16), r.bottom},
+                          fonts.hint, selected ? kAccent : kTextMuted,
+                          DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+                continue;
+            }
+            const Version& version = catalog.versions[static_cast<size_t>(i)];
             RECT title_rect{r.left + L.px(16), r.top + L.px(8), r.right - L.px(12),
                             r.top + L.px(32)};
             if (version.latest) {
@@ -2638,7 +2778,6 @@ private:
                   kTextMuted);
 
         // Main header.
-        const Version& version = selected_version_ref();
         const bool is_installed = selected_installed();
         const bool is_default = selected_is_default();
         draw_text(dc, L"NIFE TOOLCHAIN", L.eyebrow, fonts.eyebrow, kAccent);
@@ -2679,52 +2818,48 @@ private:
             }
         }
 
-        draw_text(dc, L"Nife " + version.id, L.heading, fonts.heading, kText);
-        const std::wstring subtitle =
+        draw_text(dc, picking ? L"Libraries" : L"Nife " + version.id, L.heading, fonts.heading, kText);
+        std::wstring subtitle =
             is_installed
                 ? L"Installed. Tick new components to add and untick installed components to remove."
                 : L"Not installed yet. Choose the components to add under the install location below.";
+        if (picking) {
+            draw_button(dc, L.back, L"< Components", {Target::Type::Back}, L, 1);
+            subtitle = L"Nife " + version.id + L"   /   " + selection_count(version.libraries) +
+                       L" libraries selected. Required libraries stay selected automatically.";
+        }
         draw_text(dc, subtitle, L.subtitle, fonts.subtitle, kTextSecondary);
 
         // Components header and select-all.
-        draw_text(dc, L"Components", L.componentsLabel, fonts.section, kText);
-        {
-            const Target select_target{Target::Type::SelectAll, 0};
-            const bool enabled = enabled_for(select_target);
-            const bool hov = enabled && hover == select_target;
-            const bool all_ticked = !ticks.empty() &&
-                                    std::all_of(ticks.begin(), ticks.end(),
-                                                [](bool v) { return v; });
-            const bool none_ticked = std::none_of(ticks.begin(), ticks.end(),
-                                                  [](bool v) { return v; });
-            const int state = all_ticked ? 1 : (none_ticked ? 0 : 2);
-            draw_checkbox(dc, L.selectAllBox, state, hov, enabled);
-            RECT label_rect{L.selectAllBox.right + L.px(8), L.selectAll.top + L.px(1),
-                            L.selectAll.right, L.selectAll.bottom - L.px(1)};
-            draw_text(dc, L"Select all", label_rect, fonts.hint,
-                      hov ? kText : kTextSecondary,
-                      DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-            if (show_focus && focus_target == select_target) {
-                RECT ring = L.selectAll;
-                InflateRect(&ring, L.px(3), L.px(1));
-                outline_round(dc, ring, L.px(6), kAccent, std::max(1, L.px(2)));
-            }
+        draw_text(dc, picking ? version.groups[selected_group].name : L"Components",
+                  L.componentsLabel, fonts.section, kText);
+        const int library_state = check_state(checked_count(version.libraries, ticks), version.libraries.size());
+        if (picking) {
+            draw_toggle(dc, L, L.groupToggle, {Target::Type::ToggleGroup},
+                        check_state(checked_count(rows(), ticks), rows().size()), L"This group");
+            draw_toggle(dc, L, L.selectAll, {Target::Type::ToggleLibraries}, library_state, L"All libraries");
+        } else {
+            draw_toggle(dc, L, L.selectAll, {Target::Type::SelectAll},
+                        check_state(std::count(ticks.begin(), ticks.end(), true), ticks.size()), L"Select all");
         }
 
         // Component rows.
         const int reserved_status = std::max(
             pill_width(dc, L"Installed", fonts.badge),
             text_width(dc, L"Not installed", fonts.hint));
-        for (int i = 0; i < comp_count() && i < static_cast<int>(L.compRows.size()); ++i) {
+        const auto& installed_ticks = comp_installed[selected_version];
+        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
             const RECT r = L.compRows[static_cast<size_t>(i)];
-            const Component& comp = version.components[static_cast<size_t>(i)];
+            const int index = rows()[i];
+            const bool summary = index == library_picker;
+            const Target toggle{Target::Type::ToggleLibraries};
             const Target target{Target::Type::Component, i};
             const bool enabled = enabled_for(target);
-            const bool hov = enabled && hover == target;
-            const bool press = enabled && pressed == target && hover == target;
-            const bool ticked = static_cast<size_t>(i) < ticks.size() && ticks[static_cast<size_t>(i)];
-            const bool installed = static_cast<size_t>(i) < comp_installed[static_cast<size_t>(selected_version)].size() &&
-                                   comp_installed[static_cast<size_t>(selected_version)][static_cast<size_t>(i)];
+            const bool hov = enabled && (hover == target || (summary && hover == toggle));
+            const bool press = hov && pressed == hover;
+            const int state = summary ? library_state : (ticks[index] ? 1 : 0);
+            const int installed = summary ? checked_count(version.libraries, installed_ticks)
+                                          : static_cast<int>(installed_ticks[index]);
             fill_round(dc, r, L.px(8), press ? kCardPressed : (hov ? kCardHover : kCard),
                        hov ? kCardBorder : kBorderSoft, 1);
             if (show_focus && focus_target == target) {
@@ -2732,10 +2867,21 @@ private:
                 InflateRect(&ring, -L.px(1), -L.px(1));
                 outline_round(dc, ring, L.px(7), kAccent, std::max(1, L.px(2)));
             }
-            draw_checkbox(dc, L.compChecks[static_cast<size_t>(i)], ticked ? 1 : 0, hov,
-                          true);
+            draw_checkbox(dc, L.compChecks[i], state, hov, enabled);
+            if (summary && show_focus && focus_target == toggle) {
+                RECT ring = L.compChecks[i];
+                InflateRect(&ring, L.px(4), L.px(4));
+                outline_round(dc, ring, L.px(6), kAccent, L.px(2));
+            }
 
-            const std::wstring size_text = format_size(comp.size);
+            std::uint64_t size = 0;
+            if (summary) {
+                for (int member : version.libraries)
+                    if (ticks[member]) size += version.components[member].size;
+            } else {
+                size = version.components[index].size;
+            }
+            const std::wstring size_text = format_size(size);
             const int size_w = text_width(dc, size_text, fonts.hint) + L.px(4);
             RECT size_rect{r.right - L.px(16) - size_w, r.top, r.right - L.px(16), r.bottom};
             draw_text(dc, size_text, size_rect, fonts.hint, kTextMuted,
@@ -2744,9 +2890,11 @@ private:
             const int status_right = size_rect.left - L.px(16);
             const int status_left = status_right - reserved_status;
             if (installed) {
-                const int pw = pill_width(dc, L"Installed", fonts.badge);
+                const bool partial = summary && static_cast<size_t>(installed) < version.libraries.size();
+                const std::wstring label = partial ? L"Partial" : L"Installed";
+                const int pw = pill_width(dc, label, fonts.badge);
                 draw_pill(dc, status_right - pw, (r.top + r.bottom) / 2 - L.px(10),
-                          L"Installed", fonts.badge, kGreenBg, kGreen);
+                          label, fonts.badge, partial ? kAmberBg : kGreenBg, partial ? kAmber : kGreen);
             } else {
                 RECT status_rect{status_left, r.top, status_right, r.bottom};
                 draw_text(dc, L"Not installed", status_rect, fonts.hint, kTextMuted,
@@ -2755,10 +2903,26 @@ private:
 
             const int text_left = r.left + L.px(50);
             const int text_right = status_left - L.px(14);
-            RECT name_rect{text_left, r.top + L.px(8), text_right, r.top + L.px(29)};
-            RECT desc_rect{text_left, r.top + L.px(28), text_right, r.top + L.px(48)};
+            const int top = r.top - L.px(picking ? 4 : 0);
+            RECT name_rect{text_left, top + L.px(8), text_right, top + L.px(29)};
+            RECT desc_rect{text_left, top + L.px(28), text_right, top + L.px(48)};
+            if (summary) {
+                draw_text(dc, L"Standard libraries", name_rect, fonts.component, kText);
+                draw_text(dc, selection_count(version.libraries) + L" modules selected",
+                          desc_rect, fonts.desc, kTextSecondary);
+                draw_button(dc, {text_right - L.px(166), r.top + L.px(11), text_right, r.bottom - L.px(11)},
+                            L"Choose libraries  >", target, L, 1);
+                continue;
+            }
+            const Component& comp = version.components[index];
             draw_text(dc, comp.name, name_rect, fonts.component, kText);
             draw_text(dc, comp.description, desc_rect, fonts.desc, kTextSecondary);
+            if (!comp.dependencies.empty()) {
+                std::vector<std::wstring> deps;
+                for (int dep : comp.dependencies) deps.push_back(version.components[dep].name);
+                draw_text(dc, L"Requires " + join_strings(deps, L", "), name_rect, fonts.hint, kAmber,
+                          DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+            }
         }
 
         // Install location.

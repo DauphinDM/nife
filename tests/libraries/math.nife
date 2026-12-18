@@ -1,0 +1,68 @@
+using std;
+using Math;
+using Random;
+using Statistics;
+using Noise;
+using Easing;
+
+private bool Near(f64 actual, f64 expected) => Math.Abs(actual - expected) < 1e-14;
+
+private bool IsNaN(f64 x) => x != x;
+
+public i32 Main() {
+    if (!Near(Math.Sqrt(2.0), 1.4142135623730951)) { return 1; }
+    if (!IsNaN(Math.Sqrt(-1.0)) || Math.Sqrt(0.0) != 0.0) { return 2; }
+    if (Math.Sqrt(F64.FromBits(1)) != F64.FromBits(0x1E60000000000000)) { return 3; }
+    if (!Near(Math.Sqrt(1e300) / 1e150, 1.0)) { return 4; }
+    if (!Near(Math.Sin(-Math.Pi() / 6.0), -0.5) || !Near(Math.Cos(Math.Pi()), -1.0)) { return 5; }
+    if (!Near(Math.Sin(1e300), -0.8178819121159085)) { return 6; }
+    if (!Near(Math.Cos(F64.FromBits(0x7FEFFFFFFFFFFFFF)), -0.9999876894265599)) { return 7; }
+    if (!IsNaN(Math.Sin(1.0 / 0.0)) || !IsNaN(Math.Cos(0.0 / 0.0))) { return 8; }
+    if (Math.Lerp(-1e308, 1e308, 0.5) != 0.0 || Math.Lerp(3.0, 7.0, 1.5) != 9.0) { return 9; }
+    if (Math.Clamp(-2.0, 0.0, 1.0) != 0.0 || !IsNaN(Math.Clamp(0.0, 1.0, -1.0))) { return 10; }
+
+    mut u64 state = 0;
+    if (Random.Next(ref state) != 0xE220A8397B1DCDAF) { return 11; }
+    if (Random.Next(ref state) != 0x6E789E6AA1B965F4) { return 12; }
+    mut i32 value = 42;
+    state = 0;
+    if (Random.Range(ref state, 5, 5, ref value) || state != 0 || value != 42) { return 13; }
+    if (!Random.Range(ref state, -8, 9, ref value) || value != 4) { return 14; }
+    mut i32 i = 0;
+    while (i < 128) {
+        f64 sample = Random.Unit(ref state);
+        if (!(sample >= 0.0 && sample < 1.0)) { return 15; }
+        if (!Random.Range(ref state, -2147483648, 2147483647, ref value) || value == 2147483647) { return 16; }
+        i += 1;
+    }
+
+    mut buffer data = Buffer.New(12);
+    Buffer.Write32(ref data, 0, 2000000001);
+    Buffer.Write32(ref data, 4, 2000000000);
+    Buffer.Write32(ref data, 8, 2000000002);
+    mut f64 stat = 0.0;
+    if (!Statistics.Mean(in data, ref stat) || stat != 2000000001.0) { return 17; }
+    if (!Statistics.Variance(in data, ref stat) || !Near(stat, 2.0 / 3.0)) { return 18; }
+    Buffer.Write32(ref data, 8, -7);
+    mut i32 low = 0;
+    mut i32 high = 0;
+    if (!Statistics.MinMax(in data, ref low, ref high) || low != -7 || high != 2000000001) { return 19; }
+    buffer empty = Buffer.New(0);
+    buffer partial = Buffer.New(5);
+    if (Statistics.Mean(in empty, ref stat) || Statistics.MinMax(in partial, ref low, ref high)) { return 20; }
+    if (Statistics.Variance(in partial, ref stat) || !Near(stat, 2.0 / 3.0)) { return 21; }
+
+    f64 a = Noise.Value2D(8, -0.5, 1.0);
+    f64 b = Noise.Value2D(9, -1.0, 2.0);
+    if (!Near(a, (Noise.Value2D(8, -1.0, 1.0) + Noise.Value2D(8, 0.0, 1.0)) * 0.5)) { return 22; }
+    if (!(a >= 0.0 && a <= 1.0) || a == Noise.Value2D(9, -0.5, 1.0)) { return 23; }
+    if (!Near(Noise.Fbm2D(8, -0.5, 1.0, 2), (2.0 * a + b) / 3.0)) { return 24; }
+    if (!IsNaN(Noise.Fbm2D(1, 0.0, 0.0, 25)) || !IsNaN(Noise.Value2D(1, 1e100, 0.0))) { return 25; }
+    if (!Near(Noise.Value2D(7, -1e-9, 0.3), Noise.Value2D(7, 1e-9, 0.3))) { return 26; }
+
+    if (Easing.SmoothStep(0.25) != 0.15625 || Easing.InCubic(-0.2) != 0.0) { return 27; }
+    if (Easing.OutCubic(0.5) != 0.875 || Easing.InOutCubic(0.75) != 0.9375) { return 28; }
+    if (!Near(Easing.OutBounce(1.5 / 2.75), 0.75) || Easing.OutBounce(2.0) != 1.0) { return 29; }
+    if (!IsNaN(Easing.InOutCubic(0.0 / 0.0))) { return 30; }
+    return 0;
+}

@@ -232,6 +232,37 @@ def gzip_bytes(data: bytes) -> bytes:
 # CMake install staging
 # ---------------------------------------------------------------------------
 
+def check_libraries(prefix: Path, work: Path) -> None:
+    source = REPO / "lib"
+    installed = prefix / "share/nife/lib"
+    names = sorted(path.stem for path in source.glob("*.nife"))
+    actual = sorted(path.stem for path in installed.glob("*.nife"))
+    if actual != names:
+        raise SystemExit(f"staged library mismatch: {sorted(set(names) ^ set(actual))}")
+    for name in names:
+        filename = f"{name}.nife"
+        if (installed / filename).read_bytes() != (source / filename).read_bytes():
+            raise SystemExit(f"staged library differs from source: {filename}")
+
+    nifec = prefix / "bin/nifec"
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        cwd = Path(temp)
+        listed = run([nifec, "--list-libs"], cwd=cwd, capture=True).stdout.splitlines()
+        if listed != names:
+            raise SystemExit(f"staged --list-libs returned {listed!r}, expected {names!r}")
+        probe = cwd / "probe.nife"
+        probe.write_text(
+            "using Graphics;\n"
+            "public i32 Main() {\n"
+            "    mut buffer canvas = Graphics.Create(3, 2);\n"
+            "    return Graphics.Width(in canvas) - 3;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        run([nifec, "--target", "linux-x64", "-o", cwd / "probe", probe], cwd=cwd)
+        run([cwd / "probe"], cwd=cwd)
+
+
 class Stager:
     def __init__(self, work: Path, args: argparse.Namespace) -> None:
         self.work = work
@@ -274,7 +305,6 @@ class Stager:
                 "rebuild the CMake build directory first"
             )
         required = [
-            "share/nife/lib/Graphics.nife",
             "share/nife/examples/wc.nife",
             "share/nife/shaders/vulkan.vert",
             "share/nife/engine/gameplay.nife",
@@ -284,6 +314,7 @@ class Stager:
         missing = [rel for rel in required if not (prefix / rel).is_file()]
         if missing:
             raise SystemExit(f"install staging missing: {', '.join(missing)}")
+        check_libraries(prefix, self.work)
         return prefix
 
 
@@ -692,11 +723,14 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
         "path:/src#packages.x86_64-linux.default.meta.mainProgram; echo",
     ]
     if args.nix_build:
-        steps.append(
+        steps.extend([
             f"out=$(nix {nix_flags} build --no-link --no-write-lock-file "
-            "path:/src#packages.x86_64-linux.default --print-out-paths) && "
-            "test -x \"$out/bin/nifec\" && \"$out/bin/nifec\" --version"
-        )
+            "path:/src#packages.x86_64-linux.default --print-out-paths)",
+            '"$out/bin/nifec" --version',
+            '"$out/bin/nifec" --list-libs',
+            '"$out/bin/nifec" --target linux-x64 -o /tmp/codec "$out/share/nife/examples/codec.nife"',
+            'test "$(/tmp/codec base64 nife)" = bmlmZQ==',
+        ])
     script = "set -euo pipefail; export NIX_CONFIG='experimental-features = nix-command flakes'; " + "; ".join(steps)
     log(f"validating Nix flake in {NIX_IMAGE}{' (including build)' if args.nix_build else ''}")
     result = run(
@@ -712,8 +746,10 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
         raise SystemExit(f"unexpected nix eval output: {lines!r}")
     if lines[0] != f"nife-{VERSION}" or lines[1] != "nifec":
         raise SystemExit(f"unexpected nix eval values: {lines[:2]!r}")
-    if args.nix_build and not any(line.startswith("nifec ") for line in lines):
-        raise SystemExit("nix build did not print nifec version")
+    if args.nix_build:
+        expected = [f"nifec {VERSION}", *sorted(path.stem for path in (REPO / "lib").glob("*.nife"))]
+        if lines[2:] != expected:
+            raise SystemExit(f"unexpected Nix compiler version or library list: {lines[2:]!r}")
     log("nix: flake evaluation passed" + (" and package build passed" if args.nix_build else ""))
     return None
 

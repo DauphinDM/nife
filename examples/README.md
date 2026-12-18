@@ -1,6 +1,6 @@
 # Examples
 
-These are six programs built with Nife. They are useful starting points for new programs and also serve as end-to-end tests for the compiler, libraries, and both output formats.
+These ten programs use the local Nife 0.6.0 toolchain. Each builds from a single example path: `using` directives load the required [libraries](../lib/README.md).
 
 From the repository root, build everything with:
 
@@ -118,6 +118,42 @@ printf 'hello Nife\n' | ./build/examples/linux-x64/wc
 
 It handles arbitrary bytes, including NULs and lines split across reads. If writing to stdout fails, it prints `wc: write failed` to stderr and exits with status `1`.
 
+## Codec
+
+`codec.nife` encodes or decodes Base64 and hex, or prints a CRC-32 checksum. Decoding writes raw bytes without adding a newline, so you can redirect them to a file.
+
+```sh
+./build/examples/linux-x64/codec base64 Nife
+./build/examples/linux-x64/codec unbase64 TmlmZQ== > decoded.txt
+./build/examples/linux-x64/codec hex Nife
+./build/examples/linux-x64/codec unhex 4e696665 > decoded.txt
+./build/examples/linux-x64/codec crc32 Nife
+```
+
+## Stats
+
+`stats.nife` uses `Numbers` and `Sort` to report the count, minimum, median, and maximum of signed 32-bit integers. For an even count it averages the two middle values.
+
+```sh
+./build/examples/linux-x64/stats 9 -3 4 1
+```
+
+## Terrain
+
+`terrain.nife` combines seeded noise, elevation colors, and slope shading to draw a 320×180 island map without a display. It writes `terrain.ppm` unless you supply a path.
+
+```sh
+./build/examples/linux-x64/terrain island.ppm
+```
+
+## Tone
+
+`tone.nife` layers three triangle waves with staggered starts and writes 1.5 seconds of mono PCM audio at 44.1 kHz. No audio device is needed. The default output is `tone.wav`.
+
+```sh
+./build/examples/linux-x64/tone chord.wav
+```
+
 ## Engine plugin
 
 The Unity-style C# host and its Nife gameplay plugin live in [`engine/`](../engine/README.md). The plugin is built as a shared library with `nifec --shared`, not as an executable:
@@ -139,19 +175,18 @@ It prints `NifeEngine: loaded plugin with 12 entities; verified 120 simulated fr
 
 ## Building one directly
 
-Pass the application and any library sources to `nifec` together. `--target` and `-o` are required; add `--shared` when building the gameplay plugin instead of an executable:
+From the repository root with a full build, compile and run one example on Linux:
 
 ```sh
-./build/nifec --target linux-x64 -o scene examples/landscape.nife lib/Graphics.nife
-./build/nifec --target windows-x64 -o scene.exe examples/landscape.nife lib/Graphics.nife
+./build/nifec --target linux-x64 -o scene examples/landscape.nife
+./scene sunset.bmp
 ```
 
-| Example | Sources |
-| --- | --- |
-| `landscape` | `examples/landscape.nife lib/Graphics.nife` |
-| `preview` | `examples/preview.nife lib/Graphics.nife lib/Window.nife` |
-| `crystal` | `examples/crystal.nife lib/Graphics.nife lib/Window.nife lib/OpenGL.nife` |
-| `vulkan_scene` | `examples/vulkan_scene.nife lib/Vulkan.nife lib/Window.nife lib/Graphics.nife` |
-| `bmp` | `examples/bmp.nife lib/Graphics.nife` |
-| `wc` | `examples/wc.nife` |
-| `libgameplay.so` / `gameplay.dll` (`--shared`) | `engine/gameplay.nife` |
+On Windows with `nifec.exe` on `PATH`:
+
+```powershell
+nifec.exe --target windows-x64 -o scene.exe examples\landscape.nife
+.\scene.exe sunset.bmp
+```
+
+With a [partial install](../README.md#selecting-libraries), use `nifec --list-libs` to check availability. `landscape` needs `Graphics`; `tone` needs `Audio` and `Wav`. Add `--lib-dir lib` to compile against the repository's full library directory instead.

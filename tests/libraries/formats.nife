@@ -1,0 +1,109 @@
+using std;
+using Json;
+using Csv;
+using Ini;
+using Url;
+using DateTime;
+
+private bool Same(in buffer data, i32 size, str expected) {
+    if (size != Str.Length(expected) || size > Buffer.Length(in data)) { return false; }
+    mut i32 i = 0;
+    while (i < size) {
+        if (data[i] != expected[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public i32 Main() {
+    mut buffer data = Buffer.New(64);
+    mut buffer tiny = Buffer.New(2);
+    if (!Json.IsValid(" \t{\"雪\": [true, false,null,-0.23E+5,\"\\u004a\\\"\",{},[]]}\n")) { return 1; }
+    if (Json.IsValid("") || Json.IsValid("[1,]") || Json.IsValid("{\"k\" 2}") || Json.IsValid("true false")) { return 2; }
+    if (Json.IsValid("01") || Json.IsValid("1.") || Json.IsValid("-") || Json.IsValid("1e-")) { return 3; }
+    if (Json.IsValid("\"\\u12H4\"") || Json.IsValid("\"a\nb\"") || Json.IsValid("\"\\q\"")) { return 4; }
+    if (!Json.IsValid("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")) { return 5; }
+    if (Json.IsValid("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")) { return 6; }
+    mut i32 size = Json.Quote("雪\n\"\\", ref data);
+    if (!Same(in data, size, "\"雪\\u000A\\\"\\\\\"")) { return 7; }
+    if (Json.Quote("", ref tiny) != 2 || Json.Quote("\t", ref tiny) != -1) { return 8; }
+    buffer doc = Str.ToBuffer(" {\"obj\":{\"n\":0},\"\\u006e\" : [1, null] ,\"雪\\uD83D\\uDE00\\n\\\"\": \"ok\" }");
+    mut i32 offset = 0;
+    mut i32 length = 0;
+    if (!Json.IsValidBytes(in doc) || !Json.TryGet(in doc, "n", ref offset, ref length)) { return 33; }
+    if (offset != 27 || length != 9 || doc[offset] != 91) { return 34; }
+    if (!Json.TryGet(in doc, "雪😀\n\"", ref offset, ref length) || offset != 61 || length != 4) { return 35; }
+    if (Json.TryGet(in doc, "雪😀", ref offset, ref length)) { return 36; }
+    buffer broken = Str.ToBuffer("{\"n\":1,\"b\":[2,]}");
+    if (Json.TryGet(in broken, "n", ref offset, ref length) || offset != 61 || length != 4) { return 37; }
+    buffer keys = Str.ToBuffer("{\"\":1,\"\":2,\"x\":{\"y\":3}}");
+    if (Json.TryGet(in keys, "y", ref offset, ref length)) { return 38; }
+    if (!Json.TryGet(in keys, "", ref offset, ref length) || offset != 4 || length != 1) { return 39; }
+    mut buffer bad = Str.ToBuffer("\"x\"");
+    bad[1] = 255;
+    if (Json.IsValidBytes(in bad) || Json.QuoteBytes(in bad, ref data) != -1) { return 40; }
+    bad[1] = 0;
+    if (Json.IsValidBytes(in bad)) { return 41; }
+    size = Json.QuoteBytes(in bad, ref data);
+    if (!Same(in data, size, "\"\\\"\\u0000\\\"\"")) { return 42; }
+
+    str row = ",\"a,\"\"b\"\"\nc\",end,";
+    if (Csv.Count(row) != 4 || Csv.Count("") != 1) { return 9; }
+    size = Csv.Field(row, 1, ref data);
+    if (!Same(in data, size, "a,\"b\"\nc")) { return 10; }
+    if (Csv.Field(row, 3, ref data) != 0 || Csv.Field(row, 4, ref data) != -1) { return 11; }
+    if (Csv.Count("\"x\"x") != -1 || Csv.Count("a\"") != -1 || Csv.Count("a\nb") != -1) { return 12; }
+    if (Csv.Field("ok,\"oops", 0, ref data) != -1 || Csv.Field(row, 1, ref tiny) != -1) { return 13; }
+    buffer record = Str.ToBuffer(row);
+    size = Csv.FieldBytes(in record, 1, ref data);
+    if (Csv.CountBytes(in record) != 4 || !Same(in data, size, "a,\"b\"\nc")) { return 43; }
+
+    str config = "# text\r\nkey=42\n [ main ]\r\n; note\nkey=old\n key\t= a=b;# \t\nblank=\n[next]\nkey=c";
+    size = Ini.Get(config, "main", "key", ref data);
+    if (!Same(in data, size, "a=b;#")) { return 14; }
+    size = Ini.Get(config, "", "key", ref tiny);
+    if (!Same(in tiny, size, "42")) { return 15; }
+    if (Ini.Get(config, "main", "blank", ref data) != 0 || Ini.Get(config, "Main", "key", ref data) != -1) { return 16; }
+    if (Ini.Get("a=b\n[bad", "", "a", ref data) != -1 || Ini.Get("oops\na=b", "", "a", ref data) != -1) { return 17; }
+    if (Ini.Get(config, "main", "key", ref tiny) != -1) { return 18; }
+    buffer settings = Str.ToBuffer(config);
+    size = Ini.GetBytes(in settings, "next", "key", ref data);
+    if (!Same(in data, size, "c")) { return 44; }
+
+    size = Url.Encode("az09-._~ +/雪", ref data);
+    if (!Same(in data, size, "az09-._~%20%2B%2F%E9%9B%AA")) { return 19; }
+    size = Url.Decode("%e9%9B%aa+%2f", ref data);
+    if (!Same(in data, size, "雪+/")) { return 20; }
+    if (Url.Decode("%00%ff", ref tiny) != 2 || tiny[0] != 0 || tiny[1] != 255) { return 21; }
+    if (Url.Decode("%a", ref data) != -1 || Url.Decode("%g0", ref data) != -1) { return 22; }
+    if (Url.Encode("/", ref tiny) != -1 || Url.Decode("abc", ref tiny) != -1) { return 23; }
+    buffer encoded = Str.ToBuffer("%00%FF");
+    if (Url.DecodeBytes(in encoded, ref tiny) != 2 || tiny[0] != 0 || tiny[1] != 255) { return 45; }
+    size = Url.EncodeBytes(in tiny, ref data);
+    if (!Same(in data, size, "%00%FF") || tiny[1] != 255) { return 46; }
+    buffer empty = Str.ToBuffer("");
+    if (Json.IsValidBytes(in empty) || Csv.CountBytes(in empty) != 1 || Url.DecodeBytes(in empty, ref tiny) != 0) { return 47; }
+    mut buffer large = Buffer.New(65536);
+    mut i32 i = 0;
+    while (i < 65535) {
+        large[i] = 32;
+        i += 1;
+    }
+    large[i] = 48;
+    if (!Json.IsValidBytes(in large) || large[i] != 48) { return 48; }
+
+    mut i32 days = 0;
+    mut i32 year = 0;
+    mut i32 month = 0;
+    mut i32 day = 0;
+    if (!DateTime.ToEpochDay(1970, 1, 1, ref days) || days != 0) { return 24; }
+    if (!DateTime.FromEpochDay(-1, ref year, ref month, ref day) || year != 1969 || month != 12 || day != 31) { return 25; }
+    if (!DateTime.ToEpochDay(2000, 2, 29, ref days) || days != 11016) { return 26; }
+    if (!DateTime.FromEpochDay(days, ref year, ref month, ref day) || year != 2000 || month != 2 || day != 29) { return 27; }
+    if (DateTime.ToEpochDay(1900, 2, 29, ref days) || days != 11016 || DateTime.IsValid(2024, 4, 31)) { return 28; }
+    if (!DateTime.ToEpochDay(1, 1, 1, ref days) || days != -719162) { return 29; }
+    if (!DateTime.FromEpochDay(2932896, ref year, ref month, ref day) || year != 9999 || month != 12 || day != 31) { return 30; }
+    if (DateTime.FromEpochDay(2932897, ref year, ref month, ref day) || DateTime.FromEpochDay(-719163, ref year, ref month, ref day)) { return 31; }
+    if (DateTime.IsValid(0, 1, 1) || DateTime.IsValid(2147483647, 1, 1) || DateTime.DaysInMonth(2023, 13) != 0) { return 32; }
+    return 0;
+}

@@ -1,0 +1,85 @@
+namespace Quaternion;
+using std;
+using Math;
+
+private f32 Read(in buffer q, i32 offset) => F32.FromBits(Buffer.Read32(in q, offset) as u32);
+
+public bool Set(ref buffer q, f32 x, f32 y, f32 z, f32 w) {
+    if (Buffer.Length(in q) < 16) { return false; }
+    Buffer.Write32(ref q, 0, F32.Bits(x) as i32);
+    Buffer.Write32(ref q, 4, F32.Bits(y) as i32);
+    Buffer.Write32(ref q, 8, F32.Bits(z) as i32);
+    Buffer.Write32(ref q, 12, F32.Bits(w) as i32);
+    return true;
+}
+
+public bool Identity(ref buffer q) => Set(ref q, 0.0, 0.0, 0.0, 1.0);
+
+private bool ValidSquare(f32 square) {
+    i32 bits = F32.Bits(square) as i32;
+    return bits >= 0x00800000 && bits < 0x7f800000;
+}
+
+private f64 Norm(f64 x, f64 y, f64 z, f64 w) => Math.Sqrt(x * x + y * y + z * z + w * w);
+
+public bool AxisAngle(ref buffer q, f32 x, f32 y, f32 z, f32 radians) {
+    f64 length = Norm(x as f64, y as f64, z as f64, 0.0);
+    if (length == 0.0 || (F64.Bits(length) >> 52) >= 2047 || (F32.Bits(radians) & 0x7f800000) == 0x7f800000) { return false; }
+    f64 half = (radians as f64) * 0.5;
+    f64 scale = Math.Sin(half) / length;
+    return Set(ref q, ((x as f64) * scale) as f32, ((y as f64) * scale) as f32,
+               ((z as f64) * scale) as f32, Math.Cos(half) as f32);
+}
+
+public bool Normalize(ref buffer q) {
+    if (Buffer.Length(in q) < 16) { return false; }
+    f64 x = Read(in q, 0) as f64;
+    f64 y = Read(in q, 4) as f64;
+    f64 z = Read(in q, 8) as f64;
+    f64 w = Read(in q, 12) as f64;
+    f64 length = Norm(x, y, z, w);
+    if (length == 0.0 || (F64.Bits(length) >> 52) >= 2047) { return false; }
+    return Set(ref q, (x / length) as f32, (y / length) as f32, (z / length) as f32, (w / length) as f32);
+}
+
+public bool Conjugate(ref buffer q) {
+    if (Buffer.Length(in q) < 16) { return false; }
+    mut i32 offset = 0;
+    while (offset < 12) {
+        f32 component = Read(in q, offset);
+        Buffer.Write32(ref q, offset, F32.Bits(-component) as i32);
+        offset += 4;
+    }
+    return true;
+}
+
+public bool Multiply(ref buffer out, in buffer a, in buffer b) {
+    if (Buffer.Length(in a) < 16 || Buffer.Length(in b) < 16) { return false; }
+    f32 x = Read(in a, 0);
+    f32 y = Read(in a, 4);
+    f32 z = Read(in a, 8);
+    f32 w = Read(in a, 12);
+    f32 i = Read(in b, 0);
+    f32 j = Read(in b, 4);
+    f32 k = Read(in b, 8);
+    f32 r = Read(in b, 12);
+    return Set(ref out, w*i + x*r + y*k - z*j, w*j + y*r + z*i - x*k,
+               w*k + z*r + x*j - y*i, w*r - x*i - y*j - z*k);
+}
+
+public bool Rotate(in buffer q, f32 vx, f32 vy, f32 vz, ref f32 rx, ref f32 ry, ref f32 rz) {
+    if (Buffer.Length(in q) < 16) { return false; }
+    f32 x = Read(in q, 0);
+    f32 y = Read(in q, 4);
+    f32 z = Read(in q, 8);
+    f32 w = Read(in q, 12);
+    f32 square = x*x + y*y + z*z + w*w;
+    if (!ValidSquare(square)) { return false; }
+    f32 tx = (y*vz - z*vy) * 2.0 / square;
+    f32 ty = (z*vx - x*vz) * 2.0 / square;
+    f32 tz = (x*vy - y*vx) * 2.0 / square;
+    rx = vx + w*tx + y*tz - z*ty;
+    ry = vy + w*ty + z*tx - x*tz;
+    rz = vz + w*tz + x*ty - y*tx;
+    return true;
+}
