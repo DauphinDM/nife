@@ -122,7 +122,7 @@ If your keyring was never initialized, run `sudo pacman-key --init && sudo pacma
 
 Other indexes:
 
-- Homebrew tap: `brew tap DauphinDM/nife && brew install nife`
+- Homebrew tap: `brew tap DauphinDM/nife && brew trust --formula dauphindm/nife/nife && brew install nife`
 - Scoop bucket: `scoop bucket add nife https://github.com/DauphinDM/scoop-nife && scoop install nife`
 - Nix flake: `nix build github:DauphinDM/nife#nife`
 - winget and Chocolatey manifests live under [`packaging/winget/`](packaging/winget/README.md) and [`packaging/chocolatey/`](packaging/chocolatey/README.md); official submissions depend on account/license acceptance.

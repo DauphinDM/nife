@@ -2,7 +2,7 @@ class Nife < Formula
   desc "Compiler for the Nife programming language"
   homepage "https://github.com/DauphinDM/nife"
   url "https://github.com/DauphinDM/nife/releases/download/v0.5.0/nife-0.5.0.tar.gz"
-  sha256 "10d1d187348b899542168f5e2bcf55b7e51d4d41d07b7a3057638e2b67995ec6"
+  sha256 "2198f03af66a3baa4cfec5d72f1a336ce52c204ec260f604a0cc1b01b66afecc"
   license "LicenseRef-Nife"
 
   depends_on "cmake" => :build

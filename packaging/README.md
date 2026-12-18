@@ -88,7 +88,7 @@ Beyond release assets, Nife publishes package metadata through:
 | Index | Location | Notes |
 | --- | --- | --- |
 | Signed APT / DNF / pacman repositories | <https://dauphindm.github.io/nife-packages/> | Source/workflow under `packaging/indexes/nife-packages/`; standalone repo `DauphinDM/nife-packages`; signed by key `6956B753A5C1751DA32C42AB6CB270459AF64E01`; private key stored as repo secret `NIFE_GPG_PRIVATE_KEY`. |
-| Homebrew tap | `DauphinDM/homebrew-nife` | `Formula/nife.rb` builds the release source tarball; source copy under `packaging/indexes/homebrew-nife/`. |
+| Homebrew tap | `DauphinDM/homebrew-nife` | `Formula/nife.rb` builds the release source tarball; Homebrew 4.6+ asks for `brew trust --formula dauphindm/nife/nife` after tapping; source copy under `packaging/indexes/homebrew-nife/`. |
 | Scoop bucket | `DauphinDM/scoop-nife` | `bucket/nife.json` installs the portable Windows ZIP; source copy under `packaging/indexes/scoop-nife/`. |
 | winget | `packaging/winget/` | Manifest set `DauphinDM.Nife` `0.5.0` for the portable ZIP; official `microsoft/winget-pkgs` PR attempt recorded in `plans/v0.7-indexes.md`. |
 | Chocolatey | `packaging/chocolatey/` | nuspec + install/uninstall scripts prepared; publishing needs a Chocolatey API key. |
