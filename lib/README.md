@@ -61,7 +61,8 @@ On Linux, `SIGPIPE` is ignored at startup so writes to a closed pipe return fail
 - **Floating point.** Floats support decimal and exponent literals, unary `+` and `-`, `+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=`, and comparisons, including IEEE NaN behavior. Integer-only operators such as `%`, bitwise operators, and shifts are rejected on floats.
 - **Buffers and ownership.** A `buffer` variable owns its allocation. Assigning it to another owner in the same scope, or returning it, moves ownership; using it after a move is a compile error. Buffers cannot be reassigned or discarded as expression statements. They are released at scope exit, including on `return`, `break`, and `continue`.
 - **Borrows.** Buffer parameters require `in` (read-only) or `ref` (mutable). Repeat the mode at the call site: `Buffer.Length(in data)` or `Update(ref data)`. A `ref` call needs a mutable local or a `ref` parameter. Borrows only last for the call, so a borrowed buffer cannot be returned or moved. Passing the same variable twice in one call is an error if either argument is `ref`.
-- **Functions and namespaces.** Each program has one `public i32 Main()` or `public void Main()`. Functions may use block bodies or `=> expression;` bodies. Overloading is not supported. Each source file can declare one `namespace`; `private` functions are visible in the same namespace (even across files), while other namespaces need `public`.
+- **Functions and namespaces.** Each program has one `public i32 Main()` or `public void Main()` unless it is compiled with `--shared`. Functions may use block bodies or `=> expression;` bodies. Overloading is not supported. Each source file can declare one `namespace`; `private` functions are visible in the same namespace (even across files), while other namespaces need `public`. Add `export` to a function to expose it from a shared library.
+- **Shared libraries.** `nifec --shared` emits an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead of an executable. Exported functions use the platform C ABI and plain names, take parameters only by value, and must return `void` or a numeric scalar (`i32`, `i64`, `u32`, `u64`, `f32`, `f64`). `bool`, `str`, and `buffer` parameters, `in`/`ref` parameters, exported `extern` declarations, duplicate export names, and `Args` built-ins are rejected. See [Shared libraries and exports](#shared-libraries-and-exports) and the [`engine/`](../engine/README.md) demo.
 - **Unsafe code.** Calls to `extern` functions and to functions declared `unsafe` require an `unsafe { ... }` block or an `unsafe` function body. The standard window and OpenGL wrappers that accept raw handles are marked `unsafe`.
 
 ## Reusable libraries
@@ -134,6 +135,45 @@ Matrix helpers write column-major `f32` data into buffers: `WriteIdentity`, `Wri
 
 The vertex shader and fragment shader sources are in `shaders/vulkan.vert` and `shaders/vulkan.frag`. Their SPIR-V words are embedded in `lib/Vulkan.nife`; `examples/vulkan_scene.nife` shows how to build the vertex buffer, animation matrices, interactive loop, and offscreen pixel verification.
 
+## Shared libraries and exports
+
+Compile shared libraries with `nifec --shared`. A shared library does not need `Main`; it needs at least one `export` function. Namespaces still work for internal helper functions, but exports always use the plain function name.
+
+```nife
+namespace Gameplay;
+using std;
+
+private i32 ClampId(i32 id) => id < 0 ? 0 : id;
+
+export i32 EntityCount() => 12;
+
+export f32 EntityX(i32 id, f32 time) {
+    return (ClampId(id) as f32) + time;
+}
+```
+
+```sh
+./build/nifec --shared --target linux-x64 -o libgameplay.so engine/gameplay.nife
+./build/nifec --shared --target windows-x64 -o gameplay.dll engine/gameplay.nife
+```
+
+An exported function's parameters must be passed by value and use `i32`, `i64`, `u32`, `u64`, `f32`, or `f64`; the return type must be `void` or one of those numeric scalars. Native `extern` functions cannot themselves be exported. Exports are called with the System V AMD64 ABI on Linux and the Windows x64 ABI on Windows, so C `cdecl` declarations, C# `[DllImport(..., CallingConvention = CallingConvention.Cdecl)]`, and Unity P/Invoke can call them directly. For example:
+
+```csharp
+using System.Runtime.InteropServices;
+
+public static class Gameplay
+{
+    [DllImport("gameplay", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EntityCount();
+
+    [DllImport("gameplay", CallingConvention = CallingConvention.Cdecl)]
+    public static extern float EntityX(int id, float time);
+}
+```
+
+Shared libraries can still call `extern` functions; imports resolve through `GLOB_DAT` relocations on Linux and the IAT on Windows. Code generation is position-independent, so no separate PIC flag is needed. The ABI is currently scalar-only: there is no way to pass pointers, strings, buffers, structs, aggregates, or callbacks across an export. See [`engine/README.md`](../engine/README.md) for a complete host and [`tests/README.md`](../tests/README.md) for the shared-library tests.
+
 ## Native calls
 
 Declare a native function with the Linux and Windows library filenames:
@@ -149,3 +189,5 @@ Call it from `unsafe { ... }` or from an `unsafe` function. The compiler uses th
 ## Output formats
 
 Linux programs without native imports are static ELF64 executables that make direct system calls and need no interpreter. Linux programs with explicit native imports use the glibc interpreter at `/lib64/ld-linux-x86-64.so.2`, load the named shared libraries, and enter through glibc startup so buffered library output is flushed on exit. Windows programs are PE32+ executables; the entry stub imports `ExitProcess` from `kernel32.dll`, along with any libraries named by native calls. The Vulkan example imports `libvulkan.so.1` or `vulkan-1.dll` and SDL2 in addition to the usual system libraries.
+
+With `--shared`, Linux output is an `ET_DYN` ELF shared object with exported symbols in `.dynsym`, a SysV `.hash` table, `.dynstr`, eager `GLOB_DAT` relocations for native imports, and a writable `.got`/`.dynamic` segment; it has no interpreter and a non-executable stack. Windows shared output is a PE32+ DLL with `IMAGE_FILE_DLL`, an export directory (`.edata`) listing sorted export names and ordinals, a DllMain stub that returns `TRUE`, and the same import table and relocations layout as executables when native imports are present. Exported code is 16-byte aligned in `.text`.

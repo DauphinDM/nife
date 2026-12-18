@@ -16,6 +16,7 @@ enum class TokenKind {
     Namespace,
     Using,
     Public,
+    Export,
     Private,
     Static,
     Extern,

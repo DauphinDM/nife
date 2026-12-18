@@ -90,6 +90,7 @@ struct Function {
     std::string windowsLibrary;
     bool isPublic = false;
     bool isUnsafe = false;
+    bool isExport = false;
     Type returnType = Type::Error;
     std::vector<Param> params;
     std::unique_ptr<Stmt> body;

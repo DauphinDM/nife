@@ -68,6 +68,7 @@ Token Lexer::lexIdentifierOrKeyword() {
     static const std::unordered_map<std::string, TokenKind> keywords = {
         {"namespace", TokenKind::Namespace}, {"using", TokenKind::Using},
         {"public", TokenKind::Public}, {"private", TokenKind::Private},
+        {"export", TokenKind::Export},
         {"static", TokenKind::Static}, {"struct", TokenKind::Struct},
         {"extern", TokenKind::Extern}, {"unsafe", TokenKind::Unsafe},
         {"enum", TokenKind::Enum}, {"interface", TokenKind::Interface},

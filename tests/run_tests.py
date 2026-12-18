@@ -134,6 +134,13 @@ def main() -> int:
         failures.append("--help check failed")
     else:
         passed += 1
+    version_expected = "nifec " + (root.parent / "VERSION").read_text(encoding="utf-8").strip()
+    version_res = run([str(nifec), "--version"], 10)
+    if version_res.returncode != 0 or version_res.stdout.strip() != version_expected:
+        failures.append(f"--version check failed: expected {version_expected!r}, got "
+                        f"exit {version_res.returncode} stdout {version_res.stdout!r}")
+    else:
+        passed += 1
     bad_res = run([str(nifec), "--target", "bogus", "-o", "x", "y.nife"], 10)
     if bad_res.returncode != 2:
         failures.append(f"bogus target should exit 2, got {bad_res.returncode}")

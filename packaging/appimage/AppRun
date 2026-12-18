@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+HERE="${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
+exec "$HERE/usr/bin/nifec" "$@"

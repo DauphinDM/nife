@@ -118,9 +118,28 @@ printf 'hello Nife\n' | ./build/examples/linux-x64/wc
 
 It handles arbitrary bytes, including NULs and lines split across reads. If writing to stdout fails, it prints `wc: write failed` to stderr and exits with status `1`.
 
+## Engine plugin
+
+The Unity-style C# host and its Nife gameplay plugin live in [`engine/`](../engine/README.md). The plugin is built as a shared library with `nifec --shared`, not as an executable:
+
+```sh
+cmake --build build --target engine_plugin
+cmake --build build --target engine_host
+./build/nifec --shared --target linux-x64 -o libgameplay.so engine/gameplay.nife
+./build/nifec --shared --target windows-x64 -o gameplay.dll engine/gameplay.nife
+```
+
+The CMake target writes `build/engine/linux-x64/libgameplay.so` and `build/engine/windows-x64/gameplay.dll`. The host loads the library with `NativeLibrary`, calls its eight exported gameplay functions every frame, and renders 12 animated entities in an SDL2 + OpenGL window. Run its headless check with:
+
+```sh
+./build/engine/host/NifeEngine --plugin ./build/engine/linux-x64/libgameplay.so --test
+```
+
+It prints `NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames`. See [`engine/README.md`](../engine/README.md) for controls, exit codes, the plugin ABI, and the Unity `DllImport` wrapper.
+
 ## Building one directly
 
-Pass the application and any library sources to `nifec` together. `--target` and `-o` are required:
+Pass the application and any library sources to `nifec` together. `--target` and `-o` are required; add `--shared` when building the gameplay plugin instead of an executable:
 
 ```sh
 ./build/nifec --target linux-x64 -o scene examples/landscape.nife lib/Graphics.nife
@@ -135,3 +154,4 @@ Pass the application and any library sources to `nifec` together. `--target` and
 | `vulkan_scene` | `examples/vulkan_scene.nife lib/Vulkan.nife lib/Window.nife lib/Graphics.nife` |
 | `bmp` | `examples/bmp.nife lib/Graphics.nife` |
 | `wc` | `examples/wc.nife` |
+| `libgameplay.so` / `gameplay.dll` (`--shared`) | `engine/gameplay.nife` |

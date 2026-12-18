@@ -435,19 +435,27 @@ private:
 
 }
 
-Codegen::Codegen(const Program& program, Diagnostics& diagnostics, Target target)
-    : program_(program), diags_(diagnostics), target_(target) {}
+Codegen::Codegen(const Program& program, Diagnostics& diagnostics, Target target, bool shared)
+    : program_(program), diags_(diagnostics), target_(target), shared_(shared) {}
 
 MachineModule Codegen::generate() {
     MachineModule module;
+    module.shared = shared_;
     const Function* mainFn = nullptr;
+    std::vector<const Function*> exportFns;
     std::unordered_map<std::string, const Function*> functions;
     for (const auto& fn : program_.functions) {
         if (fn->isExternal()) continue;
         functions.emplace(fn->linkName(), fn.get());
+        if (fn->isExport) exportFns.push_back(fn.get());
         if (fn->name == "Main" && fn->isPublic) mainFn = fn.get();
     }
-    if (!mainFn) {
+    if (shared_) {
+        if (exportFns.empty()) {
+            diags_.error(SourceLoc{}, "E9001", "internal error: missing exported function");
+            return module;
+        }
+    } else if (!mainFn) {
         diags_.error(SourceLoc{}, "E9001", "internal error: missing entry point");
         return module;
     }
@@ -463,7 +471,11 @@ MachineModule Codegen::generate() {
     };
 
     bool usesArgs = false;
-    schedule(mainFn->linkName());
+    if (shared_) {
+        for (const Function* fn : exportFns) schedule(fn->linkName());
+    } else {
+        schedule(mainFn->linkName());
+    }
     for (std::size_t i = 0; i < pending.size(); ++i) {
         const auto name = pending[i];
         x64::Assembler a;
@@ -484,115 +496,119 @@ MachineModule Codegen::generate() {
         emitted.emplace_back(name, std::move(a));
     }
 
-    const Type mainRet = mainFn->returnType;
-    const bool linuxDynamic = target_ == Target::LinuxX64 &&
-        std::any_of(emitted.begin(), emitted.end(), [](const auto& item) { return !item.second.iatFixups.empty(); });
-    if (linuxDynamic) {
-        x64::Assembler crtMain;
-        if (usesArgs) {
-            const auto copyLoop = crtMain.newLabel();
-            const auto copyDone = crtMain.newLabel();
-            crtMain.pushReg(x64::Reg::RBP);
-            crtMain.movRr(x64::Reg::RBP, x64::Reg::RSP, true);
-            crtMain.pushReg(x64::Reg::R15);
-            crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
-            crtMain.movRi(x64::Reg::R10, 8, false);
-            crtMain.imulRr(x64::Reg::RAX, x64::Reg::R10, true);
-            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
-            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 15);
-            crtMain.movRi(x64::Reg::R11, 0xFFFFFFFFFFFFFFF0ULL, true);
-            crtMain.andRr(x64::Reg::RAX, x64::Reg::R11, true);
-            crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
-            crtMain.subRr(x64::Reg::RSP, x64::Reg::RAX, true);
-            crtMain.movRr(x64::Reg::R15, x64::Reg::RSP, true);
-            crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
-            crtMain.movStore(x64::Reg::RAX, x64::Reg::R15, 0, true);
-            crtMain.movRr(x64::Reg::R9, x64::Reg::RAX, true);
-            crtMain.movRr(x64::Reg::RDX, x64::Reg::RSI, true);
-            crtMain.lea(x64::Reg::R8, x64::Reg::R15, 8);
-            crtMain.xorRr(x64::Reg::RCX, x64::Reg::RCX, true);
-            crtMain.bind(copyLoop);
-            crtMain.cmpRr(x64::Reg::RCX, x64::Reg::R9, true);
-            crtMain.jccLabel(x64::Cond::AE, copyDone);
-            crtMain.movLoad(x64::Reg::RAX, x64::Reg::RDX, 0, true);
-            crtMain.movStore(x64::Reg::RAX, x64::Reg::R8, 0, true);
-            crtMain.lea(x64::Reg::RDX, x64::Reg::RDX, 8);
-            crtMain.lea(x64::Reg::R8, x64::Reg::R8, 8);
-            crtMain.lea(x64::Reg::RCX, x64::Reg::RCX, 1);
-            crtMain.jmpLabel(copyLoop);
-            crtMain.bind(copyDone);
-            crtMain.callSymbol(mainFn->linkName());
-            if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
-            crtMain.lea(x64::Reg::RSP, x64::Reg::RBP, -8);
-            crtMain.popReg(x64::Reg::R15);
-            crtMain.popRbp();
-            crtMain.ret();
-        } else {
-            crtMain.pushRbp();
-            crtMain.movRbpRsp();
-            crtMain.callSymbol(mainFn->linkName());
-            if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
-            crtMain.movRspRbp();
-            crtMain.popRbp();
-            crtMain.ret();
-        }
-        crtMain.finalizeLabels();
-        emitted.emplace_back("$crt_main", std::move(crtMain));
-    }
-
-    x64::Assembler stub;
-    if (target_ == Target::LinuxX64) {
-        if (usesArgs) stub.movRr(x64::Reg::R15, x64::Reg::RSP, true);
-        if (linuxDynamic) stub.movRr(x64::Reg::R9, x64::Reg::RDX, true);
-        stub.subRspImm8(32);
-        stub.movRi(x64::Reg::RAX, 1, false);
-        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 0, true);
-        stub.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
-        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 8, true);
-        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 16, true);
-        stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 24, true);
-        stub.movRi(x64::Reg::RAX, 13, false);
-        stub.movRi(x64::Reg::RDI, 13, false);
-        stub.movRr(x64::Reg::RSI, x64::Reg::RSP, true);
-        stub.xorRr(x64::Reg::RDX, x64::Reg::RDX, false);
-        stub.movRi(x64::Reg::R10, 8, false);
-        stub.syscall();
-        stub.lea(x64::Reg::RSP, x64::Reg::RSP, 32);
-        if (linuxDynamic) {
-            stub.movLoad(x64::Reg::RSI, x64::Reg::RSP, 0, false);
-            stub.lea(x64::Reg::RDX, x64::Reg::RSP, 8);
-            stub.code.insert(stub.code.end(), {0x48, 0x83, 0xE4, 0xF0});
-            stub.code.push_back(0x50);
-            stub.code.push_back(0x54);
-            stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
-            stub.xorRr(x64::Reg::R8, x64::Reg::R8, false);
-            stub.leaSymbol(x64::Reg::RDI, "$crt_main");
-            stub.callIat("libc.so.6!__libc_start_main");
-            stub.ud2();
-        } else {
-            stub.callSymbol(mainFn->linkName());
-            if (mainRet == Type::Void) stub.xorRr(x64::Reg::RDI, x64::Reg::RDI, false);
-            else stub.movRr(x64::Reg::RDI, x64::Reg::RAX, false);
-            stub.movRi(x64::Reg::RAX, 231, false);
-            stub.syscall();
-            stub.ud2();
-        }
+    if (shared_) {
+        module.text = {0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3};
     } else {
-        stub.subRspImm8(0x28);
-        if (usesArgs) {
-            stub.callSymbol("$Args.Init");
-            stub.movRr(x64::Reg::R15, x64::Reg::RAX, true);
+        const Type mainRet = mainFn->returnType;
+        const bool linuxDynamic = target_ == Target::LinuxX64 &&
+            std::any_of(emitted.begin(), emitted.end(), [](const auto& item) { return !item.second.iatFixups.empty(); });
+        if (linuxDynamic) {
+            x64::Assembler crtMain;
+            if (usesArgs) {
+                const auto copyLoop = crtMain.newLabel();
+                const auto copyDone = crtMain.newLabel();
+                crtMain.pushReg(x64::Reg::RBP);
+                crtMain.movRr(x64::Reg::RBP, x64::Reg::RSP, true);
+                crtMain.pushReg(x64::Reg::R15);
+                crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
+                crtMain.movRi(x64::Reg::R10, 8, false);
+                crtMain.imulRr(x64::Reg::RAX, x64::Reg::R10, true);
+                crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
+                crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 15);
+                crtMain.movRi(x64::Reg::R11, 0xFFFFFFFFFFFFFFF0ULL, true);
+                crtMain.andRr(x64::Reg::RAX, x64::Reg::R11, true);
+                crtMain.lea(x64::Reg::RAX, x64::Reg::RAX, 8);
+                crtMain.subRr(x64::Reg::RSP, x64::Reg::RAX, true);
+                crtMain.movRr(x64::Reg::R15, x64::Reg::RSP, true);
+                crtMain.movRr(x64::Reg::RAX, x64::Reg::RDI, false);
+                crtMain.movStore(x64::Reg::RAX, x64::Reg::R15, 0, true);
+                crtMain.movRr(x64::Reg::R9, x64::Reg::RAX, true);
+                crtMain.movRr(x64::Reg::RDX, x64::Reg::RSI, true);
+                crtMain.lea(x64::Reg::R8, x64::Reg::R15, 8);
+                crtMain.xorRr(x64::Reg::RCX, x64::Reg::RCX, true);
+                crtMain.bind(copyLoop);
+                crtMain.cmpRr(x64::Reg::RCX, x64::Reg::R9, true);
+                crtMain.jccLabel(x64::Cond::AE, copyDone);
+                crtMain.movLoad(x64::Reg::RAX, x64::Reg::RDX, 0, true);
+                crtMain.movStore(x64::Reg::RAX, x64::Reg::R8, 0, true);
+                crtMain.lea(x64::Reg::RDX, x64::Reg::RDX, 8);
+                crtMain.lea(x64::Reg::R8, x64::Reg::R8, 8);
+                crtMain.lea(x64::Reg::RCX, x64::Reg::RCX, 1);
+                crtMain.jmpLabel(copyLoop);
+                crtMain.bind(copyDone);
+                crtMain.callSymbol(mainFn->linkName());
+                if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                crtMain.lea(x64::Reg::RSP, x64::Reg::RBP, -8);
+                crtMain.popReg(x64::Reg::R15);
+                crtMain.popRbp();
+                crtMain.ret();
+            } else {
+                crtMain.pushRbp();
+                crtMain.movRbpRsp();
+                crtMain.callSymbol(mainFn->linkName());
+                if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                crtMain.movRspRbp();
+                crtMain.popRbp();
+                crtMain.ret();
+            }
+            crtMain.finalizeLabels();
+            emitted.emplace_back("$crt_main", std::move(crtMain));
         }
-        stub.callSymbol(mainFn->linkName());
-        if (mainRet == Type::Void) stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
-        else stub.movRr(x64::Reg::RCX, x64::Reg::RAX, false);
-        stub.callIat("ExitProcess");
-        stub.ud2();
-    }
 
-    module.text = std::move(stub.code);
-    module.calls = std::move(stub.calls);
-    module.iatFixups = std::move(stub.iatFixups);
+        x64::Assembler stub;
+        if (target_ == Target::LinuxX64) {
+            if (usesArgs) stub.movRr(x64::Reg::R15, x64::Reg::RSP, true);
+            if (linuxDynamic) stub.movRr(x64::Reg::R9, x64::Reg::RDX, true);
+            stub.subRspImm8(32);
+            stub.movRi(x64::Reg::RAX, 1, false);
+            stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 0, true);
+            stub.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+            stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 8, true);
+            stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 16, true);
+            stub.movStore(x64::Reg::RAX, x64::Reg::RSP, 24, true);
+            stub.movRi(x64::Reg::RAX, 13, false);
+            stub.movRi(x64::Reg::RDI, 13, false);
+            stub.movRr(x64::Reg::RSI, x64::Reg::RSP, true);
+            stub.xorRr(x64::Reg::RDX, x64::Reg::RDX, false);
+            stub.movRi(x64::Reg::R10, 8, false);
+            stub.syscall();
+            stub.lea(x64::Reg::RSP, x64::Reg::RSP, 32);
+            if (linuxDynamic) {
+                stub.movLoad(x64::Reg::RSI, x64::Reg::RSP, 0, false);
+                stub.lea(x64::Reg::RDX, x64::Reg::RSP, 8);
+                stub.code.insert(stub.code.end(), {0x48, 0x83, 0xE4, 0xF0});
+                stub.code.push_back(0x50);
+                stub.code.push_back(0x54);
+                stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
+                stub.xorRr(x64::Reg::R8, x64::Reg::R8, false);
+                stub.leaSymbol(x64::Reg::RDI, "$crt_main");
+                stub.callIat("libc.so.6!__libc_start_main");
+                stub.ud2();
+            } else {
+                stub.callSymbol(mainFn->linkName());
+                if (mainRet == Type::Void) stub.xorRr(x64::Reg::RDI, x64::Reg::RDI, false);
+                else stub.movRr(x64::Reg::RDI, x64::Reg::RAX, false);
+                stub.movRi(x64::Reg::RAX, 231, false);
+                stub.syscall();
+                stub.ud2();
+            }
+        } else {
+            stub.subRspImm8(0x28);
+            if (usesArgs) {
+                stub.callSymbol("$Args.Init");
+                stub.movRr(x64::Reg::R15, x64::Reg::RAX, true);
+            }
+            stub.callSymbol(mainFn->linkName());
+            if (mainRet == Type::Void) stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
+            else stub.movRr(x64::Reg::RCX, x64::Reg::RAX, false);
+            stub.callIat("ExitProcess");
+            stub.ud2();
+        }
+
+        module.text = std::move(stub.code);
+        module.calls = std::move(stub.calls);
+        module.iatFixups = std::move(stub.iatFixups);
+    }
     for (const auto& [name, a] : emitted) {
         while ((module.text.size() % 16u) != 0) module.text.push_back(0x90);
         const std::uint32_t base = static_cast<std::uint32_t>(module.text.size());
@@ -617,6 +633,16 @@ MachineModule Codegen::generate() {
 
     std::unordered_map<std::string, std::uint32_t> symbolOffsets;
     for (const auto& sym : module.symbols) symbolOffsets[sym.name] = sym.offset;
+    if (shared_) {
+        for (const Function* fn : exportFns) {
+            const auto it = symbolOffsets.find(fn->linkName());
+            if (it == symbolOffsets.end()) {
+                diags_.error(SourceLoc{}, "E9003", "internal error: unresolved exported function '" + fn->name + "'");
+                continue;
+            }
+            module.exports.push_back({fn->name, it->second});
+        }
+    }
 
     for (const auto& c : module.calls) {
         const auto it = symbolOffsets.find(c.target);

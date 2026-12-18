@@ -18,6 +18,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef NIFE_VERSION
+#define NIFE_VERSION "0.0.0"
+#endif
+
 namespace nife {
 
 namespace {
@@ -26,11 +30,13 @@ struct Options {
     std::optional<Target> target;
     std::string output;
     std::vector<std::string> inputs;
+    bool shared = false;
     bool help = false;
+    bool version = false;
 };
 
 void printUsage(std::ostream& out) {
-    out << "usage: nifec --target <linux-x64|windows-x64> -o <output> <input.nife> [other.nife ...]\n";
+    out << "usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] <input.nife> [other.nife ...]\n";
 }
 
 bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
@@ -39,6 +45,14 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
         if (arg == "-h" || arg == "--help") {
             opts.help = true;
             return true;
+        }
+        if (arg == "--version") {
+            opts.version = true;
+            return true;
+        }
+        if (arg == "--shared") {
+            opts.shared = true;
+            continue;
         }
         if (arg == "--target") {
             if (i + 1 >= argc) {
@@ -153,6 +167,10 @@ int runDriver(int argc, char** argv) try {
         printUsage(std::cout);
         return 0;
     }
+    if (opts.version) {
+        std::cout << "nifec " << NIFE_VERSION << "\n";
+        return 0;
+    }
 
     Program program;
     bool parsed = true;
@@ -162,22 +180,26 @@ int runDriver(int argc, char** argv) try {
     if (!parsed) return 1;
 
     Diagnostics diags;
-    Sema sema(program, diags);
+    Sema sema(program, diags, opts.shared);
     if (!sema.analyze()) {
         diags.print(std::cerr, opts.inputs);
         return 1;
     }
 
     const Target target = *opts.target;
-    Codegen codegen(program, diags, target);
+    Codegen codegen(program, diags, target, opts.shared);
     MachineModule module = codegen.generate();
     if (diags.hasErrors()) {
         diags.print(std::cerr, opts.inputs);
         return 1;
     }
 
+    const std::filesystem::path outputPath(opts.output);
     std::vector<std::uint8_t> image;
     try {
+        if (opts.shared && !outputPath.empty()) {
+            module.libraryName = outputPath.filename().string();
+        }
         if (target == Target::LinuxX64) image = emit_elf(module);
         else image = emit_pe(module);
     } catch (const std::exception& e) {
@@ -185,7 +207,6 @@ int runDriver(int argc, char** argv) try {
         return 1;
     }
 
-    const std::filesystem::path outputPath(opts.output);
     if (std::filesystem::exists(outputPath)) {
         for (const auto& input : opts.inputs) {
             if (std::filesystem::equivalent(outputPath, input)) {
@@ -199,7 +220,7 @@ int runDriver(int argc, char** argv) try {
         return 1;
     }
 
-    if (target == Target::LinuxX64) {
+    if (target == Target::LinuxX64 && !opts.shared) {
         std::error_code ec;
         std::filesystem::permissions(
             outputPath,

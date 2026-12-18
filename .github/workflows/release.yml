@@ -1,0 +1,207 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.5.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Check release version and tag commit
+        run: |
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ python3 curl tar gzip
+      - name: Build portable tarball, source tarball, deb, and AppImage
+        run: python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers --update-aur-checksum
+      - name: Verify AUR checksum is in sync
+        run: git diff --exit-code packaging/aur
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            dist/linux/nife-*.tar.gz
+            dist/src/nife-*.tar.gz
+            dist/deb/nife_*.deb
+            dist/appimage/Nife-*.AppImage
+          if-no-files-found: error
+
+  rpm:
+    runs-on: ubuntu-24.04
+    needs: linux
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Check release version and tag commit
+        run: |
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rpm cmake g++ make tar gzip
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
+          path: incoming
+      - name: Build RPM
+        run: |
+          version="$(cat VERSION)"
+          source_tar="$(find incoming -name "nife-${version}.tar.gz" -print -quit)"
+          test -n "$source_tar"
+          topdir="$PWD/rpmbuild"
+          mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          cp "$source_tar" "$topdir/SOURCES/"
+          cp packaging/rpm/nife.spec "$topdir/SPECS/"
+          rpmbuild -ba --nodeps --define "_topdir $topdir" "$topdir/SPECS/nife.spec"
+          mkdir -p dist/rpm
+          cp "$topdir"/RPMS/x86_64/nife-*.rpm dist/rpm/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-artifact
+          path: dist/rpm/*.rpm
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed cmake git python tar gzip
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Build Arch package as non-root makepkg user
+        run: |
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- bash -lc "cd '$GITHUB_WORKSPACE' && python3 packaging/build_linux.py --format src,arch --update-aur-checksum"
+          runuser -u builder -- git -C "$GITHUB_WORKSPACE" diff --exit-code packaging/aur
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-artifact
+          path: dist/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Check release version and tag commit
+        run: |
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install MinGW, Wine, and GUI test tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ git python3 tar gzip g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 wine wine64 xvfb xauth xdotool imagemagick
+          for tool in wine wineboot wineserver winepath; do
+            sudo ln -sf "/usr/bin/${tool}-stable" "/usr/local/bin/${tool}"
+          done
+          wine --version
+      - name: Build NifeInstaller.exe
+        run: python3 packaging/windows/build_installer.py
+      - name: Test installer under Wine
+        run: python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --require-gui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifact
+          path: dist/windows/NifeInstaller.exe
+          if-no-files-found: error
+
+  release:
+    runs-on: ubuntu-24.04
+    needs: [linux, rpm, arch, windows]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Check release version, tag commit, and list assets
+        run: |
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          ls -lh release-assets
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "Nife ${RELEASE_TAG#v}" --generate-notes
+          fi
+
+  aur-publish:
+    runs-on: ubuntu-24.04
+    needs: release
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Publish to AUR when SSH credentials are configured
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "AUR_SSH_PRIVATE_KEY is not configured; skipping AUR publish"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          for pkg in nife nife-git; do
+            if git clone "ssh://aur@aur.archlinux.org/${pkg}.git" "aur-${pkg}"; then
+              cp "packaging/aur/${pkg}/PKGBUILD" "packaging/aur/${pkg}/.SRCINFO" "aur-${pkg}/"
+              git -C "aur-${pkg}" config user.name "DauphinDM"
+              git -C "aur-${pkg}" config user.email "53043033+DauphinDM@users.noreply.github.com"
+              git -C "aur-${pkg}" add PKGBUILD .SRCINFO
+              if git -C "aur-${pkg}" diff --cached --quiet; then
+                echo "${pkg}: already up to date"
+              else
+                git -C "aur-${pkg}" commit -m "${pkg} ${RELEASE_TAG#v}"
+                git -C "aur-${pkg}" push
+              fi
+            else
+              echo "${pkg}: AUR repository is not accessible; create it once and rerun"
+            fi
+          done

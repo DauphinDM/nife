@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nife
+Comment=Compiler for the Nife programming language
+Exec=AppRun %F
+Icon=nife
+Terminal=true
+Categories=Development;
+Keywords=compiler;language;nife;

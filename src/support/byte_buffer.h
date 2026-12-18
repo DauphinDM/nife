@@ -29,6 +29,11 @@ public:
 
     void zeroes(std::size_t count) { data_.insert(data_.end(), count, 0); }
 
+    void patch_u16(std::size_t offset, std::uint16_t v) {
+        data_[offset] = static_cast<std::uint8_t>(v);
+        data_[offset + 1] = static_cast<std::uint8_t>(v >> 8);
+    }
+
     void patch_u32(std::size_t offset, std::uint32_t v) {
         for (int i = 0; i < 4; ++i) data_[offset + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
     }

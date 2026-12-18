@@ -1,0 +1,99 @@
+namespace Gameplay;
+
+private f32 Sin(f32 angle) {
+    mut f32 x = angle;
+    f32 pi = 3.141592653589793;
+    f32 twoPi = 6.283185307179586;
+    while (x > pi) { x -= twoPi; }
+    while (x < -pi) { x += twoPi; }
+    mut f32 sign = 1.0;
+    if (x > 1.5707963267948966) {
+        x = pi - x;
+    } else if (x < -1.5707963267948966) {
+        x = x + pi;
+        sign = -1.0;
+    }
+    f32 x2 = x * x;
+    f32 poly = 1.0 + x2 * (-0.16666667 + x2 * (0.008333334 + x2 * (-0.0001984127 + x2 * 0.0000027557319)));
+    return sign * x * poly;
+}
+
+private f32 Cos(f32 angle) => Sin(angle + 1.5707963267948966);
+
+private i32 Wrap(i32 value, i32 count) {
+    mut i32 result = value % count;
+    if (result < 0) { result += count; }
+    return result;
+}
+
+private i32 KindFor(i32 id) => Wrap(id, 3);
+
+private i32 RingIndex(i32 id) => Wrap(id / 4, 3);
+
+private f32 RingOf(i32 id) => RingIndex(id) as f32;
+
+private f32 LaneOf(i32 id) => Wrap(id, 4) as f32;
+
+private f32 OrbitRadius(i32 id) => 2.2 + RingOf(id) * 1.4;
+
+private f32 OrbitPhase(i32 id) => LaneOf(id) * 1.5707963267948966 + RingOf(id) * 0.52;
+
+private f32 OrbitSpeed(i32 id) => 0.62 - RingOf(id) * 0.13 + LaneOf(id) * 0.025;
+
+private f32 OrbitAngle(i32 id, f32 time) => OrbitPhase(id) + time * OrbitSpeed(id);
+
+private f32 OrbitDistance(i32 id, f32 angle) => OrbitRadius(id) + 0.18 * Sin(angle * 2.0 + RingOf(id) * 1.3);
+
+private f32 BaseScale(i32 id) {
+    if (KindFor(id) == 0) { return 0.56 + RingOf(id) * 0.05 + LaneOf(id) * 0.015; }
+    if (KindFor(id) == 1) { return 0.66 + RingOf(id) * 0.05 + LaneOf(id) * 0.02; }
+    return 0.62 + RingOf(id) * 0.05 + LaneOf(id) * 0.02;
+}
+
+private i32 Palette(i32 index) {
+    i32 slot = Wrap(index, 8);
+    if (slot == 0) { return 0xFFB45C; }
+    if (slot == 1) { return 0xFF8A4C; }
+    if (slot == 2) { return 0xFFD17A; }
+    if (slot == 3) { return 0xE8623C; }
+    if (slot == 4) { return 0xF29A7A; }
+    if (slot == 5) { return 0xC9542F; }
+    if (slot == 6) { return 0xFFC857; }
+    return 0xE0607E;
+}
+
+export i32 EntityCount() => 12;
+
+export i32 EntityKind(i32 id) => KindFor(id);
+
+export f32 EntityX(i32 id, f32 time) {
+    f32 angle = OrbitAngle(id, time);
+    f32 radius = OrbitDistance(id, angle);
+    return radius * Cos(angle);
+}
+
+export f32 EntityY(i32 id, f32 time) {
+    f32 base = -0.25 + RingOf(id) * 0.52 + LaneOf(id) * 0.14;
+    return base + 0.30 * Sin(time * (0.85 + LaneOf(id) * 0.13) + (id as f32) * 0.7);
+}
+
+export f32 EntityZ(i32 id, f32 time) {
+    f32 angle = OrbitAngle(id, time);
+    f32 radius = OrbitDistance(id, angle);
+    return radius * Sin(angle);
+}
+
+export f32 EntityScale(i32 id, f32 time) {
+    f32 pulse = 1.0 + 0.12 * Sin(time * (1.35 + LaneOf(id) * 0.17) + (id as f32) * 0.9);
+    return BaseScale(id) * pulse;
+}
+
+export f32 EntitySpin(i32 id, f32 time) {
+    f32 direction = KindFor(id) == 1 ? -1.0 : 1.0;
+    return time * direction * (30.0 + (id as f32) * 6.0) + (id as f32) * 23.0;
+}
+
+export i32 EntityColor(i32 id, f32 time) {
+    i32 shift = (time * 0.15) as i32;
+    return Palette(id + shift);
+}

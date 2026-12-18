@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: nife
+Source: https://github.com/DauphinDM/nife
+
+Files: *
+Copyright: Nife contributors
+License: LicenseRef-Nife
+ The upstream repository does not include a license file and no license
+ has been selected. LicenseRef-Nife is used only as package metadata; it
+ does not claim, grant, or imply any license terms.

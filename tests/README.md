@@ -12,16 +12,18 @@ ctest --test-dir build --output-on-failure
 
 ## CTest targets
 
-CMake registers the four Python-driven tests when Python 3 is found at configure time.
+CMake registers the Python-driven tests when Python 3 is found at configure time.
 
 | Test | Entry point | Covers |
 | --- | --- | --- |
 | `binary_emitters` | `tests/unit/binary_tests.cpp` | ELF64 and PE32+ headers, program headers, sections, import tables, and fixups. |
 | `elf_imports` | `tests/unit/elf_imports.cpp` | Dynamic ELF layout, `GLOB_DAT` relocations, import validation, and conflicting symbol rejection. |
 | `pe_imports` | `tests/unit/pe_imports.cpp` | Multiple DLL import descriptors, table alignment, malformed imports, and deterministic output. |
+| `shared_emitters` | `tests/unit/shared_tests.cpp` | Shared ELF `ET_DYN` segments, hashes, dynamic symbols, GLOB_DAT/GOT layout, PE32+ DLL flags, `.edata` export tables, base relocation blocks, and shared-emitter rejection paths. |
 | `integration` | `tests/run_tests.py` | Positive programs in `tests/cases/`, expected failures in `tests/compile_fail/`, and CLI argument checks. |
 | `applications` | `tests/applications.py` | Console and file I/O, UTF-8 arguments and paths, ownership, bounds checks, BMP transforms, graphics tests, broken pipes, and native output flushing. |
 | `window` | `tests/window.py` | Builds and runs `preview --test` on Linux and Windows targets, checking three frames by RGB readback. |
+| `engine` | `tests/engine.py` | Builds `engine/gameplay.nife` with `nifec --shared` for both targets, validates ELF/PE export tables, loads the plugin with `ctypes` on Linux and a native test loader under Wine, and runs the C# engine host `--test` plus default-path and error cases. |
 | `opengl` | `tests/window.py --opengl` | Optional; builds and runs `crystal --test`, checking three frames by RGBA readback. |
 | `vulkan` | `tests/vulkan.py` | Optional; builds and runs `vulkan_scene --test` on Linux and Windows targets, checking three offscreen frames by RGBA readback. |
 
@@ -31,7 +33,7 @@ CMake registers the four Python-driven tests when Python 3 is found at configure
 - `tests/compile_fail/*.nife` are negative programs. Each starts with `// expect-error: <diagnostic code>` and must fail on both targets with that code.
 - `tests/apps/*.nife` are test applications compiled by `tests/applications.py`.
 - `tests/unit/*.cpp` are standalone C++ unit tests linked against the compiler library.
-- `tests/run_tests.py`, `tests/applications.py`, `tests/window.py`, and `tests/vulkan.py` are the Python test drivers.
+- `tests/run_tests.py`, `tests/applications.py`, `tests/window.py`, `tests/engine.py`, and `tests/vulkan.py` are the Python test drivers.
 
 The runners put build products in temporary directories. They do not modify source files.
 
@@ -49,6 +51,40 @@ python3 tests/applications.py --nifec build/nifec --require-windows
 Both scripts also accept `--no-windows` to compile Windows targets without running them. `tests/window.py` uses `--require-both` to require both the Linux and Windows runtime checks.
 
 Linux execution and Wine checks have been run in development. Native Windows execution of the compiler and generated PE binaries has not been verified yet.
+
+## Engine plugin check
+
+`tests/engine.py` compiles `engine/gameplay.nife` with `nifec --shared` for `linux-x64` and `windows-x64` into a temporary directory. It parses the ELF and PE export tables, loads the Linux `.so` with `ctypes` to validate all eight exports, and runs the C# host's headless `--test` path:
+
+```text
+NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames
+```
+
+The host is published with `dotnet publish --artifacts-path` into the temporary directory, so no `engine/obj` or `engine/bin` files are created. The test also checks source-level shared-library diagnostics (`E0390`-`E0394`, `E0396`, `E0397`), the host's default plugin lookup beside the executable, and its missing-plugin/bad-argument exit codes.
+
+Requirements: `nifec`, Python 3, and the .NET 10 SDK for the host check. To also execute the Windows DLL, the script needs x86_64 MinGW (`x86_64-w64-mingw32-gcc`) to compile a tiny native loader and Wine to run it; it checks that all eight exports are callable. If the .NET SDK is missing, the script exits with skip code `77`. If MinGW or Wine is missing, the Windows loader check is skipped unless `--require-windows` is passed:
+
+```sh
+python3 tests/engine.py --nifec build/nifec --require-windows
+ctest --test-dir build -R engine --output-on-failure
+```
+
+The interactive SDL2 + OpenGL host was verified under an isolated Xvfb + Mesa software GL server; the automated engine test runs the headless path and does not open a window.
+
+## Distribution and installer checks
+
+Linux package builds and the Windows component manager have dedicated scripts; they are not part of the default CTest run because they use containers and cross-compilation tools.
+
+```sh
+python3 packaging/build_linux.py --format all --update-aur-checksum
+python3 packaging/build_linux.py --format nix --nix-build
+python3 packaging/windows/build_installer.py
+python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe
+```
+
+`packaging/build_linux.py` produces `dist/linux`, `dist/src`, `dist/arch`, `dist/deb`, `dist/rpm`, and `dist/appimage` artifacts. The source tarball checksum is synced into `packaging/aur/nife/{PKGBUILD,.SRCINFO}` with `--update-aur-checksum`; rebuild it after any source change outside `packaging/aur`. See [`packaging/README.md`](../packaging/README.md) and [`packaging/linux/README.md`](../packaging/linux/README.md).
+
+`tests/windows_installer.py` drives `NifeInstaller.exe` through Wine: it verifies the headless CLI lifecycle for versions `0.5.0` and `0.4.0`, installs and compiles with the installed compiler, checks default-version/PATH handling, and drives the Win32 GUI on a fresh private Xvfb display when `Xvfb`, `xdotool`, and ImageMagick `import` are available. It never uses the caller's display. Requirements: MinGW-w64, Wine, Python 3, .NET 10 (already needed for the build), and optionally `xvfb`, `xauth`, `xdotool`, and ImageMagick. Pass `--no-gui` to run only the CLI checks.
 
 ## SDL2 and OpenGL checks
 

@@ -1,0 +1,34 @@
+Name:           nife
+Version:        0.5.0
+Release:        1
+Summary:        Compiler for the Nife programming language
+License:        LicenseRef-Nife
+URL:            https://github.com/DauphinDM/nife
+Source0:        https://github.com/DauphinDM/nife/releases/download/v%{version}/nife-%{version}.tar.gz
+
+BuildRequires:  cmake
+BuildRequires:  gcc-c++
+BuildRequires:  make
+
+%description
+Nife is a small ahead-of-time compiler for the Nife programming language.
+It emits standalone x86_64 executables for Linux and Windows.
+
+%prep
+%setup -q -n nife-%{version}
+
+%build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+cmake --build build --parallel
+
+%install
+DESTDIR=%{buildroot} cmake --install build
+
+%files
+%{_bindir}/nifec
+%{_datadir}/nife
+%{_datadir}/doc/nife
+
+%changelog
+* Fri Dec 18 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.5.0-1
+- Release 0.5.0.

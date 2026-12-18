@@ -1,0 +1,14 @@
+Source: nife
+Section: devel
+Priority: optional
+Maintainer: Nife Maintainers <noreply@users.noreply.github.com>
+Build-Depends: cmake, g++, debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/DauphinDM/nife
+
+Package: nife
+Architecture: amd64
+Depends: libc6 (>= 2.34), libgcc-s1 (>= 3.0), libstdc++6 (>= 13)
+Description: compiler for the Nife programming language
+ Nife is a small ahead-of-time compiler for the Nife programming language.
+ It emits standalone x86_64 executables for Linux and Windows.

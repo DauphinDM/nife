@@ -1,0 +1,16 @@
+pkgbase = nife-git
+	pkgdesc = Compiler for the Nife programming language (git checkout)
+	pkgver = 0.5.0.r13.g8f69ed1
+	pkgrel = 1
+	url = https://github.com/DauphinDM/nife
+	arch = x86_64
+	license = LicenseRef-Nife
+	makedepends = git
+	makedepends = cmake
+	depends = gcc-libs
+	provides = nife
+	conflicts = nife
+	source = nife::git+https://github.com/DauphinDM/nife.git
+	sha256sums = SKIP
+
+pkgname = nife-git

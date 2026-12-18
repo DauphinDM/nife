@@ -1,0 +1,36 @@
+# Maintainer: DauphinDM
+pkgname=nife-git
+pkgver=0.5.0.r13.g8f69ed1
+pkgrel=1
+pkgdesc="Compiler for the Nife programming language (git checkout)"
+arch=('x86_64')
+url="https://github.com/DauphinDM/nife"
+license=('LicenseRef-Nife')
+depends=('gcc-libs')
+makedepends=('git' 'cmake')
+provides=('nife')
+conflicts=('nife')
+source=("nife::git+https://github.com/DauphinDM/nife.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${srcdir}/nife"
+  local desc
+  desc=$(git describe --long --tags --abbrev=7 2>/dev/null || true)
+  if [[ -n $desc ]]; then
+    printf '%s\n' "$desc" | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf "%s.r%s.g%s" "$(tr -d '\n' < VERSION)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+build() {
+  cd "${srcdir}/nife"
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+  cmake --build build --parallel
+}
+
+package() {
+  cd "${srcdir}/nife"
+  DESTDIR="${pkgdir}" cmake --install build
+}

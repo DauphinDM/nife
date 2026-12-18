@@ -10,7 +10,7 @@ namespace nife {
 
 class Sema {
 public:
-    Sema(Program& program, Diagnostics& diagnostics);
+    Sema(Program& program, Diagnostics& diagnostics, bool shared = false);
 
     bool analyze();
 
@@ -45,6 +45,7 @@ private:
     int loopDepth_ = 0;
     int unsafeDepth_ = 0;
     int mainIndex_ = -1;
+    bool shared_ = false;
 };
 
 }

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(nife LANGUAGES CXX)
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" NIFE_VERSION LIMIT_COUNT 1)
+if(NOT NIFE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "VERSION must contain a semantic version such as 0.5.0")
+endif()
+project(nife VERSION ${NIFE_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,11 +25,31 @@ add_library(nife_core STATIC
     src/driver/driver.cpp
 )
 target_include_directories(nife_core PUBLIC src)
+target_compile_definitions(nife_core PRIVATE NIFE_VERSION="${NIFE_VERSION}")
 
 add_executable(nifec src/main.cpp)
 target_link_libraries(nifec PRIVATE nife_core)
 install(TARGETS nifec RUNTIME DESTINATION bin)
 install(DIRECTORY lib/ DESTINATION share/nife/lib FILES_MATCHING PATTERN "*.nife")
+install(DIRECTORY examples/ DESTINATION share/nife/examples FILES_MATCHING PATTERN "*.nife")
+install(DIRECTORY shaders/ DESTINATION share/nife/shaders FILES_MATCHING PATTERN "*.vert" PATTERN "*.frag")
+install(FILES
+    engine/gameplay.nife
+    engine/Native.cs
+    engine/NifeEngine.csproj
+    engine/Plugin.cs
+    engine/Program.cs
+    engine/Renderer.cs
+    engine/Simulation.cs
+    engine/README.md
+    DESTINATION share/nife/engine)
+install(FILES README.md DESTINATION share/doc/nife)
+install(FILES lib/README.md DESTINATION share/doc/nife/lib)
+install(FILES examples/README.md DESTINATION share/doc/nife/examples)
+install(FILES src/README.md DESTINATION share/doc/nife/src)
+install(FILES tests/README.md DESTINATION share/doc/nife/tests)
+install(FILES engine/README.md DESTINATION share/doc/nife/engine)
+install(DIRECTORY plans/ DESTINATION share/doc/nife/plans FILES_MATCHING PATTERN "*.md")
 
 if(MSVC)
     target_compile_options(nife_core PRIVATE /W4 /permissive- /utf-8)
@@ -63,11 +87,42 @@ nife_example(preview lib/Graphics.nife lib/Window.nife)
 nife_example(crystal lib/Graphics.nife lib/Window.nife lib/OpenGL.nife)
 nife_example(vulkan_scene lib/Vulkan.nife lib/Window.nife lib/Graphics.nife)
 
+set(engine_linux_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64/libgameplay.so")
+set(engine_windows_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64/gameplay.dll")
+add_custom_command(OUTPUT "${engine_linux_plugin}" "${engine_windows_plugin}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64"
+    COMMAND nifec --target linux-x64 --shared -o "${engine_linux_plugin}" "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
+    COMMAND nifec --target windows-x64 --shared -o "${engine_windows_plugin}" "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
+    DEPENDS nifec "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
+    VERBATIM)
+add_custom_target(engine_plugin DEPENDS "${engine_linux_plugin}" "${engine_windows_plugin}")
+add_dependencies(examples engine_plugin)
+
+find_program(DOTNET_EXECUTABLE dotnet)
+if(DOTNET_EXECUTABLE)
+    set(engine_host_dir "${CMAKE_CURRENT_BINARY_DIR}/engine/host")
+    add_custom_command(OUTPUT "${engine_host_dir}/NifeEngine.dll"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${engine_host_dir}"
+        COMMAND "${DOTNET_EXECUTABLE}" publish "${CMAKE_CURRENT_SOURCE_DIR}/engine/NifeEngine.csproj"
+                -c Release -o "${engine_host_dir}"
+                --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/engine/artifacts"
+                --nologo -v q
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/NifeEngine.csproj"
+                "${CMAKE_CURRENT_SOURCE_DIR}/engine/Program.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/engine/Plugin.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/engine/Simulation.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/engine/Native.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/engine/Renderer.cs"
+        VERBATIM)
+    add_custom_target(engine_host DEPENDS "${engine_host_dir}/NifeEngine.dll")
+endif()
+
 include(CTest)
 option(NIFE_TEST_OPENGL "Exercise the OpenGL example with a headless graphics driver" OFF)
 option(NIFE_TEST_VULKAN "Exercise the Vulkan example on an available Vulkan device" OFF)
 if(BUILD_TESTING)
-    foreach(test IN ITEMS binary_tests elf_imports pe_imports)
+    foreach(test IN ITEMS binary_tests elf_imports pe_imports shared_tests)
         add_executable(nife_${test} tests/unit/${test}.cpp)
         target_link_libraries(nife_${test} PRIVATE nife_core)
         if(MSVC)
@@ -79,6 +134,7 @@ if(BUILD_TESTING)
     add_test(NAME binary_emitters COMMAND nife_binary_tests)
     add_test(NAME elf_imports COMMAND nife_elf_imports)
     add_test(NAME pe_imports COMMAND nife_pe_imports)
+    add_test(NAME shared_emitters COMMAND nife_shared_tests)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
@@ -88,8 +144,10 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/applications.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME window
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --nifec $<TARGET_FILE:nifec>)
-        set_tests_properties(integration applications window PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
-        set_tests_properties(window PROPERTIES SKIP_RETURN_CODE 77)
+        add_test(NAME engine
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
+        set_tests_properties(integration applications window engine PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
+        set_tests_properties(window engine PROPERTIES SKIP_RETURN_CODE 77)
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)

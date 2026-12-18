@@ -488,12 +488,20 @@ Program Parser::parse() {
         }
 
         bool isPublic = false;
-        if (match(TokenKind::Public)) {
-            isPublic = true;
-        } else {
-            match(TokenKind::Private);
+        bool isExport = false;
+        for (;;) {
+            if (match(TokenKind::Public)) {
+                isPublic = true;
+            } else if (match(TokenKind::Private)) {
+                isPublic = false;
+            } else if (match(TokenKind::Export)) {
+                isExport = true;
+            } else if (match(TokenKind::Static)) {
+                continue;
+            } else {
+                break;
+            }
         }
-        match(TokenKind::Static);
 
         if (at(TokenKind::Struct) || at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
             skipUnsupportedItem();
@@ -501,6 +509,7 @@ Program Parser::parse() {
         }
 
         auto fn = parseFunction(isPublic);
+        fn->isExport = isExport;
         program.functions.push_back(std::move(fn));
         if (pos_ == before) advance();
     }

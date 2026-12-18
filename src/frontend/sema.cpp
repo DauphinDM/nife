@@ -86,8 +86,8 @@ const char* opSpelling(TokenKind k) {
 
 }
 
-Sema::Sema(Program& program, Diagnostics& diagnostics)
-    : program_(program), diags_(diagnostics) {}
+Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
+    : program_(program), diags_(diagnostics), shared_(shared) {}
 
 const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
@@ -256,6 +256,9 @@ Type Sema::checkCall(Expr& e) {
         return fn.returnType;
     }
     const std::string name = target.substr(4);
+    if (shared_ && name.starts_with("Args.")) {
+        diags_.error(e.loc, "E0397", "Args built-ins are not available in shared libraries");
+    }
     e.builtin = "$" + name;
     if (isOutput(name)) {
         if (name == "Console.WriteLine" && e.args.empty()) return Type::Bool;
@@ -563,6 +566,25 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
         }
     }
+    if (fn.isExport) {
+        if (fn.isExternal()) {
+            diags_.error(fn.loc, "E0390", "exported function '" + fn.name + "' cannot be declared extern");
+        }
+        if (fn.returnType != Type::Void && fn.returnType != Type::Error &&
+            !(isInteger(fn.returnType) || isFloat(fn.returnType))) {
+            diags_.error(fn.loc, "E0391", "exported function '" + fn.name +
+                                          "' must return void or a numeric scalar type");
+        }
+        for (const auto& p : fn.params) {
+            if (p.mode != Mode::Value) {
+                diags_.error(p.loc, "E0392", "exported parameter '" + p.name + "' must be passed by value");
+            }
+            if (p.type == Type::Bool || p.type == Type::Str || p.type == Type::Buffer) {
+                diags_.error(p.loc, "E0393", "exported parameter '" + p.name +
+                                              "' must use i32, i64, u32, u64, f32, or f64");
+            }
+        }
+    }
 
     for (auto& p : fn.params) {
         if (p.type == Type::Void) {
@@ -596,6 +618,7 @@ void Sema::checkFunction(Function& fn) {
 }
 
 bool Sema::analyze() {
+    std::unordered_map<std::string, SourceLoc> exportNames;
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
         const std::string key = fn.linkName();
@@ -603,13 +626,26 @@ bool Sema::analyze() {
             diags_.error(fn.loc, "E0306", "duplicate function '" + key + "'");
             continue;
         }
-        if (fn.name == "Main") {
+        if (fn.isExport) {
+            if (!exportNames.emplace(fn.name, fn.loc).second) {
+                diags_.error(fn.loc, "E0394", "duplicate exported function '" + fn.name + "'");
+            }
+        }
+        if (!shared_ && fn.name == "Main") {
             if (mainIndex_ >= 0) diags_.error(fn.loc, "E0306", "duplicate entry point 'Main'");
             else mainIndex_ = static_cast<int>(i);
         }
     }
 
-    if (mainIndex_ < 0) {
+    if (shared_) {
+        bool anyExport = false;
+        for (const auto& fn : program_.functions) {
+            if (fn->isExport) anyExport = true;
+        }
+        if (!anyExport) {
+            diags_.error(SourceLoc{}, "E0396", "shared library has no exported functions");
+        }
+    } else if (mainIndex_ < 0) {
         diags_.error(SourceLoc{}, "E0350", "program has no public 'i32 Main()' or 'void Main()' entry point");
     } else {
         Function& mainFn = *program_.functions[static_cast<std::size_t>(mainIndex_)];
