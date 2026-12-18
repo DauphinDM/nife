@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="assets/nife-banner.png" alt="Nife — native x86-64 systems language" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/nife-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/nife-banner-light.png">
+    <img src="assets/nife-banner-light.png" alt="Nife — native x86-64 systems language" width="100%">
+  </picture>
 </p>
 
 <p align="center">
-  <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-0ea5e9?style=flat-square">
-  <img alt="Targets: Linux x64 and Windows x64" src="https://img.shields.io/badge/targets-linux--x64%20%7C%20windows--x64-6366f1?style=flat-square">
-  <img alt="Output: ELF64 and PE32+" src="https://img.shields.io/badge/output-ELF64%20%7C%20PE32%2B-8b5cf6?style=flat-square">
+  <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-c2410c?style=flat-square">
+  <img alt="Targets: Linux x64 and Windows x64" src="https://img.shields.io/badge/targets-linux--x64%20%7C%20windows--x64-be123c?style=flat-square">
+  <img alt="Output: ELF64 and PE32+" src="https://img.shields.io/badge/output-ELF64%20%7C%20PE32%2B-9d174d?style=flat-square">
 </p>
 
 # Nife
