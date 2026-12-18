@@ -157,15 +157,18 @@ jobs:
         run: |
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
-          ls -lh release-assets
+          find release-assets -type f -print | sort
+          test -n "$(find release-assets -type f -print -quit)"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mapfile -t assets < <(find release-assets -type f -print | sort)
+          ls -lh "${assets[@]}"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "Nife ${RELEASE_TAG#v}" --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "Nife ${RELEASE_TAG#v}" --generate-notes
           fi
 
   aur-publish:
