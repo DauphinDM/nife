@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/nife-banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/nife-banner-light.png">
-    <img src="assets/nife-banner-light.png" alt="Nife, an x86-64 systems language" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/nife-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/nife-logo-light.png">
+    <img src="assets/nife-logo-light.png" alt="Nife, an x86-64 systems language" width="100%">
   </picture>
 </p>
 
