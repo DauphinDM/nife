@@ -58,7 +58,8 @@ Both targets exit with status `95`. The seven-argument call exercises register a
 - **Types:** `i32`, `i64`, `u32`, `u64`, `bool`, `void`; aliases `isize` → `i64`, `usize` → `u64`.
 - **Bindings:** immutable by default (`i32 x = 1;`), mutable with `mut` (`mut i32 x = 1;`). Assignment requires `mut`; parameters are immutable. No shadowing within a function.
 - **Functions:** free functions, visibility modifiers, multiple parameters, recursion, `void` or scalar return types, block bodies and expression-bodied functions (`public i32 F(i32 x) => x * 2;`). No overloading.
-- **Entry point:** exactly one public free function `i32 Main()` or `void Main()`.
+- **Entry point:** exactly one public free function `i32 Main()` or `void Main()`. `public` is enforced for `Main`; other `public`/`private` modifiers are parsed but visibility is not enforced beyond that.
+- **Namespaces:** a file-scoped `namespace` and `using` directives are accepted, but all functions share one flat namespace in this slice; `using` has no semantic effect.
 - **Expressions:** integer/bool literals (decimal, `0x` hex, `0b` binary, underscores), variables, calls, parentheses, unary `- + ! ~`, arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparisons `< <= > >= == !=`, short-circuit `&& ||`, ternary `?:`, assignment `=`, compound assignment `+= -= *= /= %=`.
 - **Control flow:** `{}` blocks, `if`/`else`, `while`, `break`, `continue`, `return`.
 - **Arithmetic:** fixed-width two's-complement wrapping for `+ - *`; signed division truncates toward zero; division by zero and `MIN / -1` trap; shifts use `CL`/x86 masking; unsigned operations use unsigned division, shifts, and comparisons.
@@ -92,6 +93,7 @@ If Wine is not installed, the runner still compiles Windows PE files and reports
 ## Not Yet Implemented (Planned Later Milestones)
 
 - Platform-agnostic SSA-lite IR and linear-scan register allocator; current codegen lowers typed AST directly to frame-slot x86-64 with temporary stack slots.
+- Multiple input files, namespace-qualified lookup, module systems, and visibility enforcement beyond `Main`.
 - Structs, enums, interfaces, generics, methods, `impl` blocks, interfaces objects.
 - Ownership, moves, `in`/`ref` borrows, lifetimes, borrow checking, `Drop`.
 - `Option`, `Result`, `match`, `if let`, `?`, string/`str` runtime values, `Console.WriteLine`, `Environment.Exit`, heap allocation, and embedded `std`.

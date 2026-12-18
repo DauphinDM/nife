@@ -1,0 +1,4 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+public i32 Main() => 42;
