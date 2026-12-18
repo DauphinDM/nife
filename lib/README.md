@@ -1,6 +1,6 @@
 # Libraries and built-ins
 
-Nife has a small set of compiler built-ins and three reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive.
+Nife has a small set of compiler built-ins and four reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive.
 
 ## Built-ins
 
@@ -24,10 +24,20 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | --- | --- |
 | `Buffer.New(size)` | Allocate an owned zero-filled buffer, or exit with status `101` on a negative size or allocation failure. |
 | `Buffer.Length(in b)` | Length in bytes. |
+| `Buffer.Pointer(in b)` | Return the data address as `u64`, for storing in native structs or passing through raw pointers. Keep the buffer alive while native code uses the address. |
 | `Buffer.ReadByte(in b, i)`, `Buffer.WriteByte(ref b, i, value)` | Read or write one byte. `b[i]` and `b[i] = value` are shorthand; writes keep the low 8 bits. |
 | `Buffer.Read32(in b, i)`, `Buffer.Write32(ref b, i, value)` | Read or write a 32-bit value at byte offset `i`. |
 
 Byte and 32-bit accesses are bounds-checked and exit with status `101` if the index is outside the buffer. The compiler cannot check lengths once a raw pointer has been passed to native code through `extern`, so keep native calls within the buffer.
+
+### Bit reinterpreting
+
+| Call | Behavior |
+| --- | --- |
+| `F32.Bits(value) -> u32`, `F32.FromBits(bits) -> f32` | Copy raw IEEE-754 single-precision bits between `f32` and `u32`. |
+| `F64.Bits(value) -> u64`, `F64.FromBits(bits) -> f64` | Copy raw IEEE-754 double-precision bits between `f64` and `u64`. |
+
+Unlike `as`, these functions do not convert the numeric value; they preserve the exact bit pattern. They are useful for writing float data into a `buffer` for native APIs.
 
 ### Console and files
 
@@ -82,6 +92,8 @@ The libraries are plain Nife source files under `lib/`. Pass them alongside your
 | Function | Safe? | Notes |
 | --- | --- | --- |
 | `Open(title, in canvas, headless, ref window, ref renderer, ref texture) -> bool` | yes | Create the window, renderer, and streaming texture. `headless` selects SDL's dummy video driver. |
+| `OpenVulkan(str title, i32 width, i32 height, ref u64 window) -> bool` | yes | Create an SDL2 window with `SDL_WINDOW_VULKAN`. Use the resulting window handle with `Vulkan.CreateWindow`. |
+| `CloseVulkan(ref u64 window)` | no | Destroy a Vulkan window and call `SDL_Quit`; resets the handle to zero. |
 | `Poll(ref event) -> i32` | yes | Drain SDL events into a buffer of at least 56 bytes. Returns a key code, `-1` on quit, or `0` when nothing else is queued. Drag-and-drop event strings are freed. |
 | `Present(renderer, texture, in canvas, verify) -> bool` | no | Upload the canvas and present it. With `verify`, read the frame back and compare RGB pixels. |
 | `Delay(u32 milliseconds)` | yes | Sleep through SDL. |
@@ -103,6 +115,25 @@ The libraries are plain Nife source files under `lib/`. Pass them alongside your
 
 The `unsafe` functions must be called inside an `unsafe` block or another `unsafe` function. Handles must be valid; `Close` invalidates them, and using an invalid handle is undefined behavior.
 
+### Vulkan
+
+`lib/Vulkan.nife` is a self-contained Vulkan 1.0 renderer for triangle-list meshes. It wraps instance and device setup, `VK_KHR_swapchain`, depth buffering, SPIR-V shaders, a graphics pipeline with dynamic viewport/scissor state, vertex upload, command buffers, semaphores, and offscreen readback. Native calls are kept inside `unsafe` helpers; the public API validates its state buffer and returns `false` on failure.
+
+The vertex layout is fixed at 36 bytes: `position` (`f32` × 3 at byte 0), `normal` (`f32` × 3 at byte 12), and `color` (`f32` × 3 at byte 24). Triangles are stored as a flat vertex list. The pipeline takes 128 bytes of push constants: `mvp` (`mat4` at byte 0) followed by `model` (`mat4` at byte 64), both column-major `f32`.
+
+| Function | Notes |
+| --- | --- |
+| `CreateWindow(u64 window, i32 width, i32 height, in buffer vertices) -> buffer` | Create a swapchain renderer for a window from `Window.OpenVulkan`. Returns a state buffer, or an empty buffer (`Buffer.Length == 0`) on failure. |
+| `CreateOffscreen(i32 width, i32 height, in buffer vertices) -> buffer` | Create a renderer with an `R8G8B8A8_UNORM` color image, depth image, and host-visible readback buffer. Returns a state buffer or an empty buffer. |
+| `Width(in state) -> i32`, `Height(in state) -> i32` | Current render target size, including any swapchain extent adjustment. |
+| `Frame(ref state, in buffer pushConstants) -> bool` | Upload a frame using the current pipeline. Swapchain mode acquires, renders, and presents; offscreen mode renders and copies to the readback buffer. |
+| `ReadPixels(in state, ref buffer pixels) -> bool` | Offscreen mode only. Copy RGBA8 pixels into `pixels`, which must hold at least `width * height * 4` bytes. Call after `Frame`. |
+| `Destroy(ref state)` | Wait for the device and destroy all renderer resources. This does not close the SDL window; call `Window.CloseVulkan` after it. Safe to call on an empty state. |
+
+Matrix helpers write column-major `f32` data into buffers: `WriteIdentity`, `WritePerspective`, `WriteLookAt`, `WriteRotationX`, `WriteRotationY`, `WriteTranslation`, and `WriteMultiply`. Small scalar helpers `Sqrt`, `Sin`, `Cos`, and `Radians` are also included; `Sin`/`Cos` use a range-reduced polynomial.
+
+The vertex shader and fragment shader sources are in `shaders/vulkan.vert` and `shaders/vulkan.frag`. Their SPIR-V words are embedded in `lib/Vulkan.nife`; `examples/vulkan_scene.nife` shows how to build the vertex buffer, animation matrices, interactive loop, and offscreen pixel verification.
+
 ## Native calls
 
 Declare a native function with the Linux and Windows library filenames:
@@ -117,4 +148,4 @@ Call it from `unsafe { ... }` or from an `unsafe` function. The compiler uses th
 
 ## Output formats
 
-Linux programs without native imports are static ELF64 executables that make direct system calls and need no interpreter. Linux programs with explicit native imports use the glibc interpreter at `/lib64/ld-linux-x86-64.so.2`, load the named shared libraries, and enter through glibc startup so buffered library output is flushed on exit. Windows programs are PE32+ executables; the entry stub imports `ExitProcess` from `kernel32.dll`, along with any libraries named by native calls.
+Linux programs without native imports are static ELF64 executables that make direct system calls and need no interpreter. Linux programs with explicit native imports use the glibc interpreter at `/lib64/ld-linux-x86-64.so.2`, load the named shared libraries, and enter through glibc startup so buffered library output is flushed on exit. Windows programs are PE32+ executables; the entry stub imports `ExitProcess` from `kernel32.dll`, along with any libraries named by native calls. The Vulkan example imports `libvulkan.so.1` or `vulkan-1.dll` and SDL2 in addition to the usual system libraries.

@@ -10,20 +10,20 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables without LLVM, an external linker, libc, or a separate runtime for standalone programs.
 
-It is currently at the working v0.3 milestone. You can write command-line tools, process files and images, and build SDL2 and OpenGL programs with it. The compiler is C++20; the reusable libraries are written in Nife.
+It is currently at the working v0.4 milestone. You can write command-line tools, process files and images, and build SDL2, OpenGL, and Vulkan programs with it. The compiler is C++20; the reusable libraries are written in Nife.
 
 ## Examples
 
-| Landscape | Preview | Crystal |
-| :---: | :---: | :---: |
-| [<img src="assets/screenshots/landscape.png" width="260" alt="Procedural landscape rendered by Nife">](examples/README.md#landscape) | [<img src="assets/screenshots/orbit.png" width="260" alt="Orbit demo in an SDL2 window">](examples/README.md#preview) | [<img src="assets/screenshots/prism.png" width="260" alt="Prism OpenGL crystal demo">](examples/README.md#crystal) |
-| Software rasterizer | SDL2 window | OpenGL |
+| Landscape | Preview | Crystal | Vulkan |
+| :---: | :---: | :---: | :---: |
+| [<img src="assets/screenshots/landscape.png" width="190" alt="Procedural landscape rendered by Nife">](examples/README.md#landscape) | [<img src="assets/screenshots/orbit.png" width="190" alt="Orbit demo in an SDL2 window">](examples/README.md#preview) | [<img src="assets/screenshots/prism.png" width="190" alt="Prism OpenGL crystal demo">](examples/README.md#crystal) | [<img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan crystal scene with orbiting shards">](examples/README.md#vulkan) |
+| Software rasterizer | SDL2 window | OpenGL | Vulkan |
 
-Five runnable examples live in [`examples/`](examples/README.md), from a streaming `wc` clone to those graphical demos.
+Six runnable examples live in [`examples/`](examples/README.md), from a streaming `wc` clone to those graphical demos.
 
 ## Build
 
-Requirements are CMake 3.20+ and a C++20 compiler. SDL2 and OpenGL are only needed at runtime for the window examples; building the compiler and examples doesn't require their headers or libraries.
+Requirements are CMake 3.20+ and a C++20 compiler. SDL2, OpenGL, and Vulkan are only needed at runtime for the graphical examples; building the compiler and examples doesn't require their headers or libraries.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -95,11 +95,11 @@ Exit status is `0` on success, `1` for a compile, emission, or file write error,
 
 ## Status
 
-The current language supports multi-file programs, namespaces and `using`, functions and recursion, `if`/`else`, `while`, `break`, `continue`, fixed-width integers, floating point, UTF-8 strings, owned buffers, console and file I/O, and native calls to Linux and Windows libraries. The libraries under [`lib/`](lib/README.md) add software drawing, BMP loading and saving, SDL2 windows, and OpenGL.
+The current language supports multi-file programs, namespaces and `using`, functions and recursion, `if`/`else`, `while`, `break`, `continue`, fixed-width integers, floating point, UTF-8 strings, owned buffers, console and file I/O, and native calls to Linux and Windows libraries. The libraries under [`lib/`](lib/README.md) add software drawing, BMP loading and saving, SDL2 windows, OpenGL, and a Vulkan 1.0 3D renderer with SPIR-V shaders and depth testing.
 
 Not implemented yet: structs, enums, interfaces, generics, user-defined destructors, general lifetime annotations, aggregate or variadic native calls, an optimizing IR, and `match`, `Result`, or `Option`. Code generation lowers the typed syntax tree directly to x86-64 using stack slots.
 
-Linux output with no native imports is a static syscall-only ELF64 executable. With native imports it uses the system glibc interpreter and the libraries named by `extern`. Windows output is PE32+. Linux and Windows output are tested on Linux with native execution and Wine; native Windows execution has not been verified yet.
+Linux output with no native imports is a static syscall-only ELF64 executable. With native imports it uses the system glibc interpreter and the libraries named by `extern`. Windows output is PE32+. Linux and Windows output are tested on Linux with native execution and Wine; native Windows execution has not been verified yet. The Vulkan example's offscreen readback test passes on both Linux and Wine, and its Linux swapchain window was verified under Xvfb.
 
 ## Repository guide
 
@@ -107,8 +107,9 @@ GitHub renders the README in each directory as you browse it. The main ones are:
 
 | Directory | Contents |
 | --- | --- |
-| [`examples/`](examples/README.md) | Commands, controls, and notes for the five sample programs |
+| [`examples/`](examples/README.md) | Commands, controls, and notes for the six sample programs |
 | [`lib/`](lib/README.md) | Built-ins, buffer rules, native calls, and reusable libraries |
+| [`shaders/`](shaders/README.md) | GLSL shader sources compiled to SPIR-V and embedded in `lib/Vulkan.nife` |
 | [`src/`](src/README.md) | Compiler architecture and source map |
 | [`tests/`](tests/README.md) | Test layout, commands, and optional runtime checks |
 | [`plans/`](plans/README.md) | Milestone notes and design history |
@@ -119,4 +120,4 @@ GitHub renders the README in each directory as you browse it. The main ones are:
 ctest --test-dir build --output-on-failure
 ```
 
-See [`tests/README.md`](tests/README.md) for Wine, SDL2, and the optional OpenGL checks.
+See [`tests/README.md`](tests/README.md) for Wine, SDL2, Vulkan, and optional OpenGL checks.

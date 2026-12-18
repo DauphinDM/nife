@@ -29,5 +29,6 @@ inline void leaveFrame(x64::Assembler& a) {
 bool emitIo(x64::Assembler& a, Target target, std::string_view symbol);
 bool emitArgs(x64::Assembler& a, Target target, std::string_view symbol);
 bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol);
+bool emitMath(x64::Assembler& a, Target target, std::string_view symbol);
 
 }

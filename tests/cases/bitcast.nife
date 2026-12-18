@@ -1,0 +1,18 @@
+// expect-exit: 42
+using std;
+
+public i32 Main() {
+    f32 a = 1.5;
+    if (F32.Bits(a) != 0x3FC00000) { return 1; }
+    f64 b = -2.25;
+    if (F64.Bits(b) != 0xC002000000000000) { return 2; }
+    f32 c = F32.FromBits(0x40400000);
+    if (c != 3.0) { return 3; }
+    f64 d = F64.FromBits(0x4022000000000000);
+    if (d != 9.0) { return 4; }
+    mut buffer p = Buffer.New(4);
+    if (Buffer.Pointer(in p) == 0) { return 5; }
+    if (Buffer.Pointer(in p) != Buffer.Pointer(in p)) { return 6; }
+    if (F32.Bits(0.0) != 0 || F32.Bits(-0.0) != 0x80000000) { return 7; }
+    return 42;
+}

@@ -15,6 +15,7 @@ add_library(nife_core STATIC
     src/codegen/runtime_args.cpp
     src/codegen/runtime_io.cpp
     src/codegen/runtime_memory.cpp
+    src/codegen/runtime_math.cpp
     src/binary/elf_emitter.cpp
     src/binary/pe_emitter.cpp
     src/driver/driver.cpp
@@ -60,9 +61,11 @@ nife_example(landscape lib/Graphics.nife)
 nife_example(bmp lib/Graphics.nife)
 nife_example(preview lib/Graphics.nife lib/Window.nife)
 nife_example(crystal lib/Graphics.nife lib/Window.nife lib/OpenGL.nife)
+nife_example(vulkan_scene lib/Vulkan.nife lib/Window.nife lib/Graphics.nife)
 
 include(CTest)
 option(NIFE_TEST_OPENGL "Exercise the OpenGL example with a headless graphics driver" OFF)
+option(NIFE_TEST_VULKAN "Exercise the Vulkan example on an available Vulkan device" OFF)
 if(BUILD_TESTING)
     foreach(test IN ITEMS binary_tests elf_imports pe_imports)
         add_executable(nife_${test} tests/unit/${test}.cpp)
@@ -91,6 +94,11 @@ if(BUILD_TESTING)
             add_test(NAME opengl
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)
             set_tests_properties(opengl PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
+        endif()
+        if(NIFE_TEST_VULKAN)
+            add_test(NAME vulkan
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/vulkan.py --nifec $<TARGET_FILE:nifec>)
+            set_tests_properties(vulkan PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
         endif()
     endif()
 endif()

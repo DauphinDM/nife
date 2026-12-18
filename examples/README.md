@@ -1,6 +1,6 @@
 # Examples
 
-These are five programs built with Nife. They are useful starting points for new programs and also serve as end-to-end tests for the compiler, libraries, and both output formats.
+These are six programs built with Nife. They are useful starting points for new programs and also serve as end-to-end tests for the compiler, libraries, and both output formats.
 
 From the repository root, build everything with:
 
@@ -69,6 +69,27 @@ This example needs SDL2 plus an OpenGL compatibility context: `libGL.so.1` on Li
 
 `--test` creates a hidden SDL2/OpenGL window, renders three frames, reads pixels with `glReadPixels`, checks the background corner, the bright pixels near the center, and the frame-to-frame change, then exits. It prints `OpenGL: verified 3 rotating crystal frames by RGBA readback` on success.
 
+## Vulkan
+
+![A faceted crystal and orbiting shards rendered with Vulkan](../assets/screenshots/vulkan.png)
+
+`vulkan_scene.nife` builds a warm crystal-and-shards 3D scene with Vulkan 1.0. It uses `lib/Vulkan.nife` for the instance, device, swapchain, depth buffer, SPIR-V shaders, vertex buffer, push-constant transforms, command submission, and cleanup. The GLSL shader sources live in `shaders/vulkan.vert` and `shaders/vulkan.frag`; their compiled SPIR-V is embedded in `lib/Vulkan.nife` so the executable stays standalone.
+
+| Input | Action |
+| --- | --- |
+| <kbd>Space</kbd> | Pause or resume |
+| <kbd>←</kbd> / <kbd>→</kbd> | Slow down / speed up rotation |
+| <kbd>Esc</kbd> | Quit |
+
+```sh
+./build/examples/linux-x64/vulkan_scene
+./build/examples/linux-x64/vulkan_scene --test
+```
+
+Interactive mode needs SDL2 and a Vulkan loader with a graphics device: `libSDL2-2.0.so.0` and `libvulkan.so.1` on Linux, or an x64 `SDL2.dll` with `vulkan-1.dll` available on Windows.
+
+`--test` needs no window or display. It creates a 640×360 offscreen color target with depth, renders three animated frames, copies the image to a host buffer, and checks the background corner, lit pixels in the center region, and frame-to-frame change. It prints `Vulkan: verified 3 frames at 640x360 by offscreen color readback` on success.
+
 ## BMP
 
 `bmp.nife` is a small command-line image utility using `lib/Graphics.nife`.
@@ -111,5 +132,6 @@ Pass the application and any library sources to `nifec` together. `--target` and
 | `landscape` | `examples/landscape.nife lib/Graphics.nife` |
 | `preview` | `examples/preview.nife lib/Graphics.nife lib/Window.nife` |
 | `crystal` | `examples/crystal.nife lib/Graphics.nife lib/Window.nife lib/OpenGL.nife` |
+| `vulkan_scene` | `examples/vulkan_scene.nife lib/Vulkan.nife lib/Window.nife lib/Graphics.nife` |
 | `bmp` | `examples/bmp.nife lib/Graphics.nife` |
 | `wc` | `examples/wc.nife` |

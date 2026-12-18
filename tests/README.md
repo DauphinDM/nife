@@ -12,7 +12,7 @@ ctest --test-dir build --output-on-failure
 
 ## CTest targets
 
-CMake registers the three Python-driven tests when Python 3 is found at configure time.
+CMake registers the four Python-driven tests when Python 3 is found at configure time.
 
 | Test | Entry point | Covers |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ CMake registers the three Python-driven tests when Python 3 is found at configur
 | `applications` | `tests/applications.py` | Console and file I/O, UTF-8 arguments and paths, ownership, bounds checks, BMP transforms, graphics tests, broken pipes, and native output flushing. |
 | `window` | `tests/window.py` | Builds and runs `preview --test` on Linux and Windows targets, checking three frames by RGB readback. |
 | `opengl` | `tests/window.py --opengl` | Optional; builds and runs `crystal --test`, checking three frames by RGBA readback. |
+| `vulkan` | `tests/vulkan.py` | Optional; builds and runs `vulkan_scene --test` on Linux and Windows targets, checking three offscreen frames by RGBA readback. |
 
 ## Test layout
 
@@ -30,7 +31,7 @@ CMake registers the three Python-driven tests when Python 3 is found at configur
 - `tests/compile_fail/*.nife` are negative programs. Each starts with `// expect-error: <diagnostic code>` and must fail on both targets with that code.
 - `tests/apps/*.nife` are test applications compiled by `tests/applications.py`.
 - `tests/unit/*.cpp` are standalone C++ unit tests linked against the compiler library.
-- `tests/run_tests.py`, `tests/applications.py`, and `tests/window.py` are the Python test drivers.
+- `tests/run_tests.py`, `tests/applications.py`, `tests/window.py`, and `tests/vulkan.py` are the Python test drivers.
 
 The runners put build products in temporary directories. They do not modify source files.
 
@@ -67,3 +68,14 @@ ctest --test-dir build -R opengl --output-on-failure
 On Linux this uses SDL's offscreen driver and an OpenGL context. For the Wine side, set `NIFE_TEST_DISPLAY` to the display name of an isolated X server with GLX support, for example `:99`. Without that variable Wine skips the OpenGL runtime check while still compiling the Windows binary.
 
 If a required runtime is missing, `window.py` exits with the CTest skip code `77`.
+
+## Vulkan check
+
+The Vulkan test is also disabled by default. Enable it at configure time:
+
+```sh
+cmake -S . -B build -DNIFE_TEST_VULKAN=ON
+NIFE_SDL2_DLL=/path/to/SDL2.dll ctest --test-dir build -R vulkan --output-on-failure
+```
+
+Linux needs `libvulkan.so.1` and SDL2 with a working graphics device. Wine uses its built-in `vulkan-1.dll` plus the x64 `SDL2.dll`; native Windows needs a Vulkan driver installed. The test runs `vulkan_scene --test` without a window or display, renders three offscreen frames, and checks the readback. Direct runs of `tests/vulkan.py` accept `--require-both` to require both Linux and Windows runtime checks. If no Vulkan runtime is available, the test exits with skip code `77`.

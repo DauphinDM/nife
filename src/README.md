@@ -40,7 +40,8 @@ Some built-ins have small machine-code implementations emitted into the output o
 
 - `runtime_io.cpp` handles console and file I/O, UTF-8 Windows paths, formatted integers, and booleans.
 - `runtime_args.cpp` reads UTF-8 arguments from the process stack on Linux and builds a decoded argument block on Windows.
-- `runtime_memory.cpp` implements buffer allocation, release, bounds-checked access, and string operations.
+- `runtime_memory.cpp` implements buffer allocation, release, bounds-checked access, raw buffer addresses, and string operations.
+- `runtime_math.cpp` implements raw `F32`/`F64` bit-reinterpretation routines used by the float bit-cast built-ins.
 - `float.cpp` implements SSE/SSE2 scalar conversions, arithmetic, and comparisons for `f32` and `f64`.
 
 On Linux, startup ignores `SIGPIPE` before calling `Main`. Static programs then leave with the `exit_group` syscall. Dynamic programs go through glibc's startup with a small C `main` wrapper so libc buffered output is flushed normally. Windows startup calls `Main` and then `ExitProcess`.

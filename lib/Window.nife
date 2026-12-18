@@ -113,3 +113,27 @@ public unsafe bool Present(u64 renderer, u64 texture, in buffer canvas, bool ver
 public void Delay(u32 milliseconds) {
     unsafe { SDL_Delay(milliseconds); }
 }
+
+public bool OpenVulkan(str title, i32 width, i32 height, ref u64 window) {
+    if (window != 0 || width <= 0 || height <= 0) { return false; }
+    i32 centered = 0x2FFF0000;
+    u32 video = 0x20;
+    u32 vulkan = 0x10000000;
+    unsafe {
+        SDL_SetMainReady();
+        if (SDL_Init(video) == 0) {
+            window = SDL_CreateWindow(title, centered, centered, width, height, vulkan);
+        }
+    }
+    if (window != 0) { return true; }
+    unsafe { SDL_Quit(); }
+    return false;
+}
+
+public unsafe void CloseVulkan(ref u64 window) {
+    unsafe {
+        if (window != 0) { SDL_DestroyWindow(window); }
+        SDL_Quit();
+    }
+    window = 0;
+}

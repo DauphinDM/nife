@@ -21,6 +21,7 @@ inline const Builtin* findBuiltin(std::string_view name) {
     static const Builtin functions[] = {
         {"Buffer.New", Type::Buffer, {{Type::I32}}},
         {"Buffer.Length", Type::I32, {{Type::Buffer, Mode::In}}},
+        {"Buffer.Pointer", Type::U64, {{Type::Buffer, Mode::In}}},
         {"Buffer.ReadByte", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Buffer.Read32", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Buffer.WriteByte", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
@@ -30,6 +31,10 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Console.Read", Type::I32, {{Type::Buffer, Mode::Ref}}},
         {"Console.WriteBytes", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Console.Error", Type::Void, {{Type::Str}}},
+        {"F32.Bits", Type::U32, {{Type::F32}}},
+        {"F32.FromBits", Type::F32, {{Type::U32}}},
+        {"F64.Bits", Type::U64, {{Type::F64}}},
+        {"F64.FromBits", Type::F64, {{Type::U64}}},
         {"File.Write", Type::Bool, {{Type::Str}, {Type::Buffer, Mode::In}, {Type::I32}}},
         {"File.Read", Type::I32, {{Type::Str}, {Type::Buffer, Mode::Ref}}},
         {"Args.Count", Type::I32, {}},

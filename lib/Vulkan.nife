@@ -1,0 +1,1450 @@
+namespace Vulkan;
+using std;
+
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Vulkan_GetInstanceExtensions(u64 window, ref u32 count, u64 names);
+extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Vulkan_CreateSurface(u64 window, u64 instance, ref u64 surface);
+extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_Vulkan_GetDrawableSize(u64 window, ref i32 width, ref i32 height);
+
+extern("libc.so.6", "msvcrt.dll") u64 memcpy(u64 destination, u64 source, u64 count);
+
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateInstance(u64 createInfo, u64 allocator, ref u64 instance);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyInstance(u64 instance, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkEnumeratePhysicalDevices(u64 instance, ref u32 count, u64 devices);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetPhysicalDeviceQueueFamilyProperties(u64 physical, ref u32 count, u64 properties);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetPhysicalDeviceSurfaceCapabilitiesKHR(u64 physical, u64 surface, u64 caps);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkGetPhysicalDeviceSurfaceFormatsKHR(u64 physical, u64 surface, ref u32 count, u64 formats);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkGetPhysicalDeviceSurfaceSupportKHR(u64 physical, u32 family, u64 surface, ref u32 supported);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetPhysicalDeviceMemoryProperties(u64 physical, u64 properties);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetPhysicalDeviceFormatProperties(u64 physical, u32 format, u64 properties);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateDevice(u64 physical, u64 createInfo, u64 allocator, ref u64 device);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyDevice(u64 device, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetDeviceQueue(u64 device, u32 family, u32 index, ref u64 queue);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkDeviceWaitIdle(u64 device);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkQueueWaitIdle(u64 queue);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkQueueSubmit(u64 queue, u32 count, u64 submits, u64 fence);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkQueuePresentKHR(u64 queue, u64 presentInfo);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateSwapchainKHR(u64 device, u64 createInfo, u64 allocator, ref u64 swapchain);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroySwapchainKHR(u64 device, u64 swapchain, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkGetSwapchainImagesKHR(u64 device, u64 swapchain, ref u32 count, u64 images);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkAcquireNextImageKHR(u64 device, u64 swapchain, u64 timeout, u64 semaphore, u64 fence, ref u32 imageIndex);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroySurfaceKHR(u64 instance, u64 surface, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateImageView(u64 device, u64 createInfo, u64 allocator, ref u64 view);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyImageView(u64 device, u64 view, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateImage(u64 device, u64 createInfo, u64 allocator, ref u64 image);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyImage(u64 device, u64 image, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetImageMemoryRequirements(u64 device, u64 image, u64 requirements);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkAllocateMemory(u64 device, u64 allocateInfo, u64 allocator, ref u64 memory);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkFreeMemory(u64 device, u64 memory, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkBindImageMemory(u64 device, u64 image, u64 memory, u64 offset);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateBuffer(u64 device, u64 createInfo, u64 allocator, ref u64 buffer);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyBuffer(u64 device, u64 buffer, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkGetBufferMemoryRequirements(u64 device, u64 buffer, u64 requirements);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkBindBufferMemory(u64 device, u64 buffer, u64 memory, u64 offset);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkMapMemory(u64 device, u64 memory, u64 offset, u64 size, u32 flags, ref u64 data);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkUnmapMemory(u64 device, u64 memory);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateRenderPass(u64 device, u64 createInfo, u64 allocator, ref u64 renderPass);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyRenderPass(u64 device, u64 renderPass, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateFramebuffer(u64 device, u64 createInfo, u64 allocator, ref u64 framebuffer);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyFramebuffer(u64 device, u64 framebuffer, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateShaderModule(u64 device, u64 createInfo, u64 allocator, ref u64 module);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyShaderModule(u64 device, u64 module, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreatePipelineLayout(u64 device, u64 createInfo, u64 allocator, ref u64 layout);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyPipelineLayout(u64 device, u64 layout, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateGraphicsPipelines(u64 device, u64 cache, u32 count, u64 createInfos, u64 allocator, ref u64 pipeline);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyPipeline(u64 device, u64 pipeline, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateCommandPool(u64 device, u64 createInfo, u64 allocator, ref u64 pool);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroyCommandPool(u64 device, u64 pool, u64 allocator);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkAllocateCommandBuffers(u64 device, u64 allocateInfo, ref u64 commandBuffer);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkResetCommandBuffer(u64 commandBuffer, u32 flags);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkBeginCommandBuffer(u64 commandBuffer, u64 beginInfo);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkEndCommandBuffer(u64 commandBuffer);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdSetViewport(u64 commandBuffer, u32 firstViewport, u32 count, u64 viewports);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdSetScissor(u64 commandBuffer, u32 firstScissor, u32 count, u64 scissors);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdBindPipeline(u64 commandBuffer, u32 bindPoint, u64 pipeline);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdBindVertexBuffers(u64 commandBuffer, u32 firstBinding, u32 count, u64 buffers, u64 offsets);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdPushConstants(u64 commandBuffer, u64 layout, u32 stageFlags, u32 offset, u32 size, u64 values);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdDraw(u64 commandBuffer, u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdBeginRenderPass(u64 commandBuffer, u64 beginInfo, u32 contents);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdEndRenderPass(u64 commandBuffer);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdPipelineBarrier(u64 commandBuffer, u32 srcStage, u32 dstStage, u32 dependencies, u32 memoryCount, u64 memoryBarriers, u32 bufferMemoryCount, u64 bufferMemoryBarriers, u32 imageMemoryCount, u64 imageMemoryBarriers);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkCmdCopyImageToBuffer(u64 commandBuffer, u64 image, u32 layout, u64 buffer, u32 regionCount, u64 regions);
+extern("libvulkan.so.1", "vulkan-1.dll") i32 vkCreateSemaphore(u64 device, u64 createInfo, u64 allocator, ref u64 semaphore);
+extern("libvulkan.so.1", "vulkan-1.dll") void vkDestroySemaphore(u64 device, u64 semaphore, u64 allocator);
+
+private i32 SlotWindow() => 0;
+private i32 SlotInstance() => 1;
+private i32 SlotSurface() => 2;
+private i32 SlotPhysical() => 3;
+private i32 SlotDevice() => 4;
+private i32 SlotQueue() => 5;
+private i32 SlotQueueFamily() => 6;
+private i32 SlotCommandPool() => 7;
+private i32 SlotCommandBuffer() => 8;
+private i32 SlotSwapchain() => 9;
+private i32 SlotSwapFormat() => 10;
+private i32 SlotImageCount() => 11;
+private i32 SlotRenderPass() => 12;
+private i32 SlotPipelineLayout() => 13;
+private i32 SlotPipeline() => 14;
+private i32 SlotVertexBuffer() => 15;
+private i32 SlotVertexMemory() => 16;
+private i32 SlotDepthImage() => 17;
+private i32 SlotDepthMemory() => 18;
+private i32 SlotDepthView() => 19;
+private i32 SlotImageSemaphore() => 20;
+private i32 SlotRenderSemaphore() => 21;
+private i32 SlotOffscreen() => 22;
+private i32 SlotWidth() => 23;
+private i32 SlotHeight() => 24;
+private i32 SlotColorImage() => 25;
+private i32 SlotColorMemory() => 26;
+private i32 SlotColorView() => 27;
+private i32 SlotReadbackBuffer() => 28;
+private i32 SlotReadbackMemory() => 29;
+private i32 SlotVertexCount() => 30;
+private i32 SlotDepthFormat() => 31;
+private i32 ArrayViews() => 64;
+private i32 ArrayFramebuffers() => 80;
+private i32 StateBytes() => 1024;
+
+private u64 ReadU64(in buffer data, i32 offset) {
+    u64 low = (Buffer.Read32(in data, offset) as u32) as u64;
+    u64 high = (Buffer.Read32(in data, offset + 4) as u32) as u64;
+    return low | (high << 32);
+}
+
+private void WriteU64(ref buffer data, i32 offset, u64 value) {
+    Buffer.Write32(ref data, offset, (value & 0xFFFFFFFF) as i32);
+    Buffer.Write32(ref data, offset + 4, ((value >> 32) & 0xFFFFFFFF) as i32);
+}
+
+private u32 ReadU32(in buffer data, i32 offset) => Buffer.Read32(in data, offset) as u32;
+
+private void WriteU32(ref buffer data, i32 offset, u32 value) {
+    Buffer.Write32(ref data, offset, value as i32);
+}
+
+private f32 ReadF32(in buffer data, i32 offset) => F32.FromBits(Buffer.Read32(in data, offset) as u32);
+
+private void WriteF32(ref buffer data, i32 offset, f32 value) {
+    Buffer.Write32(ref data, offset, F32.Bits(value) as i32);
+}
+
+private void WriteCString(ref buffer data, i32 offset, str text) {
+    mut i32 i = 0;
+    i32 length = Str.Length(text);
+    while (i < length) {
+        Buffer.WriteByte(ref data, offset + i, text[i]);
+        i += 1;
+    }
+    Buffer.WriteByte(ref data, offset + length, 0);
+}
+
+private u64 GetWord(in buffer state, i32 slot) => ReadU64(in state, slot * 8);
+
+private void SetWord(ref buffer state, i32 slot, u64 value) {
+    WriteU64(ref state, slot * 8, value);
+}
+
+private u32 GetWord32(in buffer state, i32 slot) => GetWord(in state, slot) as u32;
+
+private void SetWord32(ref buffer state, i32 slot, u32 value) {
+    SetWord(ref state, slot, value as u64);
+}
+
+public i32 Width(in buffer state) {
+    if (Buffer.Length(in state) < StateBytes()) { return 0; }
+    return GetWord32(in state, SlotWidth()) as i32;
+}
+
+public i32 Height(in buffer state) {
+    if (Buffer.Length(in state) < StateBytes()) { return 0; }
+    return GetWord32(in state, SlotHeight()) as i32;
+}
+
+private i32 FindMemoryType(in buffer properties, u32 allowedBits, u32 requiredFlags) {
+    u32 count = ReadU32(in properties, 0);
+    mut u32 i = 0;
+    while (i < count) {
+        u32 flags = ReadU32(in properties, 4 + (i as i32) * 8);
+        u32 bit = (1 as u32) << i;
+        if ((allowedBits & bit) != 0 && (flags & requiredFlags) == requiredFlags) {
+            return i as i32;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+private unsafe bool CreateImageView(u64 device, u64 image, u32 format, u32 aspect, ref u64 viewOut) {
+    viewOut = 0;
+    mut buffer info = Buffer.New(80);
+    WriteU32(ref info, 0, 15);
+    WriteU64(ref info, 24, image);
+    WriteU32(ref info, 32, 1);
+    WriteU32(ref info, 36, format);
+    WriteU32(ref info, 56, aspect);
+    WriteU32(ref info, 60, 0);
+    WriteU32(ref info, 64, 1);
+    WriteU32(ref info, 68, 0);
+    WriteU32(ref info, 72, 1);
+    mut u64 view = 0;
+    if (vkCreateImageView(device, Buffer.Pointer(in info), 0, ref view) != 0 || view == 0) {
+        return false;
+    }
+    viewOut = view;
+    return true;
+}
+
+private unsafe bool CreateImageAndView(u64 device, in buffer memoryProps, i32 width, i32 height,
+                                u32 format, u32 usage, u32 aspect,
+                                ref u64 imageOut, ref u64 memoryOut, ref u64 viewOut) {
+    imageOut = 0;
+    memoryOut = 0;
+    viewOut = 0;
+    mut buffer info = Buffer.New(88);
+    WriteU32(ref info, 0, 14);
+    WriteU32(ref info, 20, 1);
+    WriteU32(ref info, 24, format);
+    WriteU32(ref info, 28, width as u32);
+    WriteU32(ref info, 32, height as u32);
+    WriteU32(ref info, 36, 1);
+    WriteU32(ref info, 40, 1);
+    WriteU32(ref info, 44, 1);
+    WriteU32(ref info, 48, 1);
+    WriteU32(ref info, 52, 0);
+    WriteU32(ref info, 56, usage);
+    WriteU32(ref info, 60, 0);
+    WriteU32(ref info, 80, 0);
+    mut u64 image = 0;
+    if (vkCreateImage(device, Buffer.Pointer(in info), 0, ref image) != 0 || image == 0) {
+        return false;
+    }
+    mut buffer requirements = Buffer.New(24);
+    vkGetImageMemoryRequirements(device, image, Buffer.Pointer(in requirements));
+    u32 typeBits = ReadU32(in requirements, 16);
+    mut i32 memoryType = FindMemoryType(in memoryProps, typeBits, 1);
+    if (memoryType < 0) { memoryType = FindMemoryType(in memoryProps, typeBits, 0); }
+    if (memoryType < 0) {
+        vkDestroyImage(device, image, 0);
+        return false;
+    }
+    mut buffer allocation = Buffer.New(32);
+    WriteU32(ref allocation, 0, 5);
+    WriteU64(ref allocation, 16, ReadU64(in requirements, 0));
+    WriteU32(ref allocation, 24, memoryType as u32);
+    mut u64 memory = 0;
+    if (vkAllocateMemory(device, Buffer.Pointer(in allocation), 0, ref memory) != 0 || memory == 0) {
+        vkDestroyImage(device, image, 0);
+        return false;
+    }
+    if (vkBindImageMemory(device, image, memory, 0) != 0) {
+        vkFreeMemory(device, memory, 0);
+        vkDestroyImage(device, image, 0);
+        return false;
+    }
+    mut u64 view = 0;
+    if (!CreateImageView(device, image, format, aspect, ref view)) {
+        vkFreeMemory(device, memory, 0);
+        vkDestroyImage(device, image, 0);
+        return false;
+    }
+    imageOut = image;
+    memoryOut = memory;
+    viewOut = view;
+    return true;
+}
+
+private unsafe bool CreateBufferResource(u64 device, in buffer memoryProps, u64 size, u32 usage,
+                                  u32 requiredFlags, ref u64 bufferOut, ref u64 memoryOut) {
+    bufferOut = 0;
+    memoryOut = 0;
+    mut buffer info = Buffer.New(56);
+    WriteU32(ref info, 0, 12);
+    WriteU64(ref info, 24, size);
+    WriteU32(ref info, 32, usage);
+    WriteU32(ref info, 36, 0);
+    mut u64 buffer = 0;
+    if (vkCreateBuffer(device, Buffer.Pointer(in info), 0, ref buffer) != 0 || buffer == 0) {
+        return false;
+    }
+    mut buffer requirements = Buffer.New(24);
+    vkGetBufferMemoryRequirements(device, buffer, Buffer.Pointer(in requirements));
+    i32 memoryType = FindMemoryType(in memoryProps, ReadU32(in requirements, 16), requiredFlags);
+    if (memoryType < 0) {
+        vkDestroyBuffer(device, buffer, 0);
+        return false;
+    }
+    mut buffer allocation = Buffer.New(32);
+    WriteU32(ref allocation, 0, 5);
+    WriteU64(ref allocation, 16, ReadU64(in requirements, 0));
+    WriteU32(ref allocation, 24, memoryType as u32);
+    mut u64 memory = 0;
+    if (vkAllocateMemory(device, Buffer.Pointer(in allocation), 0, ref memory) != 0 || memory == 0) {
+        vkDestroyBuffer(device, buffer, 0);
+        return false;
+    }
+    if (vkBindBufferMemory(device, buffer, memory, 0) != 0) {
+        vkFreeMemory(device, memory, 0);
+        vkDestroyBuffer(device, buffer, 0);
+        return false;
+    }
+    bufferOut = buffer;
+    memoryOut = memory;
+    return true;
+}
+
+private unsafe bool WriteMappedBuffer(u64 device, u64 memory, u64 size, u64 source) {
+    mut u64 mapped = 0;
+    if (vkMapMemory(device, memory, 0, size, 0, ref mapped) != 0 || mapped == 0) {
+        return false;
+    }
+    memcpy(mapped, source, size);
+    vkUnmapMemory(device, memory);
+    return true;
+}
+
+private unsafe bool CreateInstance(ref buffer state) {
+    u64 window = GetWord(in state, SlotWindow());
+    mut buffer extensionNames = Buffer.New(16 * 8);
+    mut u32 extensionCount = 16;
+    if (window != 0) {
+        if (SDL_Vulkan_GetInstanceExtensions(window, ref extensionCount, Buffer.Pointer(in extensionNames)) == 0) {
+            return false;
+        }
+    } else {
+        extensionCount = 0;
+    }
+    mut buffer application = Buffer.New(48);
+    WriteU32(ref application, 0, 0);
+    WriteU32(ref application, 44, 0x00400000);
+    mut buffer info = Buffer.New(64);
+    WriteU32(ref info, 0, 1);
+    WriteU64(ref info, 24, Buffer.Pointer(in application));
+    WriteU32(ref info, 48, extensionCount);
+    if (window != 0) {
+        WriteU64(ref info, 56, Buffer.Pointer(in extensionNames));
+    }
+    mut u64 instance = 0;
+    if (vkCreateInstance(Buffer.Pointer(in info), 0, ref instance) != 0 || instance == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotInstance(), instance);
+    if (window != 0) {
+        mut u64 surface = 0;
+        if (SDL_Vulkan_CreateSurface(window, instance, ref surface) == 0 || surface == 0) {
+            return false;
+        }
+        SetWord(ref state, SlotSurface(), surface);
+    }
+    return true;
+}
+
+private unsafe bool SelectPhysicalDevice(ref buffer state) {
+    u64 instance = GetWord(in state, SlotInstance());
+    u64 surface = GetWord(in state, SlotSurface());
+    mut buffer devices = Buffer.New(16 * 8);
+    mut u32 deviceCount = 16;
+    if (vkEnumeratePhysicalDevices(instance, ref deviceCount, Buffer.Pointer(in devices)) != 0 || deviceCount == 0) {
+        return false;
+    }
+    mut buffer queueProperties = Buffer.New(16 * 24);
+    mut u32 deviceIndex = 0;
+    while (deviceIndex < deviceCount) {
+        u64 physical = ReadU64(in devices, (deviceIndex as i32) * 8);
+        mut u32 queueCount = 16;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, ref queueCount, Buffer.Pointer(in queueProperties));
+        mut u32 queueIndex = 0;
+        while (queueIndex < queueCount) {
+            i32 base = (queueIndex as i32) * 24;
+            u32 flags = ReadU32(in queueProperties, base);
+            u32 available = ReadU32(in queueProperties, base + 4);
+            if (available > 0 && (flags & 1) != 0) {
+                mut bool present = surface == 0;
+                if (!present) {
+                    mut u32 supported = 0;
+                    if (vkGetPhysicalDeviceSurfaceSupportKHR(physical, queueIndex, surface, ref supported) == 0 && supported != 0) {
+                        present = true;
+                    }
+                }
+                if (present) {
+                    SetWord(ref state, SlotPhysical(), physical);
+                    SetWord(ref state, SlotQueueFamily(), queueIndex as u64);
+                    return true;
+                }
+            }
+            queueIndex += 1;
+        }
+        deviceIndex += 1;
+    }
+    return false;
+}
+
+private unsafe bool CreateDevice(ref buffer state) {
+    u64 physical = GetWord(in state, SlotPhysical());
+    u64 window = GetWord(in state, SlotWindow());
+    u32 family = GetWord32(in state, SlotQueueFamily());
+    mut buffer priority = Buffer.New(4);
+    WriteU32(ref priority, 0, 0x3F800000);
+    mut buffer queueInfo = Buffer.New(40);
+    WriteU32(ref queueInfo, 0, 2);
+    WriteU32(ref queueInfo, 20, family);
+    WriteU32(ref queueInfo, 24, 1);
+    WriteU64(ref queueInfo, 32, Buffer.Pointer(in priority));
+    mut buffer extensionName = Buffer.New(17);
+    mut buffer extensionArray = Buffer.New(8);
+    mut u32 extensionCount = 0;
+    mut u64 extensionArrayPtr = 0;
+    if (window != 0) {
+        WriteCString(ref extensionName, 0, "VK_KHR_swapchain");
+        WriteU64(ref extensionArray, 0, Buffer.Pointer(in extensionName));
+        extensionCount = 1;
+        extensionArrayPtr = Buffer.Pointer(in extensionArray);
+    }
+    mut buffer info = Buffer.New(72);
+    WriteU32(ref info, 0, 3);
+    WriteU32(ref info, 20, 1);
+    WriteU64(ref info, 24, Buffer.Pointer(in queueInfo));
+    WriteU32(ref info, 48, extensionCount);
+    WriteU64(ref info, 56, extensionArrayPtr);
+    mut u64 device = 0;
+    if (vkCreateDevice(physical, Buffer.Pointer(in info), 0, ref device) != 0 || device == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotDevice(), device);
+    mut u64 queue = 0;
+    vkGetDeviceQueue(device, family, 0, ref queue);
+    if (queue == 0) { return false; }
+    SetWord(ref state, SlotQueue(), queue);
+    mut buffer poolInfo = Buffer.New(24);
+    WriteU32(ref poolInfo, 0, 39);
+    WriteU32(ref poolInfo, 16, 2);
+    WriteU32(ref poolInfo, 20, family);
+    mut u64 pool = 0;
+    if (vkCreateCommandPool(device, Buffer.Pointer(in poolInfo), 0, ref pool) != 0 || pool == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotCommandPool(), pool);
+    mut buffer allocateInfo = Buffer.New(32);
+    WriteU32(ref allocateInfo, 0, 40);
+    WriteU64(ref allocateInfo, 16, pool);
+    WriteU32(ref allocateInfo, 24, 0);
+    WriteU32(ref allocateInfo, 28, 1);
+    mut u64 commandBuffer = 0;
+    if (vkAllocateCommandBuffers(device, Buffer.Pointer(in allocateInfo), ref commandBuffer) != 0 || commandBuffer == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotCommandBuffer(), commandBuffer);
+    return true;
+}
+
+private unsafe bool CreateSwapchainResources(ref buffer state, in buffer memoryProps) {
+    u64 device = GetWord(in state, SlotDevice());
+    u64 window = GetWord(in state, SlotWindow());
+    bool offscreen = window == 0;
+    if (offscreen) {
+        i32 width = GetWord32(in state, SlotWidth()) as i32;
+        i32 height = GetWord32(in state, SlotHeight()) as i32;
+        u32 colorFormat = 37;
+        mut u64 colorImage = 0;
+        mut u64 colorMemory = 0;
+        mut u64 colorView = 0;
+        if (!CreateImageAndView(device, in memoryProps, width, height, colorFormat, 0x11, 1,
+                                ref colorImage, ref colorMemory, ref colorView)) {
+            return false;
+        }
+        SetWord(ref state, SlotSwapFormat(), colorFormat as u64);
+        SetWord32(ref state, SlotImageCount(), 1);
+        SetWord(ref state, SlotColorImage(), colorImage);
+        SetWord(ref state, SlotColorMemory(), colorMemory);
+        SetWord(ref state, SlotColorView(), colorView);
+        return true;
+    }
+    u64 physical = GetWord(in state, SlotPhysical());
+    u64 surface = GetWord(in state, SlotSurface());
+    mut buffer caps = Buffer.New(52);
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, Buffer.Pointer(in caps));
+    mut u32 minImageCount = ReadU32(in caps, 0) + 1;
+    u32 maxImageCount = ReadU32(in caps, 4);
+    if (maxImageCount > 0 && minImageCount > maxImageCount) { minImageCount = maxImageCount; }
+    if (minImageCount == 0) { minImageCount = 1; }
+    if (minImageCount > 16) { return false; }
+    mut buffer formats = Buffer.New(32 * 8);
+    mut u32 formatCount = 32;
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, ref formatCount, Buffer.Pointer(in formats)) != 0 || formatCount == 0) {
+        return false;
+    }
+    mut u32 colorFormat = ReadU32(in formats, 0);
+    mut u32 colorSpace = ReadU32(in formats, 4);
+    if (colorFormat == 0) {
+        colorFormat = 44;
+        colorSpace = 0;
+    }
+    mut i32 extentWidth = ReadU32(in caps, 8) as i32;
+    mut i32 extentHeight = ReadU32(in caps, 12) as i32;
+    if (extentWidth <= 0 || extentHeight <= 0) {
+        extentWidth = GetWord32(in state, SlotWidth()) as i32;
+        extentHeight = GetWord32(in state, SlotHeight()) as i32;
+    }
+    i32 minWidth = ReadU32(in caps, 16) as i32;
+    i32 minHeight = ReadU32(in caps, 20) as i32;
+    i32 maxWidth = ReadU32(in caps, 24) as i32;
+    i32 maxHeight = ReadU32(in caps, 28) as i32;
+    if (extentWidth < minWidth) { extentWidth = minWidth; }
+    if (extentHeight < minHeight) { extentHeight = minHeight; }
+    if (maxWidth > 0 && extentWidth > maxWidth) { extentWidth = maxWidth; }
+    if (maxHeight > 0 && extentHeight > maxHeight) { extentHeight = maxHeight; }
+    if (extentWidth <= 0 || extentHeight <= 0) { return false; }
+    SetWord32(ref state, SlotWidth(), extentWidth as u32);
+    SetWord32(ref state, SlotHeight(), extentHeight as u32);
+    u32 supportedComposite = ReadU32(in caps, 44);
+    mut u32 compositeAlpha = 1;
+    if ((supportedComposite & 1) == 0) {
+        if ((supportedComposite & 2) != 0) { compositeAlpha = 2; }
+        else if ((supportedComposite & 4) != 0) { compositeAlpha = 4; }
+        else if ((supportedComposite & 8) != 0) { compositeAlpha = 8; }
+        else { return false; }
+    }
+    mut buffer swapInfo = Buffer.New(104);
+    WriteU32(ref swapInfo, 0, 1000001000);
+    WriteU64(ref swapInfo, 24, surface);
+    WriteU32(ref swapInfo, 32, minImageCount);
+    WriteU32(ref swapInfo, 36, colorFormat);
+    WriteU32(ref swapInfo, 40, colorSpace);
+    WriteU32(ref swapInfo, 44, extentWidth as u32);
+    WriteU32(ref swapInfo, 48, extentHeight as u32);
+    WriteU32(ref swapInfo, 52, 1);
+    WriteU32(ref swapInfo, 56, 0x10);
+    WriteU32(ref swapInfo, 60, 0);
+    WriteU32(ref swapInfo, 80, ReadU32(in caps, 40));
+    WriteU32(ref swapInfo, 84, compositeAlpha);
+    WriteU32(ref swapInfo, 88, 2);
+    WriteU32(ref swapInfo, 92, 1);
+    mut u64 swapchain = 0;
+    if (vkCreateSwapchainKHR(device, Buffer.Pointer(in swapInfo), 0, ref swapchain) != 0 || swapchain == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotSwapchain(), swapchain);
+    SetWord32(ref state, SlotSwapFormat(), colorFormat);
+    mut buffer images = Buffer.New(16 * 8);
+    mut u32 imageCount = 16;
+    if (vkGetSwapchainImagesKHR(device, swapchain, ref imageCount, Buffer.Pointer(in images)) != 0 || imageCount == 0 || imageCount > 16) {
+        return false;
+    }
+    SetWord32(ref state, SlotImageCount(), imageCount);
+    mut u32 i = 0;
+    while (i < imageCount) {
+        u64 image = ReadU64(in images, (i as i32) * 8);
+        mut u64 view = 0;
+        if (!CreateImageView(device, image, colorFormat, 1, ref view)) {
+            return false;
+        }
+        SetWord(ref state, ArrayViews() + (i as i32), view);
+        i += 1;
+    }
+    return true;
+}
+
+private unsafe bool CreateDepthBuffer(ref buffer state, in buffer memoryProps) {
+    u64 device = GetWord(in state, SlotDevice());
+    u64 physical = GetWord(in state, SlotPhysical());
+    i32 width = GetWord32(in state, SlotWidth()) as i32;
+    i32 height = GetWord32(in state, SlotHeight()) as i32;
+    mut u32 depthFormat = 0;
+    mut buffer formatProps = Buffer.New(12);
+    vkGetPhysicalDeviceFormatProperties(physical, 126, Buffer.Pointer(in formatProps));
+    if ((ReadU32(in formatProps, 4) & 0x200) != 0) {
+        depthFormat = 126;
+    } else {
+        vkGetPhysicalDeviceFormatProperties(physical, 124, Buffer.Pointer(in formatProps));
+        if ((ReadU32(in formatProps, 4) & 0x200) != 0) {
+            depthFormat = 124;
+        } else {
+            return false;
+        }
+    }
+    mut u64 depthImage = 0;
+    mut u64 depthMemory = 0;
+    mut u64 depthView = 0;
+    if (!CreateImageAndView(device, in memoryProps, width, height, depthFormat, 0x20, 2,
+                            ref depthImage, ref depthMemory, ref depthView)) {
+        return false;
+    }
+    SetWord32(ref state, SlotDepthFormat(), depthFormat);
+    SetWord(ref state, SlotDepthImage(), depthImage);
+    SetWord(ref state, SlotDepthMemory(), depthMemory);
+    SetWord(ref state, SlotDepthView(), depthView);
+    return true;
+}
+
+private unsafe bool CreateRenderPass(ref buffer state) {
+    u64 device = GetWord(in state, SlotDevice());
+    u32 colorFormat = GetWord32(in state, SlotSwapFormat());
+    u32 depthFormat = GetWord32(in state, SlotDepthFormat());
+    bool offscreen = GetWord(in state, SlotOffscreen()) != 0;
+    mut u32 finalColorLayout = 1000001002;
+    if (offscreen) { finalColorLayout = 6; }
+    mut buffer attachments = Buffer.New(72);
+    WriteU32(ref attachments, 4, colorFormat);
+    WriteU32(ref attachments, 8, 1);
+    WriteU32(ref attachments, 12, 1);
+    WriteU32(ref attachments, 16, 0);
+    WriteU32(ref attachments, 20, 2);
+    WriteU32(ref attachments, 24, 2);
+    WriteU32(ref attachments, 28, 0);
+    WriteU32(ref attachments, 32, finalColorLayout);
+    WriteU32(ref attachments, 40, depthFormat);
+    WriteU32(ref attachments, 44, 1);
+    WriteU32(ref attachments, 48, 1);
+    WriteU32(ref attachments, 52, 0);
+    WriteU32(ref attachments, 56, 2);
+    WriteU32(ref attachments, 60, 2);
+    WriteU32(ref attachments, 64, 0);
+    WriteU32(ref attachments, 68, 3);
+    mut buffer colorRef = Buffer.New(8);
+    WriteU32(ref colorRef, 0, 0);
+    WriteU32(ref colorRef, 4, 2);
+    mut buffer depthRef = Buffer.New(8);
+    WriteU32(ref depthRef, 0, 1);
+    WriteU32(ref depthRef, 4, 3);
+    mut buffer subpasses = Buffer.New(72);
+    WriteU32(ref subpasses, 4, 0);
+    WriteU32(ref subpasses, 24, 1);
+    WriteU64(ref subpasses, 32, Buffer.Pointer(in colorRef));
+    WriteU64(ref subpasses, 48, Buffer.Pointer(in depthRef));
+    mut buffer dependencies = Buffer.New(56);
+    WriteU32(ref dependencies, 0, 0xFFFFFFFF);
+    WriteU32(ref dependencies, 4, 0);
+    WriteU32(ref dependencies, 8, 0x500);
+    WriteU32(ref dependencies, 12, 0x500);
+    WriteU32(ref dependencies, 16, 0);
+    WriteU32(ref dependencies, 20, 0x500);
+    WriteU32(ref dependencies, 28, 0);
+    WriteU32(ref dependencies, 32, 0xFFFFFFFF);
+    WriteU32(ref dependencies, 36, 0x500);
+    WriteU32(ref dependencies, 40, 0x2000);
+    WriteU32(ref dependencies, 44, 0x500);
+    WriteU32(ref dependencies, 48, 0);
+    mut buffer info = Buffer.New(64);
+    WriteU32(ref info, 0, 38);
+    WriteU32(ref info, 20, 2);
+    WriteU64(ref info, 24, Buffer.Pointer(in attachments));
+    WriteU32(ref info, 32, 1);
+    WriteU64(ref info, 40, Buffer.Pointer(in subpasses));
+    WriteU32(ref info, 48, 2);
+    WriteU64(ref info, 56, Buffer.Pointer(in dependencies));
+    mut u64 renderPass = 0;
+    if (vkCreateRenderPass(device, Buffer.Pointer(in info), 0, ref renderPass) != 0 || renderPass == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotRenderPass(), renderPass);
+    return true;
+}
+
+private unsafe bool CreateFramebuffers(ref buffer state) {
+    u64 device = GetWord(in state, SlotDevice());
+    u64 renderPass = GetWord(in state, SlotRenderPass());
+    u64 depthView = GetWord(in state, SlotDepthView());
+    i32 width = GetWord32(in state, SlotWidth()) as i32;
+    i32 height = GetWord32(in state, SlotHeight()) as i32;
+    i32 count = GetWord32(in state, SlotImageCount()) as i32;
+    bool offscreen = GetWord(in state, SlotOffscreen()) != 0;
+    mut i32 i = 0;
+    while (i < count) {
+        mut u64 colorView = GetWord(in state, ArrayViews() + i);
+        if (offscreen) { colorView = GetWord(in state, SlotColorView()); }
+        mut buffer attachments = Buffer.New(16);
+        WriteU64(ref attachments, 0, colorView);
+        WriteU64(ref attachments, 8, depthView);
+        mut buffer info = Buffer.New(64);
+        WriteU32(ref info, 0, 37);
+        WriteU64(ref info, 24, renderPass);
+        WriteU32(ref info, 32, 2);
+        WriteU64(ref info, 40, Buffer.Pointer(in attachments));
+        WriteU32(ref info, 48, width as u32);
+        WriteU32(ref info, 52, height as u32);
+        WriteU32(ref info, 56, 1);
+        mut u64 framebuffer = 0;
+        if (vkCreateFramebuffer(device, Buffer.Pointer(in info), 0, ref framebuffer) != 0 || framebuffer == 0) {
+            return false;
+        }
+        SetWord(ref state, ArrayFramebuffers() + i, framebuffer);
+        i += 1;
+    }
+    return true;
+}
+
+private unsafe bool CreatePipeline(ref buffer state) {
+    u64 device = GetWord(in state, SlotDevice());
+    u64 renderPass = GetWord(in state, SlotRenderPass());
+    mut buffer entryPoint = Buffer.New(5);
+    WriteCString(ref entryPoint, 0, "main");
+    mut buffer vertexCode = VertexShaderData();
+    mut buffer fragmentCode = FragmentShaderData();
+    mut buffer vertexModuleInfo = Buffer.New(40);
+    WriteU32(ref vertexModuleInfo, 0, 16);
+    WriteU64(ref vertexModuleInfo, 24, Buffer.Length(in vertexCode) as u64);
+    WriteU64(ref vertexModuleInfo, 32, Buffer.Pointer(in vertexCode));
+    mut u64 vertexModule = 0;
+    if (vkCreateShaderModule(device, Buffer.Pointer(in vertexModuleInfo), 0, ref vertexModule) != 0 || vertexModule == 0) {
+        return false;
+    }
+    mut buffer fragmentModuleInfo = Buffer.New(40);
+    WriteU32(ref fragmentModuleInfo, 0, 16);
+    WriteU64(ref fragmentModuleInfo, 24, Buffer.Length(in fragmentCode) as u64);
+    WriteU64(ref fragmentModuleInfo, 32, Buffer.Pointer(in fragmentCode));
+    mut u64 fragmentModule = 0;
+    if (vkCreateShaderModule(device, Buffer.Pointer(in fragmentModuleInfo), 0, ref fragmentModule) != 0 || fragmentModule == 0) {
+        vkDestroyShaderModule(device, vertexModule, 0);
+        return false;
+    }
+    u64 entryPointPtr = Buffer.Pointer(in entryPoint);
+    mut buffer stages = Buffer.New(96);
+    WriteU32(ref stages, 0, 18);
+    WriteU32(ref stages, 20, 1);
+    WriteU64(ref stages, 24, vertexModule);
+    WriteU64(ref stages, 32, entryPointPtr);
+    WriteU32(ref stages, 48, 18);
+    WriteU32(ref stages, 68, 16);
+    WriteU64(ref stages, 72, fragmentModule);
+    WriteU64(ref stages, 80, entryPointPtr);
+    mut buffer binding = Buffer.New(12);
+    WriteU32(ref binding, 0, 0);
+    WriteU32(ref binding, 4, 36);
+    WriteU32(ref binding, 8, 0);
+    mut buffer attributes = Buffer.New(48);
+    WriteU32(ref attributes, 0, 0);
+    WriteU32(ref attributes, 4, 0);
+    WriteU32(ref attributes, 8, 106);
+    WriteU32(ref attributes, 12, 0);
+    WriteU32(ref attributes, 16, 1);
+    WriteU32(ref attributes, 20, 0);
+    WriteU32(ref attributes, 24, 106);
+    WriteU32(ref attributes, 28, 12);
+    WriteU32(ref attributes, 32, 2);
+    WriteU32(ref attributes, 36, 0);
+    WriteU32(ref attributes, 40, 106);
+    WriteU32(ref attributes, 44, 24);
+    mut buffer vertexInput = Buffer.New(48);
+    WriteU32(ref vertexInput, 0, 19);
+    WriteU32(ref vertexInput, 20, 1);
+    WriteU64(ref vertexInput, 24, Buffer.Pointer(in binding));
+    WriteU32(ref vertexInput, 32, 3);
+    WriteU64(ref vertexInput, 40, Buffer.Pointer(in attributes));
+    mut buffer inputAssembly = Buffer.New(32);
+    WriteU32(ref inputAssembly, 0, 20);
+    WriteU32(ref inputAssembly, 20, 3);
+    mut buffer viewportState = Buffer.New(48);
+    WriteU32(ref viewportState, 0, 22);
+    WriteU32(ref viewportState, 20, 1);
+    WriteU32(ref viewportState, 32, 1);
+    mut buffer rasterization = Buffer.New(64);
+    WriteU32(ref rasterization, 0, 23);
+    WriteU32(ref rasterization, 56, 0x3F800000);
+    mut buffer multisample = Buffer.New(48);
+    WriteU32(ref multisample, 0, 24);
+    WriteU32(ref multisample, 20, 1);
+    mut buffer depthStencil = Buffer.New(104);
+    WriteU32(ref depthStencil, 0, 25);
+    WriteU32(ref depthStencil, 20, 1);
+    WriteU32(ref depthStencil, 24, 1);
+    WriteU32(ref depthStencil, 28, 1);
+    WriteU32(ref depthStencil, 100, 0x3F800000);
+    mut buffer colorAttachment = Buffer.New(32);
+    WriteU32(ref colorAttachment, 28, 0xF);
+    mut buffer colorBlend = Buffer.New(56);
+    WriteU32(ref colorBlend, 0, 26);
+    WriteU32(ref colorBlend, 28, 1);
+    WriteU64(ref colorBlend, 32, Buffer.Pointer(in colorAttachment));
+    mut buffer dynamicStates = Buffer.New(8);
+    WriteU32(ref dynamicStates, 0, 0);
+    WriteU32(ref dynamicStates, 4, 1);
+    mut buffer dynamicInfo = Buffer.New(32);
+    WriteU32(ref dynamicInfo, 0, 27);
+    WriteU32(ref dynamicInfo, 20, 2);
+    WriteU64(ref dynamicInfo, 24, Buffer.Pointer(in dynamicStates));
+    mut buffer pushRange = Buffer.New(12);
+    WriteU32(ref pushRange, 0, 1);
+    WriteU32(ref pushRange, 4, 0);
+    WriteU32(ref pushRange, 8, 128);
+    mut buffer layoutInfo = Buffer.New(48);
+    WriteU32(ref layoutInfo, 0, 30);
+    WriteU32(ref layoutInfo, 32, 1);
+    WriteU64(ref layoutInfo, 40, Buffer.Pointer(in pushRange));
+    mut u64 layout = 0;
+    if (vkCreatePipelineLayout(device, Buffer.Pointer(in layoutInfo), 0, ref layout) != 0 || layout == 0) {
+        vkDestroyShaderModule(device, vertexModule, 0);
+        vkDestroyShaderModule(device, fragmentModule, 0);
+        return false;
+    }
+    mut buffer pipelineInfo = Buffer.New(144);
+    WriteU32(ref pipelineInfo, 0, 28);
+    WriteU32(ref pipelineInfo, 20, 2);
+    WriteU64(ref pipelineInfo, 24, Buffer.Pointer(in stages));
+    WriteU64(ref pipelineInfo, 32, Buffer.Pointer(in vertexInput));
+    WriteU64(ref pipelineInfo, 40, Buffer.Pointer(in inputAssembly));
+    WriteU64(ref pipelineInfo, 56, Buffer.Pointer(in viewportState));
+    WriteU64(ref pipelineInfo, 64, Buffer.Pointer(in rasterization));
+    WriteU64(ref pipelineInfo, 72, Buffer.Pointer(in multisample));
+    WriteU64(ref pipelineInfo, 80, Buffer.Pointer(in depthStencil));
+    WriteU64(ref pipelineInfo, 88, Buffer.Pointer(in colorBlend));
+    WriteU64(ref pipelineInfo, 96, Buffer.Pointer(in dynamicInfo));
+    WriteU64(ref pipelineInfo, 104, layout);
+    WriteU64(ref pipelineInfo, 112, renderPass);
+    WriteU32(ref pipelineInfo, 120, 0);
+    WriteU32(ref pipelineInfo, 136, 0xFFFFFFFF);
+    mut u64 pipeline = 0;
+    i32 result = vkCreateGraphicsPipelines(device, 0, 1, Buffer.Pointer(in pipelineInfo), 0, ref pipeline);
+    vkDestroyShaderModule(device, vertexModule, 0);
+    vkDestroyShaderModule(device, fragmentModule, 0);
+    if (result != 0 || pipeline == 0) {
+        vkDestroyPipelineLayout(device, layout, 0);
+        return false;
+    }
+    SetWord(ref state, SlotPipelineLayout(), layout);
+    SetWord(ref state, SlotPipeline(), pipeline);
+    return true;
+}
+
+private unsafe bool CreateVertexBuffer(ref buffer state, in buffer memoryProps, in buffer vertices) {
+    u64 device = GetWord(in state, SlotDevice());
+    i32 byteLength = Buffer.Length(in vertices);
+    u64 bytes = byteLength as u64;
+    mut u64 buffer = 0;
+    mut u64 memory = 0;
+    if (!CreateBufferResource(device, in memoryProps, bytes, 0x80, 6, ref buffer, ref memory)) {
+        return false;
+    }
+    if (!WriteMappedBuffer(device, memory, bytes, Buffer.Pointer(in vertices))) {
+        vkFreeMemory(device, memory, 0);
+        vkDestroyBuffer(device, buffer, 0);
+        return false;
+    }
+    SetWord(ref state, SlotVertexBuffer(), buffer);
+    SetWord(ref state, SlotVertexMemory(), memory);
+    SetWord32(ref state, SlotVertexCount(), (byteLength / 36) as u32);
+    return true;
+}
+
+private unsafe bool CreateSynchronization(ref buffer state, in buffer memoryProps) {
+    u64 device = GetWord(in state, SlotDevice());
+    if (GetWord(in state, SlotWindow()) == 0) {
+        u64 size = (GetWord32(in state, SlotWidth()) as u64) * (GetWord32(in state, SlotHeight()) as u64) * 4;
+        mut u64 buffer = 0;
+        mut u64 memory = 0;
+        if (!CreateBufferResource(device, in memoryProps, size, 1, 6, ref buffer, ref memory)) {
+            return false;
+        }
+        SetWord(ref state, SlotReadbackBuffer(), buffer);
+        SetWord(ref state, SlotReadbackMemory(), memory);
+        return true;
+    }
+    mut buffer info = Buffer.New(24);
+    WriteU32(ref info, 0, 9);
+    mut u64 imageSemaphore = 0;
+    if (vkCreateSemaphore(device, Buffer.Pointer(in info), 0, ref imageSemaphore) != 0 || imageSemaphore == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotImageSemaphore(), imageSemaphore);
+    mut u64 renderSemaphore = 0;
+    if (vkCreateSemaphore(device, Buffer.Pointer(in info), 0, ref renderSemaphore) != 0 || renderSemaphore == 0) {
+        return false;
+    }
+    SetWord(ref state, SlotRenderSemaphore(), renderSemaphore);
+    return true;
+}
+
+private unsafe void DestroyHandleState(ref buffer state) {
+    if (Buffer.Length(in state) < StateBytes()) { return; }
+    u64 device = GetWord(in state, SlotDevice());
+    if (device != 0) {
+        vkDeviceWaitIdle(device);
+    }
+    if (device != 0) {
+        u64 pipeline = GetWord(in state, SlotPipeline());
+        if (pipeline != 0) { vkDestroyPipeline(device, pipeline, 0); }
+        u64 layout = GetWord(in state, SlotPipelineLayout());
+        if (layout != 0) { vkDestroyPipelineLayout(device, layout, 0); }
+        mut i32 count = GetWord32(in state, SlotImageCount()) as i32;
+        bool offscreen = GetWord(in state, SlotOffscreen()) != 0;
+        if (offscreen) { count = 1; }
+        mut i32 i = 0;
+        while (i < count) {
+            u64 framebuffer = GetWord(in state, ArrayFramebuffers() + i);
+            if (framebuffer != 0) { vkDestroyFramebuffer(device, framebuffer, 0); }
+            i += 1;
+        }
+        u64 renderPass = GetWord(in state, SlotRenderPass());
+        if (renderPass != 0) { vkDestroyRenderPass(device, renderPass, 0); }
+        u64 depthView = GetWord(in state, SlotDepthView());
+        if (depthView != 0) { vkDestroyImageView(device, depthView, 0); }
+        u64 depthImage = GetWord(in state, SlotDepthImage());
+        if (depthImage != 0) { vkDestroyImage(device, depthImage, 0); }
+        u64 depthMemory = GetWord(in state, SlotDepthMemory());
+        if (depthMemory != 0) { vkFreeMemory(device, depthMemory, 0); }
+        if (offscreen) {
+            u64 colorView = GetWord(in state, SlotColorView());
+            if (colorView != 0) { vkDestroyImageView(device, colorView, 0); }
+            u64 colorImage = GetWord(in state, SlotColorImage());
+            if (colorImage != 0) { vkDestroyImage(device, colorImage, 0); }
+            u64 colorMemory = GetWord(in state, SlotColorMemory());
+            if (colorMemory != 0) { vkFreeMemory(device, colorMemory, 0); }
+        } else {
+            i = 0;
+            while (i < count) {
+                u64 view = GetWord(in state, ArrayViews() + i);
+                if (view != 0) { vkDestroyImageView(device, view, 0); }
+                i += 1;
+            }
+            u64 swapchain = GetWord(in state, SlotSwapchain());
+            if (swapchain != 0) { vkDestroySwapchainKHR(device, swapchain, 0); }
+        }
+        u64 vertexBuffer = GetWord(in state, SlotVertexBuffer());
+        if (vertexBuffer != 0) { vkDestroyBuffer(device, vertexBuffer, 0); }
+        u64 vertexMemory = GetWord(in state, SlotVertexMemory());
+        if (vertexMemory != 0) { vkFreeMemory(device, vertexMemory, 0); }
+        u64 readbackBuffer = GetWord(in state, SlotReadbackBuffer());
+        if (readbackBuffer != 0) { vkDestroyBuffer(device, readbackBuffer, 0); }
+        u64 readbackMemory = GetWord(in state, SlotReadbackMemory());
+        if (readbackMemory != 0) { vkFreeMemory(device, readbackMemory, 0); }
+        u64 imageSemaphore = GetWord(in state, SlotImageSemaphore());
+        if (imageSemaphore != 0) { vkDestroySemaphore(device, imageSemaphore, 0); }
+        u64 renderSemaphore = GetWord(in state, SlotRenderSemaphore());
+        if (renderSemaphore != 0) { vkDestroySemaphore(device, renderSemaphore, 0); }
+        u64 commandPool = GetWord(in state, SlotCommandPool());
+        if (commandPool != 0) { vkDestroyCommandPool(device, commandPool, 0); }
+        vkDestroyDevice(device, 0);
+    }
+    u64 instance = GetWord(in state, SlotInstance());
+    if (instance != 0) {
+        u64 surface = GetWord(in state, SlotSurface());
+        if (surface != 0) { vkDestroySurfaceKHR(instance, surface, 0); }
+        vkDestroyInstance(instance, 0);
+    }
+    mut i32 i = 0;
+    while (i < 112) {
+        SetWord(ref state, i, 0);
+        i += 1;
+    }
+}
+
+private unsafe buffer CreateInternal(u64 window, i32 width, i32 height, in buffer vertices, bool offscreen) {
+    mut buffer state = Buffer.New(StateBytes());
+    SetWord(ref state, SlotWindow(), window);
+    SetWord(ref state, SlotWidth(), width as u64);
+    SetWord(ref state, SlotHeight(), height as u64);
+    SetWord(ref state, SlotOffscreen(), offscreen ? 1 : 0);
+    mut bool ok = true;
+    if (ok) { ok = CreateInstance(ref state); }
+    if (ok) { ok = SelectPhysicalDevice(ref state); }
+    if (ok) { ok = CreateDevice(ref state); }
+    mut buffer memoryProps = Buffer.New(520);
+    if (ok) {
+        vkGetPhysicalDeviceMemoryProperties(GetWord(in state, SlotPhysical()), Buffer.Pointer(in memoryProps));
+    }
+    if (ok) { ok = CreateSwapchainResources(ref state, in memoryProps); }
+    if (ok) { ok = CreateDepthBuffer(ref state, in memoryProps); }
+    if (ok) { ok = CreateRenderPass(ref state); }
+    if (ok) { ok = CreateFramebuffers(ref state); }
+    if (ok) { ok = CreatePipeline(ref state); }
+    if (ok) { ok = CreateVertexBuffer(ref state, in memoryProps, in vertices); }
+    if (ok) { ok = CreateSynchronization(ref state, in memoryProps); }
+    if (!ok) {
+        DestroyHandleState(ref state);
+        return Buffer.New(0);
+    }
+    return state;
+}
+
+public buffer CreateWindow(u64 window, i32 width, i32 height, in buffer vertices) {
+    if (window == 0 || width <= 0 || height <= 0 || Buffer.Length(in vertices) <= 0 || Buffer.Length(in vertices) % 36 != 0) {
+        return Buffer.New(0);
+    }
+    unsafe { return CreateInternal(window, width, height, in vertices, false); }
+}
+
+public buffer CreateOffscreen(i32 width, i32 height, in buffer vertices) {
+    if (width <= 0 || height <= 0 || Buffer.Length(in vertices) <= 0 || Buffer.Length(in vertices) % 36 != 0) {
+        return Buffer.New(0);
+    }
+    unsafe { return CreateInternal(0, width, height, in vertices, true); }
+}
+
+public bool Frame(ref buffer state, in buffer pushConstants) {
+    unsafe {
+    if (Buffer.Length(in state) < StateBytes() || Buffer.Length(in pushConstants) < 128) { return false; }
+    u64 device = GetWord(in state, SlotDevice());
+    u64 queue = GetWord(in state, SlotQueue());
+    u64 commandBuffer = GetWord(in state, SlotCommandBuffer());
+    u64 renderPass = GetWord(in state, SlotRenderPass());
+    u64 pipeline = GetWord(in state, SlotPipeline());
+    u64 layout = GetWord(in state, SlotPipelineLayout());
+    u64 vertexBuffer = GetWord(in state, SlotVertexBuffer());
+    u32 vertexCount = GetWord32(in state, SlotVertexCount());
+    i32 width = GetWord32(in state, SlotWidth()) as i32;
+    i32 height = GetWord32(in state, SlotHeight()) as i32;
+    bool offscreen = GetWord(in state, SlotOffscreen()) != 0;
+    if (device == 0 || queue == 0 || commandBuffer == 0 || renderPass == 0 || pipeline == 0 || layout == 0 || vertexBuffer == 0 || width <= 0 || height <= 0) {
+        return false;
+    }
+    mut u64 framebuffer = 0;
+    mut u32 imageIndex = 0;
+    mut u64 renderSemaphore = 0;
+    if (!offscreen) {
+        u64 swapchain = GetWord(in state, SlotSwapchain());
+        u64 imageSemaphore = GetWord(in state, SlotImageSemaphore());
+        renderSemaphore = GetWord(in state, SlotRenderSemaphore());
+        mut u32 acquired = 0;
+        i32 acquireResult = vkAcquireNextImageKHR(device, swapchain, 0xFFFFFFFFFFFFFFFF, imageSemaphore, 0, ref acquired);
+        if ((acquireResult != 0 && acquireResult != 1000001003) || acquired >= GetWord32(in state, SlotImageCount())) {
+            return false;
+        }
+        imageIndex = acquired;
+        framebuffer = GetWord(in state, ArrayFramebuffers() + (imageIndex as i32));
+    } else {
+        framebuffer = GetWord(in state, ArrayFramebuffers());
+    }
+    if (framebuffer == 0) { return false; }
+    if (vkResetCommandBuffer(commandBuffer, 0) != 0) { return false; }
+    mut buffer beginInfo = Buffer.New(32);
+    WriteU32(ref beginInfo, 0, 42);
+    WriteU32(ref beginInfo, 16, 1);
+    if (vkBeginCommandBuffer(commandBuffer, Buffer.Pointer(in beginInfo)) != 0) { return false; }
+    mut buffer hostBarrier = Buffer.New(24);
+    WriteU32(ref hostBarrier, 0, 46);
+    WriteU32(ref hostBarrier, 16, 0x4000);
+    WriteU32(ref hostBarrier, 20, 4);
+    vkCmdPipelineBarrier(commandBuffer, 0x4000, 4, 0, 1, Buffer.Pointer(in hostBarrier), 0, 0, 0, 0);
+    mut buffer viewport = Buffer.New(24);
+    WriteF32(ref viewport, 0, 0.0);
+    WriteF32(ref viewport, 4, 0.0);
+    WriteF32(ref viewport, 8, width as f32);
+    WriteF32(ref viewport, 12, height as f32);
+    WriteF32(ref viewport, 16, 0.0);
+    WriteF32(ref viewport, 20, 1.0);
+    vkCmdSetViewport(commandBuffer, 0, 1, Buffer.Pointer(in viewport));
+    mut buffer scissor = Buffer.New(16);
+    WriteU32(ref scissor, 0, 0);
+    WriteU32(ref scissor, 4, 0);
+    WriteU32(ref scissor, 8, width as u32);
+    WriteU32(ref scissor, 12, height as u32);
+    vkCmdSetScissor(commandBuffer, 0, 1, Buffer.Pointer(in scissor));
+    mut buffer clearValues = Buffer.New(32);
+    WriteF32(ref clearValues, 0, 0.035);
+    WriteF32(ref clearValues, 4, 0.028);
+    WriteF32(ref clearValues, 8, 0.050);
+    WriteF32(ref clearValues, 12, 1.0);
+    WriteF32(ref clearValues, 16, 1.0);
+    WriteF32(ref clearValues, 20, 0.0);
+    mut buffer passInfo = Buffer.New(64);
+    WriteU32(ref passInfo, 0, 43);
+    WriteU64(ref passInfo, 16, renderPass);
+    WriteU64(ref passInfo, 24, framebuffer);
+    WriteU32(ref passInfo, 32, 0);
+    WriteU32(ref passInfo, 36, 0);
+    WriteU32(ref passInfo, 40, width as u32);
+    WriteU32(ref passInfo, 44, height as u32);
+    WriteU32(ref passInfo, 48, 2);
+    WriteU64(ref passInfo, 56, Buffer.Pointer(in clearValues));
+    vkCmdBeginRenderPass(commandBuffer, Buffer.Pointer(in passInfo), 0);
+    vkCmdBindPipeline(commandBuffer, 0, pipeline);
+    mut buffer vertexBuffers = Buffer.New(8);
+    WriteU64(ref vertexBuffers, 0, vertexBuffer);
+    mut buffer vertexOffsets = Buffer.New(8);
+    WriteU64(ref vertexOffsets, 0, 0);
+    vkCmdBindVertexBuffers(commandBuffer, 0, 1, Buffer.Pointer(in vertexBuffers), Buffer.Pointer(in vertexOffsets));
+    vkCmdPushConstants(commandBuffer, layout, 1, 0, 128, Buffer.Pointer(in pushConstants));
+    vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
+    vkCmdEndRenderPass(commandBuffer);
+    if (offscreen) {
+        mut buffer colorBarrier = Buffer.New(24);
+        WriteU32(ref colorBarrier, 0, 46);
+        WriteU32(ref colorBarrier, 16, 0x100);
+        WriteU32(ref colorBarrier, 20, 0x800);
+        vkCmdPipelineBarrier(commandBuffer, 0x400, 0x1000, 0, 1, Buffer.Pointer(in colorBarrier), 0, 0, 0, 0);
+        mut buffer region = Buffer.New(56);
+        WriteU64(ref region, 0, 0);
+        WriteU32(ref region, 16, 1);
+        WriteU32(ref region, 20, 0);
+        WriteU32(ref region, 24, 0);
+        WriteU32(ref region, 28, 1);
+        WriteU32(ref region, 32, 0);
+        WriteU32(ref region, 36, 0);
+        WriteU32(ref region, 40, 0);
+        WriteU32(ref region, 44, width as u32);
+        WriteU32(ref region, 48, height as u32);
+        WriteU32(ref region, 52, 1);
+        vkCmdCopyImageToBuffer(commandBuffer, GetWord(in state, SlotColorImage()), 6,
+                               GetWord(in state, SlotReadbackBuffer()), 1, Buffer.Pointer(in region));
+        mut buffer readBarrier = Buffer.New(24);
+        WriteU32(ref readBarrier, 0, 46);
+        WriteU32(ref readBarrier, 16, 0x1000);
+        WriteU32(ref readBarrier, 20, 0x2000);
+        vkCmdPipelineBarrier(commandBuffer, 0x1000, 0x4000, 0, 1, Buffer.Pointer(in readBarrier), 0, 0, 0, 0);
+    }
+    if (vkEndCommandBuffer(commandBuffer) != 0) { return false; }
+    mut buffer commandArray = Buffer.New(8);
+    WriteU64(ref commandArray, 0, commandBuffer);
+    mut buffer submitInfo = Buffer.New(72);
+    WriteU32(ref submitInfo, 0, 4);
+    WriteU32(ref submitInfo, 40, 1);
+    WriteU64(ref submitInfo, 48, Buffer.Pointer(in commandArray));
+    if (!offscreen) {
+        mut buffer waitSemaphore = Buffer.New(8);
+        WriteU64(ref waitSemaphore, 0, GetWord(in state, SlotImageSemaphore()));
+        mut buffer waitStage = Buffer.New(4);
+        WriteU32(ref waitStage, 0, 0x400);
+        mut buffer signalSemaphore = Buffer.New(8);
+        WriteU64(ref signalSemaphore, 0, renderSemaphore);
+        WriteU32(ref submitInfo, 16, 1);
+        WriteU64(ref submitInfo, 24, Buffer.Pointer(in waitSemaphore));
+        WriteU64(ref submitInfo, 32, Buffer.Pointer(in waitStage));
+        WriteU32(ref submitInfo, 56, 1);
+        WriteU64(ref submitInfo, 64, Buffer.Pointer(in signalSemaphore));
+        if (vkQueueSubmit(queue, 1, Buffer.Pointer(in submitInfo), 0) != 0) { return false; }
+        mut buffer swapchainArray = Buffer.New(8);
+        WriteU64(ref swapchainArray, 0, GetWord(in state, SlotSwapchain()));
+        mut buffer imageIndexValue = Buffer.New(4);
+        WriteU32(ref imageIndexValue, 0, imageIndex);
+        mut buffer presentInfo = Buffer.New(64);
+        WriteU32(ref presentInfo, 0, 1000001001);
+        WriteU32(ref presentInfo, 16, 1);
+        WriteU64(ref presentInfo, 24, Buffer.Pointer(in signalSemaphore));
+        WriteU32(ref presentInfo, 32, 1);
+        WriteU64(ref presentInfo, 40, Buffer.Pointer(in swapchainArray));
+        WriteU64(ref presentInfo, 48, Buffer.Pointer(in imageIndexValue));
+        i32 presentResult = vkQueuePresentKHR(queue, Buffer.Pointer(in presentInfo));
+        if (vkQueueWaitIdle(queue) != 0) { return false; }
+        return presentResult == 0 || presentResult == 1000001003;
+    }
+    if (vkQueueSubmit(queue, 1, Buffer.Pointer(in submitInfo), 0) != 0) { return false; }
+    return vkQueueWaitIdle(queue) == 0;
+    }}
+
+public bool ReadPixels(in buffer state, ref buffer pixels) {
+    unsafe {
+    if (Buffer.Length(in state) < StateBytes()) { return false; }
+    if (GetWord(in state, SlotOffscreen()) == 0) { return false; }
+    i32 width = GetWord32(in state, SlotWidth()) as i32;
+    i32 height = GetWord32(in state, SlotHeight()) as i32;
+    i32 bytes = width * height * 4;
+    if (Buffer.Length(in pixels) < bytes) { return false; }
+    u64 device = GetWord(in state, SlotDevice());
+    u64 memory = GetWord(in state, SlotReadbackMemory());
+    u64 size = bytes as u64;
+    mut u64 mapped = 0;
+    if (vkMapMemory(device, memory, 0, size, 0, ref mapped) != 0 || mapped == 0) { return false; }
+    memcpy(Buffer.Pointer(in pixels), mapped, size);
+    vkUnmapMemory(device, memory);
+    return true;
+    }}
+
+public void Destroy(ref buffer state) {
+    unsafe {
+    if (Buffer.Length(in state) < StateBytes()) { return; }
+    DestroyHandleState(ref state);
+    }}
+
+public f32 Sqrt(f32 value) {
+    if (value <= 0.0) { return 0.0; }
+    mut f32 guess = value;
+    if (guess < 1.0) { guess = 1.0; }
+    mut i32 i = 0;
+    while (i < 16) {
+        guess = (guess + value / guess) * 0.5;
+        i += 1;
+    }
+    return guess;
+}
+
+public f32 Sin(f32 angle) {
+    mut f32 x = angle;
+    f32 pi = 3.141592653589793;
+    f32 twoPi = 6.283185307179586;
+    while (x > pi) { x -= twoPi; }
+    while (x < -pi) { x += twoPi; }
+    mut f32 sign = 1.0;
+    if (x > 1.5707963267948966) {
+        x = pi - x;
+    } else if (x < -1.5707963267948966) {
+        x = x + pi;
+        sign = -1.0;
+    }
+    f32 x2 = x * x;
+    f32 poly = 1.0 + x2 * (-0.16666667 + x2 * (0.008333334 + x2 * (-0.0001984127 + x2 * 0.0000027557319)));
+    return sign * x * poly;
+}
+
+public f32 Cos(f32 angle) => Sin(angle + 1.5707963267948966);
+
+public f32 Radians(f32 degrees) => degrees * 0.017453292519943295;
+
+public void WriteIdentity(ref buffer out, i32 offset) {
+    mut i32 i = 0;
+    while (i < 16) {
+        WriteF32(ref out, offset + i * 4, 0.0);
+        i += 1;
+    }
+    WriteF32(ref out, offset, 1.0);
+    WriteF32(ref out, offset + 20, 1.0);
+    WriteF32(ref out, offset + 40, 1.0);
+    WriteF32(ref out, offset + 60, 1.0);
+}
+
+public void WritePerspective(ref buffer out, i32 offset, f32 fovY, f32 aspect, f32 nearPlane, f32 farPlane) {
+    mut i32 i = 0;
+    while (i < 16) {
+        WriteF32(ref out, offset + i * 4, 0.0);
+        i += 1;
+    }
+    f32 half = fovY * 0.5;
+    f32 f = Cos(half) / Sin(half);
+    f32 range = nearPlane - farPlane;
+    WriteF32(ref out, offset, f / aspect);
+    WriteF32(ref out, offset + 20, -f);
+    WriteF32(ref out, offset + 40, farPlane / range);
+    WriteF32(ref out, offset + 44, -1.0);
+    WriteF32(ref out, offset + 56, (farPlane * nearPlane) / range);
+}
+
+public void WriteLookAt(ref buffer out, i32 offset, f32 eyeX, f32 eyeY, f32 eyeZ,
+                        f32 targetX, f32 targetY, f32 targetZ, f32 upX, f32 upY, f32 upZ) {
+    mut f32 fx = targetX - eyeX;
+    mut f32 fy = targetY - eyeY;
+    mut f32 fz = targetZ - eyeZ;
+    f32 fl = Sqrt(fx * fx + fy * fy + fz * fz);
+    fx = fx / fl;
+    fy = fy / fl;
+    fz = fz / fl;
+    mut f32 sx = fy * upZ - fz * upY;
+    mut f32 sy = fz * upX - fx * upZ;
+    mut f32 sz = fx * upY - fy * upX;
+    f32 sl = Sqrt(sx * sx + sy * sy + sz * sz);
+    sx = sx / sl;
+    sy = sy / sl;
+    sz = sz / sl;
+    f32 ux = sy * fz - sz * fy;
+    f32 uy = sz * fx - sx * fz;
+    f32 uz = sx * fy - sy * fx;
+    mut i32 i = 0;
+    while (i < 16) {
+        WriteF32(ref out, offset + i * 4, 0.0);
+        i += 1;
+    }
+    WriteF32(ref out, offset, sx);
+    WriteF32(ref out, offset + 4, ux);
+    WriteF32(ref out, offset + 8, -fx);
+    WriteF32(ref out, offset + 16, sy);
+    WriteF32(ref out, offset + 20, uy);
+    WriteF32(ref out, offset + 24, -fy);
+    WriteF32(ref out, offset + 32, sz);
+    WriteF32(ref out, offset + 36, uz);
+    WriteF32(ref out, offset + 40, -fz);
+    WriteF32(ref out, offset + 48, -(sx * eyeX + sy * eyeY + sz * eyeZ));
+    WriteF32(ref out, offset + 52, -(ux * eyeX + uy * eyeY + uz * eyeZ));
+    WriteF32(ref out, offset + 56, fx * eyeX + fy * eyeY + fz * eyeZ);
+    WriteF32(ref out, offset + 60, 1.0);
+}
+
+public void WriteRotationY(ref buffer out, i32 offset, f32 angle) {
+    WriteIdentity(ref out, offset);
+    f32 c = Cos(angle);
+    f32 s = Sin(angle);
+    WriteF32(ref out, offset, c);
+    WriteF32(ref out, offset + 8, -s);
+    WriteF32(ref out, offset + 32, s);
+    WriteF32(ref out, offset + 40, c);
+}
+
+public void WriteRotationX(ref buffer out, i32 offset, f32 angle) {
+    WriteIdentity(ref out, offset);
+    f32 c = Cos(angle);
+    f32 s = Sin(angle);
+    WriteF32(ref out, offset + 20, c);
+    WriteF32(ref out, offset + 24, s);
+    WriteF32(ref out, offset + 36, -s);
+    WriteF32(ref out, offset + 40, c);
+}
+
+public void WriteTranslation(ref buffer out, i32 offset, f32 x, f32 y, f32 z) {
+    WriteIdentity(ref out, offset);
+    WriteF32(ref out, offset + 48, x);
+    WriteF32(ref out, offset + 52, y);
+    WriteF32(ref out, offset + 56, z);
+}
+
+public void WriteMultiply(ref buffer out, i32 outOffset, in buffer left, i32 leftOffset, in buffer right, i32 rightOffset) {
+    mut i32 column = 0;
+    while (column < 4) {
+        mut i32 row = 0;
+        while (row < 4) {
+            mut f32 sum = 0.0;
+            mut i32 k = 0;
+            while (k < 4) {
+                sum += ReadF32(in left, leftOffset + (k * 4 + row) * 4) *
+                       ReadF32(in right, rightOffset + (column * 4 + k) * 4);
+                k += 1;
+            }
+            WriteF32(ref out, outOffset + (column * 4 + row) * 4, sum);
+            row += 1;
+        }
+        column += 1;
+    }
+}
+private buffer VertexShaderData() {
+    mut buffer code = Buffer.New(1380);
+    Buffer.Write32(ref code, 0, 119734787); Buffer.Write32(ref code, 4, 65536); Buffer.Write32(ref code, 8, 851979); Buffer.Write32(ref code, 12, 54);
+    Buffer.Write32(ref code, 16, 0); Buffer.Write32(ref code, 20, 131089); Buffer.Write32(ref code, 24, 1); Buffer.Write32(ref code, 28, 393227);
+    Buffer.Write32(ref code, 32, 1); Buffer.Write32(ref code, 36, 1280527431); Buffer.Write32(ref code, 40, 1685353262); Buffer.Write32(ref code, 44, 808793134);
+    Buffer.Write32(ref code, 48, 0); Buffer.Write32(ref code, 52, 196622); Buffer.Write32(ref code, 56, 0); Buffer.Write32(ref code, 60, 1);
+    Buffer.Write32(ref code, 64, 720911); Buffer.Write32(ref code, 68, 0); Buffer.Write32(ref code, 72, 4); Buffer.Write32(ref code, 76, 1852399981);
+    Buffer.Write32(ref code, 80, 0); Buffer.Write32(ref code, 84, 13); Buffer.Write32(ref code, 88, 25); Buffer.Write32(ref code, 92, 36);
+    Buffer.Write32(ref code, 96, 48); Buffer.Write32(ref code, 100, 51); Buffer.Write32(ref code, 104, 52); Buffer.Write32(ref code, 108, 196679);
+    Buffer.Write32(ref code, 112, 11); Buffer.Write32(ref code, 116, 2); Buffer.Write32(ref code, 120, 327752); Buffer.Write32(ref code, 124, 11);
+    Buffer.Write32(ref code, 128, 0); Buffer.Write32(ref code, 132, 11); Buffer.Write32(ref code, 136, 0); Buffer.Write32(ref code, 140, 327752);
+    Buffer.Write32(ref code, 144, 11); Buffer.Write32(ref code, 148, 1); Buffer.Write32(ref code, 152, 11); Buffer.Write32(ref code, 156, 1);
+    Buffer.Write32(ref code, 160, 327752); Buffer.Write32(ref code, 164, 11); Buffer.Write32(ref code, 168, 2); Buffer.Write32(ref code, 172, 11);
+    Buffer.Write32(ref code, 176, 3); Buffer.Write32(ref code, 180, 327752); Buffer.Write32(ref code, 184, 11); Buffer.Write32(ref code, 188, 3);
+    Buffer.Write32(ref code, 192, 11); Buffer.Write32(ref code, 196, 4); Buffer.Write32(ref code, 200, 196679); Buffer.Write32(ref code, 204, 17);
+    Buffer.Write32(ref code, 208, 2); Buffer.Write32(ref code, 212, 262216); Buffer.Write32(ref code, 216, 17); Buffer.Write32(ref code, 220, 0);
+    Buffer.Write32(ref code, 224, 5); Buffer.Write32(ref code, 228, 327752); Buffer.Write32(ref code, 232, 17); Buffer.Write32(ref code, 236, 0);
+    Buffer.Write32(ref code, 240, 7); Buffer.Write32(ref code, 244, 16); Buffer.Write32(ref code, 248, 327752); Buffer.Write32(ref code, 252, 17);
+    Buffer.Write32(ref code, 256, 0); Buffer.Write32(ref code, 260, 35); Buffer.Write32(ref code, 264, 0); Buffer.Write32(ref code, 268, 262216);
+    Buffer.Write32(ref code, 272, 17); Buffer.Write32(ref code, 276, 1); Buffer.Write32(ref code, 280, 5); Buffer.Write32(ref code, 284, 327752);
+    Buffer.Write32(ref code, 288, 17); Buffer.Write32(ref code, 292, 1); Buffer.Write32(ref code, 296, 7); Buffer.Write32(ref code, 300, 16);
+    Buffer.Write32(ref code, 304, 327752); Buffer.Write32(ref code, 308, 17); Buffer.Write32(ref code, 312, 1); Buffer.Write32(ref code, 316, 35);
+    Buffer.Write32(ref code, 320, 64); Buffer.Write32(ref code, 324, 262215); Buffer.Write32(ref code, 328, 25); Buffer.Write32(ref code, 332, 30);
+    Buffer.Write32(ref code, 336, 0); Buffer.Write32(ref code, 340, 262215); Buffer.Write32(ref code, 344, 36); Buffer.Write32(ref code, 348, 30);
+    Buffer.Write32(ref code, 352, 1); Buffer.Write32(ref code, 356, 262215); Buffer.Write32(ref code, 360, 48); Buffer.Write32(ref code, 364, 30);
+    Buffer.Write32(ref code, 368, 1); Buffer.Write32(ref code, 372, 262215); Buffer.Write32(ref code, 376, 51); Buffer.Write32(ref code, 380, 30);
+    Buffer.Write32(ref code, 384, 0); Buffer.Write32(ref code, 388, 262215); Buffer.Write32(ref code, 392, 52); Buffer.Write32(ref code, 396, 30);
+    Buffer.Write32(ref code, 400, 2); Buffer.Write32(ref code, 404, 131091); Buffer.Write32(ref code, 408, 2); Buffer.Write32(ref code, 412, 196641);
+    Buffer.Write32(ref code, 416, 3); Buffer.Write32(ref code, 420, 2); Buffer.Write32(ref code, 424, 196630); Buffer.Write32(ref code, 428, 6);
+    Buffer.Write32(ref code, 432, 32); Buffer.Write32(ref code, 436, 262167); Buffer.Write32(ref code, 440, 7); Buffer.Write32(ref code, 444, 6);
+    Buffer.Write32(ref code, 448, 4); Buffer.Write32(ref code, 452, 262165); Buffer.Write32(ref code, 456, 8); Buffer.Write32(ref code, 460, 32);
+    Buffer.Write32(ref code, 464, 0); Buffer.Write32(ref code, 468, 262187); Buffer.Write32(ref code, 472, 8); Buffer.Write32(ref code, 476, 9);
+    Buffer.Write32(ref code, 480, 1); Buffer.Write32(ref code, 484, 262172); Buffer.Write32(ref code, 488, 10); Buffer.Write32(ref code, 492, 6);
+    Buffer.Write32(ref code, 496, 9); Buffer.Write32(ref code, 500, 393246); Buffer.Write32(ref code, 504, 11); Buffer.Write32(ref code, 508, 7);
+    Buffer.Write32(ref code, 512, 6); Buffer.Write32(ref code, 516, 10); Buffer.Write32(ref code, 520, 10); Buffer.Write32(ref code, 524, 262176);
+    Buffer.Write32(ref code, 528, 12); Buffer.Write32(ref code, 532, 3); Buffer.Write32(ref code, 536, 11); Buffer.Write32(ref code, 540, 262203);
+    Buffer.Write32(ref code, 544, 12); Buffer.Write32(ref code, 548, 13); Buffer.Write32(ref code, 552, 3); Buffer.Write32(ref code, 556, 262165);
+    Buffer.Write32(ref code, 560, 14); Buffer.Write32(ref code, 564, 32); Buffer.Write32(ref code, 568, 1); Buffer.Write32(ref code, 572, 262187);
+    Buffer.Write32(ref code, 576, 14); Buffer.Write32(ref code, 580, 15); Buffer.Write32(ref code, 584, 0); Buffer.Write32(ref code, 588, 262168);
+    Buffer.Write32(ref code, 592, 16); Buffer.Write32(ref code, 596, 7); Buffer.Write32(ref code, 600, 4); Buffer.Write32(ref code, 604, 262174);
+    Buffer.Write32(ref code, 608, 17); Buffer.Write32(ref code, 612, 16); Buffer.Write32(ref code, 616, 16); Buffer.Write32(ref code, 620, 262176);
+    Buffer.Write32(ref code, 624, 18); Buffer.Write32(ref code, 628, 9); Buffer.Write32(ref code, 632, 17); Buffer.Write32(ref code, 636, 262203);
+    Buffer.Write32(ref code, 640, 18); Buffer.Write32(ref code, 644, 19); Buffer.Write32(ref code, 648, 9); Buffer.Write32(ref code, 652, 262176);
+    Buffer.Write32(ref code, 656, 20); Buffer.Write32(ref code, 660, 9); Buffer.Write32(ref code, 664, 16); Buffer.Write32(ref code, 668, 262167);
+    Buffer.Write32(ref code, 672, 23); Buffer.Write32(ref code, 676, 6); Buffer.Write32(ref code, 680, 3); Buffer.Write32(ref code, 684, 262176);
+    Buffer.Write32(ref code, 688, 24); Buffer.Write32(ref code, 692, 1); Buffer.Write32(ref code, 696, 23); Buffer.Write32(ref code, 700, 262203);
+    Buffer.Write32(ref code, 704, 24); Buffer.Write32(ref code, 708, 25); Buffer.Write32(ref code, 712, 1); Buffer.Write32(ref code, 716, 262187);
+    Buffer.Write32(ref code, 720, 6); Buffer.Write32(ref code, 724, 27); Buffer.Write32(ref code, 728, 1065353216); Buffer.Write32(ref code, 732, 262176);
+    Buffer.Write32(ref code, 736, 33); Buffer.Write32(ref code, 740, 3); Buffer.Write32(ref code, 744, 7); Buffer.Write32(ref code, 748, 262176);
+    Buffer.Write32(ref code, 752, 35); Buffer.Write32(ref code, 756, 3); Buffer.Write32(ref code, 760, 23); Buffer.Write32(ref code, 764, 262203);
+    Buffer.Write32(ref code, 768, 35); Buffer.Write32(ref code, 772, 36); Buffer.Write32(ref code, 776, 3); Buffer.Write32(ref code, 780, 262187);
+    Buffer.Write32(ref code, 784, 14); Buffer.Write32(ref code, 788, 37); Buffer.Write32(ref code, 792, 1); Buffer.Write32(ref code, 796, 262168);
+    Buffer.Write32(ref code, 800, 40); Buffer.Write32(ref code, 804, 23); Buffer.Write32(ref code, 808, 3); Buffer.Write32(ref code, 812, 262203);
+    Buffer.Write32(ref code, 816, 24); Buffer.Write32(ref code, 820, 48); Buffer.Write32(ref code, 824, 1); Buffer.Write32(ref code, 828, 262203);
+    Buffer.Write32(ref code, 832, 35); Buffer.Write32(ref code, 836, 51); Buffer.Write32(ref code, 840, 3); Buffer.Write32(ref code, 844, 262203);
+    Buffer.Write32(ref code, 848, 24); Buffer.Write32(ref code, 852, 52); Buffer.Write32(ref code, 856, 1); Buffer.Write32(ref code, 860, 327734);
+    Buffer.Write32(ref code, 864, 2); Buffer.Write32(ref code, 868, 4); Buffer.Write32(ref code, 872, 0); Buffer.Write32(ref code, 876, 3);
+    Buffer.Write32(ref code, 880, 131320); Buffer.Write32(ref code, 884, 5); Buffer.Write32(ref code, 888, 327745); Buffer.Write32(ref code, 892, 20);
+    Buffer.Write32(ref code, 896, 21); Buffer.Write32(ref code, 900, 19); Buffer.Write32(ref code, 904, 15); Buffer.Write32(ref code, 908, 262205);
+    Buffer.Write32(ref code, 912, 16); Buffer.Write32(ref code, 916, 22); Buffer.Write32(ref code, 920, 21); Buffer.Write32(ref code, 924, 262205);
+    Buffer.Write32(ref code, 928, 23); Buffer.Write32(ref code, 932, 26); Buffer.Write32(ref code, 936, 25); Buffer.Write32(ref code, 940, 327761);
+    Buffer.Write32(ref code, 944, 6); Buffer.Write32(ref code, 948, 28); Buffer.Write32(ref code, 952, 26); Buffer.Write32(ref code, 956, 0);
+    Buffer.Write32(ref code, 960, 327761); Buffer.Write32(ref code, 964, 6); Buffer.Write32(ref code, 968, 29); Buffer.Write32(ref code, 972, 26);
+    Buffer.Write32(ref code, 976, 1); Buffer.Write32(ref code, 980, 327761); Buffer.Write32(ref code, 984, 6); Buffer.Write32(ref code, 988, 30);
+    Buffer.Write32(ref code, 992, 26); Buffer.Write32(ref code, 996, 2); Buffer.Write32(ref code, 1000, 458832); Buffer.Write32(ref code, 1004, 7);
+    Buffer.Write32(ref code, 1008, 31); Buffer.Write32(ref code, 1012, 28); Buffer.Write32(ref code, 1016, 29); Buffer.Write32(ref code, 1020, 30);
+    Buffer.Write32(ref code, 1024, 27); Buffer.Write32(ref code, 1028, 327825); Buffer.Write32(ref code, 1032, 7); Buffer.Write32(ref code, 1036, 32);
+    Buffer.Write32(ref code, 1040, 22); Buffer.Write32(ref code, 1044, 31); Buffer.Write32(ref code, 1048, 327745); Buffer.Write32(ref code, 1052, 33);
+    Buffer.Write32(ref code, 1056, 34); Buffer.Write32(ref code, 1060, 13); Buffer.Write32(ref code, 1064, 15); Buffer.Write32(ref code, 1068, 196670);
+    Buffer.Write32(ref code, 1072, 34); Buffer.Write32(ref code, 1076, 32); Buffer.Write32(ref code, 1080, 327745); Buffer.Write32(ref code, 1084, 20);
+    Buffer.Write32(ref code, 1088, 38); Buffer.Write32(ref code, 1092, 19); Buffer.Write32(ref code, 1096, 37); Buffer.Write32(ref code, 1100, 262205);
+    Buffer.Write32(ref code, 1104, 16); Buffer.Write32(ref code, 1108, 39); Buffer.Write32(ref code, 1112, 38); Buffer.Write32(ref code, 1116, 327761);
+    Buffer.Write32(ref code, 1120, 7); Buffer.Write32(ref code, 1124, 41); Buffer.Write32(ref code, 1128, 39); Buffer.Write32(ref code, 1132, 0);
+    Buffer.Write32(ref code, 1136, 524367); Buffer.Write32(ref code, 1140, 23); Buffer.Write32(ref code, 1144, 42); Buffer.Write32(ref code, 1148, 41);
+    Buffer.Write32(ref code, 1152, 41); Buffer.Write32(ref code, 1156, 0); Buffer.Write32(ref code, 1160, 1); Buffer.Write32(ref code, 1164, 2);
+    Buffer.Write32(ref code, 1168, 327761); Buffer.Write32(ref code, 1172, 7); Buffer.Write32(ref code, 1176, 43); Buffer.Write32(ref code, 1180, 39);
+    Buffer.Write32(ref code, 1184, 1); Buffer.Write32(ref code, 1188, 524367); Buffer.Write32(ref code, 1192, 23); Buffer.Write32(ref code, 1196, 44);
+    Buffer.Write32(ref code, 1200, 43); Buffer.Write32(ref code, 1204, 43); Buffer.Write32(ref code, 1208, 0); Buffer.Write32(ref code, 1212, 1);
+    Buffer.Write32(ref code, 1216, 2); Buffer.Write32(ref code, 1220, 327761); Buffer.Write32(ref code, 1224, 7); Buffer.Write32(ref code, 1228, 45);
+    Buffer.Write32(ref code, 1232, 39); Buffer.Write32(ref code, 1236, 2); Buffer.Write32(ref code, 1240, 524367); Buffer.Write32(ref code, 1244, 23);
+    Buffer.Write32(ref code, 1248, 46); Buffer.Write32(ref code, 1252, 45); Buffer.Write32(ref code, 1256, 45); Buffer.Write32(ref code, 1260, 0);
+    Buffer.Write32(ref code, 1264, 1); Buffer.Write32(ref code, 1268, 2); Buffer.Write32(ref code, 1272, 393296); Buffer.Write32(ref code, 1276, 40);
+    Buffer.Write32(ref code, 1280, 47); Buffer.Write32(ref code, 1284, 42); Buffer.Write32(ref code, 1288, 44); Buffer.Write32(ref code, 1292, 46);
+    Buffer.Write32(ref code, 1296, 262205); Buffer.Write32(ref code, 1300, 23); Buffer.Write32(ref code, 1304, 49); Buffer.Write32(ref code, 1308, 48);
+    Buffer.Write32(ref code, 1312, 327825); Buffer.Write32(ref code, 1316, 23); Buffer.Write32(ref code, 1320, 50); Buffer.Write32(ref code, 1324, 47);
+    Buffer.Write32(ref code, 1328, 49); Buffer.Write32(ref code, 1332, 196670); Buffer.Write32(ref code, 1336, 36); Buffer.Write32(ref code, 1340, 50);
+    Buffer.Write32(ref code, 1344, 262205); Buffer.Write32(ref code, 1348, 23); Buffer.Write32(ref code, 1352, 53); Buffer.Write32(ref code, 1356, 52);
+    Buffer.Write32(ref code, 1360, 196670); Buffer.Write32(ref code, 1364, 51); Buffer.Write32(ref code, 1368, 53); Buffer.Write32(ref code, 1372, 65789);
+    Buffer.Write32(ref code, 1376, 65592);
+    return code;
+}
+
+private buffer FragmentShaderData() {
+    mut buffer code = Buffer.New(968);
+    Buffer.Write32(ref code, 0, 119734787); Buffer.Write32(ref code, 4, 65536); Buffer.Write32(ref code, 8, 851979); Buffer.Write32(ref code, 12, 61);
+    Buffer.Write32(ref code, 16, 0); Buffer.Write32(ref code, 20, 131089); Buffer.Write32(ref code, 24, 1); Buffer.Write32(ref code, 28, 393227);
+    Buffer.Write32(ref code, 32, 1); Buffer.Write32(ref code, 36, 1280527431); Buffer.Write32(ref code, 40, 1685353262); Buffer.Write32(ref code, 44, 808793134);
+    Buffer.Write32(ref code, 48, 0); Buffer.Write32(ref code, 52, 196622); Buffer.Write32(ref code, 56, 0); Buffer.Write32(ref code, 60, 1);
+    Buffer.Write32(ref code, 64, 524303); Buffer.Write32(ref code, 68, 4); Buffer.Write32(ref code, 72, 4); Buffer.Write32(ref code, 76, 1852399981);
+    Buffer.Write32(ref code, 80, 0); Buffer.Write32(ref code, 84, 11); Buffer.Write32(ref code, 88, 37); Buffer.Write32(ref code, 92, 54);
+    Buffer.Write32(ref code, 96, 196624); Buffer.Write32(ref code, 100, 4); Buffer.Write32(ref code, 104, 7); Buffer.Write32(ref code, 108, 262215);
+    Buffer.Write32(ref code, 112, 11); Buffer.Write32(ref code, 116, 30); Buffer.Write32(ref code, 120, 1); Buffer.Write32(ref code, 124, 262215);
+    Buffer.Write32(ref code, 128, 37); Buffer.Write32(ref code, 132, 30); Buffer.Write32(ref code, 136, 0); Buffer.Write32(ref code, 140, 262215);
+    Buffer.Write32(ref code, 144, 54); Buffer.Write32(ref code, 148, 30); Buffer.Write32(ref code, 152, 0); Buffer.Write32(ref code, 156, 131091);
+    Buffer.Write32(ref code, 160, 2); Buffer.Write32(ref code, 164, 196641); Buffer.Write32(ref code, 168, 3); Buffer.Write32(ref code, 172, 2);
+    Buffer.Write32(ref code, 176, 196630); Buffer.Write32(ref code, 180, 6); Buffer.Write32(ref code, 184, 32); Buffer.Write32(ref code, 188, 262167);
+    Buffer.Write32(ref code, 192, 7); Buffer.Write32(ref code, 196, 6); Buffer.Write32(ref code, 200, 3); Buffer.Write32(ref code, 204, 262176);
+    Buffer.Write32(ref code, 208, 10); Buffer.Write32(ref code, 212, 1); Buffer.Write32(ref code, 216, 7); Buffer.Write32(ref code, 220, 262203);
+    Buffer.Write32(ref code, 224, 10); Buffer.Write32(ref code, 228, 11); Buffer.Write32(ref code, 232, 1); Buffer.Write32(ref code, 236, 262187);
+    Buffer.Write32(ref code, 240, 6); Buffer.Write32(ref code, 244, 15); Buffer.Write32(ref code, 248, 1053783369); Buffer.Write32(ref code, 252, 262187);
+    Buffer.Write32(ref code, 256, 6); Buffer.Write32(ref code, 260, 16); Buffer.Write32(ref code, 264, 1060359180); Buffer.Write32(ref code, 268, 262187);
+    Buffer.Write32(ref code, 272, 6); Buffer.Write32(ref code, 276, 17); Buffer.Write32(ref code, 280, 1058395317); Buffer.Write32(ref code, 284, 393260);
+    Buffer.Write32(ref code, 288, 7); Buffer.Write32(ref code, 292, 18); Buffer.Write32(ref code, 296, 15); Buffer.Write32(ref code, 300, 16);
+    Buffer.Write32(ref code, 304, 17); Buffer.Write32(ref code, 308, 262187); Buffer.Write32(ref code, 312, 6); Buffer.Write32(ref code, 316, 20);
+    Buffer.Write32(ref code, 320, -1085457768); Buffer.Write32(ref code, 324, 262187); Buffer.Write32(ref code, 328, 6); Buffer.Write32(ref code, 332, 21);
+    Buffer.Write32(ref code, 336, 1046697112); Buffer.Write32(ref code, 340, 262187); Buffer.Write32(ref code, 344, 6); Buffer.Write32(ref code, 348, 22);
+    Buffer.Write32(ref code, 352, 1057887455); Buffer.Write32(ref code, 356, 393260); Buffer.Write32(ref code, 360, 7); Buffer.Write32(ref code, 364, 23);
+    Buffer.Write32(ref code, 368, 20); Buffer.Write32(ref code, 372, 21); Buffer.Write32(ref code, 376, 22); Buffer.Write32(ref code, 380, 262187);
+    Buffer.Write32(ref code, 384, 6); Buffer.Write32(ref code, 388, 29); Buffer.Write32(ref code, 392, 0); Buffer.Write32(ref code, 396, 262203);
+    Buffer.Write32(ref code, 400, 10); Buffer.Write32(ref code, 404, 37); Buffer.Write32(ref code, 408, 1); Buffer.Write32(ref code, 412, 262187);
+    Buffer.Write32(ref code, 416, 6); Buffer.Write32(ref code, 420, 39); Buffer.Write32(ref code, 424, 1049247089); Buffer.Write32(ref code, 428, 262187);
+    Buffer.Write32(ref code, 432, 6); Buffer.Write32(ref code, 436, 40); Buffer.Write32(ref code, 440, 1062333317); Buffer.Write32(ref code, 444, 262187);
+    Buffer.Write32(ref code, 448, 6); Buffer.Write32(ref code, 452, 45); Buffer.Write32(ref code, 456, 1038174126); Buffer.Write32(ref code, 460, 262187);
+    Buffer.Write32(ref code, 464, 6); Buffer.Write32(ref code, 468, 46); Buffer.Write32(ref code, 472, 1032805417); Buffer.Write32(ref code, 476, 262187);
+    Buffer.Write32(ref code, 480, 6); Buffer.Write32(ref code, 484, 47); Buffer.Write32(ref code, 488, 1036831949); Buffer.Write32(ref code, 492, 393260);
+    Buffer.Write32(ref code, 496, 7); Buffer.Write32(ref code, 500, 48); Buffer.Write32(ref code, 504, 45); Buffer.Write32(ref code, 508, 46);
+    Buffer.Write32(ref code, 512, 47); Buffer.Write32(ref code, 516, 262167); Buffer.Write32(ref code, 520, 52); Buffer.Write32(ref code, 524, 6);
+    Buffer.Write32(ref code, 528, 4); Buffer.Write32(ref code, 532, 262176); Buffer.Write32(ref code, 536, 53); Buffer.Write32(ref code, 540, 3);
+    Buffer.Write32(ref code, 544, 52); Buffer.Write32(ref code, 548, 262203); Buffer.Write32(ref code, 552, 53); Buffer.Write32(ref code, 556, 54);
+    Buffer.Write32(ref code, 560, 3); Buffer.Write32(ref code, 564, 262187); Buffer.Write32(ref code, 568, 6); Buffer.Write32(ref code, 572, 56);
+    Buffer.Write32(ref code, 576, 1065353216); Buffer.Write32(ref code, 580, 327734); Buffer.Write32(ref code, 584, 2); Buffer.Write32(ref code, 588, 4);
+    Buffer.Write32(ref code, 592, 0); Buffer.Write32(ref code, 596, 3); Buffer.Write32(ref code, 600, 131320); Buffer.Write32(ref code, 604, 5);
+    Buffer.Write32(ref code, 608, 262205); Buffer.Write32(ref code, 612, 7); Buffer.Write32(ref code, 616, 12); Buffer.Write32(ref code, 620, 11);
+    Buffer.Write32(ref code, 624, 393228); Buffer.Write32(ref code, 628, 7); Buffer.Write32(ref code, 632, 13); Buffer.Write32(ref code, 636, 1);
+    Buffer.Write32(ref code, 640, 69); Buffer.Write32(ref code, 644, 12); Buffer.Write32(ref code, 648, 327828); Buffer.Write32(ref code, 652, 6);
+    Buffer.Write32(ref code, 656, 28); Buffer.Write32(ref code, 660, 13); Buffer.Write32(ref code, 664, 18); Buffer.Write32(ref code, 668, 458764);
+    Buffer.Write32(ref code, 672, 6); Buffer.Write32(ref code, 676, 30); Buffer.Write32(ref code, 680, 1); Buffer.Write32(ref code, 684, 40);
+    Buffer.Write32(ref code, 688, 28); Buffer.Write32(ref code, 692, 29); Buffer.Write32(ref code, 696, 327828); Buffer.Write32(ref code, 700, 6);
+    Buffer.Write32(ref code, 704, 34); Buffer.Write32(ref code, 708, 13); Buffer.Write32(ref code, 712, 23); Buffer.Write32(ref code, 716, 458764);
+    Buffer.Write32(ref code, 720, 6); Buffer.Write32(ref code, 724, 35); Buffer.Write32(ref code, 728, 1); Buffer.Write32(ref code, 732, 40);
+    Buffer.Write32(ref code, 736, 34); Buffer.Write32(ref code, 740, 29); Buffer.Write32(ref code, 744, 262205); Buffer.Write32(ref code, 748, 7);
+    Buffer.Write32(ref code, 752, 38); Buffer.Write32(ref code, 756, 37); Buffer.Write32(ref code, 760, 327813); Buffer.Write32(ref code, 764, 6);
+    Buffer.Write32(ref code, 768, 42); Buffer.Write32(ref code, 772, 40); Buffer.Write32(ref code, 776, 30); Buffer.Write32(ref code, 780, 327809);
+    Buffer.Write32(ref code, 784, 6); Buffer.Write32(ref code, 788, 43); Buffer.Write32(ref code, 792, 39); Buffer.Write32(ref code, 796, 42);
+    Buffer.Write32(ref code, 800, 327822); Buffer.Write32(ref code, 804, 7); Buffer.Write32(ref code, 808, 44); Buffer.Write32(ref code, 812, 38);
+    Buffer.Write32(ref code, 816, 43); Buffer.Write32(ref code, 820, 327822); Buffer.Write32(ref code, 824, 7); Buffer.Write32(ref code, 828, 50);
+    Buffer.Write32(ref code, 832, 48); Buffer.Write32(ref code, 836, 35); Buffer.Write32(ref code, 840, 327809); Buffer.Write32(ref code, 844, 7);
+    Buffer.Write32(ref code, 848, 51); Buffer.Write32(ref code, 852, 44); Buffer.Write32(ref code, 856, 50); Buffer.Write32(ref code, 860, 327761);
+    Buffer.Write32(ref code, 864, 6); Buffer.Write32(ref code, 868, 57); Buffer.Write32(ref code, 872, 51); Buffer.Write32(ref code, 876, 0);
+    Buffer.Write32(ref code, 880, 327761); Buffer.Write32(ref code, 884, 6); Buffer.Write32(ref code, 888, 58); Buffer.Write32(ref code, 892, 51);
+    Buffer.Write32(ref code, 896, 1); Buffer.Write32(ref code, 900, 327761); Buffer.Write32(ref code, 904, 6); Buffer.Write32(ref code, 908, 59);
+    Buffer.Write32(ref code, 912, 51); Buffer.Write32(ref code, 916, 2); Buffer.Write32(ref code, 920, 458832); Buffer.Write32(ref code, 924, 52);
+    Buffer.Write32(ref code, 928, 60); Buffer.Write32(ref code, 932, 57); Buffer.Write32(ref code, 936, 58); Buffer.Write32(ref code, 940, 59);
+    Buffer.Write32(ref code, 944, 56); Buffer.Write32(ref code, 948, 196670); Buffer.Write32(ref code, 952, 54); Buffer.Write32(ref code, 956, 60);
+    Buffer.Write32(ref code, 960, 65789); Buffer.Write32(ref code, 964, 65592);
+    return code;
+}

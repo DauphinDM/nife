@@ -168,6 +168,9 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol) {
     } else if (symbol == "$Buffer.ReadByte" || symbol == "$Buffer.WriteByte" ||
                symbol == "$Buffer.Read32" || symbol == "$Buffer.Write32") {
         accessBuffer(a, target, symbol.starts_with("$Buffer.Write"), symbol.ends_with("32"));
+    } else if (symbol == "$Buffer.Pointer") {
+        a.movRr(RAX, argReg(target, 0), true);
+        a.ret();
     } else if (symbol == "$Str.Length" || symbol == "$Str.ByteAt") {
         scanString(a, target, symbol == "$Str.ByteAt");
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {

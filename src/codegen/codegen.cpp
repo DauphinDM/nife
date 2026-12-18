@@ -470,7 +470,7 @@ MachineModule Codegen::generate() {
         if (const auto it = functions.find(name); it != functions.end()) {
             a = FunctionEmitter(program_, *it->second, target_).emit();
         } else {
-            if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMemory(a, target_, name)) {
+            if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMath(a, target_, name) && !emitMemory(a, target_, name)) {
                 diags_.error(SourceLoc{}, "E9001", "internal error: unresolved call target '" + name + "'");
                 return module;
             }
