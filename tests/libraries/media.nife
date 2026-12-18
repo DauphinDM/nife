@@ -70,5 +70,33 @@ public i32 Main() {
     wav[22] = 2;
     buffer stereo = Wav.Decode(in wav, ref rate);
     if (Buffer.Length(in stereo) != 0) { return 25; }
+
+    mut buffer headerCanvas = Graphics.Create(3, 2);
+    Graphics.SetPixel(ref headerCanvas, 2, 1, 0xABCDEF);
+    buffer smallPpm = Ppm.Encode(in headerCanvas);
+    mut buffer longPpm = Buffer.New(Buffer.Length(in smallPpm) + 5002);
+    longPpm[0] = 80;
+    longPpm[1] = 54;
+    longPpm[2] = 10;
+    longPpm[3] = 35;
+    mut i32 comment = 0;
+    while (comment < 5000) {
+        longPpm[4 + comment] = 97 + comment % 26;
+        comment += 1;
+    }
+    longPpm[5004] = 10;
+    mut i32 copyPos = 3;
+    while (copyPos < Buffer.Length(in smallPpm)) {
+        longPpm[copyPos + 5002] = smallPpm[copyPos];
+        copyPos += 1;
+    }
+    if (!File.Write("long-header.ppm", in longPpm, Buffer.Length(in longPpm))) { return 26; }
+    buffer loadedLong = Ppm.Load("long-header.ppm");
+    if (Graphics.Width(in loadedLong) != 3 || Graphics.Height(in loadedLong) != 2 ||
+        Graphics.GetPixel(in loadedLong, 2, 1) != 0xABCDEF) { return 27; }
+    buffer decodedLong = Ppm.Decode(in longPpm);
+    if (Graphics.GetPixel(in decodedLong, 2, 1) != 0xABCDEF) { return 28; }
+    buffer missingPpm = Ppm.Load("absent-picture.ppm");
+    if (Graphics.Width(in missingPpm) != 0) { return 29; }
     return 0;
 }

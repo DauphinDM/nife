@@ -39,6 +39,7 @@ public buffer Decode(in buffer data) {
 }
 
 private buffer Raster(in buffer data, i32 size) {
+    if (size > 64 * 1024 * 1024) { return Graphics.Create(0, 0); }
     mut i32 width = 0;
     mut i32 height = 0;
     mut i32 pos = Header(in data, size, ref width, ref height);
@@ -93,14 +94,27 @@ public bool Save(in buffer canvas, str path) {
     return size > 0 && File.Write(path, in data, size);
 }
 
+private bool FindHeader(str path, i32 capacity, ref i32 start, ref i32 width, ref i32 height) {
+    mut i32 count = 0;
+    {
+        mut buffer prefix = Buffer.New(capacity);
+        count = File.Read(path, ref prefix);
+        if (count < 0) { return false; }
+        start = Header(in prefix, count, ref width, ref height);
+    }
+    if (start > 0) { return true; }
+    if (count < capacity || capacity >= 64 * 1024 * 1024) { return false; }
+    i32 next = capacity > 32 * 1024 * 1024 ? 64 * 1024 * 1024 : capacity * 2;
+    return FindHeader(path, next, ref start, ref width, ref height);
+}
+
 public buffer Load(str path) {
-    mut buffer prefix = Buffer.New(4096);
+    mut i32 start = 0;
     mut i32 width = 0;
     mut i32 height = 0;
-    i32 count = File.Read(path, ref prefix);
-    i32 start = Header(in prefix, count, ref width, ref height);
-    if (start == 0) { return Graphics.Create(0, 0); }
+    if (!FindHeader(path, 4096, ref start, ref width, ref height)) { return Graphics.Create(0, 0); }
     i32 size = start + width * height * 3;
+    if (size > 64 * 1024 * 1024) { return Graphics.Create(0, 0); }
     mut buffer data = Buffer.New(size + 1);
     if (File.Read(path, ref data) != size) { return Graphics.Create(0, 0); }
     return Raster(in data, size);

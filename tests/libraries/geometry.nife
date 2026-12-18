@@ -73,14 +73,36 @@ public i32 Main() {
     if (Vector.Normalize(nan, 1.0, 0.0, ref x, ref y, ref z)) { return 43; }
     if (Vector.Normalize(2.0, -infinity, 3.0, ref x, ref y, ref z)) { return 44; }
     if (!Near(x, 0.70710678) || !Near(y, 0.70710678) || z != 0.0) { return 45; }
-    if (!Quaternion.Set(ref q, 1.0, infinity, 2.0, 3.0) || Quaternion.Normalize(ref q)) { return 46; }
-    if (Quaternion.AxisAngle(ref q, 1.0, 0.0, 0.0, nan) || Quaternion.AxisAngle(ref q, infinity, 0.0, 1.0, 1.0)) { return 47; }
-    if (Buffer.Read32(in q, 0) != 0x3f800000 || Buffer.Read32(in q, 4) != 0x7f800000 || Buffer.Read32(in q, 12) != 0x40400000) { return 48; }
+    mut i32 old0 = Buffer.Read32(in q, 0);
+    mut i32 old1 = Buffer.Read32(in q, 4);
+    mut i32 old2 = Buffer.Read32(in q, 8);
+    mut i32 old3 = Buffer.Read32(in q, 12);
+    if (Quaternion.Set(ref q, 1.0, infinity, 2.0, 3.0) || Quaternion.Set(ref q, nan, 0.0, 0.0, 1.0) ||
+        Buffer.Read32(in q, 0) != old0 || Buffer.Read32(in q, 4) != old1 ||
+        Buffer.Read32(in q, 8) != old2 || Buffer.Read32(in q, 12) != old3) { return 46; }
+    if (Quaternion.AxisAngle(ref q, 1.0, 0.0, 0.0, nan) || Quaternion.AxisAngle(ref q, infinity, 0.0, 1.0, 1.0) ||
+        Buffer.Read32(in q, 0) != old0 || Buffer.Read32(in q, 12) != old3) { return 47; }
     if (!Quaternion.AxisAngle(ref q, 0.0, 0.0, largest, 1099511627776.0)) { return 49; }
     if (!Quaternion.Rotate(in q, 1.0, 0.0, 0.0, ref x, ref y, ref z) || !Near(x, -0.91400407) || !Near(y, -0.40570501)) { return 50; }
     if (Matrix.Frustum(ref m, nan, 2.0, 1.0, 3.0) || Matrix.Frustum(ref m, 2.0, infinity, 1.0, 3.0)) { return 51; }
     if (Matrix.Frustum(ref m, 2.0, 2.0, nan, 3.0) || Matrix.Frustum(ref m, 2.0, 2.0, 1.0, infinity)) { return 52; }
     if (Matrix.Frustum(ref m, F32.FromBits(1), 2.0, 1.0, 3.0)) { return 53; }
     if (!Matrix.TransformPoint(in m, 5.0, 5.0, -5.0, ref x, ref y, ref z) || x != 0.5 || y != -1.0 || z != 1.0) { return 54; }
+
+    mut buffer mixedQ = Buffer.New(16);
+    Buffer.Write32(ref mixedQ, 0, 0x7f800000);
+    Buffer.Write32(ref mixedQ, 12, 0x3f800000);
+    if (Quaternion.Conjugate(ref mixedQ) || Buffer.Read32(in mixedQ, 0) != 0x7f800000 ||
+        Buffer.Read32(in mixedQ, 12) != 0x3f800000) { return 55; }
+    Buffer.Write32(ref mixedQ, 0, 0x3f800000);
+    Buffer.Write32(ref mixedQ, 12, 0x7fc00000);
+    if (Quaternion.Conjugate(ref mixedQ) || Buffer.Read32(in mixedQ, 12) != 0x7fc00000) { return 56; }
+    if (Quaternion.Multiply(ref product, in q, in mixedQ) || Quaternion.Multiply(ref product, in mixedQ, in q)) { return 57; }
+    if (Quaternion.Rotate(in mixedQ, 1.0, 0.0, 0.0, ref x, ref y, ref z)) { return 58; }
+    if (Quaternion.Rotate(in q, nan, 0.0, 0.0, ref x, ref y, ref z) ||
+        Quaternion.Rotate(in q, infinity, 0.0, 0.0, ref x, ref y, ref z)) { return 59; }
+    mut buffer unitQ = Buffer.New(16);
+    if (!Quaternion.AxisAngle(ref unitQ, 0.0, 0.0, 1.0, 1.5707963267948966)) { return 60; }
+    if (Quaternion.Rotate(in unitQ, largest, largest, 0.0, ref x, ref y, ref z)) { return 61; }
     return 0;
 }

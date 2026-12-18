@@ -125,7 +125,7 @@ Vector and quaternion operations take and return scalar components rather than s
 | Module | Public operations |
 | --- | --- |
 | `Vector` | `Dot`, `Cross` (three `ref f32` outputs), `Length`, `Distance`, `Normalize` (returns `false` for zero or nonfinite length and leaves outputs unchanged), and `Lerp`. |
-| `Quaternion` | Buffers store 16 bytes of four `f32` components `x, y, z, w` at offsets 0, 4, 8, 12. `Set`, `Identity`, `AxisAngle` (axis and radians), `Normalize`, `Conjugate`, `Multiply(out, left, right)`, and `Rotate(in q, vx, vy, vz, ref rx, ref ry, ref rz)`. Invalid lengths, zero axes or nonfinite values return `false`. |
+| `Quaternion` | Buffers store 16 bytes of four `f32` components `x, y, z, w` at offsets 0, 4, 8, 12. `Set`, `Identity`, `AxisAngle` (axis and radians), `Normalize`, `Conjugate`, `Multiply(out, left, right)`, and `Rotate(in q, vx, vy, vz, ref rx, ref ry, ref rz)`. Invalid lengths, zero axes, or nonfinite inputs or results return `false` without writing scalar outputs. |
 | `Matrix` | Buffers store a 64-byte column-major `4×4` `f32` matrix. `Identity`, `Translation`, `Scale`, `Rotation(out, in quaternion)`, `Frustum(out, nearWidth, nearHeight, nearPlane, farPlane)` (Vulkan-style `0..1` depth, inverted Y), `Multiply(out, left, right)`, and `TransformPoint(in m, x, y, z, ref rx, ref ry, ref rz)` (divides by `w`; fails when `w == 0`). Outputs and matrix operands require at least 64 bytes; quaternion operands require 16 bytes. |
 | `Geometry` | 2D predicates and queries: `Orient`, `InTriangle` (rejects degenerate triangles; includes boundaries), `ClosestOnSegment` (returns the interpolated parameter `t` in `[0, 1]`), and `SegmentsIntersect` (including endpoints and collinear overlaps). Exact `f32` comparisons are used. |
 | `Collision` | Bounds are `(x, y, width, height)` rectangles or center/radius circles: `Circles`, `Boxes` (touching counts), `CircleBox`, `RayBox` (first nonnegative hit parameter in `ref time`), and `SweepBox` (first contact parameter in `[0, 1]` for a moving box; touching at time 0 counts). Negative sizes/radii and zero-length rays return `false`. |
@@ -168,17 +168,15 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### Graphics and media
 
-`Graphics`, `Window`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [OpenGL](#opengl), and [Vulkan](#vulkan) sections above. The newer media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
+`Graphics`, `Window`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [OpenGL](#opengl), and [Vulkan](#vulkan) sections below. The media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
 
 | Module | Public operations |
 | --- | --- |
 | `Color` | Packed `0xRRGGBB` helpers: `Rgb(r, g, b)` clamps each channel to 0–255; `Red`/`Green`/`Blue` extract channels; `Gray(rgb)` uses integer luminance `(299R + 587G + 114B + 500) / 1000`; `Blend(background, foreground, alpha)` mixes channels with `alpha` clamped to 0–255. |
 | `Image` | Requires `Graphics`. `Crop(in canvas, x, y, width, height) -> buffer`, `Resize(in canvas, width, height) -> buffer` (nearest neighbor), and `FlipHorizontal(ref canvas) -> bool`. Invalid ranges or sizes return an empty canvas; `FlipHorizontal` returns `false` for an empty canvas. |
-| `Ppm` | Requires `Graphics`. `Encode(in canvas) -> buffer` and `Decode(in data) -> buffer` are binary PPM `P6`, 8-bit RGB, maxval 255; `Save(in canvas, str path)` and `Load(str path)` read/write files. Invalid headers, unsupported dimensions, truncated files and files over 64 MiB fail with an empty canvas or `false`. |
+| `Ppm` | Requires `Graphics`. `Encode(in canvas) -> buffer` and `Decode(in data) -> buffer` are binary PPM `P6`, 8-bit RGB, maxval 255; `Save(in canvas, str path)` and `Load(str path)` read/write files. Headers may include whitespace and `#` comments; `Load` grows its header read buffer up to the 64 MiB file limit. Invalid headers, unsupported dimensions, truncated files and files over 64 MiB fail with an empty canvas or `false`. |
 | `Audio` | Raw mono signed 16-bit little-endian PCM: `SampleCount(in pcm)` (`0` for an odd byte count), `GetSample`/`SetSample` (bounded; writes clamp to `-32768..32767`), `Square(sampleRate, frequency, samples, amplitude) -> buffer` (valid rates/frequencies, up to 32M samples, amplitude 0–32767), `Volume(ref pcm, i32 percent)` (saturating; returns `false` for negative percent or empty audio), and `Mix(ref pcm, in other)` (equal lengths, saturating sum). |
 | `Wav` | `Encode(in pcm, sampleRate) -> buffer` writes a 44-byte-header mono 16-bit PCM WAV at any valid sample rate; `Decode(in data, ref sampleRate) -> buffer` returns the raw PCM and sample rate, accepting standard `fmt ` and `data` chunks plus padded metadata chunks. Invalid headers, formats or truncated data return an empty buffer and set `sampleRate` to `0`. |
-
-## Shared libraries and exports
 
 ### Graphics
 

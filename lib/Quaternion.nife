@@ -4,8 +4,10 @@ using Math;
 
 private f32 Read(in buffer q, i32 offset) => F32.FromBits(Buffer.Read32(in q, offset) as u32);
 
+private bool Finite(f32 x) => (F32.Bits(x) & 0x7f800000) != 0x7f800000;
+
 public bool Set(ref buffer q, f32 x, f32 y, f32 z, f32 w) {
-    if (Buffer.Length(in q) < 16) { return false; }
+    if (Buffer.Length(in q) < 16 || !Finite(x) || !Finite(y) || !Finite(z) || !Finite(w)) { return false; }
     Buffer.Write32(ref q, 0, F32.Bits(x) as i32);
     Buffer.Write32(ref q, 4, F32.Bits(y) as i32);
     Buffer.Write32(ref q, 8, F32.Bits(z) as i32);
@@ -44,13 +46,12 @@ public bool Normalize(ref buffer q) {
 
 public bool Conjugate(ref buffer q) {
     if (Buffer.Length(in q) < 16) { return false; }
-    mut i32 offset = 0;
-    while (offset < 12) {
-        f32 component = Read(in q, offset);
-        Buffer.Write32(ref q, offset, F32.Bits(-component) as i32);
-        offset += 4;
-    }
-    return true;
+    f32 x = Read(in q, 0);
+    f32 y = Read(in q, 4);
+    f32 z = Read(in q, 8);
+    f32 w = Read(in q, 12);
+    if (!Finite(x) || !Finite(y) || !Finite(z) || !Finite(w)) { return false; }
+    return Set(ref q, -x, -y, -z, w);
 }
 
 public bool Multiply(ref buffer out, in buffer a, in buffer b) {
@@ -63,12 +64,14 @@ public bool Multiply(ref buffer out, in buffer a, in buffer b) {
     f32 j = Read(in b, 4);
     f32 k = Read(in b, 8);
     f32 r = Read(in b, 12);
+    if (!Finite(x) || !Finite(y) || !Finite(z) || !Finite(w) ||
+        !Finite(i) || !Finite(j) || !Finite(k) || !Finite(r)) { return false; }
     return Set(ref out, w*i + x*r + y*k - z*j, w*j + y*r + z*i - x*k,
                w*k + z*r + x*j - y*i, w*r - x*i - y*j - z*k);
 }
 
 public bool Rotate(in buffer q, f32 vx, f32 vy, f32 vz, ref f32 rx, ref f32 ry, ref f32 rz) {
-    if (Buffer.Length(in q) < 16) { return false; }
+    if (Buffer.Length(in q) < 16 || !Finite(vx) || !Finite(vy) || !Finite(vz)) { return false; }
     f32 x = Read(in q, 0);
     f32 y = Read(in q, 4);
     f32 z = Read(in q, 8);
@@ -78,8 +81,12 @@ public bool Rotate(in buffer q, f32 vx, f32 vy, f32 vz, ref f32 rx, ref f32 ry, 
     f32 tx = (y*vz - z*vy) * 2.0 / square;
     f32 ty = (z*vx - x*vz) * 2.0 / square;
     f32 tz = (x*vy - y*vx) * 2.0 / square;
-    rx = vx + w*tx + y*tz - z*ty;
-    ry = vy + w*ty + z*tx - x*tz;
-    rz = vz + w*tz + x*ty - y*tx;
+    f32 nx = vx + w*tx + y*tz - z*ty;
+    f32 ny = vy + w*ty + z*tx - x*tz;
+    f32 nz = vz + w*tz + x*ty - y*tx;
+    if (!Finite(nx) || !Finite(ny) || !Finite(nz)) { return false; }
+    rx = nx;
+    ry = ny;
+    rz = nz;
     return true;
 }
