@@ -680,6 +680,16 @@ private:
         return !fn_.isUnsafe && unsafeDepth_ == 0 && inlineCall_ == nullptr && proofSuspend_ == 0;
     }
 
+    const std::string* trackedString(const Expr& e) const {
+        if (!stateEnabled() || e.kind != Expr::Kind::Var || e.type != Type::Str ||
+            e.indirect || e.take || e.symbol < 0) {
+            return nullptr;
+        }
+        const auto it = stringLiterals_.find(e.symbol);
+        if (it == stringLiterals_.end()) return nullptr;
+        return &it->second;
+    }
+
     struct RelativeBound {
         int bufferSlot = -1;
         std::int64_t slack = 0;
@@ -690,10 +700,11 @@ private:
         std::unordered_map<int, std::int64_t> bounds;
         std::unordered_map<int, int> aliases;
         std::unordered_map<int, RelativeBound> relative;
+        std::unordered_map<int, std::string> strings;
     };
 
     FlowState saveFlow() const {
-        return {knownLength_, valueBounds_, lengthAliases_, relativeBounds_};
+        return {knownLength_, valueBounds_, lengthAliases_, relativeBounds_, stringLiterals_};
     }
 
     void restoreFlow(FlowState state) {
@@ -701,6 +712,7 @@ private:
         valueBounds_ = std::move(state.bounds);
         lengthAliases_ = std::move(state.aliases);
         relativeBounds_ = std::move(state.relative);
+        stringLiterals_ = std::move(state.strings);
     }
 
     void joinFlow(const FlowState& left, const FlowState& right) {
@@ -729,6 +741,13 @@ private:
                                                             std::min(rel.slack, it->second.slack)});
             }
         }
+        stringLiterals_.clear();
+        for (const auto& [slot, bytes] : left.strings) {
+            const auto it = right.strings.find(slot);
+            if (it != right.strings.end() && it->second == bytes) {
+                stringLiterals_.emplace(slot, bytes);
+            }
+        }
     }
 
     void clearValueBounds() { valueBounds_.clear(); }
@@ -748,6 +767,7 @@ private:
         valueBounds_.clear();
         lengthAliases_.clear();
         relativeBounds_.clear();
+        stringLiterals_.clear();
         clearChecks();
     }
 
@@ -788,6 +808,7 @@ private:
     void invalidateSlot(int slot) {
         knownLength_.erase(slot);
         valueBounds_.erase(slot);
+        stringLiterals_.erase(slot);
         invalidateAuxSlot(slot);
         checked_.erase(std::remove_if(checked_.begin(), checked_.end(),
                                       [slot](const CheckedEntry& entry) {
@@ -800,6 +821,7 @@ private:
     void invalidateIndirectAssignment() {
         clearValueBounds();
         clearAuxBounds();
+        stringLiterals_.clear();
         clearChecks();
     }
 
@@ -1525,6 +1547,7 @@ private:
                     storeSlotTyped(x64::Reg::RCX, e.symbol, e.type);
                     knownLength_.erase(e.symbol);
                     valueBounds_.erase(e.symbol);
+                    stringLiterals_.erase(e.symbol);
                     invalidateAuxSlot(e.symbol);
                     clearChecks();
                 }
@@ -1713,17 +1736,33 @@ private:
             }
             case Expr::Kind::Call: {
                 if (e.builtin.empty() && emitInlineCall(e)) break;
-                if (e.builtin == "$Str.Length" && e.args.size() == 1 &&
-                    e.args[0]->kind == Expr::Kind::StringLit) {
-                    asm_.movRi(x64::Reg::RAX, e.args[0]->name.size(), false);
-                    break;
+                if (e.builtin == "$Str.Length" && e.args.size() == 1) {
+                    const Expr& arg = *e.args[0];
+                    if (arg.kind == Expr::Kind::StringLit) {
+                        asm_.movRi(x64::Reg::RAX, arg.name.size(), false);
+                        break;
+                    }
+                    if (const std::string* bytes = trackedString(arg)) {
+                        asm_.movRi(x64::Reg::RAX, bytes->size(), false);
+                        break;
+                    }
                 }
-                if (e.builtin == "$Str.ByteAt" && e.args.size() == 2 &&
-                    e.args[0]->kind == Expr::Kind::StringLit && e.args[1]->kind == Expr::Kind::IntLit &&
-                    e.args[1]->intValue < e.args[0]->name.size()) {
-                    asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
-                        e.args[0]->name[static_cast<std::size_t>(e.args[1]->intValue)]), false);
-                    break;
+                if (e.builtin == "$Str.ByteAt" && e.args.size() == 2) {
+                    const Expr& arg = *e.args[0];
+                    const Expr& index = *e.args[1];
+                    if (arg.kind == Expr::Kind::StringLit && index.kind == Expr::Kind::IntLit &&
+                        index.intValue < arg.name.size()) {
+                        asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
+                            arg.name[static_cast<std::size_t>(index.intValue)]), false);
+                        break;
+                    }
+                    if (const std::string* bytes = trackedString(arg);
+                        bytes && index.kind == Expr::Kind::IntLit && !index.intOverflow &&
+                        isInteger(index.type) && index.intValue < bytes->size()) {
+                        asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
+                            (*bytes)[static_cast<std::size_t>(index.intValue)]), false);
+                        break;
+                    }
                 }
                 if (e.builtin == "$Buffer.Length" && e.args.size() == 1 &&
                     e.args[0]->kind == Expr::Kind::Var && e.args[0]->type == Type::Buffer &&
@@ -1830,6 +1869,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            stringLiterals_.erase(owners_[i - 1]);
             invalidateAuxSlot(owners_[i - 1]);
             maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
             loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
@@ -1860,6 +1900,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            stringLiterals_.erase(owners_[i - 1]);
             invalidateAuxSlot(owners_[i - 1]);
         }
         owners_.resize(keep);
@@ -1875,12 +1916,23 @@ private:
                 std::optional<std::int64_t> valueBound;
                 std::optional<std::int64_t> bufferLength;
                 std::optional<int> lengthAlias;
+                std::optional<std::string> stringLiteral;
                 if (stateEnabled()) {
                     if (s.declaredType == Type::Buffer) {
                         bufferLength = constantBufferLength(s);
                     } else if (isInteger(s.declaredType) && s.localSlot >= 0 &&
                                s.expr && isInteger(s.expr->type)) {
                         valueBound = boundOf(*s.expr);
+                    }
+                    if (s.declaredType == Type::Str && !s.isMut && s.localSlot >= 0 && s.expr) {
+                        const Expr& init = *s.expr;
+                        if (init.kind == Expr::Kind::StringLit) {
+                            stringLiteral = init.name;
+                        } else if (init.kind == Expr::Kind::Var && init.type == Type::Str &&
+                                   !init.indirect && !init.take && init.symbol >= 0) {
+                            const auto it = stringLiterals_.find(init.symbol);
+                            if (it != stringLiterals_.end()) stringLiteral = it->second;
+                        }
                     }
                     if (s.declaredType == Type::I32 && s.localSlot >= 0 && s.expr &&
                         s.expr->kind == Expr::Kind::Call && s.expr->builtin == "$Buffer.Length" &&
@@ -1897,11 +1949,13 @@ private:
                 if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
                 knownLength_.erase(s.localSlot);
                 valueBounds_.erase(s.localSlot);
+                stringLiterals_.erase(s.localSlot);
                 invalidateAuxSlot(s.localSlot);
                 if (stateEnabled()) {
                     if (bufferLength) knownLength_[s.localSlot] = *bufferLength;
                     if (valueBound) valueBounds_[s.localSlot] = *valueBound;
                     if (lengthAlias) lengthAliases_[s.localSlot] = *lengthAlias;
+                    if (stringLiteral) stringLiterals_[s.localSlot] = std::move(*stringLiteral);
                 }
                 break;
             }
@@ -1973,16 +2027,19 @@ private:
                 std::unordered_map<int, std::int64_t> savedBounds;
                 std::unordered_map<int, int> savedAliases;
                 std::unordered_map<int, RelativeBound> savedRelative;
+                std::unordered_map<int, std::string> savedStrings;
                 if (selectiveBounds) {
                     savedBounds = valueBounds_;
                     savedAliases = lengthAliases_;
                     savedRelative = relativeBounds_;
+                    savedStrings = stringLiterals_;
                 }
                 const auto eraseAssignedBounds = [&]() {
                     for (int slot : loopScan.assigned) {
                         valueBounds_.erase(slot);
                         lengthAliases_.erase(slot);
                         relativeBounds_.erase(slot);
+                        stringLiterals_.erase(slot);
                     }
                     for (auto it = lengthAliases_.begin(); it != lengthAliases_.end();) {
                         if (loopScan.assigned.contains(it->second)) it = lengthAliases_.erase(it);
@@ -2000,8 +2057,12 @@ private:
                     valueBounds_.clear();
                     lengthAliases_.clear();
                     relativeBounds_.clear();
+                    stringLiterals_.clear();
                     for (const auto& [slot, bound] : savedBounds) {
                         if (!loopScan.assigned.contains(slot)) valueBounds_[slot] = bound;
+                    }
+                    for (const auto& [slot, bytes] : savedStrings) {
+                        if (!loopScan.assigned.contains(slot)) stringLiterals_[slot] = bytes;
                     }
                     for (const auto& [slot, buffer] : savedAliases) {
                         if (!loopScan.assigned.contains(slot) &&
@@ -2026,6 +2087,7 @@ private:
                     clearChecks();
                     clearValueBounds();
                     clearAuxBounds();
+                    stringLiterals_.clear();
                 }
                 asm_.bind(condLabel);
                 emitConditionJumpFalse(*s.expr, endLabel);
@@ -2034,6 +2096,7 @@ private:
                 else {
                     clearValueBounds();
                     clearAuxBounds();
+                    stringLiterals_.clear();
                 }
                 if (loopProof) {
                     if (loopProof->upper >= 0) valueBounds_[loopProof->slot] = loopProof->upper;
@@ -2050,6 +2113,7 @@ private:
                 else {
                     clearValueBounds();
                     clearAuxBounds();
+                    stringLiterals_.clear();
                 }
                 asm_.jmpLabel(condLabel);
                 asm_.bind(endLabel);
@@ -2058,6 +2122,7 @@ private:
                 else {
                     clearValueBounds();
                     clearAuxBounds();
+                    stringLiterals_.clear();
                 }
                 if (disableProofs) {
                     clearCodegenState();
@@ -2093,6 +2158,7 @@ private:
     std::unordered_map<int, std::int64_t> valueBounds_;
     std::unordered_map<int, int> lengthAliases_;
     std::unordered_map<int, RelativeBound> relativeBounds_;
+    std::unordered_map<int, std::string> stringLiterals_;
     std::vector<CheckedEntry> checked_;
     std::uint64_t checkEpoch_ = 0;
     int unsafeDepth_ = 0;

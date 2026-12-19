@@ -1,0 +1,110 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 ValueHelper(str text) {
+    return Str.Length(text) * 10 + Str.ByteAt(text, 1);
+}
+
+private i32 ParamShadow(str text) {
+    str local = "longliteral";
+    return Str.Length(text) * 100 + Str.Length(local);
+}
+
+private i32 RefHelper(ref str text, i32 probe) {
+    i32 before = Str.Length(text) * 100 + Str.ByteAt(text, probe);
+    if (text == "abcd") {
+        text = "hello!";
+    }
+    return before * 10 + Str.Length(text);
+}
+
+public i32 Main() {
+    str ascii = "hello";
+    if (Str.Length(ascii) != 5) { return 1; }
+    if (Str.ByteAt(ascii, 0) != 104 || Str.ByteAt(ascii, 4) != 111) { return 2; }
+    if (ascii[2] != 108) { return 3; }
+    str asciiCopy = ascii;
+    if (Str.Length(asciiCopy) != 5) { return 4; }
+    if (Str.ByteAt(asciiCopy, 0) != 104 || asciiCopy[4] != 111) { return 5; }
+    str asciiChain = asciiCopy;
+    if (Str.Length(asciiChain) != 5 || Str.ByteAt(asciiChain, 1) != 101) { return 6; }
+
+    str empty = "";
+    if (Str.Length(empty) != 0) { return 7; }
+    str emptyCopy = empty;
+    if (Str.Length(emptyCopy) != 0) { return 8; }
+
+    str escaped = "a\n\t\\\"";
+    if (Str.Length(escaped) != 5) { return 9; }
+    if (Str.ByteAt(escaped, 1) != 10 || escaped[2] != 9 ||
+        escaped[3] != 92 || escaped[4] != 34) { return 10; }
+
+    str utf = "aé雪🙂z";
+    if (Str.Length(utf) != 11) { return 11; }
+    str utfCopy = utf;
+    if (Str.Length(utfCopy) != 11) { return 12; }
+    if (Str.ByteAt(utfCopy, 0) != 0x61 || Str.ByteAt(utfCopy, 1) != 0xC3 ||
+        Str.ByteAt(utfCopy, 2) != 0xA9 || Str.ByteAt(utfCopy, 3) != 0xE9 ||
+        Str.ByteAt(utfCopy, 4) != 0x9B || Str.ByteAt(utfCopy, 5) != 0xAA ||
+        Str.ByteAt(utfCopy, 6) != 0xF0 || Str.ByteAt(utfCopy, 7) != 0x9F ||
+        Str.ByteAt(utfCopy, 8) != 0x99 || Str.ByteAt(utfCopy, 9) != 0x82 ||
+        Str.ByteAt(utfCopy, 10) != 0x7A) { return 13; }
+
+    mut str mutableText = "abc";
+    if (Str.Length(mutableText) != 3 || Str.ByteAt(mutableText, 0) != 97) { return 14; }
+    mutableText = "longer";
+    if (Str.Length(mutableText) != 6 || Str.ByteAt(mutableText, 3) != 103) { return 15; }
+    mut str mutableCopy = ascii;
+    if (Str.Length(mutableCopy) != 5) { return 16; }
+    mutableCopy = "xyz";
+    if (Str.Length(mutableCopy) != 3 || mutableCopy[0] != 120) { return 17; }
+
+    mut i32 i = 0;
+    mut i32 total = 0;
+    while (i < 4) {
+        if (i == 0) { mutableText = "雪"; }
+        else if (i == 1) { mutableText = "abcdef"; }
+        else if (i == 2) { mutableText = ""; }
+        else { mutableText = "z"; }
+        total += Str.Length(mutableText);
+        i += 1;
+    }
+    if (total != 10) { return 18; }
+
+    str loopText = "loop";
+    mut i32 j = 0;
+    mut i32 loopSum = 0;
+    while (j < 3) {
+        loopSum += Str.Length(loopText) + Str.ByteAt(loopText, 2);
+        j += 1;
+    }
+    if (loopSum != 345) { return 19; }
+
+    i32 pick = 1;
+    str branchText = "branch";
+    if (pick == 1) {
+        str innerCopy = branchText;
+        if (Str.Length(innerCopy) != 6 || Str.ByteAt(innerCopy, 0) != 98) { return 20; }
+    } else {
+        if (Str.Length(branchText) != 6) { return 21; }
+    }
+    if (Str.Length(branchText) != 6) { return 22; }
+
+    str indexText = "xyz";
+    i32 pos = 1;
+    if (Str.ByteAt(indexText, pos) != 121) { return 23; }
+    if (indexText[0] != 120 || indexText[2] != 122) { return 24; }
+
+    str left = "hello";
+    str right = left;
+    if (!(left == right) || left != "hello" || left == "hellp" || !(left != "hellp") ||
+        !("hello" == right)) { return 25; }
+
+    if (ValueHelper("abcdef") != 158) { return 26; }
+    if (ParamShadow("x") != 111) { return 27; }
+    mut str refText = "abcd";
+    if (RefHelper(ref refText, 1) != 4986) { return 28; }
+    if (Str.Length(refText) != 6 || Str.ByteAt(refText, 5) != 33) { return 29; }
+    return 0;
+}
