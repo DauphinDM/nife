@@ -122,7 +122,7 @@ Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(t
 | --- | --- |
 | `Math` | `Pi`, `Abs(f64)`, `Clamp(x, low, high)`, `Lerp(a, b, t)`, `Sqrt(f64)`, `Sin(f64 radians)`, `Cos(f64 radians)`. Negative `Sqrt` and nonfinite trig arguments return NaN; nonfinite or inverted bounds return NaN where noted. `Lerp` avoids losing the midpoint for opposite large signs but does not clamp `t`. |
 | `Random` | Deterministic SplitMix64: `Next(ref u64 state)` advances the state and returns the next raw `u64`; `Unit(ref state)` returns `[0, 1)`; `Range(ref state, low, high, ref i32 value)` returns a uniform integer in `[low, high)` and `false` when `low >= high` (state unchanged). Used for simulation, not cryptography. |
-| `Statistics` | Operate on a nonempty packed little-endian `i32` buffer whose length is a multiple of 4: `MinMax(in data, ref i32 min, ref i32 max)`, `Mean(in data, ref f64)`, and population `Variance(in data, ref f64)`. Return `false` for an empty or misaligned buffer; `Variance` uses a compensated sum. |
+| `Statistics` | Operate on a nonempty packed little-endian `i32` buffer whose length is a multiple of 4: `MinMax(in data, ref i32 min, ref i32 max)`, `Mean(in data, ref f64)`, and population `Variance(in data, ref f64)`. Return `false` for an empty or misaligned buffer; four-element unrolled loops handle full groups before scalar tails, and `Variance` keeps its compensated sum order. |
 | `Noise` | `Value2D(seed, x, y) -> f64` interpolates a seeded 2D lattice value in `[0, 1]`; `Fbm2D(seed, x, y, octaves) -> f64` combines 1–24 octaves, normalized. Nonfinite or out-of-range inputs return NaN. Both are deterministic and continuous across integer lattice cells. `Value2D` inlines floor/smooth interpolation and shares corner coordinate multiplications across the four lattice hashes. |
 | `Easing` | Clamp the input to `[0, 1]` and evaluate `SmoothStep`, `InCubic`, `OutCubic`, `InOutCubic`, or `OutBounce` with `f64`. Nonfinite inputs propagate NaN. |
 
@@ -160,7 +160,7 @@ Collections use packed `i32` buffers. `Create` returns an empty buffer for an in
 | `BitSet` | Fixed number of bits: `Create(bits)`, `Capacity`, `Get`, `Set`, `Count` (number of set bits). |
 | `Queue` | Fixed-capacity FIFO: `Create(capacity)`, `Capacity`, `Count`, `Enqueue`, `Peek`, `Dequeue`. |
 | `Heap` | Fixed-capacity min-heap: `Create(capacity)`, `Capacity`, `Count`, `Push`, `Peek`, `Pop`. Smaller integers are popped first. |
-| `Sort` | `Ascending(ref buffer data, i32 count) -> bool` sorts the packed `i32` values in place with heapsort. `BinarySearch(in data, i32 count, value) -> i32` returns a matching index in a sorted range or `-1`; invalid counts return `false`/`-1`. |
+| `Sort` | `Ascending(ref buffer data, i32 count) -> bool` sorts the packed `i32` values in place with heapsort whose sink step loads both children once when two exist and reuses the larger value. `BinarySearch(in data, i32 count, value) -> i32` returns a matching index in a sorted range or `-1`; invalid counts return `false`/`-1`. |
 
 ### Data formats
 

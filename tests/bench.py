@@ -58,6 +58,8 @@ FIXTURES = [
     ("fillrect", BENCH / "fillrect.nife", [], "1193046"),
     ("image", BENCH / "image.nife", [], "767295420"),
     ("resize", BENCH / "resize.nife", [], "618428100"),
+    ("sort", BENCH / "sort.nife", [], "41260"),
+    ("stats", BENCH / "stats.nife", [], "2147483647"),
 ]
 
 SINK_FIXTURES = [

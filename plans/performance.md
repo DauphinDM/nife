@@ -1052,3 +1052,26 @@ Pass 40 changes:
 
 - Evaluate `Statistics`/collection library loops (`MinMax`/`Mean`/`Variance`, `Sort`, `IntList`) and general non-exact `Image.Resize` upscaling.
 - Evaluate `Glob` matcher and remaining `Json` string/number scanning; consider compiler codegen opportunities in hot runtime helpers. Continue benchmark, full tests, package, review, publish.
+
+## Pass 41 results (single-read heapsort sink and 4x Statistics loops)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `sort` (10x heapsort of 50k packed i32s) | 108.091 ms | 59.921 ms | -44.6% |
+| `stats` (10x MinMax+Mean+Variance on 500k i32s) | 99.567 ms | 67.283 ms | -32.4% |
+
+Pass 41 changes:
+
+- `lib/Sort.nife`: `Sink` caches the left child value and reads the right child once when two children exist, choosing the larger without re-reading the selected child before comparing against the sifted value; the single-child branch reads that child once. `Ascending` heap construction/extraction order is unchanged.
+- `lib/Statistics.nife`: `MinMax`, `Mean`, and `Variance` process four packed `i32` values per loop iteration when at least 16 bytes remain, then finish with the original scalar loop. `Mean` sums exact integer terms; `Variance` preserves the per-element compensated summation order.
+- `tests/bench/sort.nife`, `tests/bench/stats.nife`, `tests/bench.py`: added packed-sort and statistics fixtures (`41260` and `2147483647`).
+- `tests/libraries/math.nife`: added 4- and 5-element Mean/Variance/MinMax checks covering unrolled loops and tails.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the sink/statistics loops, fixtures, and benchmark rows.
+- Verified `collections` and `math` library tests on Linux and Windows under Wine; controlled before/after ~62 → ~60 ms (`sort`) and ~73 → ~67 ms (`stats`); fresh benchmark `sort` 108.09 → 59.92 ms (-44.6%), `stats` 99.57 → 67.28 ms (-32.4%).
+
+## Next targets (pass 42)
+
+- Evaluate collection/index loops (`IntMap`, `IntList`, `Heap`, `Queue`, `Sort.BinarySearch`) and `Wav`/`Ppm` residual paths; look for worthwhile fixtures and avoid micro-changes below ~5% unless they simplify code.
+- Continue benchmark, full tests, package, review, publish.

@@ -51,6 +51,23 @@ public i32 Main() {
     buffer partial = Buffer.New(5);
     if (Statistics.Mean(in empty, ref stat) || Statistics.MinMax(in partial, ref low, ref high)) { return 20; }
     if (Statistics.Variance(in partial, ref stat) || !Near(stat, 2.0 / 3.0)) { return 21; }
+    mut buffer stat4 = Buffer.New(16);
+    Buffer.Write32(ref stat4, 0, 1);
+    Buffer.Write32(ref stat4, 4, 2);
+    Buffer.Write32(ref stat4, 8, 3);
+    Buffer.Write32(ref stat4, 12, 4);
+    if (!Statistics.Mean(in stat4, ref stat) || stat != 2.5 ||
+        !Statistics.Variance(in stat4, ref stat) || stat != 1.25 ||
+        !Statistics.MinMax(in stat4, ref low, ref high) || low != 1 || high != 4) { return 31; }
+    mut buffer stat5 = Buffer.New(20);
+    Buffer.Write32(ref stat5, 0, 1);
+    Buffer.Write32(ref stat5, 4, 2);
+    Buffer.Write32(ref stat5, 8, 3);
+    Buffer.Write32(ref stat5, 12, 4);
+    Buffer.Write32(ref stat5, 16, 5);
+    if (!Statistics.Mean(in stat5, ref stat) || stat != 3.0 ||
+        !Statistics.Variance(in stat5, ref stat) || stat != 2.0 ||
+        !Statistics.MinMax(in stat5, ref low, ref high) || low != 1 || high != 5) { return 32; }
 
     f64 a = Noise.Value2D(8, -0.5, 1.0);
     f64 b = Noise.Value2D(9, -1.0, 2.0);

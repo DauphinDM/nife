@@ -5,10 +5,19 @@ private void Sink(ref buffer data, i32 start, i32 count, i32 value) {
     mut i32 pos = start;
     while ((pos << 1) + 1 < count) {
         mut i32 child = (pos << 1) + 1;
-        if (child + 1 < count && Buffer.Read32(in data, (child << 2) + 4) > Buffer.Read32(in data, child << 2)) {
-            child += 1;
+        mut i32 next = 0;
+        if (child + 1 < count) {
+            i32 left = Buffer.Read32(in data, child << 2);
+            i32 right = Buffer.Read32(in data, (child << 2) + 4);
+            if (right > left) {
+                child += 1;
+                next = right;
+            } else {
+                next = left;
+            }
+        } else {
+            next = Buffer.Read32(in data, child << 2);
         }
-        i32 next = Buffer.Read32(in data, child << 2);
         if (next <= value) { break; }
         Buffer.Write32(ref data, pos << 2, next);
         pos = child;

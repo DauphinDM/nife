@@ -1,0 +1,26 @@
+using std;
+using Statistics;
+public i32 Main() {
+    i32 count = 500000;
+    mut buffer data = Buffer.New(count * 4);
+    mut i32 i = 0;
+    while (i < count) {
+        Buffer.Write32(ref data, i * 4, (i * 1103515 + 12345) & 0x7FFFFFFF);
+        i += 1;
+    }
+    mut i32 mn = 0;
+    mut i32 mx = 0;
+    mut f64 mean = 0.0;
+    mut f64 var = 0.0;
+    mut f64 sum = 0.0;
+    mut i32 r = 0;
+    while (r < 10) {
+        Statistics.MinMax(in data, ref mn, ref mx);
+        Statistics.Mean(in data, ref mean);
+        Statistics.Variance(in data, ref var);
+        sum += mean + var + (mn as f64) + (mx as f64);
+        r += 1;
+    }
+    Console.WriteLine((sum as i32));
+    return 0;
+}

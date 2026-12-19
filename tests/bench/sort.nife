@@ -1,0 +1,31 @@
+using std;
+using Sort;
+public i32 Main() {
+    i32 count = 50000;
+    mut buffer data = Buffer.New(count * 4);
+    mut i32 seed = 123456789;
+    mut i32 i = 0;
+    while (i < count) {
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        Buffer.Write32(ref data, i * 4, seed);
+        i += 1;
+    }
+    mut i32 sum = 0;
+    mut i32 r = 0;
+    while (r < 10) {
+        // restore initial unsorted data? cannot copy easily; sort already sorted would be fast.
+        // regenerate each round to measure same workload
+        seed = 123456789;
+        i = 0;
+        while (i < count) {
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+            Buffer.Write32(ref data, i * 4, seed);
+            i += 1;
+        }
+        if (!Sort.Ascending(ref data, count)) { return 1; }
+        sum = (sum + Buffer.Read32(in data, 0) + Buffer.Read32(in data, (count - 1) * 4)) & 0x7FFFFFFF;
+        r += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}
