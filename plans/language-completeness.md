@@ -6,7 +6,7 @@ Performance ambition: be measurably **better than Rust** — faster runtime on h
 
 ## Current known limits to remove
 
-- Language: no structs/enums/unions, no generics/monomorphized containers, no interfaces/traits/impls, limited namespaces/modules, no pattern matching, limited error handling, no closures/delegates, no first-class arrays/slices beyond buffers, no user-defined operators/conversions.
+- Language: value structs M1 landed (layout/construction/fields/copies/nesting/`in`+`ref`); missing by-value struct ABI, enums/unions, generics/monomorphized containers, interfaces/traits/impls, limited namespaces/modules, pattern matching, limited error handling, closures/delegates, first-class arrays/slices beyond buffers, user-defined operators/conversions.
 - Compiler/tooling: no debug symbols/stack traces, no LSP/formatter/linter, limited diagnostics, JSON nesting cap 64 and any other artificial caps must be justified or raised/removed.
 - Platform: native Windows runtime and Unity engine integration verified only via Wine/limited checks; no native Linux desktop widget toolkit; OS/network/threading APIs only via extern/small wrappers.
 - Libraries: missing broad GUI/widget toolkit, networking, HTTP, SQLite/databases, compression, archives, TLS/crypto beyond checksums/encodings, XML/YAML/TOML, regex, logging, CLI/UI helpers.

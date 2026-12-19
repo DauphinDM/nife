@@ -40,3 +40,21 @@ Let Nife build small, fast, memory-friendly desktop apps with a web UI without b
 - Keep host tiny and deterministic; no GC, no bundled Chromium/Node, no default localhost server.
 - Same app code can target Linux and Windows; native-only fallback remains available.
 - Measure memory, startup, binary size and IPC throughput in every release touching Nife.WebFrame.
+
+## Feasibility findings (2026-12-20)
+
+- Linux host has WebKitGTK 4.1 (`pkg-config webkit2gtk-4.1` 2.54.1) and GTK3; WebKitGTK 4.0/GTK4 are absent.
+- Windows has MinGW-w64, Wine 11.20 and .NET 10, but no WebView2 headers, `WebView2Loader.dll` or WebView2 runtime. WebView2 also requires COM vtables, completion handlers and UTF-16 APIs that the current scalar/u64/UTF-8 extern subset cannot express directly.
+- Nife externs always name both Linux and Windows libraries for the same symbol; there is no target-conditional compilation. WebKitGTK and WebView2 symbol sets differ, so a single pure-Nife wrapper cannot implement both without an identical-symbol native helper or target-conditional FFI.
+- Current FFI lacks function pointers/callbacks, variadics, aggregate C ABI, string/buffer exports, and indirect calls. A pure-Nife wrapper can only handle callback-free calls (`load_uri`/`load_html`, GTK main iteration) until a helper or callback ABI exists. `nife://` scheme handlers, JS result callbacks, IPC handlers and navigation policies all need callbacks.
+- There is no embedded resource/rodata mechanism (`MachineModule` has text plus zero-init data), no `nife` CLI companion, no RPATH emission and no generic Windows runtime DLL staging. Files are read whole-buffer via built-ins without size query/seek.
+- Catalog metadata is validated exactly and the Windows installer library picker is capped at 8 groups × 6 modules; adding framework modules needs catalog/packaging/test updates.
+
+## Incremental phase 1 slices
+
+1. **Native WebFrame helper contract (Linux + Windows):** a small C/C++ helper with identical exported C symbol names on both platforms, scalar/u64/UTF-8/buffer-pointer ABI, owning GTK/WebKitGTK signals and WebView2 COM handlers. Linux helper links WebKitGTK 4.1; Windows helper needs WebView2 SDK headers/Loader DLL and runtime staging. This unlocks callbacks and `nife://` without changing Nife FFI first.
+2. **Callback-free Linux slice:** build helper-backed basic window + WebView view + load HTML/URI + event pump + destroy, with a `--test` mode under Xvfb (skip 77 when unavailable) and PE/ELF import checks; keep Windows compile/export stub tests until WebView2 runtime exists.
+3. **Asset pack + `nife://` serving:** deterministic read-only asset pack with index/manifest read via existing File APIs (or a later embedded resource blob), validated content types, CSP and navigation allowlist.
+4. **Typed IPC envelope:** versioned request/response/event framing, request IDs, binary payloads, schema/capability checks; pure-Nife codec oracles on Linux + Wine before binding to WebKit message handlers.
+5. **CLI and packaging:** `nife create`/manifest validation scaffold first; `dev`/`bundle`, icons, installers and runtime DLL/so discovery after helper and assets land. Keep Linux and Windows packaging/tests updated together.
+6. **Callback/FFI follow-up (compiler):** if pure-Nife callbacks/indirect calls are needed beyond helper wrappers, add a tiny callback ABI and target-conditional extern/group support with Linux + Windows tests.

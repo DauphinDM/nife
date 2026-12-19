@@ -11,4 +11,11 @@ The following historical milestone labels are not package versions:
 - [v0.6 distribution](v0.6-distribution.md) covers versioned release metadata, Arch/AUR, Debian, RPM, AppImage, and Nix packages, and the Windows component-manager installer.
 - [v0.7 indexes](v0.7-indexes.md) covers signed GitHub Pages apt/dnf/pacman repositories, the Homebrew tap, Scoop bucket, winget/Chocolatey manifests, and official index submission checks.
 
+## Language and performance roadmaps
+
+- [Language completeness](language-completeness.md) tracks removal of temporary language, platform, library and tooling limits.
+- [Structs M1](structs-m1.md) records the value-struct milestone (layout, construction, fields, copies/nesting, `in`/`ref` parameters) and M2+ phases.
+- [Rust parity](rust-parity.md) and [Rust gap](rust-gap.md) track the head-to-head `rustc -O` harness and phased codegen work to close the runtime gap.
+- [Nife.WebFrame](webframe.md) covers the OS-WebView desktop app framework.
+
 For current usage, see the [root README](../README.md), [examples guide](../examples/README.md), [library reference](../lib/README.md), [source map](../src/README.md), and [test notes](../tests/README.md).

@@ -1,6 +1,6 @@
 # Packaging and installation
 
-The root `VERSION` file sets the version to `0.6.2`.
+The root `VERSION` file sets the version to `0.7.0`.
 Published artifacts and source archives for each tagged version are listed on
 the [GitHub releases page](https://github.com/DauphinDM/nife/releases).
 Build from a checkout when testing changes not yet tagged.
@@ -29,7 +29,7 @@ Windows installer. Both use `lib/catalog.json` to define `lib-<lowercase-name>`
 components and include their dependencies. For example, `lib-ppm` includes
 `Graphics` and `lib-json` includes `Utf8`.
 
-Run `nifec --list-libs` with the installed 0.6.2 compiler to see available
+Run `nifec --list-libs` with the installed 0.7.0 compiler to see available
 names. Use the spelling shown there in source, for example `using Ppm;`.
 The compiler loads required modules from `share/nife/lib` automatically.
 

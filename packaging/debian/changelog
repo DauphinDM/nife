@@ -1,3 +1,9 @@
+nife (0.7.0-1) unstable; urgency=medium
+
+  * Add value structs M1, iterative branch relaxation with static-linked nifec, and review fixes.
+
+ -- Nife Maintainers <noreply@users.noreply.github.com>  Sun, 20 Dec 2026 00:00:00 +0000
+
 nife (0.6.2-1) unstable; urgency=medium
 
   * Add allocator/R15/bounds improvements, JSON scanners, hardware Math/float codegen, string-literal folding, Endian bswap and CSV pair-load optimizations, plus Rust parity benchmarks.
