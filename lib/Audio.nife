@@ -31,14 +31,15 @@ public buffer Square(i32 sampleRate, i32 frequency, i32 samples, i32 amplitude) 
         return Buffer.New(0);
     }
     mut buffer pcm = Buffer.New(samples * 2);
+    i32 half = (sampleRate + 1) / 2;
     mut i32 phase = 0;
     mut i32 pos = 0;
     mut i32 i = 0;
     while (i + 2 <= samples) {
-        i32 s0 = phase * 2 < sampleRate ? amplitude : -amplitude;
+        i32 s0 = phase < half ? amplitude : -amplitude;
         phase += frequency;
         if (phase >= sampleRate) { phase -= sampleRate; }
-        i32 s1 = phase * 2 < sampleRate ? amplitude : -amplitude;
+        i32 s1 = phase < half ? amplitude : -amplitude;
         phase += frequency;
         if (phase >= sampleRate) { phase -= sampleRate; }
         Buffer.Write32(ref pcm, pos, (s0 & 65535) | ((s1 & 65535) << 16));
@@ -46,7 +47,7 @@ public buffer Square(i32 sampleRate, i32 frequency, i32 samples, i32 amplitude) 
         pos += 4;
     }
     if (i < samples) {
-        i32 sample = phase * 2 < sampleRate ? amplitude : -amplitude;
+        i32 sample = phase < half ? amplitude : -amplitude;
         pcm[pos] = sample & 255;
         pcm[pos + 1] = (sample >> 8) & 255;
     }
@@ -61,12 +62,8 @@ public bool Volume(ref buffer pcm, i32 percent) {
         mut i32 pos = 0;
         while (bytes - pos >= 4) {
             i32 word = Buffer.Read32(in pcm, pos);
-            i32 v0 = word & 65535;
-            i32 s0 = v0 >= 32768 ? v0 - 65536 : v0;
-            i32 out0 = (s0 * percent) / 100;
-            i32 v1 = (word >> 16) & 65535;
-            i32 s1 = v1 >= 32768 ? v1 - 65536 : v1;
-            i32 out1 = (s1 * percent) / 100;
+            i32 out0 = (((word << 16) >> 16) * percent) / 100;
+            i32 out1 = ((word >> 16) * percent) / 100;
             Buffer.Write32(ref pcm, pos, (out0 & 65535) | ((out1 & 65535) << 16));
             pos += 4;
         }
@@ -115,17 +112,9 @@ public bool Mix(ref buffer pcm, in buffer other) {
     while (bytes - pos >= 4) {
         i32 wa = Buffer.Read32(in pcm, pos);
         i32 wb = Buffer.Read32(in other, pos);
-        i32 a0 = wa & 65535;
-        i32 l0 = a0 >= 32768 ? a0 - 65536 : a0;
-        i32 b0 = wb & 65535;
-        i32 r0 = b0 >= 32768 ? b0 - 65536 : b0;
-        i32 sum0 = l0 + r0;
+        i32 sum0 = ((wa << 16) >> 16) + ((wb << 16) >> 16);
         i32 out0 = sum0 < -32768 ? -32768 : (sum0 > 32767 ? 32767 : sum0);
-        i32 a1 = (wa >> 16) & 65535;
-        i32 l1 = a1 >= 32768 ? a1 - 65536 : a1;
-        i32 b1 = (wb >> 16) & 65535;
-        i32 r1 = b1 >= 32768 ? b1 - 65536 : b1;
-        i32 sum1 = l1 + r1;
+        i32 sum1 = (wa >> 16) + (wb >> 16);
         i32 out1 = sum1 < -32768 ? -32768 : (sum1 > 32767 ? 32767 : sum1);
         Buffer.Write32(ref pcm, pos, (out0 & 65535) | ((out1 & 65535) << 16));
         pos += 4;

@@ -925,3 +925,24 @@ Pass 34 changes:
 - Evaluate `Audio.Mix`/`Square` residual packed-loop costs and `Graphics.GetPixel`/`SetPixel` validation cost in `landscape` Lake loops.
 - Investigate `Noise.Fbm2D` multiply-by-scale instead of repeated division and other example hot paths.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 35 results (arithmetic-shift audio sign extension and half-period compare)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `audio` (Audio Square/Volume/Mix/GetSample rounds) | 41.210 ms | 7.335 ms | -82.2% |
+
+Pass 35 changes:
+
+- `lib/Audio.nife`: `Mix` and the sub-100% `Volume` loop extract both signed 16-bit samples with arithmetic shifts (`(word << 16) >> 16` and `word >> 16`) instead of masks plus signed ternary adjust, removing intermediate locals; clamping/saturation and packed 32-bit reads/writes are unchanged. `Square` compares `phase` against `(sampleRate + 1) / 2` (equivalent to `phase * 2 < sampleRate` for valid positive rates/frequencies) for both packed samples and the odd tail.
+- `tests/libraries/media.nife`: added an odd-rate (`48001 Hz`, 123 Hz, 5 samples) `Audio.Square` check and an exact odd-rate boundary case (`Square(5, 1, 4, 1000)` → `+,+,+,-` across phases 0–3 with half-period 3); existing tests cover 0/99/100/250% volume, min/max i16, tails, and mix saturation.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented shift sign extension, half-period compare, and test coverage.
+- Verified `media` and `formats` library tests on Linux and Windows under Wine; same-compiler before/after ~9.3 → ~7.4 ms; fresh benchmark 41.21 → 7.34 ms (-82.2%).
+
+## Next targets (pass 36)
+
+- Evaluate `Json.Value` inline scalar fast paths inside array/object loops for `jsonlit`/`json`; rejected Ppm 8-pixel unroll (no gain) and Noise `Fbm2D` scale-multiply (~1% slower).
+- Investigate `Graphics.GetPixel`/`SetPixel`/`Span` validation and loop overhead in `landscape` Lake/Sky loops.
+- Continue benchmark, full tests, package, review, publish.

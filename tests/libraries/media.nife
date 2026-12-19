@@ -183,5 +183,13 @@ public i32 Main() {
     mut buffer volSame = Audio.Square(8000, 2000, 4, 12000);
     mut buffer volCopy = Audio.Square(8000, 2000, 4, 12000);
     if (!Audio.Volume(ref volSame, 100) || Bytes.Compare(in volSame, in volCopy) != 0) { return 46; }
+    mut buffer oddRate = Audio.Square(48001, 123, 5, 1000);
+    if (Audio.SampleCount(in oddRate) != 5 || !Audio.GetSample(in oddRate, 0, ref value) ||
+        value != 1000 || !Audio.GetSample(in oddRate, 4, ref value) || value != 1000) { return 47; }
+    mut buffer edgeRate = Audio.Square(5, 1, 4, 1000);
+    if (!Audio.GetSample(in edgeRate, 0, ref value) || value != 1000 ||
+        !Audio.GetSample(in edgeRate, 1, ref value) || value != 1000 ||
+        !Audio.GetSample(in edgeRate, 2, ref value) || value != 1000 ||
+        !Audio.GetSample(in edgeRate, 3, ref value) || value != -1000) { return 48; }
     return 0;
 }
