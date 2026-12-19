@@ -159,5 +159,13 @@ public i32 Main() {
     buffer bigDecoded = Wav.Decode(in bigWav, ref rate);
     if (rate != 22050 || Buffer.Length(in bigDecoded) != 4096 ||
         Bytes.Compare(in bigPcm, in bigDecoded) != 0) { return 38; }
+    mut buffer oddAudio = Audio.Square(8000, 2000, 9, 24000);
+    buffer oddTone = Audio.Square(8000, 2000, 9, 12000);
+    if (Audio.SampleCount(in oddAudio) != 9 || !Audio.GetSample(in oddAudio, 8, ref value) ||
+        value != 24000 || Audio.GetSample(in oddAudio, 9, ref value)) { return 39; }
+    if (!Audio.Volume(ref oddAudio, 50) || !Audio.GetSample(in oddAudio, 8, ref value) ||
+        value != 12000 || !Audio.GetSample(in oddAudio, 2, ref value) || value != -12000) { return 40; }
+    if (!Audio.Mix(ref oddAudio, in oddTone) || !Audio.GetSample(in oddAudio, 8, ref value) ||
+        value != 24000 || !Audio.GetSample(in oddAudio, 2, ref value) || value != -24000) { return 41; }
     return 0;
 }

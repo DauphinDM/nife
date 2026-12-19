@@ -77,6 +77,12 @@ public i32 Main() {
     mut i32 ai = 0;
     while (ai < 17) { ascii[ai] = 65 + ai; ai += 1; }
     if (!Utf8.Validate(in ascii) || Utf8.Count(in ascii) != 17) { return 54; }
+    mut buffer ascii16 = Buffer.New(16);
+    ai = 0;
+    while (ai < 16) { ascii16[ai] = 97 + ai; ai += 1; }
+    if (!Utf8.Validate(in ascii16) || Utf8.Count(in ascii16) != 16) { return 56; }
+    ascii16[15] = 200;
+    if (Utf8.Validate(in ascii16) || Utf8.Count(in ascii16) != -1) { return 57; }
     ascii[9] = 200;
     if (Utf8.Validate(in ascii) || Utf8.Count(in ascii) != -1) { return 55; }
     if (Numbers.FormatI32(-123, ref decimal, 17) != -1 || decimal[17] != 56 || Numbers.FormatI32(0, ref decimal, -1) != -1) { return 33; }

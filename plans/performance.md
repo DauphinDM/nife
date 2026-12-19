@@ -712,3 +712,26 @@ Pass 25 changes:
 - Consider page-safe SSE2 `Buffer.Compare` and `Str.ToBuffer`/`Buffer.Copy` or library copy-loop audits.
 - Evaluate `Console` integer formatting throughput and remaining `Noise`/`Matrix` example overhead.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 26 results (16-byte UTF-8 ASCII fast path and word-packed Audio)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `utf8` (5x 4MB ASCII validation) | 184.944 ms | 12.825 ms | -93% |
+| `audio` (Audio Square/Volume/Mix/GetSample rounds) | 41.203 ms | 11.264 ms | -73% |
+
+Pass 26 changes:
+
+- `lib/Utf8.nife`: `Validate` and `Count` now scan 16-byte all-ASCII blocks with four `Buffer.Read32` checks (`word & 0x7F7F7F7F == word`), then the existing 8-byte block check, before scalar decoding; loop bounds use wrapping-safe `size - offset >= 16`/`>= 8`.
+- `lib/Audio.nife`: `Volume` and `Mix` process two 16-bit samples per `Buffer.Read32`/`Buffer.Write32` with a single-sample tail loop, preserving clamping and rounding formulas; `Square` unrolls two samples and writes them packed into one 32-bit word, with an odd-sample tail; loop bounds use wrapping-safe `bytes - pos >= 4`.
+- `tests/libraries/text.nife`: added 16-byte ASCII boundary checks and corrupted-byte rejection. `tests/libraries/media.nife`: added odd-sample-count (9 samples) `Square`, `Volume`, and `Mix` tail checks.
+- `lib/README.md`, `README.md`: documented 16-byte UTF-8 fast path, word-packed audio paths, and updated benchmark rows.
+- Verified `text` and `media` library tests on Linux and Windows under Wine.
+
+## Next targets (pass 27)
+
+- Add SSE2 16-byte `Buffer.Compare` fast path (prototype measured `bytescompare` ~9.70 → ~8.07 ms) with page/bounds-safe tail handling.
+- Investigate `Json` validation/number loops, `Console` buffering/syscall tradeoffs, and `Str.Length` 32-byte block unrolling.
+- Continue benchmark, full tests, package, review, publish.
