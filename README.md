@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/nife-lockup-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/nife-lockup-light.png">
-    <img src="assets/nife-lockup-light.png" alt="Nife, an x86-64 systems language" width="100%">
+    <img src="assets/nife-lockup-light.png" alt="nife, an x86-64 systems language" width="100%">
   </picture>
 </p>
 
