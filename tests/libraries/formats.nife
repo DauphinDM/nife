@@ -39,6 +39,19 @@ public i32 Main() {
     buffer keys = Str.ToBuffer("{\"\":1,\"\":2,\"x\":{\"y\":3}}");
     if (Json.TryGet(in keys, "y", ref offset, ref length)) { return 38; }
     if (!Json.TryGet(in keys, "", ref offset, ref length) || offset != 4 || length != 1) { return 39; }
+    buffer keyN = Str.ToBuffer("n");
+    buffer keyUnicode = Str.ToBuffer("雪😀\n\"");
+    offset = 123;
+    length = 456;
+    if (!Json.TryGetBytes(in doc, in keyN, ref offset, ref length) || offset != 27 || length != 9) { return 50; }
+    if (!Json.TryGetBytes(in doc, in keyUnicode, ref offset, ref length) || offset != 61 || length != 4) { return 51; }
+    if (!Json.TryGetValidBytes(in doc, in keyN, ref offset, ref length) || offset != 27 || length != 9) { return 52; }
+    if (Json.TryGetValidBytes(in keys, in keyN, ref offset, ref length) ||
+        offset != 27 || length != 9) { return 53; }
+    offset = 123;
+    length = 456;
+    if (Json.TryGetBytes(in broken, in keyN, ref offset, ref length) || offset != 123 || length != 456) { return 54; }
+    if (Json.TryGetBytes(in keys, in keyN, ref offset, ref length)) { return 55; }
     mut buffer bad = Str.ToBuffer("\"x\"");
     bad[1] = 255;
     if (Json.IsValidBytes(in bad) || Json.QuoteBytes(in bad, ref data) != -1) { return 40; }

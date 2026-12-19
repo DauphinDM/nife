@@ -193,27 +193,46 @@ private bool KeyMatches(in buffer text, i32 start, i32 end, in buffer key) {
     return j == keyLength;
 }
 
-public bool TryGet(in buffer source, str key, ref i32 offset, ref i32 length) {
-    if (!IsValidBytes(in source)) { return false; }
+private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
     i32 n = Buffer.Length(in source);
     i32 root = Space(in source, 0, n);
-    if (source[root] != 123) { return false; }
-    buffer name = Str.ToBuffer(key);
+    if (root >= n || source[root] != 123) { return false; }
     mut i32 i = Space(in source, root + 1, n);
-    while (source[i] != 125) {
+    while (i < n && source[i] != 125) {
+        if (source[i] != 34) { return false; }
         i32 end = StringEnd(in source, i, n);
+        if (end < 0) { return false; }
         i32 colon = Space(in source, end, n);
+        if (colon >= n || source[colon] != 58) { return false; }
         i32 start = Space(in source, colon + 1, n);
+        if (start >= n) { return false; }
         i32 next = Value(in source, start, n, 1);
-        if (KeyMatches(in source, i + 1, end - 1, in name)) {
+        if (next < 0) { return false; }
+        if (KeyMatches(in source, i + 1, end - 1, in key)) {
             offset = start;
             length = next - start;
             return true;
         }
         i = Space(in source, next, n);
+        if (i >= n) { return false; }
         if (source[i] == 44) { i = Space(in source, i + 1, n); }
     }
     return false;
+}
+
+public bool TryGetBytes(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
+    if (!IsValidBytes(in source)) { return false; }
+    return FindKey(in source, in key, ref offset, ref length);
+}
+
+public bool TryGetValidBytes(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
+    return FindKey(in source, in key, ref offset, ref length);
+}
+
+public bool TryGet(in buffer source, str key, ref i32 offset, ref i32 length) {
+    if (!IsValidBytes(in source)) { return false; }
+    buffer name = Str.ToBuffer(key);
+    return FindKey(in source, in name, ref offset, ref length);
 }
 
 public i32 Quote(str text, ref buffer dest) {

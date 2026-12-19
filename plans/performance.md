@@ -309,3 +309,27 @@ Pass 8 changes:
 - Renderer per-frame scratch buffer reuse in `examples/vulkan_scene.nife`; evaluate `Vulkan.Frame` scratch layout.
 - Optional Base64 small-input map setup strategy and grouped Hex encode; `Numbers.ParseI64`/`Ascii.EqualsIgnoreCase` copy avoidance.
 - Continue benchmark, CTest, package, review, and publish each verified batch.
+
+## Pass 9 results (incremental string search and JSON lookup)
+
+`text` is the harness fixture (`400k Text prefix/suffix/find ops`); JSON lookup is a targeted repeat-lookup measurement on the same compiler/library comparing old `Json.TryGet` (full validation + key copy per call) with new `Json.TryGetValidBytes` on a 2 KB, 200-key object looking up the first key 10,000 times.
+
+| Case | Pass 8 | Pass 9 | Change |
+| --- | ---: | ---: | ---: |
+| `text` | 58.875 ms | 33.882 ms | -42% (baseline `0328cf6`: 3715.003 ms, -99.1%) |
+| 10k `Json.TryGet` → `TryGetValidBytes` | 98.76 ms | 0.76 ms | -99.2% |
+
+Pass 9 changes:
+
+- `src/codegen/runtime_memory.cpp`: `Str.Find` no longer scans text length or computes a last index; it advances a text cursor by `offset` while rejecting NUL before the offset (so negative/out-of-range offsets return `-1`), then compares the NUL-terminated pattern at successive cursor positions, returning the current byte index on match. `Str.EndsWith` now calls the word-at-a-time `$Str.Length` helper for suffix and text lengths and compares only the suffix bytes, with a proper frame/shadow-space save around calls. `stringFind` fuzz parity against the pass-8 library matched on 120 random ASCII/UTF-8/offset cases; `Str.StartsWith` remains the byte-prefix loop.
+- `lib/Json.nife`: extracted robust `FindKey` helper; `TryGet` still validates the whole document and preserves unchanged outputs on failure; `TryGetBytes` validates source while accepting an `in buffer` key; `TryGetValidBytes` skips whole-document validation and key conversion for callers that already validated the source with `IsValidBytes`. All three decode escaped/UTF-8 keys identically via `KeyMatches`.
+- `lib/README.md`: documented the new JSON lookup entry points.
+- `tests/libraries/formats.nife`: buffer-key and validated lookup coverage including UTF-8 keys, failed lookups leaving outputs unchanged, and malformed source rejection through `TryGetBytes`.
+- Verified `Str.Find`/`EndsWith` via `tests/cases/str_builtins.nife`, `tests/libraries/text.nife`, randomized old/new parity, and Windows execution under Wine.
+
+## Next targets (pass 10)
+
+- Renderer scratch buffer reuse: `examples/vulkan_scene.nife` per-frame `BuildPush`/matrix allocations and `lib/Vulkan.nife` `Frame` transient buffers.
+- `Numbers.ParseI64`/`ParseI32` and `Ascii.EqualsIgnoreCase` copy avoidance / buffer overloads.
+- Base64 small-input table setup tradeoff, grouped Hex encode, and revisit `lib/Base64.nife` code size.
+- Continue measure, CTest, optional GPU, package, review, publish.

@@ -55,7 +55,7 @@ This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shad
 
 ## Performance
 
-Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused branch conditions, inline buffer access and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, word-at-a-time string length scans and equality checks, word-copy `Str.ToBuffer`, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A small-buffer free-list allocator reuses dropped buffers and avoids `mmap`/`munmap` syscalls in allocation-heavy code; shared libraries guard the free list with a spinlock. Libraries avoid repeated string rescans, validate JSON literals/numbers/UTF-8 in one pass with word-wise whitespace scans, use zero-copy `Str.StartsWith`/`EndsWith`/`Find` and `Buffer.Find` paths in `Text`, expose buffer-only `Glob.MatchesBytes`, scan CSV field counts without dummy allocations, use lookup-table Base64/Hex decoding and grouped 4-character Base64 encoding, write canvas/image pixels with overlapping 32-bit PPM loops, scale audio samples with split multiply/divide, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
+Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused branch conditions, inline buffer access and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, word-at-a-time string length scans and equality checks, word-copy `Str.ToBuffer`, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A small-buffer free-list allocator reuses dropped buffers and avoids `mmap`/`munmap` syscalls in allocation-heavy code; shared libraries guard the free list with a spinlock. Libraries avoid repeated string rescans, validate JSON literals/numbers/UTF-8 in one pass with word-wise whitespace scans, use zero-copy `Str.StartsWith`/`EndsWith`/`Find` and `Buffer.Find` paths in `Text`, expose buffer-only `Glob.MatchesBytes`, scan CSV field counts without dummy allocations, search strings without length rescans, add validated/buffer-key JSON lookup entry points, use lookup-table Base64/Hex decoding and grouped 4-character Base64 encoding, write canvas/image pixels with overlapping 32-bit PPM loops, scale audio samples with split multiply/divide, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
 
 A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
 
@@ -82,7 +82,7 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 3M magic-number 64-bit div/mod | 118.53 ms | 23.05 ms | -81% |
 | 200k `Numbers.FormatI64` calls | 35.83 ms | 18.23 ms | -49% |
 | 200k long string comparisons | 37.91 ms | 14.11 ms | -63% |
-| 400k Text prefix/suffix/find ops | 3715.00 ms | 58.88 ms | -98% |
+| 400k Text prefix/suffix/find ops | 3715.00 ms | 33.88 ms | -99% |
 | 200k CSV count + field calls | 1132.09 ms | 82.47 ms | -93% |
 | PPM encode + decode | 27.44 ms | 11.50 ms | -58% |
 | Audio volume + mix | 40.42 ms | 16.45 ms | -59% |
