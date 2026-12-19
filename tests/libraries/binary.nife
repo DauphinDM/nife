@@ -12,6 +12,16 @@ private bool Matches(in buffer data, str text) {
     return Bytes.Compare(in data, in expected) == 0;
 }
 
+private bool AdlerMatches(i32 size, u32 expected) {
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    return Checksum.Adler32(in data) == expected;
+}
+
 private bool Base64Vector(str plain, str encoded) {
     buffer source = Bytes.FromString(plain);
     buffer text = Base64.Encode(in source);
@@ -294,5 +304,9 @@ public i32 Main() {
     mut buffer longHexDest = Buffer.New(40);
     longHexDest[0] = 81;
     if (Hex.TryDecode(in longHexBadGroup, ref longHexDest) != -1 || longHexDest[0] != 81) { return 57; }
+    if (!AdlerMatches(4095, 0x2430F782) || !AdlerMatches(4096, 0x1CA9F86A) ||
+        !AdlerMatches(4097, 0x1529F871) || !AdlerMatches(8191, 0xC14AEFFA) ||
+        !AdlerMatches(8192, 0xB23BF0E2) || !AdlerMatches(8193, 0xA333F0E9) ||
+        !AdlerMatches(16384, 0x4847E1D2)) { return 58; }
     return 0;
 }

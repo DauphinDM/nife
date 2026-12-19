@@ -667,3 +667,25 @@ Pass 23 changes:
 - Consider page-safe SSE2 `Str.EqualIgnoreCase` and `Buffer.Compare`; evaluate `Console` integer formatting throughput.
 - Explore `Text.Trim` whitespace scanning and `Url` encode/decode write loops.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 24 results (chunked deferred-modulo Adler-32)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `adler` (4x 4MB Adler-32) | 121.056 ms | 19.423 ms | -84% |
+
+Pass 24 changes:
+
+- `lib/Checksum.nife`: `Adler32` now processes full 4096-byte chunks with 8-byte unrolled reads, accumulating `a`/`b` without per-byte modular branches (bounded to stay below 2^32), then reduces both modulo 65521 once per 4096-byte chunk; the final chunk/tail uses the original byte-wise reduction. Empty and short inputs keep exact prior results.
+- `tests/libraries/binary.nife`: added boundary checks at 4095, 4096, 4097, 8191, 8192, 8193, and 16384 bytes against reference checksums, covering chunk/tail transitions and multi-chunk reduction.
+- `lib/README.md`, `README.md`: documented deferred modulo/chunk sizes and updated the Adler-32 benchmark.
+- Verified `binary` tests on Linux and Windows under Wine; `adler` 121.06 → 19.42 ms.
+
+## Next targets (pass 25)
+
+- Add page-safe SSE2 ASCII case-fold comparison for `Ascii.EqualsIgnoreCase` (prototype measured `ascii` ~28.4 → ~4.0 ms).
+- Add guard-page/oracle tests for SSE2 case-fold comparison.
+- Consider grouped 32-bit CSV scanning and remaining `Console`/`Json` hot paths.
+- Continue benchmark, full tests, package, review, publish.

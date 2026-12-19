@@ -22,25 +22,28 @@ public u32 Adler32(in buffer data) {
     mut u32 b = 0;
     i32 length = Buffer.Length(in data);
     mut i32 i = 0;
-    while (i + 4 <= length) {
-        i32 w = Buffer.Read32(in data, i);
-        a = a + ((w & 255) as u32);
-        if (a >= 65521) { a -= 65521; }
-        b = b + a;
-        if (b >= 65521) { b -= 65521; }
-        a = a + (((w >> 8) & 255) as u32);
-        if (a >= 65521) { a -= 65521; }
-        b = b + a;
-        if (b >= 65521) { b -= 65521; }
-        a = a + (((w >> 16) & 255) as u32);
-        if (a >= 65521) { a -= 65521; }
-        b = b + a;
-        if (b >= 65521) { b -= 65521; }
-        a = a + (((w >> 24) & 255) as u32);
-        if (a >= 65521) { a -= 65521; }
-        b = b + a;
-        if (b >= 65521) { b -= 65521; }
-        i += 4;
+    while (length - i >= 4096) {
+        i32 end = i + 4096;
+        while (i + 8 <= end) {
+            i32 w0 = Buffer.Read32(in data, i);
+            i32 w1 = Buffer.Read32(in data, i + 4);
+            a = a + ((w0 & 255) as u32); b = b + a;
+            a = a + (((w0 >> 8) & 255) as u32); b = b + a;
+            a = a + (((w0 >> 16) & 255) as u32); b = b + a;
+            a = a + (((w0 >> 24) & 255) as u32); b = b + a;
+            a = a + ((w1 & 255) as u32); b = b + a;
+            a = a + (((w1 >> 8) & 255) as u32); b = b + a;
+            a = a + (((w1 >> 16) & 255) as u32); b = b + a;
+            a = a + (((w1 >> 24) & 255) as u32); b = b + a;
+            i += 8;
+        }
+        while (i < end) {
+            a = a + (data[i] as u32);
+            b = b + a;
+            i += 1;
+        }
+        a = a % 65521;
+        b = b % 65521;
     }
     while (i < length) {
         a = a + (data[i] as u32);
