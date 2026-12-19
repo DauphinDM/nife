@@ -523,3 +523,26 @@ Pass 17 changes:
 - Optimize `Csv.CountBytes`/`FieldBytes` scanning; consider grouped byte checks or a reusable delimiter-scan helper.
 - Explore `Base64.Encode` medium sizes, `Url` loops, and `Graphics.SetPixel` per-pixel validation overhead in examples.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 18 results (SSE2 page-safe Str.Equal)
+
+`strcompare` runs 200,000 iterations, each with one 256-byte `Str.Equal` (`a == b`) and one `Str.NotEqual` (`a != c`) comparison (400,000 comparisons total; the fixture's 600,000 output is a weighted hits score, not a comparison count); median of 5 runs after 1 warmup. Baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Pass 17 | Current (Pass 18) | vs baseline |
+| --- | ---: | ---: | ---: | ---: |
+| `strcompare` (200k `==` + 200k `!=` long string checks) | 38.416 ms | 14.787 ms | 9.095 ms | -76% |
+
+Pass 18 changes:
+
+- `src/codegen/x64.h`, `src/codegen/x64.cpp`: added `movdquXmmLoad` (via `modrmMem` for SIB/displacement handling) and reg-reg `movdqaXmm`.
+- `src/codegen/runtime_memory.cpp`: rewrote `compareStrings` (`Str.Equal`/`Str.NotEqual`). While both pointers are at page offsets <= 4080, it loads 16 bytes from each with `movdqu`, compares with `pcmpeqb`/`pmovmskb`, checks `0xFFFF`, and checks for a NUL in an equal block with a zero-mask `pcmpeqb` before advancing 16 bytes. Any differing block or pointer near a page boundary falls back to the byte loop; equal/NUL termination sets ZF=1 for the shared `setcc` return.
+- `tests/run_tests.py`: updated the guard-page helper extraction for the new SSE2 `Str.Equal` signature/terminator and added guard-safe multi-block equal/mismatch cases (95-byte string ending at page offset 4095), an unaligned block-ending NUL case (start 4065), and a same-block NUL-before-tail case.
+- `README.md`, `src/README.md`: documented SSE2 equality scanning and page safety.
+- Verified Linux `run_tests.py --no-windows` (85 passed, 0 failed) and Windows `str_builtins`/`str_equal` under Wine; `strcompare` measured 9.10 ms (vs 14.79 ms pass 17, 38.42 ms baseline).
+
+## Next targets (pass 19)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scanning (grouped byte checks or a reusable delimiter helper); examine `Json` literal/Space word checks.
+- Explore SSE2 `Str.Find`/first-byte scanning and page-safe SSE2 `Buffer.Compare` for large buffers.
+- Investigate `Graphics.SetPixel` validation overhead in example loops and `Console` integer formatting throughput.
+- Continue benchmark, full tests, package, review, publish.

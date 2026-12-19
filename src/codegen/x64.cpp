@@ -473,6 +473,25 @@ void Assembler::movdqaXmmLoad(unsigned xmm, Reg base) {
     modrmMem(static_cast<int>(xmm), base, 0);
 }
 
+void Assembler::movdquXmmLoad(unsigned xmm, Reg base) {
+    u8(0xF3);
+    const auto baseNum = static_cast<unsigned>(base);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | ((xmm >> 3) << 2) | ((baseNum >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x6F);
+    modrmMem(static_cast<int>(xmm), base, 0);
+}
+
+void Assembler::movdqaXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x6F);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
 void Assembler::pxorXmm(unsigned dst, unsigned src) {
     u8(0x66);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));

@@ -54,14 +54,15 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
     if comp.returncode != 0:
         return 0, f"guard page test: compile failed: {comp.stderr[:500]}"
     data = exe.read_bytes()
-    signature = bytes.fromhex("49bb0101010101010101")
+    signature = bytes.fromhex("660fefd289f825ff0f00003df00f0000")
     start = data.find(signature)
     if start < 0:
         return 0, "guard page test: emitted Str.Equal helper signature not found"
-    end = data.find(b"\xc3", start)
+    end_marker = bytes.fromhex("0f94c00fb6c0c3")
+    end = data.find(end_marker, start)
     if end < 0:
         return 0, "guard page test: emitted Str.Equal helper terminator not found"
-    code = data[start:end + 1]
+    code = data[start:end + len(end_marker)]
 
     libc = ctypes.CDLL(None, use_errno=True)
     void_p = ctypes.c_void_p
@@ -115,6 +116,26 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
         put(b, 4088, b"abc\0Y\0")
         if equal(a + 4088, b + 4088) != 1:
             return 0, "guard page test: bytes after NUL affected equality"
+        raw = bytes(65 + (i % 26) for i in range(95)) + b"\0"
+        put(a, 4000, raw)
+        put(b, 4000, raw)
+        if equal(a + 4000, b + 4000) != 1:
+            return 0, "guard page test: multi-block equal strings failed"
+        diff = bytearray(raw)
+        diff[94] ^= 0x20
+        put(b, 4000, bytes(diff))
+        if equal(a + 4000, b + 4000) != 0:
+            return 0, "guard page test: multi-block mismatch failed"
+        put(b, 4000, raw)
+        raw = bytes(65 + (i % 26) for i in range(15)) + b"\0"
+        put(a, 4065, raw)
+        put(b, 4065, raw)
+        if equal(a + 4065, b + 4065) != 1:
+            return 0, "guard page test: unaligned block-ending NUL failed"
+        put(a, 4000, b"abc\0X")
+        put(b, 4000, b"abc\0Y")
+        if equal(a + 4000, b + 4000) != 1:
+            return 0, "guard page test: SSE block bytes after NUL affected equality"
         put(a, page - 1, b"\0")
         put(b, 4080, b"x\0")
         if equal(a + page - 1, b + 4080) != 0:

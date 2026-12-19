@@ -96,6 +96,8 @@ public:
     void setccAl(Cond cond);
     void xorEaxImm32(std::uint32_t imm);
     void movdqaXmmLoad(unsigned xmm, Reg base);
+    void movdquXmmLoad(unsigned xmm, Reg base);
+    void movdqaXmm(unsigned dst, unsigned src);
     void pxorXmm(unsigned dst, unsigned src);
     void pcmpeqbXmm(unsigned dst, unsigned src);
     void pmovmskb(Reg dst, unsigned xmm);
