@@ -968,3 +968,24 @@ Pass 36 changes:
 
 - Investigate `Json.StringEnd`/`NumberEnd` byte loops and `FindKey`/`TryGet` scanning; evaluate `Graphics.GetPixel`/`SetPixel` validation cost and `Span` loops for `landscape`.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 37 results (256-entry CRC-32 byte table)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `crc32` (5x 1MB CRC-32 checksums) | 247.433 ms | 17.228 ms | -93.0% |
+
+Pass 37 changes:
+
+- `lib/Checksum.nife`: `Crc32` builds a 256-entry 32-bit reflected lookup table in a 1024-byte temporary buffer for inputs of at least 1024 bytes and updates `crc = (crc >> 8) ^ table[(crc ^ byte) & 255]` once per byte; shorter inputs keep the existing bitwise loop (`crc & 1` branch per bit). Table construction uses the same `0xEDB88320` reflected polynomial and eight-step shift logic.
+- `tests/bench/crc32.nife`, `tests/bench.py`: added a `crc32` benchmark fixture (5x 1MB checksums XORed; expected `3550519002`).
+- `tests/libraries/binary.nife`: added `CrcMatches` boundary checks at 1023, 1024, 1025, and 4096 bytes matching standard IEEE CRC-32 values.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the table/fallback threshold, fixture, and tests.
+- Verified `binary` and `formats` library tests on Linux and Windows under Wine; same-compiler before/after ~196 → ~17 ms for 5x1MB; fresh benchmark 247.43 → 17.23 ms (-93.0%).
+
+## Next targets (pass 38)
+
+- Evaluate `Graphics` `Span`/`GetPixel`/`SetPixel` validation and example `landscape` Lake/Sky loops; consider SSE2/word helpers for remaining library hot loops.
+- Investigate JSON `StringEnd`/`NumberEnd` and `Glob` matcher residual costs; continue benchmark, full tests, package, review, publish.

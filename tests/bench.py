@@ -54,6 +54,7 @@ FIXTURES = [
     ("wav", BENCH / "wav.nife", [], "5684320"),
     ("smallencode", BENCH / "smallencode.nife", [], "1600000"),
     ("strtobuf", BENCH / "strtobuf.nife", [], "27392"),
+    ("crc32", BENCH / "crc32.nife", [], "3550519002"),
 ]
 
 SINK_FIXTURES = [

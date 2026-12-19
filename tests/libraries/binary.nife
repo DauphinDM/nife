@@ -22,6 +22,16 @@ private bool AdlerMatches(i32 size, u32 expected) {
     return Checksum.Adler32(in data) == expected;
 }
 
+private bool CrcMatches(i32 size, u32 expected) {
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    return Checksum.Crc32(in data) == expected;
+}
+
 private bool Base64Vector(str plain, str encoded) {
     buffer source = Bytes.FromString(plain);
     buffer text = Base64.Encode(in source);
@@ -570,5 +580,7 @@ public i32 Main() {
     if (!MoveLengths() || !MoveExactBounds()) { return 61; }
     if (!CodecSizes()) { return 62; }
     if (!ToBufferBoundaries()) { return 63; }
+    if (!CrcMatches(1023, 0xE19E9A00) || !CrcMatches(1024, 0x7C321B5D) ||
+        !CrcMatches(1025, 0x59C0657C) || !CrcMatches(4096, 0x5D1C4EE3)) { return 64; }
     return 0;
 }
