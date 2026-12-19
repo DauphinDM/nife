@@ -19,3 +19,8 @@ Speed up `jsonstr`, `jsonlookup`, `json`, `jsonlit` with bounded scanning while 
 
 - No ABI change for shared libraries; helper uses volatile regs only, no mutable state.
 - Keep exact JSON validation and existing API names.
+
+## Results
+
+- Implemented library SWAR digit runs in `NumberEnd`, single-pass key validation/match + inline scalar value skip in `FindKey`, and native SSE2 `Buffer.JsonStringEnd` with exact escape/UTF-8 rules and guard-page probe. Specialist isolated 11-run paired results: `json` 11.614 -> 11.541 ms (-0.6%, binary 7,616 -> 6,904 B), `jsonlit` 9.281 -> 9.199 (-0.9%, 7,744 -> 7,032 B), `jsonstr` 4.082 -> 2.694 (-34.0%, 8,224 -> 7,512 B), `jsonlookup` 7.856 -> 6.731 (-14.3%, 11,536 -> 13,376 B); all outputs equal.
+- Integrated with pass 64 (`p63-cand` -> `p64p65`, 7-run full suite): `jsonstr` -31.2%, `jsonlookup` -14.1%, `json`/`jsonlit` neutral with binaries -712 B each; aggregate 542.128 -> 539.655 ms (-0.5%), binaries -408 B. Tests: new `json_scan.nife`, Linux PROT_NONE 4080 guard test, `run_tests.py --filter json` passed 18/18 including Windows/Wine; `tests/libraries.py` 42 libraries passed both targets.
