@@ -27,6 +27,10 @@ public:
         emitParamSetup();
         genScope(*fn_.body);
         leaveFrame(asm_);
+        for (const auto label : boundsFails_) {
+            asm_.bind(label);
+            asm_.callSymbol("$Buffer.BoundsFail");
+        }
         asm_.finalizeLabels();
 
         x64::Assembler prologue;
@@ -474,7 +478,7 @@ private:
         asm_.movLoad(x64::Reg::R8, x64::Reg::R10, -8, true);
         asm_.cmpRr(x64::Reg::RAX, x64::Reg::R8, true);
         const auto invalid = asm_.newLabel();
-        const auto done = asm_.newLabel();
+        boundsFails_.push_back(invalid);
         asm_.jccLabel(x64::Cond::A, invalid);
         asm_.addRr(x64::Reg::R10, x64::Reg::R11, true);
         if (write) {
@@ -484,11 +488,7 @@ private:
             if (word) asm_.movLoad(x64::Reg::RAX, x64::Reg::R10, 0, false);
             else asm_.movLoad8(x64::Reg::RAX, x64::Reg::R10, 0);
         }
-        asm_.jmpLabel(done);
-        asm_.bind(invalid);
         maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
-        asm_.callSymbol("$Buffer.BoundsFail");
-        asm_.bind(done);
         return true;
     }
 
@@ -1018,6 +1018,7 @@ private:
     int maxOutgoing_ = 0;
     std::vector<int> owners_;
     std::vector<LoopLabels> loops_;
+    std::vector<std::uint32_t> boundsFails_;
 };
 
 }

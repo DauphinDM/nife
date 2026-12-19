@@ -581,6 +581,9 @@ public i32 Main() {
     if (!CodecSizes()) { return 62; }
     if (!ToBufferBoundaries()) { return 63; }
     if (!CrcMatches(1023, 0xE19E9A00) || !CrcMatches(1024, 0x7C321B5D) ||
-        !CrcMatches(1025, 0x59C0657C) || !CrcMatches(4096, 0x5D1C4EE3)) { return 64; }
+        !CrcMatches(1025, 0x59C0657C) || !CrcMatches(1026, 0x59E59702) ||
+        !CrcMatches(1027, 0x3AE3DE29) || !CrcMatches(1028, 0xDA55317E) ||
+        !CrcMatches(1029, 0x11D4341D) || !CrcMatches(1030, 0x89CD95A4) ||
+        !CrcMatches(1031, 0xEF53B7CF) || !CrcMatches(4096, 0x5D1C4EE3)) { return 64; }
     return 0;
 }

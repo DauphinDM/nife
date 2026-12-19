@@ -7,6 +7,38 @@ using Queue;
 using Heap;
 using Sort;
 
+private bool CheckSort(i32 count, u32 seed) {
+    mut buffer data = Buffer.New((count + 1) << 2);
+    Buffer.Write32(ref data, count << 2, 123456789);
+    mut i64 sum = 0;
+    mut u32 bits = 0;
+    mut u32 state = seed;
+    mut i32 i = 0;
+    while (i < count) {
+        state = state * 1664525 + 1013904223;
+        mut i32 v = state as i32;
+        if (i == 0) { v = -2147483647 - 1; }
+        if (i == 1 && count > 1) { v = 2147483647; }
+        Buffer.Write32(ref data, i << 2, v);
+        sum = sum + (v as i64);
+        bits = bits ^ (v as u32);
+        i += 1;
+    }
+    if (!Sort.Ascending(ref data, count)) { return false; }
+    if (Buffer.Read32(in data, count << 2) != 123456789) { return false; }
+    mut i64 sortedSum = 0;
+    mut u32 sortedBits = 0;
+    i = 0;
+    while (i < count) {
+        i32 v = Buffer.Read32(in data, i << 2);
+        if (i > 0 && v < Buffer.Read32(in data, (i - 1) << 2)) { return false; }
+        sortedSum = sortedSum + (v as i64);
+        sortedBits = sortedBits ^ (v as u32);
+        i += 1;
+    }
+    return sortedSum == sum && sortedBits == bits;
+}
+
 public i32 Main() {
     i32 max = 2147483647;
     i32 min = -max - 1;
@@ -135,5 +167,7 @@ public i32 Main() {
     mut buffer shortList = Buffer.New(7);
     if (IntList.Add(ref shortList, 1) || IntList.RemoveAt(ref shortList, 0) ||
         IntList.Get(in shortList, 0, ref value) || IntList.Set(ref shortList, 0, 1)) { return 40; }
+    if (!CheckSort(0, 1) || !CheckSort(1, 2) || !CheckSort(31, 3) || !CheckSort(32, 4) ||
+        !CheckSort(33, 5) || !CheckSort(64, 6) || !CheckSort(257, 7) || !CheckSort(1024, 8)) { return 41; }
     return 0;
 }

@@ -1129,3 +1129,36 @@ Pass 43 changes:
 
 - Evaluate inlining `IntMap.Slot` probing, power-of-two map capacity masking, and remaining library loops (`Ini`, `Url`, `Path`, `DateTime`, `VarInt`, `Endian`, `Wav`, `Ppm`, `Graphics.Line`, `Text.Trim`/`Replace`, `Json.StringEnd`/`NumberEnd`/`FindKey`); benchmark before adopting.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 44 results (deferred bounds-fail stubs, radix sort, slicing-by-8 CRC, BMP copy)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs and the landscape BMP SHA-256 matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `sort` (10x heapsort of 50k packed i32s) | 107.979 ms | 13.942 ms | -87.1% |
+| `crc32` (5x 1MB CRC-32 checksums) | 248.526 ms | 7.933 ms | -96.8% |
+| `example-landscape` | 29.751 ms | 10.402 ms | -65.0% |
+| `json` (5x JSON array validation) | 199.571 ms | 23.844 ms | -88.1% |
+| `jsonlit` (JSON literal validation) | 197.604 ms | 23.215 ms | -88.3% |
+| `base64` (Base64 encode + 3 decodes of 3MB) | 359.592 ms | 40.123 ms | -88.8% |
+| `hex` (Hex encode + 3 decodes of 2MB) | 223.867 ms | 32.061 ms | -85.7% |
+| `csv` (200k count + field calls) | 1145.414 ms | 51.612 ms | -95.5% |
+| `collections` (IntMap/Queue/Heap/IntList workload) | 31.681 ms | 2.355 ms | -92.6% |
+| `fillrect` (10x 800x600 `FillRect`) | 12.679 ms | 5.302 ms | -58.2% |
+
+Pass 44 changes:
+
+- `src/codegen/codegen.cpp`: inline `Buffer.ReadByte`/`WriteByte`/`Read32`/`Write32` bounds checks now record a cold label and leave the valid path falling straight through; per-function `$Buffer.BoundsFail` call stubs are emitted after `leaveFrame`, preserving `maxOutgoing_`/Windows shadow-space accounting and never-returning failure semantics. Controlled same-library codegen comparison (`old` vs `new` compiler): `json` 25.53 → 23.69 ms (-7.2%), `jsonlit` 25.21 → 23.38 ms (-7.2%), `csv` 61.87 → 53.61 ms (-13.4%), `hex` 35.46 → 32.10 ms (-9.5%), `base64` 44.06 → 40.39 ms (-8.3%); binaries shrank (for example `collections` 8032 → 7824 bytes, `json` 8184 → 7944 bytes).
+- `lib/Sort.nife`: `Ascending` uses insertion sort for counts under 32; larger counts use three-pass 11-bit LSD radix sort over a signed-key XOR (`u32` key biased by `0x80000000`) with an 8 KiB histogram buffer and temporary packed buffer, then SSE2 `Buffer.Copy` back to the caller buffer; counts above 536,805,375 keep the cached-child heapsort fallback. Trailing bytes past `count` are preserved. Controlled pass-43→pass-44 `sort` ~59.4 → ~13.9 ms (-76.5%); the two-pass 16-bit prototype was slower (~15.2 ms).
+- `lib/Checksum.nife`: `Crc32` for inputs ≥1024 bytes builds eight 256-entry reflected tables (8 KiB) and consumes eight bytes per loop with eight table XORs, falling through to the byte-table loop for the remaining 0–7 bytes; shorter inputs keep the bitwise loop. Controlled pass-43→pass-44 `crc32` ~17.4 → ~7.8 ms (-55%).
+- `lib/Graphics.nife`: `SaveBmp` copies all canvas pixels with one SSE2 `Buffer.Copy` instead of a per-pixel 32-bit loop. Controlled `example-landscape` ~10.7 → ~10.2 ms (~4.3%).
+- `tests/libraries/collections.nife`: added `CheckSort` reference checks across counts 0, 1, 31, 32, 33, 64, 257, and 1024 with full-range signed seeds, min/max values, sum/XOR preservation, sortedness, and trailing-slot preservation (return code 41).
+- `tests/libraries/binary.nife`: added CRC-32 boundary checks at 1026–1031 bytes (all 8-byte tail residues) alongside 1023/1024/1025/4096 (return code 64).
+- `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md`: documented deferred bounds-fail stubs, radix sort, slicing-by-8 CRC, `SaveBmp` copy, tests, and benchmark rows.
+- Verified `collections`, `binary`, `formats`, `media`, `text`, and `math` library tests on Linux and Windows under Wine; landscape BMP SHA-256 matched; fresh benchmark rows above.
+
+## Next targets (pass 45)
+
+- Evaluate scout candidates with fixtures and measurements: `Graphics.Stroke` incremental DDA (remove per-pixel i64 division), specialized `Endian` 16/32/64-bit buffer reads/writes, `Json.NumberEnd` single-read digits and word-wise `StringEnd`/`KeyMatches`, `Path` buffer-based helpers avoiding repeated `Str.ByteAt` rescans, and `IntMap` inlined probing with power-of-two capacity masking (correctness prototype already passes `collections`).
+- Continue benchmark, full tests, package, review, publish.

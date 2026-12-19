@@ -25,8 +25,7 @@ private void Sink(ref buffer data, i32 start, i32 count, i32 value) {
     Buffer.Write32(ref data, pos << 2, value);
 }
 
-public bool Ascending(ref buffer data, i32 count) {
-    if (count < 0 || count > (Buffer.Length(in data) >> 2)) { return false; }
+private bool HeapAscending(ref buffer data, i32 count) {
     mut i32 root = count >> 1;
     while (root > 0) {
         root -= 1;
@@ -41,6 +40,68 @@ public bool Ascending(ref buffer data, i32 count) {
         Sink(ref data, 0, end, last);
         end -= 1;
     }
+    return true;
+}
+
+private void RadixPass(in buffer source, ref buffer dest, ref buffer hist, i32 count, i32 shift, i32 mask) {
+    mut i32 i = 0;
+    while (i < count) {
+        u32 key = (Buffer.Read32(in source, i << 2) as u32) ^ 0x80000000;
+        i32 slot = ((key >> (shift as u32)) & (mask as u32)) as i32;
+        i32 pos = slot << 2;
+        Buffer.Write32(ref hist, pos, Buffer.Read32(in hist, pos) + 1);
+        i += 1;
+    }
+    mut i32 sum = 0;
+    i = 0;
+    while (i <= mask) {
+        i32 pos = i << 2;
+        i32 n = Buffer.Read32(in hist, pos);
+        Buffer.Write32(ref hist, pos, sum);
+        sum += n;
+        i += 1;
+    }
+    i = 0;
+    while (i < count) {
+        i32 v = Buffer.Read32(in source, i << 2);
+        u32 key = (v as u32) ^ 0x80000000;
+        i32 slot = ((key >> (shift as u32)) & (mask as u32)) as i32;
+        i32 pos = slot << 2;
+        i32 out = Buffer.Read32(in hist, pos);
+        Buffer.Write32(ref hist, pos, out + 1);
+        Buffer.Write32(ref dest, out << 2, v);
+        i += 1;
+    }
+    i = 0;
+    while (i <= mask) {
+        Buffer.Write32(ref hist, i << 2, 0);
+        i += 1;
+    }
+}
+
+public bool Ascending(ref buffer data, i32 count) {
+    if (count < 0 || count > (Buffer.Length(in data) >> 2)) { return false; }
+    if (count < 32) {
+        mut i32 i = 1;
+        while (i < count) {
+            i32 value = Buffer.Read32(in data, i << 2);
+            mut i32 j = i;
+            while (j > 0 && Buffer.Read32(in data, (j - 1) << 2) > value) {
+                Buffer.Write32(ref data, j << 2, Buffer.Read32(in data, (j - 1) << 2));
+                j -= 1;
+            }
+            Buffer.Write32(ref data, j << 2, value);
+            i += 1;
+        }
+        return true;
+    }
+    if (count > 536805375) { return HeapAscending(ref data, count); }
+    mut buffer hist = Buffer.New(8192);
+    mut buffer temp = Buffer.New(count << 2);
+    RadixPass(in data, ref temp, ref hist, count, 0, 2047);
+    RadixPass(in temp, ref data, ref hist, count, 11, 2047);
+    RadixPass(in data, ref temp, ref hist, count, 22, 1023);
+    Buffer.Copy(in temp, 0, ref data, 0, count << 2);
     return true;
 }
 

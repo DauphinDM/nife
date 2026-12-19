@@ -295,10 +295,6 @@ public bool SaveBmp(in buffer canvas, str path) {
     Buffer.Write32(ref bmp, 22, -height);
     Buffer.Write32(ref bmp, 26, 0x00200001);
     Buffer.Write32(ref bmp, 34, bytes);
-    mut i32 pos = 0;
-    while (pos < bytes) {
-        Buffer.Write32(ref bmp, 54 + pos, Buffer.Read32(in canvas, pos));
-        pos += 4;
-    }
+    Buffer.Copy(in canvas, 0, ref bmp, 54, bytes);
     return File.Write(path, in bmp, 54 + bytes);
 }

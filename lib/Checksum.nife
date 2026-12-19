@@ -6,7 +6,7 @@ public u32 Crc32(in buffer data) {
     i32 length = Buffer.Length(in data);
     mut i32 i = 0;
     if (length >= 1024) {
-        mut buffer table = Buffer.New(1024);
+        mut buffer table = Buffer.New(8192);
         mut i32 n = 0;
         while (n < 256) {
             mut u32 entry = n as u32;
@@ -15,12 +15,39 @@ public u32 Crc32(in buffer data) {
                 entry = (entry & 1) == 0 ? entry >> 1 : (entry >> 1) ^ 0xedb88320;
                 k += 1;
             }
-            Buffer.Write32(ref table, n * 4, entry as i32);
+            Buffer.Write32(ref table, n << 2, entry as i32);
             n += 1;
+        }
+        mut i32 t = 1;
+        while (t < 8) {
+            i32 base = t << 10;
+            i32 prev = base - 1024;
+            n = 0;
+            while (n < 256) {
+                u32 v = Buffer.Read32(in table, prev + (n << 2)) as u32;
+                u32 next = (v >> 8) ^ (Buffer.Read32(in table, ((v & 255) as i32) << 2) as u32);
+                Buffer.Write32(ref table, base + (n << 2), next as i32);
+                n += 1;
+            }
+            t += 1;
+        }
+        while (length - i >= 8) {
+            u32 x0 = crc ^ (Buffer.Read32(in data, i) as u32);
+            u32 x1 = Buffer.Read32(in data, i + 4) as u32;
+            crc =
+                (Buffer.Read32(in table, 7168 + (((x0 & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 6144 + ((((x0 >> 8) & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 5120 + ((((x0 >> 16) & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 4096 + ((((x0 >> 24) & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 3072 + (((x1 & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 2048 + ((((x1 >> 8) & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, 1024 + ((((x1 >> 16) & 255) as i32) << 2)) as u32) ^
+                (Buffer.Read32(in table, (((x1 >> 24) & 255) as i32) << 2) as u32);
+            i += 8;
         }
         while (i < length) {
             i32 index = ((crc ^ (data[i] as u32)) & 255) as i32;
-            crc = (crc >> 8) ^ (Buffer.Read32(in table, index * 4) as u32);
+            crc = (crc >> 8) ^ (Buffer.Read32(in table, index << 2) as u32);
             i += 1;
         }
         return ~crc;
