@@ -1,0 +1,5 @@
+// expect-error: E0316
+namespace Bad;
+public struct P { public i32 X; }
+public struct P { public i32 Y; }
+public i32 Main() { return 0; }

@@ -1,0 +1,8 @@
+// expect-error: E0336
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    P p = P(1);
+    p;
+    return 0;
+}

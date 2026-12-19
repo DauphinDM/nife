@@ -1,0 +1,76 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Pair { public i64 A; public i64 B; }
+public struct Vec { public i64 A; public i64 B; public i64 C; }
+public struct Big { public Pair P; public i32 N; public i64 Tail; }
+
+private void Rotate(ref Vec v) {
+    i64 t = v.A;
+    v.A = v.B;
+    v.B = v.C;
+    v.C = t;
+}
+private void SwapPair(ref Pair p) {
+    i64 t = p.A;
+    p.A = p.B;
+    p.B = t;
+}
+
+public i32 Main() {
+    Pair outer = Pair(1, 2);
+    {
+        mut Pair inner = outer;
+        inner.A = 9;
+        if (inner.B != 2) { return 1; }
+    }
+    if (outer.A != 1 || outer.B != 2) { return 2; }
+
+    mut i32 i = 0;
+    mut i64 acc = 0;
+    while (i < 5) {
+        mut Pair p = Pair(i as i64, (i * 2) as i64);
+        SwapPair(ref p);
+        acc += p.A + p.B;
+        i += 1;
+    }
+    if (acc != 30) { return 3; }
+
+    mut Big big = Big(Pair(7, 8), 9, 10);
+    big.P.B = 88;
+    big.N = 99;
+    mut i64 after = 1234567890123;
+    big.Tail = after;
+    if (big.P.A != 7 || big.P.B != 88 || big.N != 99 || big.Tail != 1234567890123) { return 4; }
+    if (after != 1234567890123) { return 5; }
+
+    mut i32 a = 1;
+    mut i32 bb = 2;
+    mut i32 c = 3;
+    mut i32 d = 4;
+    mut i32 e = 5;
+    mut i32 total = 0;
+    mut i32 j = 0;
+    while (j < 4) {
+        a += j;
+        bb += a;
+        c += bb;
+        d += c;
+        e += d;
+        mut Vec local = Vec(a as i64, bb as i64, c as i64);
+        Rotate(ref local);
+        total += local.A as i32;
+        j += 1;
+    }
+    if (total != 33) { return 6; }
+    if (a != 7 || bb != 16 || c != 36 || d != 77 || e != 154) { return 7; }
+
+    mut Pair r = Pair(3, 4);
+    {
+        mut Pair s = r;
+        r = Pair(s.B, s.A);
+    }
+    if (r.A != 4 || r.B != 3) { return 8; }
+    return 42;
+}

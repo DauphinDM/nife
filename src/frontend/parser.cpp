@@ -129,8 +129,16 @@ Type Parser::parseType() {
         errorAt(tok, "E0204", "type '" + tok.text + "' is not supported in this compiler slice");
         return Type::Error;
     }
-    errorAt(tok, "E0205", "unknown type '" + tok.text + "'");
-    return Type::Error;
+    std::string name = tok.text;
+    while (match(TokenKind::Dot)) {
+        if (!at(TokenKind::Identifier)) {
+            errorHere("E0202", "expected identifier after '.'");
+            return Type::Error;
+        }
+        name += ".";
+        name += advance().text;
+    }
+    return Type::structType(-1, std::move(name));
 }
 
 Mode Parser::parseMode() {
@@ -155,7 +163,7 @@ void Parser::skipUnsupportedItem() {
     int depth = 0;
     while (!atEnd()) {
         if (depth == 0 && (at(TokenKind::Public) || at(TokenKind::Private) || at(TokenKind::Namespace) ||
-                           at(TokenKind::Using) || at(TokenKind::Struct) || at(TokenKind::Enum) ||
+                           at(TokenKind::Using) || at(TokenKind::Enum) ||
                            at(TokenKind::Interface) || at(TokenKind::Impl))) {
             break;
         }
@@ -176,6 +184,78 @@ void Parser::skipUnsupportedItem() {
         }
         advance();
     }
+}
+
+std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic) {
+    auto def = std::make_unique<StructDef>();
+    def->isPublic = isPublic;
+    def->loc = expect(TokenKind::Struct, "'struct'").loc;
+    const Token nameTok = expect(TokenKind::Identifier, "struct name");
+    def->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    expect(TokenKind::LBrace, "'{' after struct name");
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        bool fieldPublic = false;
+        if (match(TokenKind::Public)) fieldPublic = true;
+        else match(TokenKind::Private);
+        StructField field;
+        field.isPublic = fieldPublic;
+        field.loc = peek().loc;
+        field.type = parseType();
+        const Token fn = expect(TokenKind::Identifier, "field name");
+        field.name = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
+        if (at(TokenKind::LParen)) {
+            errorAt(fn, "E0210", "struct methods are not supported in this compiler slice");
+            int parens = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LParen)) {
+                    ++parens;
+                    advance();
+                    continue;
+                }
+                if (at(TokenKind::RParen)) {
+                    if (parens > 0) --parens;
+                    advance();
+                    if (parens == 0 && at(TokenKind::Arrow)) {
+                        while (!atEnd() && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace)) advance();
+                        match(TokenKind::Semicolon);
+                        break;
+                    }
+                    continue;
+                }
+                if (parens == 0 && at(TokenKind::LBrace)) {
+                    int braces = 0;
+                    while (!atEnd()) {
+                        if (at(TokenKind::LBrace)) {
+                            ++braces;
+                            advance();
+                        } else if (at(TokenKind::RBrace)) {
+                            --braces;
+                            advance();
+                            if (braces == 0) break;
+                        } else {
+                            advance();
+                        }
+                    }
+                    match(TokenKind::Semicolon);
+                    break;
+                }
+                if (parens == 0 && at(TokenKind::Semicolon)) {
+                    advance();
+                    break;
+                }
+                advance();
+            }
+            if (pos_ == before) advance();
+            continue;
+        }
+        expect(TokenKind::Semicolon, "';' after field declaration");
+        def->fields.push_back(std::move(field));
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after struct body");
+    match(TokenKind::Semicolon);
+    return def;
 }
 
 std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
@@ -306,12 +386,36 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         advance();
         return parseVarDecl(true);
     }
-    if (at(TokenKind::Struct) || at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
+    if (at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
         skipUnsupportedItem();
         return makeStmt(Stmt::Kind::Block, peek().loc);
     }
-    if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::Identifier) {
-        return parseVarDecl(false);
+    if (at(TokenKind::Struct)) {
+        const Token kw = advance();
+        errorAt(kw, "E0210", "struct declarations must be top-level");
+        while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon)) advance();
+        if (at(TokenKind::LBrace)) {
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LBrace)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RBrace)) {
+                    --depth;
+                    advance();
+                    if (depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+        }
+        match(TokenKind::Semicolon);
+        return makeStmt(Stmt::Kind::Block, kw.loc);
+    }
+    if (at(TokenKind::Identifier)) {
+        std::size_t j = 1;
+        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
+        if (peek(j).kind == TokenKind::Identifier) return parseVarDecl(false);
     }
 
     auto s = makeStmt(Stmt::Kind::ExprStmt, peek().loc);
@@ -378,9 +482,20 @@ std::unique_ptr<Expr> Parser::parseUnary() {
         return e;
     }
     auto operand = parsePrimary();
-    while (at(TokenKind::LBracket) || at(TokenKind::As)) {
+    while (at(TokenKind::LBracket) || at(TokenKind::As) || at(TokenKind::Dot)) {
         const Token& op = advance();
-        if (op.kind == TokenKind::LBracket) {
+        if (op.kind == TokenKind::Dot) {
+            auto member = makeExpr(Expr::Kind::Member, op.loc);
+            if (!at(TokenKind::Identifier)) {
+                errorHere("E0202", "expected field name after '.'");
+            } else {
+                const Token nameTok = advance();
+                member->loc = nameTok.loc;
+                member->name = nameTok.text;
+            }
+            member->a = std::move(operand);
+            operand = std::move(member);
+        } else if (op.kind == TokenKind::LBracket) {
             auto index = makeExpr(Expr::Kind::Index, op.loc);
             index->a = std::move(operand);
             index->b = parseExpr();
@@ -437,13 +552,21 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
         e->boolValue = tok.kind == TokenKind::True;
         return e;
     }
+    if (at(TokenKind::This)) {
+        const Token tok = advance();
+        errorAt(tok, "E0210", "'this' is not supported in this compiler slice");
+        return makeExpr(Expr::Kind::IntLit, tok.loc);
+    }
     if (at(TokenKind::Identifier)) {
         const SourceLoc loc = peek().loc;
-        auto name = parseQualifiedName();
-        if (at(TokenKind::LParen)) return parseCall(std::move(name), loc);
-        if (name.find('.') != std::string::npos) errorHere("E0200", "expected '(' after qualified name");
+        std::size_t j = 1;
+        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
+        if (peek(j).kind == TokenKind::LParen) {
+            auto name = parseQualifiedName();
+            return parseCall(std::move(name), loc);
+        }
         auto e = makeExpr(Expr::Kind::Var, loc);
-        e->name = std::move(name);
+        e->name = advance().text;
         return e;
     }
     if (at(TokenKind::StringLiteral)) {
@@ -497,8 +620,13 @@ Program Parser::parse() {
             }
         }
 
-        if (at(TokenKind::Struct) || at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        if (at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
             skipUnsupportedItem();
+            continue;
+        }
+        if (at(TokenKind::Struct)) {
+            program.structs.push_back(parseStruct(isPublic));
+            if (pos_ == before) advance();
             continue;
         }
 
@@ -506,6 +634,10 @@ Program Parser::parse() {
         fn->isExport = isExport;
         program.functions.push_back(std::move(fn));
         if (pos_ == before) advance();
+    }
+    for (auto& def : program.structs) {
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
     }
     for (auto& fn : program.functions) {
         fn->namespaceName = program.namespaceName;

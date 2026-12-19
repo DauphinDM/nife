@@ -16,3 +16,10 @@ public void Update(ref buffer data, ref i64 count, in i32 value) {
 }
 
 public i32 Read(in buffer data) => Buffer.Read32(in data, 1);
+
+public struct Pair { public i32 X; private i32 Y; }
+private struct Hidden { public i32 Z; }
+
+public i32 PairSum(in Pair p) => p.X + p.Y;
+private i32 HiddenValue() { Hidden h = Hidden(7); return h.Z; }
+public i32 PublicHidden() => HiddenValue();

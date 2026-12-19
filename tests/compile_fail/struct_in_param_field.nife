@@ -1,0 +1,5 @@
+// expect-error: E0320
+namespace Bad;
+public struct P { public i32 X; }
+private void Set(in P p) { p.X = 2; }
+public i32 Main() { P p = P(1); Set(in p); return 0; }

@@ -1,0 +1,4 @@
+// expect-error: E0210
+namespace Bad;
+public struct P { public i32 X; public i32 Get() { return X; } }
+public i32 Main() { return 0; }

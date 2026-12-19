@@ -27,7 +27,13 @@ private:
     void checkStmt(Stmt& stmt, Function& fn);
     Type checkExpr(Expr& expr, Type expected);
     Type checkCall(Expr& expr);
+    Type checkConstruct(Expr& expr);
     Type checkIndex(Expr& expr);
+    Type resolveType(Type type, const std::string& namespaceName,
+                     const std::vector<std::string>& usings, SourceLoc loc);
+    void resolveStructsAndLayout();
+    void resolveFunctionSignatures();
+    bool computeLayout(StructDef& def, std::vector<int>& state);
     void checkBorrow(const Expr& arg);
     void checkOwner(Expr& expr, bool returning);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
@@ -39,6 +45,7 @@ private:
     Program& program_;
     Diagnostics& diags_;
     const Function* currentFunction_ = nullptr;
+    std::unordered_map<std::string, int> structs_;
     std::unordered_map<std::string, int> functions_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     int currentLocalCount_ = 0;

@@ -1,0 +1,4 @@
+// expect-error: E0317
+namespace Bad;
+public struct Node { public i32 Value; public Node Next; }
+public i32 Main() { return 0; }

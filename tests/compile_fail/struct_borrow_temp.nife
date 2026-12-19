@@ -1,0 +1,5 @@
+// expect-error: E0361
+namespace Bad;
+public struct P { public i32 X; }
+private i32 Read(in P p) => p.X;
+public i32 Main() { return Read(in P(1)); }

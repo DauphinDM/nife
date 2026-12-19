@@ -1,0 +1,8 @@
+// expect-error: E0315
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    P p = P(1);
+    i32 x = p as i32;
+    return x;
+}

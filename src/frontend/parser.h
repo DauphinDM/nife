@@ -27,6 +27,7 @@ private:
     Type parseType();
     Mode parseMode();
     std::string parseLibrary();
+    std::unique_ptr<StructDef> parseStruct(bool isPublic);
     std::unique_ptr<Function> parseFunction(bool isPublic);
     std::unique_ptr<Stmt> parseBlock();
     std::unique_ptr<Stmt> parseStatement();

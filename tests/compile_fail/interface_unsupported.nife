@@ -1,4 +1,4 @@
 // expect-error: E0210
 namespace Bad;
-public struct S { public i32 X; }
+public interface Shape { }
 public i32 Main() { return 0; }

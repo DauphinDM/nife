@@ -240,6 +240,7 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
         }
         provided.insert(file.namespaceName);
         libraries.insert(libraries.end(), file.usings.begin(), file.usings.end());
+        for (auto& def : file.structs) program.structs.push_back(std::move(def));
         for (auto& fn : file.functions) program.functions.push_back(std::move(fn));
     }
     diags.print(std::cerr, path);

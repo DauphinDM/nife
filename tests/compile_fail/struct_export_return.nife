@@ -1,0 +1,5 @@
+// expect-error: E0391
+namespace Bad;
+public struct P { public i32 X; }
+export public P Make() { return P(1); }
+public i32 Main() { return 0; }

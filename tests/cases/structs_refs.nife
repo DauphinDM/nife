@@ -1,0 +1,69 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Vec { public i64 A; public i64 B; public i64 C; }
+public struct Box { public Vec V; public i32 Tag; }
+
+private i64 Sum3(in Vec v) => v.A + v.B + v.C;
+private void Rotate(ref Vec v) {
+    i64 t = v.A;
+    v.A = v.B;
+    v.B = v.C;
+    v.C = t;
+}
+private void Forward(ref Vec v) { Rotate(ref v); }
+private void Replace(ref Vec v, in Vec src) { v = src; }
+private void Bump(ref Box b, i32 d) {
+    b.Tag = b.Tag + d;
+    b.V.C = b.V.C + (b.Tag as i64);
+}
+private i64 SumBox(in Box b) => b.V.A + b.V.B + b.V.C + (b.Tag as i64);
+private i64 Direct(in Box b) => b.V.A + (b.Tag as i64);
+private i32 Five(i32 a, i32 b, i32 c, i32 d, in Vec v) => a + b + c + d + (Sum3(in v) as i32);
+private void BumpOne(ref i32 value) { value = value + 1; }
+
+public i32 Main() {
+    mut Vec v = Vec(1, 2, 3);
+    if (Sum3(in v) != 6) { return 1; }
+    Rotate(ref v);
+    if (v.A != 2 || v.B != 3 || v.C != 1) { return 2; }
+    Forward(ref v);
+    if (v.A != 3 || v.B != 1 || v.C != 2) { return 3; }
+    Vec src = Vec(10, 20, 30);
+    Replace(ref v, in src);
+    if (v.A != 10 || v.B != 20 || v.C != 30 || src.A != 10) { return 4; }
+    mut Box b = Box(Vec(4, 5, 6), 100);
+    Bump(ref b, 7);
+    if (b.Tag != 107 || b.V.C != 113) { return 5; }
+    if (SumBox(in b) != 229 || Direct(in b) != 111) { return 6; }
+    if (Five(1, 2, 3, 4, in v) != 70) { return 7; }
+    mut Vec nested = b.V;
+    Rotate(ref nested);
+    b.V = nested;
+    if (b.V.A != 5 || b.V.B != 113 || b.V.C != 4) { return 8; }
+    mut i32 tag = b.Tag;
+    BumpOne(ref tag);
+    b.Tag = tag;
+    if (b.Tag != 108) { return 9; }
+    mut i32 a = 1;
+    mut i32 bb = 2;
+    mut i32 c = 3;
+    mut i32 d = 4;
+    mut i32 e = 5;
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < 4) {
+        a += i;
+        bb += a;
+        c += bb;
+        d += c;
+        e += d;
+        mut Vec local = Vec(a as i64, bb as i64, c as i64);
+        Rotate(ref local);
+        total += local.A as i32;
+        i += 1;
+    }
+    if (total != 33) { return 10; }
+    return 42;
+}

@@ -1,0 +1,5 @@
+// expect-error: E0346
+namespace Bad;
+public struct P { public i32 X; }
+private P Make() { return P(1); }
+public i32 Main() { return 0; }

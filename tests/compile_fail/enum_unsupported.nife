@@ -1,0 +1,4 @@
+// expect-error: E0210
+namespace Bad;
+public enum Color { Red }
+public i32 Main() { return 0; }

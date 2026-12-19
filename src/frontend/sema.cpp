@@ -1,6 +1,7 @@
 #include "frontend/sema.h"
 #include "frontend/builtins.h"
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -61,6 +62,10 @@ bool isUntypedNumericExpr(const Expr& e) {
     return false;
 }
 
+std::string qualifyName(const std::string& ns, const std::string& name) {
+    return ns.empty() ? name : ns + "." + name;
+}
+
 const char* opSpelling(TokenKind k) {
     switch (k) {
         case TokenKind::Plus: return "+";
@@ -89,6 +94,158 @@ const char* opSpelling(TokenKind k) {
 Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
     : program_(program), diags_(diagnostics), shared_(shared) {}
 
+Type Sema::resolveType(Type type, const std::string& namespaceName,
+                       const std::vector<std::string>& usings, SourceLoc loc) {
+    if (!type.isAggregate()) return type;
+    if (type.structId >= 0) return type;
+    const std::string& name = type.name;
+    int foundId = -1;
+    bool ambiguous = false;
+    const auto consider = [&](const std::string& key) {
+        const auto it = structs_.find(key);
+        if (it == structs_.end()) return;
+        if (foundId < 0) foundId = it->second;
+        else if (foundId != it->second) ambiguous = true;
+    };
+    if (name.find('.') != std::string::npos) {
+        consider(name);
+    } else {
+        consider(qualifyName(namespaceName, name));
+        if (foundId < 0) {
+            for (const auto& ns : usings) consider(qualifyName(ns, name));
+        }
+    }
+    if (ambiguous) {
+        diags_.error(loc, "E0332", "ambiguous type '" + name + "'");
+        return Type::Error;
+    }
+    if (foundId < 0) {
+        diags_.error(loc, "E0205", "unknown type '" + name + "'");
+        return Type::Error;
+    }
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(foundId)];
+    if (!def.isPublic && def.namespaceName != namespaceName) {
+        diags_.error(loc, "E0318", "struct '" + def.name + "' is private");
+    }
+    return Type::structType(foundId, def.name);
+}
+
+bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
+    const int id = def.id;
+    if (id < 0 || static_cast<std::size_t>(id) >= state.size()) return false;
+    if (state[static_cast<std::size_t>(id)] == 2) return true;
+    if (state[static_cast<std::size_t>(id)] == 3) return false;
+    state[static_cast<std::size_t>(id)] = 1;
+    std::uint64_t offset = 0;
+    std::uint32_t maxAlign = 1;
+    bool ok = true;
+    for (auto& field : def.fields) {
+        if (field.type == Type::Error) {
+            ok = false;
+            continue;
+        }
+        std::uint64_t size = 0;
+        std::uint32_t align = 1;
+        if (field.type.isAggregate()) {
+            if (field.type.structId < 0 ||
+                static_cast<std::size_t>(field.type.structId) >= program_.structs.size()) {
+                ok = false;
+                continue;
+            }
+            StructDef& nested = *program_.structs[static_cast<std::size_t>(field.type.structId)];
+            if (state[static_cast<std::size_t>(nested.id)] == 1) {
+                diags_.error(field.loc, "E0317", "struct '" + def.name +
+                              "' has a recursive layout through field '" + field.name + "'");
+                ok = false;
+                continue;
+            }
+            if (!computeLayout(nested, state)) {
+                ok = false;
+                continue;
+            }
+            size = nested.size;
+            align = nested.align;
+        } else if (field.type == Type::Bool) {
+            size = 1;
+            align = 1;
+        } else if (field.type == Type::I32 || field.type == Type::U32 || field.type == Type::F32) {
+            size = 4;
+            align = 4;
+        } else if (field.type == Type::I64 || field.type == Type::U64 ||
+                   field.type == Type::F64 || field.type == Type::Str) {
+            size = 8;
+            align = 8;
+        } else {
+            ok = false;
+            continue;
+        }
+        offset = (offset + align - 1) & ~(static_cast<std::uint64_t>(align) - 1);
+        if (offset + size > 0x7FFFFFFFULL) {
+            diags_.error(field.loc, "E0319", "struct field '" + field.name + "' overflows the supported layout size");
+            ok = false;
+            continue;
+        }
+        field.offset = static_cast<std::uint32_t>(offset);
+        offset += size;
+        if (align > maxAlign) maxAlign = align;
+    }
+    if (ok) {
+        const std::uint64_t total = (offset + maxAlign - 1) & ~(static_cast<std::uint64_t>(maxAlign) - 1);
+        if (total > 0x7FFFFFFFULL) {
+            diags_.error(def.loc, "E0319", "struct '" + def.name + "' overflows the supported layout size");
+            ok = false;
+        } else {
+            def.align = maxAlign;
+            def.size = static_cast<std::uint32_t>(total);
+        }
+    }
+    if (!ok) {
+        def.align = maxAlign;
+        def.size = 0;
+    }
+    state[static_cast<std::size_t>(id)] = ok ? 2 : 3;
+    return ok;
+}
+
+void Sema::resolveStructsAndLayout() {
+    for (auto& up : program_.structs) {
+        StructDef& def = *up;
+        if (def.fields.empty()) {
+            diags_.error(def.loc, "E0326", "struct '" + def.name + "' must have at least one field");
+        }
+        std::unordered_map<std::string, int> fieldNames;
+        for (auto& field : def.fields) {
+            if (!fieldNames.emplace(field.name, 1).second) {
+                diags_.error(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + def.name + "'");
+            }
+            field.type = resolveType(field.type, def.namespaceName, def.usings, field.loc);
+            if (field.type == Type::Error) continue;
+            if (field.type == Type::Void || field.type == Type::Buffer) {
+                diags_.error(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
+                                                  typeName(field.type) + "'");
+            } else if (!field.type.isAggregate() &&
+                       !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str)) {
+                diags_.error(field.loc, "E0319", "struct field '" + field.name +
+                                                  "' must be a scalar or nested struct");
+            }
+        }
+    }
+    std::vector<int> state(program_.structs.size(), 0);
+    for (auto& up : program_.structs) {
+        if (up->id >= 0 && state[static_cast<std::size_t>(up->id)] == 0) computeLayout(*up, state);
+    }
+}
+
+void Sema::resolveFunctionSignatures() {
+    for (auto& up : program_.functions) {
+        Function& fn = *up;
+        fn.returnType = resolveType(fn.returnType, fn.namespaceName, fn.usings, fn.loc);
+        for (auto& p : fn.params) {
+            p.type = resolveType(p.type, fn.namespaceName, fn.usings, p.loc);
+        }
+    }
+}
+
 const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
         const auto found = it->find(name);
@@ -100,11 +257,11 @@ const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
     if (expr.intOverflow) return false;
     const std::uint64_t v = expr.intValue;
-    switch (target) {
-        case Type::I32: return v <= (negated ? 0x80000000ULL : 0x7FFFFFFFULL);
-        case Type::I64: return v <= (negated ? 0x8000000000000000ULL : 0x7FFFFFFFFFFFFFFFULL);
-        case Type::U32: return v <= 0xFFFFFFFFULL;
-        case Type::U64: return true;
+    switch (target.kind) {
+        case Type::Kind::I32: return v <= (negated ? 0x80000000ULL : 0x7FFFFFFFULL);
+        case Type::Kind::I64: return v <= (negated ? 0x8000000000000000ULL : 0x7FFFFFFFFFFFFFFFULL);
+        case Type::Kind::U32: return v <= 0xFFFFFFFFULL;
+        case Type::Kind::U64: return true;
         default: return false;
     }
 }
@@ -191,6 +348,31 @@ Type Sema::checkIndex(Expr& e) {
 
 Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
+    int ctorId = -1;
+    bool ctorPrivate = false;
+    const auto considerCtor = [&](const std::string& key) {
+        const auto it = structs_.find(key);
+        if (it == structs_.end()) return;
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != caller.namespaceName) {
+            ctorPrivate = true;
+            return;
+        }
+        if (ctorId < 0) ctorId = it->second;
+    };
+    if (e.name.find('.') != std::string::npos) {
+        considerCtor(e.name);
+    } else {
+        considerCtor(qualifyName(caller.namespaceName, e.name));
+        if (ctorId < 0) {
+            for (const auto& ns : caller.usings) considerCtor(qualifyName(ns, e.name));
+        }
+    }
+    if (ctorId >= 0) {
+        e.kind = Expr::Kind::Construct;
+        e.symbol = ctorId;
+        return checkConstruct(e);
+    }
     std::string target;
     bool inaccessible = false;
     bool ambiguous = false;
@@ -217,7 +399,8 @@ Type Sema::checkCall(Expr& e) {
         for (const auto& ns : caller.usings) consider(ns + "." + e.name);
     }
     if (ambiguous || target.empty()) {
-        if (ambiguous) diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
+        if (!target.empty() && ambiguous) diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
+        else if (ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
         else if (inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
         else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
@@ -278,6 +461,30 @@ Type Sema::checkCall(Expr& e) {
     return builtin.result;
 }
 
+Type Sema::checkConstruct(Expr& e) {
+    if (e.symbol < 0 || static_cast<std::size_t>(e.symbol) >= program_.structs.size()) {
+        for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+        return Type::Error;
+    }
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(e.symbol)];
+    const Type result = Type::structType(e.symbol, def.name);
+    if (e.args.size() != def.fields.size()) {
+        diags_.error(e.loc, "E0335", "constructor for struct '" + def.name + "' expects " +
+                                             std::to_string(def.fields.size()) + " field argument(s), got " +
+                                             std::to_string(e.args.size()));
+    }
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        if (arg.mode != Mode::Value) {
+            diags_.error(arg.loc, "E0360", "constructor arguments must be passed by value");
+        }
+        if (i < def.fields.size()) checkExpr(arg, def.fields[i].type);
+        else checkExpr(arg, Type::Error);
+    }
+    e.type = result;
+    return result;
+}
+
 Type Sema::checkExpr(Expr& e, Type expected) {
     Type actual = Type::Error;
     switch (e.kind) {
@@ -323,6 +530,54 @@ Type Sema::checkExpr(Expr& e, Type expected) {
         }
         case Expr::Kind::Index:
             actual = checkIndex(e);
+            break;
+        case Expr::Kind::Member: {
+            if (!e.a) {
+                actual = Type::Error;
+                break;
+            }
+            const bool lvalueBase = e.a->kind == Expr::Kind::Var || e.a->kind == Expr::Kind::Member;
+            const Type baseType = checkExpr(*e.a, Type::Error);
+            if (baseType == Type::Error) {
+                actual = Type::Error;
+                break;
+            }
+            if (!baseType.isAggregate() || !lvalueBase) {
+                diags_.error(e.loc, "E0328", !baseType.isAggregate()
+                                                ? "member access requires a struct"
+                                                : "cannot access a field of an rvalue");
+                actual = Type::Error;
+                break;
+            }
+            if (baseType.structId < 0 ||
+                static_cast<std::size_t>(baseType.structId) >= program_.structs.size()) {
+                actual = Type::Error;
+                break;
+            }
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(baseType.structId)];
+            int fieldIndex = -1;
+            for (std::size_t i = 0; i < def.fields.size(); ++i) {
+                if (def.fields[i].name == e.name) {
+                    fieldIndex = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (fieldIndex < 0) {
+                diags_.error(e.loc, "E0327", "struct '" + def.name + "' has no field '" + e.name + "'");
+                actual = Type::Error;
+                break;
+            }
+            const StructField& field = def.fields[static_cast<std::size_t>(fieldIndex)];
+            if (!field.isPublic && currentFunction_ &&
+                currentFunction_->namespaceName != def.namespaceName) {
+                diags_.error(e.loc, "E0329", "field '" + e.name + "' of struct '" + def.name + "' is private");
+            }
+            e.field = fieldIndex;
+            actual = field.type;
+            break;
+        }
+        case Expr::Kind::Construct:
+            actual = checkConstruct(e);
             break;
         case Expr::Kind::Var: {
             const auto* local = findLocal(e.name);
@@ -409,6 +664,30 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = checkIndex(e);
                 break;
             }
+            if (e.a && e.a->kind == Expr::Kind::Member) {
+                const Type lhsType = checkExpr(*e.a, Type::Error);
+                Expr* root = e.a->a.get();
+                while (root && root->kind == Expr::Kind::Member) root = root->a.get();
+                const LocalInfo* info = (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
+                if (!info) {
+                    if (lhsType != Type::Error) {
+                        diags_.error(e.loc, "E0322", "left side of assignment must be a variable");
+                    }
+                    if (e.b) checkExpr(*e.b, Type::Error);
+                    actual = Type::Error;
+                    break;
+                }
+                if (!info->isMutable) {
+                    diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + root->name +
+                                                    "'; declare it 'mut'");
+                }
+                if (e.op != TokenKind::Eq) {
+                    diags_.error(e.loc, "E0323", "compound assignment is not supported on fields");
+                }
+                if (e.b) checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
+                actual = lhsType;
+                break;
+            }
             if (!e.a || e.a->kind != Expr::Kind::Var) {
                 diags_.error(e.loc, "E0322", "left side of assignment must be a variable");
                 if (e.b) checkExpr(*e.b, Type::Error);
@@ -455,6 +734,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             } else if (t == Type::Void) {
                 diags_.error(e.loc, "E0314", "conditional expression branches must produce a value");
                 actual = Type::Error;
+            } else if (t.isAggregate()) {
+                diags_.error(e.loc, "E0337", "conditional expressions cannot produce a struct");
+                actual = Type::Error;
             } else {
                 actual = t;
             }
@@ -476,6 +758,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (s.unsafeBlock) --unsafeDepth_;
             break;
         case Stmt::Kind::VarDecl: {
+            s.declaredType = resolveType(s.declaredType, fn.namespaceName, fn.usings, s.loc);
             if (s.declaredType == Type::Void) {
                 diags_.error(s.loc, "E0303", "variable '" + s.name + "' cannot have type 'void'");
             }
@@ -486,16 +769,27 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 if (s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
                 else checkExpr(*s.expr, s.declaredType);
             }
-            const int slot = currentLocalCount_++;
+            int slots = 1;
+            if (s.declaredType.isAggregate() && s.declaredType.structId >= 0 &&
+                static_cast<std::size_t>(s.declaredType.structId) < program_.structs.size()) {
+                const StructDef& def = *program_.structs[static_cast<std::size_t>(s.declaredType.structId)];
+                slots = std::max(1, static_cast<int>((def.size + 7) / 8));
+            }
+            const int slot = currentLocalCount_;
+            currentLocalCount_ += slots;
             s.localSlot = slot;
             scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
             break;
         }
-        case Stmt::Kind::ExprStmt:
-            if (s.expr && checkExpr(*s.expr, Type::Error) == Type::Buffer) {
+        case Stmt::Kind::ExprStmt: {
+            const Type type = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
+            if (type == Type::Buffer) {
                 diags_.error(s.loc, "E0376", "cannot discard a buffer");
+            } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
+                diags_.error(s.loc, "E0336", "cannot discard a struct");
             }
             break;
+        }
         case Stmt::Kind::Return: {
             if (fn.returnType == Type::Void) {
                 if (s.expr) {
@@ -560,6 +854,11 @@ void Sema::checkFunction(Function& fn) {
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
+    if (fn.returnType.isAggregate()) {
+        diags_.error(fn.loc, "E0346", "function '" + fn.name + "' cannot return struct '" +
+                                          typeName(fn.returnType) + "' by value");
+    }
+
     if (!fn.body || fn.isExternal()) {
         if (!validLibrary(fn.linuxLibrary) || !validLibrary(fn.windowsLibrary)) {
             diags_.error(fn.loc, "E0381", "invalid native library name; use a bare library filename");
@@ -569,6 +868,9 @@ void Sema::checkFunction(Function& fn) {
         }
         if (fn.returnType == Type::Bool) {
             diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
+        }
+        if (fn.returnType.isAggregate()) {
+            diags_.error(fn.loc, "E0385", "native functions cannot use struct types");
         }
     }
     if (fn.isExport) {
@@ -584,7 +886,7 @@ void Sema::checkFunction(Function& fn) {
             if (p.mode != Mode::Value) {
                 diags_.error(p.loc, "E0392", "exported parameter '" + p.name + "' must be passed by value");
             }
-            if (p.type == Type::Bool || p.type == Type::Str || p.type == Type::Buffer) {
+            if (p.type != Type::Error && !(isInteger(p.type) || isFloat(p.type))) {
                 diags_.error(p.loc, "E0393", "exported parameter '" + p.name +
                                               "' must use i32, i64, u32, u64, f32, or f64");
             }
@@ -595,11 +897,17 @@ void Sema::checkFunction(Function& fn) {
         if (p.type == Type::Void) {
             diags_.error(p.loc, "E0305", "parameter '" + p.name + "' cannot have type 'void'");
         }
+        if (p.type.isAggregate() && p.mode == Mode::Value) {
+            diags_.error(p.loc, "E0345", "struct parameter '" + p.name + "' must be passed 'in' or 'ref'");
+        }
         if (scopes_.back().count(p.name) != 0) {
             diags_.error(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
         if (p.type == Type::Buffer && p.mode == Mode::Value) {
             diags_.error(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
+        }
+        if (fn.isExternal() && p.type.isAggregate()) {
+            diags_.error(p.loc, "E0385", "native functions cannot use struct types");
         }
         if (fn.isExternal() && p.type == Type::Str && p.mode == Mode::Ref) {
             diags_.error(p.loc, "E0383", "native functions cannot take 'ref str'");
@@ -623,6 +931,19 @@ void Sema::checkFunction(Function& fn) {
 }
 
 bool Sema::analyze() {
+    structs_.clear();
+    functions_.clear();
+    mainIndex_ = -1;
+
+    for (std::size_t i = 0; i < program_.structs.size(); ++i) {
+        StructDef& def = *program_.structs[i];
+        def.id = static_cast<int>(i);
+        const std::string key = qualifyName(def.namespaceName, def.name);
+        if (!structs_.emplace(key, static_cast<int>(i)).second) {
+            diags_.error(def.loc, "E0316", "duplicate struct '" + key + "'");
+        }
+    }
+
     std::unordered_map<std::string, SourceLoc> exportNames;
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
@@ -641,6 +962,17 @@ bool Sema::analyze() {
             else mainIndex_ = static_cast<int>(i);
         }
     }
+
+    for (const auto& up : program_.structs) {
+        const StructDef& def = *up;
+        const std::string key = qualifyName(def.namespaceName, def.name);
+        if (functions_.contains(key)) {
+            diags_.error(def.loc, "E0316", "struct '" + def.name + "' conflicts with function '" + key + "'");
+        }
+    }
+
+    resolveStructsAndLayout();
+    resolveFunctionSignatures();
 
     if (shared_) {
         bool anyExport = false;

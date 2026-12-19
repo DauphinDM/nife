@@ -1,0 +1,42 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Point { public i32 X; public i32 Y; }
+struct Defaults { public i32 V; }
+private struct Offset { public i32 DX; private i32 DY; }
+public struct Rect { public Point Min; public Point Max; public i64 Tag; }
+
+private i32 Sum(in Point p) => p.X + p.Y;
+private void Shift(ref Point p, i32 dx) { p.X = p.X + dx; }
+
+public i32 Main() {
+    mut Point p = Point(3, 4);
+    if (p.X != 3 || p.Y != 4) { return 1; }
+    Point q = p;
+    if (q.X != 3 || q.Y != 4) { return 2; }
+    p = Point(p.Y, p.X);
+    if (p.X != 4 || p.Y != 3) { return 3; }
+    if (q.X != 3 || q.Y != 4) { return 4; }
+    if (Sum(in p) != 7) { return 5; }
+    Shift(ref p, 6);
+    if (p.X != 10 || p.Y != 3) { return 6; }
+    mut Rect r = Rect(Point(1, 2), Point(5, 6), 900);
+    if (r.Min.X != 1 || r.Min.Y != 2 || r.Max.X != 5 || r.Max.Y != 6 || r.Tag != 900) { return 7; }
+    r.Min.X = 7;
+    if (r.Min.X != 7 || r.Max.X + r.Max.Y != 11) { return 8; }
+    Point nested = r.Max;
+    if (nested.X != 5 || nested.Y != 6) { return 9; }
+    r.Min = nested;
+    if (r.Min.X != 5 || r.Min.Y != 6) { return 10; }
+    r.Min = Point(8, 9);
+    r = Rect(r.Max, r.Min, 42);
+    if (r.Min.X != 5 || r.Min.Y != 6 || r.Max.X != 8 || r.Max.Y != 9 || r.Tag != 42) { return 11; }
+    mut Offset o = Offset(10, 20);
+    if (o.DX != 10 || o.DY != 20) { return 12; }
+    o.DY = o.DY + 1;
+    if (o.DY != 21) { return 13; }
+    Defaults d = Defaults(5);
+    if (d.V != 5) { return 14; }
+    return 42;
+}

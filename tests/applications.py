@@ -47,6 +47,8 @@ def check_rejections(compiler, cwd, env):
         "E0380": 'extern("libc.so.6", "kernel32.dll") i32 Foreign(); '
                  "public i32 Main() { return Foreign(); }",
         "E0333": "public i32 Main() { return Helpers.Secret(); }",
+        "E0329": "public i32 Main() { Helpers.Pair p = Helpers.Pair(1, 2); return p.Y; }",
+        "E0318": "public i32 Main() { Helpers.Hidden h = Helpers.Hidden(1); return 0; }",
     }
     header = "namespace Invalid;\nusing std;\n"
     helpers = APPS / "helpers.nife"
@@ -191,6 +193,7 @@ def suite(nifec, target, cwd, env, runner):
         "str_compare": [APPS / "str_compare.nife"],
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
+        "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -216,6 +219,7 @@ def suite(nifec, target, cwd, env, runner):
 
     app("graphics", stderr=None if runner else b"")
     app("ownership")
+    app("structs_multi")
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"

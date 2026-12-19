@@ -1,0 +1,7 @@
+// expect-error: E0324
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    P p = P(1);
+    return p[0];
+}

@@ -1,0 +1,4 @@
+// expect-error: E0205
+namespace Bad;
+public struct Holder { public Missing X; }
+public i32 Main() { return 0; }

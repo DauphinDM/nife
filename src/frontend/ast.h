@@ -5,40 +5,91 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nife {
 
-enum class Type { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer };
+struct Type {
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct };
+
+    Kind kind = Kind::Error;
+    int structId = -1;
+    std::string name;
+
+    static const Type Error;
+    static const Type Void;
+    static const Type Bool;
+    static const Type I32;
+    static const Type I64;
+    static const Type U32;
+    static const Type U64;
+    static const Type F32;
+    static const Type F64;
+    static const Type Str;
+    static const Type Buffer;
+
+    static Type structType(int id, std::string name = {}) {
+        Type t;
+        t.kind = Kind::Struct;
+        t.structId = id;
+        t.name = std::move(name);
+        return t;
+    }
+
+    bool isAggregate() const { return kind == Kind::Struct; }
+
+    bool operator==(const Type& other) const {
+        return kind == other.kind && structId == other.structId && name == other.name;
+    }
+    bool operator!=(const Type& other) const { return !(*this == other); }
+};
+
+inline const Type Type::Error{Type::Kind::Error, -1, {}};
+inline const Type Type::Void{Type::Kind::Void, -1, {}};
+inline const Type Type::Bool{Type::Kind::Bool, -1, {}};
+inline const Type Type::I32{Type::Kind::I32, -1, {}};
+inline const Type Type::I64{Type::Kind::I64, -1, {}};
+inline const Type Type::U32{Type::Kind::U32, -1, {}};
+inline const Type Type::U64{Type::Kind::U64, -1, {}};
+inline const Type Type::F32{Type::Kind::F32, -1, {}};
+inline const Type Type::F64{Type::Kind::F64, -1, {}};
+inline const Type Type::Str{Type::Kind::Str, -1, {}};
+inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}};
+
 enum class Mode { Value, In, Ref };
 
-inline bool isInteger(Type t) { return t == Type::I32 || t == Type::I64 || t == Type::U32 || t == Type::U64; }
-inline bool isFloat(Type t) { return t == Type::F32 || t == Type::F64; }
-inline bool isNumeric(Type t) { return isInteger(t) || isFloat(t); }
-inline bool isSigned(Type t) { return t == Type::I32 || t == Type::I64; }
-inline bool is64Bit(Type t) {
+inline bool isInteger(const Type& t) {
+    return t == Type::I32 || t == Type::I64 || t == Type::U32 || t == Type::U64;
+}
+inline bool isFloat(const Type& t) { return t == Type::F32 || t == Type::F64; }
+inline bool isNumeric(const Type& t) { return isInteger(t) || isFloat(t); }
+inline bool isSigned(const Type& t) { return t == Type::I32 || t == Type::I64; }
+inline bool is64Bit(const Type& t) {
     return t == Type::I64 || t == Type::U64 || t == Type::F64 || t == Type::Str || t == Type::Buffer;
 }
-inline int bitWidth(Type t) { return is64Bit(t) ? 64 : 32; }
+inline bool isAggregate(const Type& t) { return t.isAggregate(); }
+inline int bitWidth(const Type& t) { return is64Bit(t) ? 64 : 32; }
 
-inline const char* typeName(Type t) {
-    switch (t) {
-        case Type::Void: return "void";
-        case Type::Bool: return "bool";
-        case Type::I32: return "i32";
-        case Type::I64: return "i64";
-        case Type::U32: return "u32";
-        case Type::U64: return "u64";
-        case Type::F32: return "f32";
-        case Type::F64: return "f64";
-        case Type::Str: return "str";
-        case Type::Buffer: return "buffer";
+inline std::string typeName(const Type& t) {
+    switch (t.kind) {
+        case Type::Kind::Void: return "void";
+        case Type::Kind::Bool: return "bool";
+        case Type::Kind::I32: return "i32";
+        case Type::Kind::I64: return "i64";
+        case Type::Kind::U32: return "u32";
+        case Type::Kind::U64: return "u64";
+        case Type::Kind::F32: return "f32";
+        case Type::Kind::F64: return "f64";
+        case Type::Kind::Str: return "str";
+        case Type::Kind::Buffer: return "buffer";
+        case Type::Kind::Struct: return t.name.empty() ? "<struct>" : t.name;
         default: return "<error>";
     }
 }
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, Ternary, Cast, Index };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, Ternary, Cast, Index, Member, Construct };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -57,6 +108,7 @@ struct Expr {
     std::unique_ptr<Expr> c;
     std::vector<std::unique_ptr<Expr>> args;
     int symbol = -1;
+    int field = -1;
 };
 
 struct Stmt {
@@ -80,6 +132,26 @@ struct Param {
     std::string name;
     SourceLoc loc;
     int slot = -1;
+};
+
+struct StructField {
+    Type type = Type::Error;
+    std::string name;
+    bool isPublic = false;
+    SourceLoc loc;
+    std::uint32_t offset = 0;
+};
+
+struct StructDef {
+    std::string name;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    bool isPublic = false;
+    SourceLoc loc;
+    std::vector<StructField> fields;
+    std::uint32_t size = 0;
+    std::uint32_t align = 1;
+    int id = -1;
 };
 
 struct Function {
@@ -111,6 +183,7 @@ public:
 struct Program {
     std::string namespaceName;
     std::vector<std::string> usings;
+    std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<Function>> functions;
 };
 

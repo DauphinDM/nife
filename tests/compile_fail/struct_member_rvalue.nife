@@ -1,0 +1,6 @@
+// expect-error: E0328
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    return P(2).X;
+}

@@ -1,0 +1,8 @@
+// expect-error: E0337
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    P p = P(1);
+    P q = true ? p : p;
+    return q.X;
+}

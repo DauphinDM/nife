@@ -92,11 +92,173 @@ private:
     int shadowSpace() const { return target_ == Target::WindowsX64 ? 32 : 0; }
 
     std::int32_t slotDisp(int slot) const { return static_cast<std::int32_t>(-8 * (slot + 1)); }
+    std::int32_t structBaseDisp(int slot, const Type& t) const {
+        const int slots = std::max(1, static_cast<int>((sizeOf(t) + 7u) / 8u));
+        return slotDisp(slot + slots - 1);
+    }
+
+    const StructDef& defOf(const Type& t) const {
+        return *program_.structs.at(static_cast<std::size_t>(t.structId));
+    }
+
+    std::uint32_t sizeOf(const Type& t) const {
+        switch (t.kind) {
+            case Type::Kind::Bool: return 1;
+            case Type::Kind::I32:
+            case Type::Kind::U32:
+            case Type::Kind::F32: return 4;
+            case Type::Kind::I64:
+            case Type::Kind::U64:
+            case Type::Kind::F64:
+            case Type::Kind::Str: return 8;
+            case Type::Kind::Struct:
+                if (t.structId >= 0 &&
+                    static_cast<std::size_t>(t.structId) < program_.structs.size()) {
+                    return program_.structs[static_cast<std::size_t>(t.structId)]->size;
+                }
+                return 0;
+            default: return 0;
+        }
+    }
+
+    void loadField(x64::Reg dst, x64::Reg base, std::int32_t disp, const Type& t) {
+        if (t == Type::Bool) asm_.movLoad8(dst, base, disp);
+        else asm_.movLoad(dst, base, disp, is64Bit(t));
+    }
+
+    void storeField(x64::Reg src, x64::Reg base, std::int32_t disp, const Type& t) {
+        if (t == Type::Bool) asm_.movStore8(src, base, disp);
+        else asm_.movStore(src, base, disp, is64Bit(t));
+    }
+
+    void emitLvalueAddress(const Expr& e, x64::Reg dst) {
+        if (e.kind == Expr::Kind::Var) {
+            if (e.indirect) loadSlot(dst, e.symbol, Type::U64);
+            else asm_.lea(dst, x64::Reg::RBP, structBaseDisp(e.symbol, e.type));
+            return;
+        }
+        if (e.kind == Expr::Kind::Member) {
+            if (!e.a) throw std::logic_error("member without base");
+            emitLvalueAddress(*e.a, dst);
+            const StructDef& def = defOf(e.a->type);
+            if (e.field < 0 || static_cast<std::size_t>(e.field) >= def.fields.size()) {
+                throw std::logic_error("invalid struct field");
+            }
+            const auto offset = def.fields[static_cast<std::size_t>(e.field)].offset;
+            if (offset != 0) asm_.lea(dst, dst, static_cast<std::int32_t>(offset));
+            return;
+        }
+        throw std::logic_error("expression is not an lvalue");
+    }
+
+    void emitCopyBytes(x64::Reg dst, x64::Reg src, std::uint32_t size) {
+        std::uint32_t offset = 0;
+        while (size - offset >= 8) {
+            asm_.movLoad(x64::Reg::RAX, src, static_cast<std::int32_t>(offset), true);
+            asm_.movStore(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset), true);
+            offset += 8;
+        }
+        if (size - offset >= 4) {
+            asm_.movLoad(x64::Reg::RAX, src, static_cast<std::int32_t>(offset), false);
+            asm_.movStore(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset), false);
+            offset += 4;
+        }
+        while (offset < size) {
+            asm_.movLoad8(x64::Reg::RAX, src, static_cast<std::int32_t>(offset));
+            asm_.movStore8(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset));
+            ++offset;
+        }
+    }
+
+    void emitZeroBytes(x64::Reg base, std::uint32_t size) {
+        asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, true);
+        std::uint32_t offset = 0;
+        while (size - offset >= 8) {
+            asm_.movStore(x64::Reg::RAX, base, static_cast<std::int32_t>(offset), true);
+            offset += 8;
+        }
+        if (size - offset >= 4) {
+            asm_.movStore(x64::Reg::RAX, base, static_cast<std::int32_t>(offset), false);
+            offset += 4;
+        }
+        while (offset < size) {
+            asm_.movStore8(x64::Reg::RAX, base, static_cast<std::int32_t>(offset));
+            ++offset;
+        }
+    }
+
+    void emitConstruct(Expr& e) {
+        if (e.symbol < 0 || static_cast<std::size_t>(e.symbol) >= program_.structs.size()) {
+            throw std::logic_error("invalid constructor struct");
+        }
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(e.symbol)];
+        const std::uint32_t size = def.size;
+        const int slots = std::max(1, static_cast<int>((size + 7u) / 8u));
+        const int tempSlot = nextSlot_;
+        nextSlot_ += slots;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        const int tempEnd = nextSlot_;
+        const std::int32_t tempDisp = slotDisp(tempSlot + slots - 1);
+        if (size != 0) {
+            asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+            emitZeroBytes(x64::Reg::R10, size);
+        }
+        for (std::size_t i = 0; i < def.fields.size() && i < e.args.size(); ++i) {
+            if (!e.args[i]) continue;
+            const StructField& field = def.fields[i];
+            Expr& arg = *e.args[i];
+            if (field.type.isAggregate()) {
+                emitStructValue(arg);
+                asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+                if (field.offset != 0) {
+                    asm_.lea(x64::Reg::R10, x64::Reg::R10, static_cast<std::int32_t>(field.offset));
+                }
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(field.type));
+                nextSlot_ = tempEnd;
+            } else {
+                genExpr(arg);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+                storeField(x64::Reg::RAX, x64::Reg::R10, static_cast<std::int32_t>(field.offset), field.type);
+                nextSlot_ = tempEnd;
+            }
+        }
+        asm_.lea(x64::Reg::RAX, x64::Reg::RBP, tempDisp);
+        nextSlot_ = tempEnd;
+        invalidateForCall();
+    }
+
+    void emitStructValue(Expr& e) {
+        switch (e.kind) {
+            case Expr::Kind::Var:
+            case Expr::Kind::Member:
+                emitLvalueAddress(e, x64::Reg::RAX);
+                break;
+            case Expr::Kind::Construct:
+                emitConstruct(e);
+                break;
+            case Expr::Kind::Assign: {
+                if (!e.a || !e.b) throw std::logic_error("incomplete struct assignment");
+                emitStructValue(*e.b);
+                const int srcSlot = nextSlot_++;
+                maxSlots_ = std::max(maxSlots_, nextSlot_);
+                storeSlot(x64::Reg::RAX, srcSlot);
+                emitLvalueAddress(*e.a, x64::Reg::R10);
+                loadSlot(x64::Reg::R11, srcSlot, Type::U64);
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(e.a->type));
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R10, true);
+                invalidateForCall();
+                break;
+            }
+            default:
+                throw std::logic_error("expression is not a struct value");
+        }
+    }
 
     static void countLoopUses(const Expr& e, bool inLoop, std::vector<int>& uses) {
         if (e.kind == Expr::Kind::Var) {
             auto& count = uses[e.symbol];
-            if (e.type != Type::Buffer && (e.indirect || e.mode != Mode::Value)) count = -1;
+            if (e.type.isAggregate() || (e.type != Type::Buffer && (e.indirect || e.mode != Mode::Value))) count = -1;
             else if (inLoop && count >= 0) ++count;
         }
         if (e.a) countLoopUses(*e.a, inLoop, uses);
@@ -219,6 +381,9 @@ private:
             case Expr::Kind::Ternary:
                 return (e.a && mayMutateState(*e.a)) || (e.b && mayMutateState(*e.b)) ||
                        (e.c && mayMutateState(*e.c));
+            case Expr::Kind::Member:
+            case Expr::Kind::Construct:
+                return true;
             case Expr::Kind::Assign:
             case Expr::Kind::Call:
             case Expr::Kind::Index:
@@ -310,6 +475,7 @@ private:
     }
 
     static bool exprHasLoopEffect(const Expr& e) {
+        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct) return true;
         if (e.kind == Expr::Kind::Call && !safeLoopCall(e)) return true;
         if (e.a && exprHasLoopEffect(*e.a)) return true;
         if (e.b && exprHasLoopEffect(*e.b)) return true;
@@ -347,6 +513,10 @@ private:
 
     static void scanExprMutations(const Expr& e, LoopMutationScan& scan, bool inCondition) {
         if (scan.invalid) return;
+        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct) {
+            scan.invalid = true;
+            return;
+        }
         if (e.kind == Expr::Kind::Var) {
             if (e.take) scan.invalid = true;
             return;
@@ -915,6 +1085,7 @@ private:
     }
 
     bool isLeaf(const Expr& e) const {
+        if (e.type.isAggregate()) return false;
         std::uint64_t bits = 0;
         if (negativeIntLiteral(e, bits) || negativeFloatLiteral(e, bits)) return true;
         switch (e.kind) {
@@ -932,6 +1103,7 @@ private:
 
     bool isPure(const Expr& e, int* budget = nullptr) const {
         if (budget && (--*budget < 0 || e.type == Type::Buffer || e.take)) return false;
+        if (e.type.isAggregate()) return false;
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
@@ -1544,7 +1716,8 @@ private:
     bool emitInlineCall(const Expr& call) {
         const auto& fn = *program_.functions.at(static_cast<std::size_t>(call.symbol));
         if (fn.isExternal() || fn.isUnsafe || fn.isExport || fn.returnType == Type::Buffer ||
-            fn.returnType == Type::Void || !fn.body || fn.body->unsafeBlock || fn.body->stmts.size() != 1 ||
+            fn.returnType == Type::Void || fn.returnType.isAggregate() ||
+            !fn.body || fn.body->unsafeBlock || fn.body->stmts.size() != 1 ||
             fn.params.size() > 4 || fn.params.size() != call.args.size()) return false;
         const auto& stmt = fn.body->stmts.front();
         int budget = 16;
@@ -1554,7 +1727,8 @@ private:
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
             const auto& p = fn.params[i];
             const auto& arg = *call.args[i];
-            if (p.mode != Mode::Value || p.type == Type::Buffer || p.slot != static_cast<int>(i) ||
+            if (p.mode != Mode::Value || p.type == Type::Buffer || p.type.isAggregate() ||
+                p.slot != static_cast<int>(i) ||
                 arg.mode != Mode::Value || arg.type != p.type || arg.take) return false;
             if (!isLeaf(arg) || arg.indirect) allLeaves = false;
         }
@@ -1587,6 +1761,17 @@ private:
                 break;
             case Expr::Kind::Index:
                 throw std::logic_error("unlowered index expression");
+            case Expr::Kind::Member:
+                if (e.type.isAggregate()) {
+                    emitLvalueAddress(e, x64::Reg::RAX);
+                    break;
+                }
+                emitLvalueAddress(e, x64::Reg::RCX);
+                loadField(x64::Reg::RAX, x64::Reg::RCX, 0, e.type);
+                break;
+            case Expr::Kind::Construct:
+                emitConstruct(e);
+                break;
             case Expr::Kind::Cast:
                 genExpr(*e.a);
                 if (isFloat(e.type) || isFloat(e.a->type)) emitFloatCast(asm_, e.a->type, e.type);
@@ -1594,6 +1779,10 @@ private:
                 else if (!is64Bit(e.type) && e.a->type != e.type) asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
                 break;
             case Expr::Kind::Var:
+                if (e.type.isAggregate()) {
+                    emitLvalueAddress(e, x64::Reg::RAX);
+                    break;
+                }
                 emitLeaf(x64::Reg::RAX, e);
                 if (e.take) {
                     asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
@@ -1730,6 +1919,28 @@ private:
                 break;
             }
             case Expr::Kind::Assign: {
+                if (e.a && e.a->type.isAggregate()) {
+                    if (e.op != TokenKind::Eq || !e.b) break;
+                    const std::uint32_t size = sizeOf(e.a->type);
+                    emitStructValue(*e.b);
+                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                    emitLvalueAddress(*e.a, x64::Reg::R10);
+                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                    asm_.movRr(x64::Reg::RAX, x64::Reg::R10, true);
+                    invalidateForCall();
+                    break;
+                }
+                if (e.a && e.a->kind == Expr::Kind::Member) {
+                    if (e.op != TokenKind::Eq || !e.b) {
+                        if (e.b) genExpr(*e.b);
+                        break;
+                    }
+                    genExpr(*e.b);
+                    emitLvalueAddress(*e.a, x64::Reg::RCX);
+                    storeField(x64::Reg::RAX, x64::Reg::RCX, 0, e.a->type);
+                    invalidateForCall();
+                    break;
+                }
                 const int slot = e.a->symbol;
                 if (e.op == TokenKind::Eq) {
                     genExpr(*e.b);
@@ -1908,8 +2119,7 @@ private:
                     for (std::size_t i = 0; i < e.args.size(); ++i) {
                         const Expr& arg = *e.args[i];
                         if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
-                            if (arg.indirect) loadSlot(x64::Reg::RAX, arg.symbol, Type::U64);
-                            else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg.symbol));
+                            emitLvalueAddress(arg, x64::Reg::RAX);
                         } else {
                             emitLeaf(x64::Reg::RAX, arg);
                         }
@@ -1919,8 +2129,7 @@ private:
                     for (std::size_t i = 0; i < e.args.size(); ++i) {
                         auto& arg = *e.args[i];
                         if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
-                            if (arg.indirect) loadSlot(x64::Reg::RAX, arg.symbol, Type::U64);
-                            else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg.symbol));
+                            emitLvalueAddress(arg, x64::Reg::RAX);
                         } else {
                             genExpr(arg);
                         }
@@ -2022,6 +2231,18 @@ private:
                 genScope(s);
                 break;
             case Stmt::Kind::VarDecl: {
+                if (s.declaredType.isAggregate()) {
+                    const int savedNext = nextSlot_;
+                    emitStructValue(*s.expr);
+                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                    asm_.lea(x64::Reg::R10, x64::Reg::RBP,
+                             structBaseDisp(s.localSlot, s.declaredType));
+                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(s.declaredType));
+                    nextSlot_ = savedNext;
+                    invalidateForCall();
+                    clearChecks();
+                    break;
+                }
                 std::optional<std::int64_t> valueBound;
                 std::optional<std::int64_t> bufferLength;
                 std::optional<int> lengthAlias;

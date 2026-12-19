@@ -1,0 +1,57 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Mixed {
+    public bool Flag;
+    public i32 Small;
+    public u32 U;
+    public f32 Half;
+    public i64 Wide;
+    public u64 Full;
+    public f64 Double;
+    public str Text;
+}
+public struct Wrap { public Mixed M; public bool End; }
+public struct Inner { public bool A; public i32 B; }
+public struct Outer { public bool X; public Inner In; public i64 Y; }
+public struct TailBool { public i64 Head; public bool Flag; }
+public struct TwoBool { public bool A; public bool B; }
+
+public i32 Main() {
+    mut Mixed m = Mixed(true, -7, 4000000000, 1.5, -1234567890123, 12345678901234567890, 2.25, "hello");
+    if (!m.Flag || m.Small != -7 || m.U != 4000000000) { return 1; }
+    if (m.Half != 1.5 || m.Wide != -1234567890123 || m.Full != 12345678901234567890) { return 2; }
+    if (m.Double != 2.25 || Str.Length(m.Text) != 5 || Str.ByteAt(m.Text, 1) != 101) { return 3; }
+    Mixed copy = m;
+    if (copy.Small != -7 || copy.Full != 12345678901234567890 || copy.Text != "hello") { return 4; }
+    m.Flag = false;
+    m.Half = m.Half + 2.5;
+    m.Text = "world!";
+    if (m.Flag || m.Half != 4.0 || Str.Length(m.Text) != 6) { return 5; }
+    if (copy.Flag != true || copy.Half != 1.5) { return 6; }
+    mut Wrap w = Wrap(Mixed(false, 11, 22, 3.5, 33, 44, 5.5, "nest"), true);
+    if (w.M.Small != 11 || w.M.Text != "nest" || !w.End) { return 7; }
+    if (w.M.Double != 5.5 || w.M.Wide != 33) { return 8; }
+    w.M.Small = 99;
+    w.End = false;
+    if (w.M.Small != 99 || w.End) { return 9; }
+    Outer o = Outer(true, Inner(false, 123456), 777);
+    if (!o.X || o.In.A || o.In.B != 123456 || o.Y != 777) { return 10; }
+    Outer o2 = o;
+    if (!o2.X || o2.In.B != 123456 || o2.Y != 777) { return 11; }
+    mut Outer o3 = Outer(false, Inner(true, -5), -9);
+    o3.In = o.In;
+    if (o3.In.A || o3.In.B != 123456) { return 12; }
+    o3 = o;
+    if (!o3.X || o3.In.B != 123456 || o3.Y != 777) { return 13; }
+    TailBool tb = TailBool(1234567890123456789, true);
+    if (tb.Head != 1234567890123456789 || !tb.Flag) { return 14; }
+    mut TwoBool bools = TwoBool(true, false);
+    if (!bools.A || bools.B) { return 15; }
+    bools.B = true;
+    if (!bools.A || !bools.B) { return 16; }
+    TwoBool more = bools;
+    if (!more.A || !more.B) { return 17; }
+    return 42;
+}

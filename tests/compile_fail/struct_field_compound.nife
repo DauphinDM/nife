@@ -1,0 +1,8 @@
+// expect-error: E0323
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() {
+    mut P p = P(1);
+    p.X += 1;
+    return 0;
+}

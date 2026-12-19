@@ -1,0 +1,5 @@
+// expect-error: E0317
+namespace Bad;
+public struct A { public B Other; }
+public struct B { public A Other; }
+public i32 Main() { return 0; }
