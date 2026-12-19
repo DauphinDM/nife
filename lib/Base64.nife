@@ -100,13 +100,7 @@ public buffer Encode(in buffer data) {
     return result;
 }
 
-
-private i32 DecodeSmall(in buffer text, i32 end, i32 padding, ref buffer dest) {
-    if (padding > 0) {
-        i32 lastChar = text[end - 1];
-        i32 last = lastChar >= 97 ? lastChar - 71 : (lastChar >= 65 ? lastChar - 65 : (lastChar >= 48 ? lastChar + 4 : (lastChar == 43 ? 62 : (lastChar == 47 ? 63 : -1))));
-        if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
-    }
+private i32 DecodeSmall(in buffer text, i32 end, ref buffer dest) {
     mut i32 i = 0;
     mut i32 j = 0;
     while (i + 4 <= end) {
@@ -154,7 +148,12 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     i32 padding = length - end;
     if (length / 4 * 3 - padding > Buffer.Length(in dest)) { return -1; }
     if (!Buffer.IsBase64(in text, end)) { return -1; }
-    if (length <= 64) { return DecodeSmall(in text, end, padding, ref dest); }
+    if (padding > 0) {
+        i32 lastChar = text[end - 1];
+        i32 last = lastChar >= 97 ? lastChar - 71 : (lastChar >= 65 ? lastChar - 65 : (lastChar >= 48 ? lastChar + 4 : (lastChar == 43 ? 62 : (lastChar == 47 ? 63 : -1))));
+        if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
+    }
+    if (length <= 64) { return DecodeSmall(in text, end, ref dest); }
     mut buffer map = Buffer.New(256);
     mut i32 k = 0;
     while (k < 26) {
@@ -169,10 +168,6 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     map[43] = 62;
     map[47] = 63;
-    if (padding > 0) {
-        i32 last = map[text[end - 1]];
-        if ((last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
-    }
     mut i32 i = 0;
     mut i32 j = 0;
     while (end - i >= 8) {

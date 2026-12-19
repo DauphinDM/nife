@@ -6,7 +6,7 @@ public i32 Twice(i32 x) => x * 2;
 
 public i32 Main() {
     i32 x = Sum5(Twice(1), Sum5(1, 2, 3, 4, 5), Twice(Sum5(1, 1, 1, 1, 1)), 4, Twice(3));
-    if (x != 2 + 15 + 10 + 4 + 6) { return 1; }
+    if (x != 37) { return 1; }
     if (Sum5(1, 2, 3, 4, Sum5(5, 5, 5, 5, 5)) != 35) { return 2; }
     return 42;
 }

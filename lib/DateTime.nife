@@ -17,15 +17,7 @@ public bool IsValid(i32 year, i32 month, i32 day) {
 }
 
 public bool ToEpochDay(i32 year, i32 month, i32 day, ref i32 result) {
-    if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) { return false; }
-    mut i32 limit = 31;
-    if (month == 2) {
-        bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-        limit = leap ? 29 : 28;
-    } else if (month == 4 || month == 6 || month == 9 || month == 11) {
-        limit = 30;
-    }
-    if (day > limit) { return false; }
+    if (!IsValid(year, month, day)) { return false; }
     i32 y = year - (month <= 2 ? 1 : 0);
     i32 era = y / 400;
     i32 yoe = y - era * 400;

@@ -479,8 +479,10 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (findLocal(s.name) != nullptr) {
                 diags_.error(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
-            if (s.expr && s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
-            else if (s.expr) checkExpr(*s.expr, s.declaredType);
+            if (s.expr) {
+                if (s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
+                else checkExpr(*s.expr, s.declaredType);
+            }
             const int slot = currentLocalCount_++;
             s.localSlot = slot;
             scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
@@ -640,7 +642,10 @@ bool Sema::analyze() {
     if (shared_) {
         bool anyExport = false;
         for (const auto& fn : program_.functions) {
-            if (fn->isExport) anyExport = true;
+            if (fn->isExport) {
+                anyExport = true;
+                break;
+            }
         }
         if (!anyExport) {
             diags_.error(SourceLoc{}, "E0396", "shared library has no exported functions");

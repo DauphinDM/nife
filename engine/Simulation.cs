@@ -56,19 +56,20 @@ internal static class Simulation
         float[] startZ = new float[count];
         bool[] moved = new bool[count];
 
-        for (int frame = 0; frame < TestFrames; frame++)
+        for (int id = 0; id < count; id++)
+        {
+            EntitySample sample = Sample(plugin, id, 0.0f);
+            startX[id] = sample.X;
+            startY[id] = sample.Y;
+            startZ[id] = sample.Z;
+        }
+
+        for (int frame = 1; frame < TestFrames; frame++)
         {
             float time = frame * FixedDelta;
             for (int id = 0; id < count; id++)
             {
                 EntitySample sample = Sample(plugin, id, time);
-                if (frame == 0)
-                {
-                    startX[id] = sample.X;
-                    startY[id] = sample.Y;
-                    startZ[id] = sample.Z;
-                    continue;
-                }
                 if (moved[id])
                 {
                     continue;

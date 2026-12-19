@@ -57,6 +57,15 @@ bool validLibraryName(const std::string& name) {
 }
 
 bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
+    const auto applyTarget = [&](const std::string& val) {
+        if (val == "linux-x64") opts.target = Target::LinuxX64;
+        else if (val == "windows-x64") opts.target = Target::WindowsX64;
+        else {
+            error = "unknown target '" + val + "' (expected linux-x64 or windows-x64)";
+            return false;
+        }
+        return true;
+    };
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
@@ -96,23 +105,11 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
                 error = "missing value after --target";
                 return false;
             }
-            const std::string val = argv[++i];
-            if (val == "linux-x64") opts.target = Target::LinuxX64;
-            else if (val == "windows-x64") opts.target = Target::WindowsX64;
-            else {
-                error = "unknown target '" + val + "' (expected linux-x64 or windows-x64)";
-                return false;
-            }
+            if (!applyTarget(argv[++i])) return false;
             continue;
         }
         if (arg.rfind("--target=", 0) == 0) {
-            const std::string val = arg.substr(9);
-            if (val == "linux-x64") opts.target = Target::LinuxX64;
-            else if (val == "windows-x64") opts.target = Target::WindowsX64;
-            else {
-                error = "unknown target '" + val + "' (expected linux-x64 or windows-x64)";
-                return false;
-            }
+            if (!applyTarget(arg.substr(9))) return false;
             continue;
         }
         if (arg == "-o") {

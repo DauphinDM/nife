@@ -92,14 +92,7 @@ internal static class Program
         bool initialized = false;
         try
         {
-            try
-            {
-                Native.Initialize();
-            }
-            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or TypeInitializationException)
-            {
-                throw new PlatformException($"could not load SDL2 or OpenGL: {ex.Message}", ex);
-            }
+            Native.Initialize();
 
             if (Native.SDL_Init(Sdl.InitVideo) != 0)
             {
@@ -174,14 +167,7 @@ internal static class Program
             double frameStart = clock.Elapsed.TotalSeconds;
             double delta = frameStart - previous;
             previous = frameStart;
-            if (delta > 0.1)
-            {
-                delta = 0.1;
-            }
-            if (delta < 0.0)
-            {
-                delta = 0.0;
-            }
+            delta = Math.Clamp(delta, 0.0, 0.1);
 
             SdlEvent ev = default;
             while (Native.SDL_PollEvent(ref ev) != 0)

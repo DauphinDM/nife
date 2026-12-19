@@ -35,7 +35,7 @@ public:
     }
 
     void patch_u32(std::size_t offset, std::uint32_t v) {
-        for (int i = 0; i < 4; ++i) data_[offset + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
+        for (std::size_t i = 0; i < 4; ++i) data_[offset + i] = static_cast<std::uint8_t>(v >> (8 * i));
     }
 
     std::size_t size() const { return data_.size(); }

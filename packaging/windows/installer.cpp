@@ -2057,10 +2057,13 @@ private:
                 return {picking ? Target::Type::Group : Target::Type::Version, i};
             }
         }
-        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
+        const auto& current_rows = rows();
+        for (int i = 0; i < static_cast<int>(current_rows.size()); ++i) {
             if (PtInRect(&L.compRows[static_cast<size_t>(i)], pt)) {
-                if (rows()[i] == library_picker && x < L.compChecks[i].right + L.px(10))
+                if (current_rows[static_cast<size_t>(i)] == library_picker &&
+                    x < L.compChecks[i].right + L.px(10)) {
                     return {Target::Type::ToggleLibraries};
+                }
                 return {Target::Type::Component, i};
             }
         }
@@ -2083,9 +2086,12 @@ private:
         for (int i = 0; i < sidebar_count(); ++i) {
             order.push_back({picking ? Target::Type::Group : Target::Type::Version, i});
         }
-        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
+        const auto& current_rows = rows();
+        for (int i = 0; i < static_cast<int>(current_rows.size()); ++i) {
             order.push_back({Target::Type::Component, i});
-            if (rows()[i] == library_picker) order.push_back({Target::Type::ToggleLibraries});
+            if (current_rows[static_cast<size_t>(i)] == library_picker) {
+                order.push_back({Target::Type::ToggleLibraries});
+            }
         }
         if (picking) order.push_back({Target::Type::ToggleGroup});
         order.push_back({picking ? Target::Type::ToggleLibraries : Target::Type::SelectAll});
@@ -2600,28 +2606,25 @@ private:
         fill_round(dc, box, static_cast<int>(std::lround(5.0 * scale)), fill, border, 1);
         const int w = box.right - box.left;
         const int h = box.bottom - box.top;
-        if (state == 1) {
+        if (state == 1 || state == 2) {
             HPEN pen = CreatePen(PS_SOLID, std::max(2, static_cast<int>(std::lround(2.0 * scale))),
                                  kButtonTextDark);
             HGDIOBJ old_pen = SelectObject(dc, pen);
-            POINT pts[3] = {
-                {box.left + static_cast<int>(std::lround(w * 0.25)),
-                 box.top + static_cast<int>(std::lround(h * 0.53))},
-                {box.left + static_cast<int>(std::lround(w * 0.43)),
-                 box.top + static_cast<int>(std::lround(h * 0.71))},
-                {box.left + static_cast<int>(std::lround(w * 0.77)),
-                 box.top + static_cast<int>(std::lround(h * 0.31))},
-            };
-            Polyline(dc, pts, 3);
-            SelectObject(dc, old_pen);
-            DeleteObject(pen);
-        } else if (state == 2) {
-            HPEN pen = CreatePen(PS_SOLID, std::max(2, static_cast<int>(std::lround(2.0 * scale))),
-                                 kButtonTextDark);
-            HGDIOBJ old_pen = SelectObject(dc, pen);
-            const int y = box.top + h / 2;
-            MoveToEx(dc, box.left + static_cast<int>(std::lround(w * 0.27)), y, nullptr);
-            LineTo(dc, box.left + static_cast<int>(std::lround(w * 0.73)), y);
+            if (state == 1) {
+                POINT pts[3] = {
+                    {box.left + static_cast<int>(std::lround(w * 0.25)),
+                     box.top + static_cast<int>(std::lround(h * 0.53))},
+                    {box.left + static_cast<int>(std::lround(w * 0.43)),
+                     box.top + static_cast<int>(std::lround(h * 0.71))},
+                    {box.left + static_cast<int>(std::lround(w * 0.77)),
+                     box.top + static_cast<int>(std::lround(h * 0.31))},
+                };
+                Polyline(dc, pts, 3);
+            } else {
+                const int y = box.top + h / 2;
+                MoveToEx(dc, box.left + static_cast<int>(std::lround(w * 0.27)), y, nullptr);
+                LineTo(dc, box.left + static_cast<int>(std::lround(w * 0.73)), y);
+            }
             SelectObject(dc, old_pen);
             DeleteObject(pen);
         }
@@ -2833,10 +2836,11 @@ private:
         // Components header and select-all.
         draw_text(dc, picking ? version.groups[selected_group].name : L"Components",
                   L.componentsLabel, fonts.section, kText);
+        const auto& current_rows = rows();
         const int library_state = check_state(checked_count(version.libraries, ticks), version.libraries.size());
         if (picking) {
             draw_toggle(dc, L, L.groupToggle, {Target::Type::ToggleGroup},
-                        check_state(checked_count(rows(), ticks), rows().size()), L"This group");
+                        check_state(checked_count(current_rows, ticks), current_rows.size()), L"This group");
             draw_toggle(dc, L, L.selectAll, {Target::Type::ToggleLibraries}, library_state, L"All libraries");
         } else {
             draw_toggle(dc, L, L.selectAll, {Target::Type::SelectAll},
@@ -2848,9 +2852,9 @@ private:
             pill_width(dc, L"Installed", fonts.badge),
             text_width(dc, L"Not installed", fonts.hint));
         const auto& installed_ticks = comp_installed[selected_version];
-        for (int i = 0; i < static_cast<int>(rows().size()); ++i) {
+        for (int i = 0; i < static_cast<int>(current_rows.size()); ++i) {
             const RECT r = L.compRows[static_cast<size_t>(i)];
-            const int index = rows()[i];
+            const int index = current_rows[static_cast<size_t>(i)];
             const bool summary = index == library_picker;
             const Target toggle{Target::Type::ToggleLibraries};
             const Target target{Target::Type::Component, i};

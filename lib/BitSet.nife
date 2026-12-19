@@ -36,10 +36,12 @@ public i32 Count(in buffer data) {
     mut i32 pos = 4;
     i32 length = Buffer.Length(in data);
     i32 rem = bits & 7;
+    i32 last = length - 1;
+    i32 tailMask = rem != 0 ? (1 << rem) - 1 : 255;
     while (pos < length) {
         mut i32 byte = data[pos];
-        if (pos == length - 1 && rem != 0) {
-            byte = byte & ((1 << rem) - 1);
+        if (pos == last) {
+            byte = byte & tailMask;
         }
         while (byte != 0) {
             byte = byte & (byte - 1);

@@ -64,9 +64,11 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 3. The runtime specialist owns each measured bulk operation and allocator change. The test specialist owns independent reference and memory boundary checks. Keep zero-fill visible to every caller and reject unchecked reads or changes in floating-point results. Then evaluate bounds checks and the remaining library workloads.
 4. After measurements, the documentation specialist updates the relevant READMEs. The conductor integrates results, records timings, runs the non-GPU CTest suite, obtains one integrated review, builds and smoke-tests the packages, verifies the source checksum, and publishes both branches by fast-forward. Retain the feature branch between passes. No release or package-index publication is part of this work.
 
+- Per-file refactor campaign assigned all 287 tracked text files to one-owner subagents (86 files changed, 201 NOCHANGE); integrated checks preserved APIs, outputs and formats, with one shadowing regression in `lib/Checksum.nife` repaired and full CTest 10/10 passing.
+
 ## Status update
 
 - Pass 48 landed the validated DateTime civil-date quick win (`c393056`).
 - Pass 49 landed the first codegen batch (hot loop-local register placement, bounded pure inlining, register-direct comparisons/updates, shared bounds-fail stub) with ~21% aggregate 52-case runtime reduction and ~7% smaller executables; published as `2f4868d`.
-- Pass 50 landed native SSE2 bulk helpers (Adler-32, AsciiEnd, IsHex/IsBase64, Variance32), medium/large buffer cache reuse, CSV short-field pair scanning, word-wise Text.Trim and codec-library integration; controlled 52-case aggregate runtime 716.7 -> 622.4 ms (-13.2%) with all outputs matching; awaiting packaging/review publish.
+- Pass 50 landed native SSE2 bulk helpers (Adler-32, AsciiEnd, IsHex/IsBase64, Variance32), medium/large buffer cache reuse, CSV short-field pair scanning, word-wise Text.Trim and codec-library integration; controlled 52-case aggregate runtime 716.7 -> 622.4 ms (-13.2%) with all outputs matching; published as `2ef50e2`.
 - Remaining top items: codegen register/loop refinement, bounds-check/length-load elimination, JSON/CSV/INI delimiter and string classification helpers, broader allocator reuse/zeroing policy, and language/compiler medium targets.

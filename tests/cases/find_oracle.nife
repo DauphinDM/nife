@@ -12,9 +12,10 @@ private i32 RefStrFind(str text, str part, i32 offset) {
     i32 m = Str.Length(part);
     if (offset < 0 || offset > n) { return -1; }
     if (m == 0) { return offset; }
-    if (offset > n - m) { return -1; }
+    i32 last = n - m;
+    if (offset > last) { return -1; }
     mut i32 pos = offset;
-    while (pos <= n - m) {
+    while (pos <= last) {
         mut i32 j = 0;
         while (j < m && text[pos + j] == part[j]) { j += 1; }
         if (j == m) { return pos; }
@@ -28,9 +29,10 @@ private i32 RefBufferFind(in buffer data, str part, i32 offset) {
     i32 m = Str.Length(part);
     if (offset < 0 || offset > n) { return -1; }
     if (m == 0) { return offset; }
-    if (offset > n - m) { return -1; }
+    i32 last = n - m;
+    if (offset > last) { return -1; }
     mut i32 pos = offset;
-    while (pos <= n - m) {
+    while (pos <= last) {
         mut i32 j = 0;
         while (j < m && data[pos + j] == part[j]) { j += 1; }
         if (j == m) { return pos; }

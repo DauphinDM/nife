@@ -21,9 +21,8 @@ public i32 Count(in buffer queue) {
 }
 
 public bool Enqueue(ref buffer queue, i32 value) {
-    i32 bytes = Buffer.Length(in queue);
-    if (bytes < 12 || (bytes & 3) != 0) { return false; }
-    i32 capacity = (bytes >> 2) - 2;
+    i32 capacity = Capacity(in queue);
+    if (capacity == 0) { return false; }
     i32 head = Buffer.Read32(in queue, 0);
     i32 count = Buffer.Read32(in queue, 4);
     if (head < 0 || head >= capacity || count < 0 || count >= capacity) { return false; }
@@ -35,9 +34,8 @@ public bool Enqueue(ref buffer queue, i32 value) {
 }
 
 public bool Peek(in buffer queue, ref i32 value) {
-    i32 bytes = Buffer.Length(in queue);
-    if (bytes < 12 || (bytes & 3) != 0) { return false; }
-    i32 capacity = (bytes >> 2) - 2;
+    i32 capacity = Capacity(in queue);
+    if (capacity == 0) { return false; }
     i32 head = Buffer.Read32(in queue, 0);
     i32 count = Buffer.Read32(in queue, 4);
     if (head < 0 || head >= capacity || count <= 0 || count > capacity) { return false; }
@@ -46,9 +44,8 @@ public bool Peek(in buffer queue, ref i32 value) {
 }
 
 public bool Dequeue(ref buffer queue, ref i32 value) {
-    i32 bytes = Buffer.Length(in queue);
-    if (bytes < 12 || (bytes & 3) != 0) { return false; }
-    i32 capacity = (bytes >> 2) - 2;
+    i32 capacity = Capacity(in queue);
+    if (capacity == 0) { return false; }
     mut i32 head = Buffer.Read32(in queue, 0);
     i32 count = Buffer.Read32(in queue, 4);
     if (head < 0 || head >= capacity || count <= 0 || count > capacity) { return false; }

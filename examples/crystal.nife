@@ -112,7 +112,8 @@ private unsafe bool CheckFrame(u64 window, ref buffer previous, bool first) {
     mut i32 bright = 0;
     mut i32 changed = 0;
     mut i32 pos = 0;
-    while (pos < Buffer.Length(in sample)) {
+    i32 length = Buffer.Length(in sample);
+    while (pos < length) {
         if (sample[pos + 2] > 144 && sample[pos + 1] > corner[1] + 32) { bright += 1; }
         i32 rgb = Buffer.Read32(in sample, pos) & 0xFFFFFF;
         if (rgb != Buffer.Read32(in previous, pos)) { changed += 1; }

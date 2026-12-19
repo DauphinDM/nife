@@ -38,11 +38,7 @@ private i32 Parse(in buffer row, i32 index, ref buffer dest) {
                 }
                 i += 1;
             }
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            if (i == n) { break; }
-            if (row[i] != 44) { return -1; }
-            i += 1;
+            if (i != n && row[i] != 44) { return -1; }
         } else {
             while (true) {
                 if (c == 44) { break; }
@@ -56,11 +52,11 @@ private i32 Parse(in buffer row, i32 index, ref buffer dest) {
                 if (i == n) { break; }
                 c = row[i];
             }
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            if (i == n) { break; }
-            i += 1;
         }
+        if (field == 2147483647) { return -1; }
+        field += 1;
+        if (i == n) { break; }
+        i += 1;
     }
     if (index == -1) { return field; }
     return index < field ? written : -1;
@@ -95,11 +91,7 @@ public i32 CountBytes(in buffer row) {
                 }
                 i += 1;
             }
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            if (i == n) { break; }
-            if (row[i] != 44) { return -1; }
-            i += 1;
+            if (i != n && row[i] != 44) { return -1; }
         } else {
             while (true) {
                 if (c == 44) { break; }
@@ -108,11 +100,11 @@ public i32 CountBytes(in buffer row) {
                 if (i == n) { break; }
                 c = row[i];
             }
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            if (i == n) { break; }
-            i += 1;
         }
+        if (field == 2147483647) { return -1; }
+        field += 1;
+        if (i == n) { break; }
+        i += 1;
     }
     return field;
 }

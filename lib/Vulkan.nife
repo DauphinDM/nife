@@ -860,8 +860,6 @@ private unsafe void DestroyHandleState(ref buffer state) {
     u64 device = GetWord(in state, SlotDevice());
     if (device != 0) {
         vkDeviceWaitIdle(device);
-    }
-    if (device != 0) {
         u64 pipeline = GetWord(in state, SlotPipeline());
         if (pipeline != 0) { vkDestroyPipeline(device, pipeline, 0); }
         u64 layout = GetWord(in state, SlotPipelineLayout());
@@ -935,8 +933,7 @@ private unsafe buffer CreateInternal(u64 window, i32 width, i32 height, in buffe
     SetWord(ref state, SlotWidth(), width as u64);
     SetWord(ref state, SlotHeight(), height as u64);
     SetWord(ref state, SlotOffscreen(), offscreen ? 1 : 0);
-    mut bool ok = true;
-    if (ok) { ok = CreateInstance(ref state); }
+    mut bool ok = CreateInstance(ref state);
     if (ok) { ok = SelectPhysicalDevice(ref state); }
     if (ok) { ok = CreateDevice(ref state); }
     mut buffer memoryProps = Buffer.New(520);

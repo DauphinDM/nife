@@ -110,7 +110,7 @@ def podman_available() -> bool:
 # Deterministic archives
 # ---------------------------------------------------------------------------
 
-def gitignore_excludes() -> tuple[set[str], set[str], tuple[str, ...], set[str]]:
+def gitignore_excludes() -> tuple[set[str], set[str], list[str], set[str]]:
     """Return simple dir names, path prefixes, suffixes and names to exclude."""
     dirs = {".git", "build", "dist", "__pycache__", ".direnv"}
     prefixes = set(SOURCE_EXTRA_PREFIXES) | {"engine/bin", "engine/obj", "engine/artifacts"}
@@ -565,8 +565,6 @@ def build_deb(work: Path, args: argparse.Namespace, stager: Stager) -> Path:
         if value:
             control_fields.append((key, value))
     control_text = "".join(f"{key}: {value}\n" for key, value in control_fields)
-    if not control_text.endswith("\n"):
-        control_text += "\n"
 
     control_dir = work / "deb-control"
     if control_dir.exists():
@@ -828,10 +826,7 @@ def main() -> int:
             if fmt == "tarball":
                 artifacts.append(build_tarball(work, args, stager))
             elif fmt == "src":
-                source_tar = build_src(work, args)
-                if args.update_aur_checksum:
-                    update_aur_checksum(sha256_file(source_tar))
-                artifacts.append(source_tar)
+                artifacts.append(ensure_src(work, args))
             elif fmt == "arch":
                 artifacts.append(build_arch(work, args))
             elif fmt == "deb":

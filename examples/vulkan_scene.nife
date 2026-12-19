@@ -134,15 +134,11 @@ private buffer BuildScene() {
     mut i32 index = 0;
     while (index < 8) {
         f32 angle = Vulkan.Radians((index * 45) as f32);
-        mut f32 radius = 2.25;
-        if (index % 2 == 1) { radius = 2.62; }
+        f32 radius = index % 2 == 1 ? 2.62 : 2.25;
         f32 sx = Vulkan.Cos(angle) * radius;
         f32 sz = Vulkan.Sin(angle) * radius;
-        mut f32 sy = -0.48;
-        if (index % 3 == 1) { sy = 0.42; }
-        if (index % 3 == 2) { sy = -0.04; }
-        mut f32 size = 0.16;
-        if (index % 2 == 1) { size = 0.115; }
+        f32 sy = index % 3 == 1 ? 0.42 : (index % 3 == 2 ? -0.04 : -0.48);
+        f32 size = index % 2 == 1 ? 0.115 : 0.16;
         cursor = AddOctahedron(ref out, cursor, sx, sy, sz, size, FaceColor(index + 1));
         index += 1;
     }

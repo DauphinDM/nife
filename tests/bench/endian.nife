@@ -13,8 +13,9 @@ public i32 Main() {
         if (!Endian.Write32(ref data, off, little, (i * 2654435 + 17) as u32)) { return 1; }
         if (!Endian.TryRead32(in data, off, !little, ref word)) { return 2; }
         sum = sum * 16777619 + word;
-        if (!Endian.Write16(ref data, (i & 7) * 2, little, ((i * 37 + 11) & 65535) as u32)) { return 3; }
-        if (!Endian.TryRead16(in data, (i & 7) * 2, !little, ref word)) { return 4; }
+        i32 off2 = (i & 7) * 2;
+        if (!Endian.Write16(ref data, off2, little, ((i * 37 + 11) & 65535) as u32)) { return 3; }
+        if (!Endian.TryRead16(in data, off2, !little, ref word)) { return 4; }
         sum = sum * 16777619 + word;
         i32 off8 = (i & 1) * 8;
         if (!Endian.Write64(ref data, off8, little, ((i as u64) << 33) ^ ((i as u64) * 2654435761))) { return 5; }

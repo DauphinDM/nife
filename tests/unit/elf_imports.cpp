@@ -70,15 +70,17 @@ void testImports() {
     std::map<std::uint64_t, std::uint64_t> tags;
     std::vector<std::uint64_t> needed;
     for (auto pos = dynamic; read(pos); pos += 16) {
-        if (read(pos) == 1) needed.push_back(read(pos + 8));
-        else tags[read(pos)] = read(pos + 8);
+        const auto tag = read(pos), value = read(pos + 8);
+        if (tag == 1) needed.push_back(value);
+        else tags[tag] = value;
     }
     const auto strings = tags.at(5) - base;
     check(needed.size() == 2 && stringAt(strings + needed[0]) == "libc.so.6" &&
           stringAt(strings + needed[1]) == "libm.so.6", "incorrect DT_NEEDED list");
     check(tags.at(8) == 72 && tags.at(9) == 24 && tags.at(11) == 24, "incorrect table sizes");
     std::map<std::size_t, std::string> got;
-    for (auto pos = tags.at(7) - base; pos < tags.at(7) - base + tags.at(8); pos += 24) {
+    const auto relocs = tags.at(7) - base;
+    for (auto pos = relocs; pos < relocs + tags.at(8); pos += 24) {
         const auto slot = read(pos) - base;
         check(slot >= rwStart && slot + 8 <= dynamic && read(slot) == 0, "invalid GOT slot");
         check(read(pos + 8, 4) == 6 && read(pos + 16) == 0, "expected eager GLOB_DAT");

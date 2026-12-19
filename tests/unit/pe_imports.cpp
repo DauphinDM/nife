@@ -57,7 +57,9 @@ int main() {
         check(lookup % 8 == 0 && u32(descriptor + 16) == slot, "Thunk addresses");
         for (;;) {
             const auto hint = u32(raw(lookup));
-            check(hint == u32(raw(slot)) && !u32(raw(slot) + 4) && !u32(raw(lookup) + 4),
+            const auto rawSlot = raw(slot);
+            const auto rawLookup = raw(lookup);
+            check(hint == u32(rawSlot) && !u32(rawSlot + 4) && !u32(rawLookup + 4),
                   "ILT and IAT entries");
             lookup += 8;
             slot += 8;

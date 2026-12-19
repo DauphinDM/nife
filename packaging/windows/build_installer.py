@@ -285,7 +285,7 @@ def build_engine(args: argparse.Namespace, temp_root: Path, nifec_exe: Path,
         raise BuildError("gameplay.dll was not produced as a PE image")
 
     # Validate the compiler itself under Wine while the prefix is warm.
-    version_proc = run([ "wine", "nifec.exe", "--version" ], cwd=gameplay_dir,
+    version_proc = run(["wine", "nifec.exe", "--version"], cwd=gameplay_dir,
                        env=env, timeout=120, verbose=args.verbose,
                        what="wine nifec.exe --version")
     version_text = version_proc.stdout.decode("utf-8", "replace")
@@ -423,14 +423,15 @@ def generate_catalog(args: argparse.Namespace, gen_dir: Path, catalog: list[dict
     header_lines += ["};", "inline constexpr ComponentDef kComponents[] = {"]
     for c in component_defs:
         header_lines.append(
-            "    {" + f"{c['version']}, {c['component']}, {cpp_wide(c['id'])}, "
-            f"{cpp_wide(c['name'])}, {cpp_wide(c['description'])}, {cpp_wide(c['group'])}, "
-            + "{" + ", ".join(map(str, c["dependencies"])) + "}, " + f"{c['size']}u" + "},")
+            f"    {{{c['version']}, {c['component']}, {cpp_wide(c['id'])}, "
+            f"{cpp_wide(c['name'])}, {cpp_wide(c['description'])}, "
+            f"{cpp_wide(c['group'])}, {{{', '.join(map(str, c['dependencies']))}}}, "
+            f"{c['size']}u}},")
     header_lines += ["};", "inline constexpr FileDef kFiles[] = {"]
     for f in file_defs:
         header_lines.append(
-            "    {" + f"{f['version']}, {f['component']}, {cpp_wide(f['path'])}, "
-            f"{f['offset']}u, {f['size']}u" + "},")
+            f"    {{{f['version']}, {f['component']}, {cpp_wide(f['path'])}, "
+            f"{f['offset']}u, {f['size']}u}},")
     header_lines += [
         "};",
         f"inline constexpr std::uint32_t kVersionCount = {len(version_defs)}u;",
@@ -558,9 +559,9 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    temp_base = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
+    temp_base = Path("/tmp/opencode")
     temp_root = Path(tempfile.mkdtemp(prefix="nife-win-installer-",
-                                      dir=str(temp_base) if temp_base else None))
+                                      dir=str(temp_base) if temp_base.is_dir() else None))
     wineprefix = temp_root / "wineprefix"
     log(args, f"==> work directory: {temp_root}")
     failed = False

@@ -70,15 +70,10 @@ bool rangeEqual(const std::vector<std::uint8_t>& data, std::size_t offset, std::
 
 bool rangeEqualBytes(const std::vector<std::uint8_t>& data, std::size_t offset,
                      const std::vector<std::uint8_t>& expected) {
-    if (offset > data.size() || expected.size() > data.size() - offset) {
-        return false;
-    }
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        if (data[offset + i] != expected[i]) {
-            return false;
-        }
-    }
-    return true;
+    return rangeEqual(data, offset,
+                      expected.empty()
+                          ? std::string_view{}
+                          : std::string_view(reinterpret_cast<const char*>(expected.data()), expected.size()));
 }
 
 bool allZero(const std::vector<std::uint8_t>& data, std::size_t offset, std::size_t count) {

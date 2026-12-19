@@ -23,6 +23,8 @@ extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_free(u64 memory);
 extern("libSDL2-2.0.so.0", "SDL2.dll") void SDL_Delay(u32 milliseconds);
 
 private u32 RGB888() => 0x16161804;
+private i32 Centered() => 0x2FFF0000;
+private u32 Video() => 0x20;
 
 public unsafe void Close(ref u64 window, ref u64 renderer, ref u64 texture) {
     unsafe {
@@ -40,15 +42,13 @@ public bool Open(str title, in buffer canvas, bool headless, ref u64 window, ref
     i32 width = Graphics.Width(in canvas);
     i32 height = Graphics.Height(in canvas);
     if (width == 0 || window != 0 || renderer != 0 || texture != 0) { return false; }
-    i32 centered = 0x2FFF0000;
-    u32 video = 0x20;
     u32 software = 1;
     i32 streaming = 1;
     unsafe {
         SDL_SetMainReady();
         if (headless && SDL_setenv("SDL_VIDEODRIVER", "dummy", 1) != 0) { return false; }
-        if (SDL_Init(video) == 0) {
-            window = SDL_CreateWindow(title, centered, centered, width, height, 0);
+        if (SDL_Init(Video()) == 0) {
+            window = SDL_CreateWindow(title, Centered(), Centered(), width, height, 0);
             if (window != 0) { renderer = SDL_CreateRenderer(window, -1, software); }
             if (renderer != 0) { texture = SDL_CreateTexture(renderer, RGB888(), streaming, width, height); }
         }
@@ -117,13 +117,11 @@ public void Delay(u32 milliseconds) {
 
 public bool OpenVulkan(str title, i32 width, i32 height, ref u64 window) {
     if (window != 0 || width <= 0 || height <= 0) { return false; }
-    i32 centered = 0x2FFF0000;
-    u32 video = 0x20;
     u32 vulkan = 0x10000000;
     unsafe {
         SDL_SetMainReady();
-        if (SDL_Init(video) == 0) {
-            window = SDL_CreateWindow(title, centered, centered, width, height, vulkan);
+        if (SDL_Init(Video()) == 0) {
+            window = SDL_CreateWindow(title, Centered(), Centered(), width, height, vulkan);
         }
     }
     if (window != 0) { return true; }

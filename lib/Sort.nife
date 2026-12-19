@@ -86,8 +86,10 @@ public bool Ascending(ref buffer data, i32 count) {
         while (i < count) {
             i32 value = Buffer.Read32(in data, i << 2);
             mut i32 j = i;
-            while (j > 0 && Buffer.Read32(in data, (j - 1) << 2) > value) {
-                Buffer.Write32(ref data, j << 2, Buffer.Read32(in data, (j - 1) << 2));
+            while (j > 0) {
+                i32 previous = Buffer.Read32(in data, (j - 1) << 2);
+                if (previous <= value) { break; }
+                Buffer.Write32(ref data, j << 2, previous);
                 j -= 1;
             }
             Buffer.Write32(ref data, j << 2, value);

@@ -146,15 +146,15 @@ def measure_case(
         raise RuntimeError(f"{case['name']}: compiler did not create {exe}")
 
     args = list(case["args"])
+    artifact_path = None
     if case["example"]:
         output = EXAMPLE_ARTIFACTS[case["extension"]][0]
         args.append(str(case_dir / output))
+        artifact_path = Path(args[-1])
 
     def execute():
-        if case["example"]:
-            artifact_path = Path(args[-1])
-            if artifact_path.exists():
-                artifact_path.unlink()
+        if artifact_path is not None and artifact_path.exists():
+            artifact_path.unlink()
         if case["sink"]:
             return subprocess.run(
                 [str(exe), *args], cwd=case_dir, stdout=subprocess.DEVNULL,
@@ -184,7 +184,6 @@ def measure_case(
                 f"{result.stderr.decode('utf-8', 'replace')[:1000]}"
             )
         if case["example"]:
-            artifact_path = Path(args[-1])
             if not artifact_path.is_file():
                 raise RuntimeError(f"{case['name']}: missing output artifact {artifact_path}")
             data = artifact_path.read_bytes()
@@ -251,8 +250,8 @@ def main() -> int:
         return 2
     version = subprocess.run([str(compiler), "--version"], capture_output=True, text=True)
     version_text = version.stdout.strip() if version.returncode == 0 else "unknown"
-    base = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
-    work = Path(tempfile.mkdtemp(prefix="nife-bench-", dir=str(base) if base else None))
+    base = Path("/tmp/opencode")
+    work = Path(tempfile.mkdtemp(prefix="nife-bench-", dir=str(base) if base.is_dir() else None))
     results = []
     try:
         for case in cases:

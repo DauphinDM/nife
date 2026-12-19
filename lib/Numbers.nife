@@ -44,7 +44,7 @@ public i32 FormatI64(i64 value, ref buffer output, i32 offset) {
             else { digits = 1; }
         }
     }
-    mut i32 size = digits + (value < 0 ? 1 : 0);
+    i32 size = digits + (value < 0 ? 1 : 0);
     if (offset < 0 || size > Buffer.Length(in output) - offset) { return -1; }
     if (value < 0) { output[offset] = 45; }
     mut i32 pos = offset + size;

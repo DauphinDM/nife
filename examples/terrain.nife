@@ -22,9 +22,10 @@ private i32 Palette(f64 height) {
 }
 
 public i32 Main() {
+    i32 argc = Args.Count();
     str usage = "usage: terrain [output.ppm]\n";
-    if (Args.Count() > 1) { Console.Error(usage); return 2; }
-    str path = Args.Count() == 0 ? "terrain.ppm" : Args.Get(0);
+    if (argc > 1) { Console.Error(usage); return 2; }
+    str path = argc == 0 ? "terrain.ppm" : Args.Get(0);
     if (path == "--help" || path == "-h") { Console.Write(usage); return 0; }
 
     mut buffer image = Graphics.Create(320, 180);

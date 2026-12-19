@@ -102,6 +102,7 @@ Token Lexer::lexNumber() {
     }
 
     std::uint64_t value = 0;
+    const std::uint64_t baseValue = static_cast<std::uint64_t>(base);
     bool anyDigit = false;
     bool overflow = false;
     while (!atEnd()) {
@@ -118,10 +119,10 @@ Token Lexer::lexNumber() {
         anyDigit = true;
         advance();
         const std::uint64_t v = static_cast<std::uint64_t>(digit);
-        if (value > (std::numeric_limits<std::uint64_t>::max() - v) / static_cast<std::uint64_t>(base)) {
+        if (value > (std::numeric_limits<std::uint64_t>::max() - v) / baseValue) {
             overflow = true;
         } else {
-            value = value * static_cast<std::uint64_t>(base) + v;
+            value = value * baseValue + v;
         }
     }
     if (!anyDigit) {
@@ -229,11 +230,12 @@ std::vector<Token> Lexer::lex() {
             break;
         }
         const char c = peek();
-        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (std::isalpha(uc) || c == '_') {
             tokens.push_back(lexIdentifierOrKeyword());
             continue;
         }
-        if (std::isdigit(static_cast<unsigned char>(c))) {
+        if (std::isdigit(uc)) {
             tokens.push_back(lexNumber());
             continue;
         }

@@ -94,13 +94,14 @@ bool emitArgs(x64::Assembler& a, Target target, std::string_view symbol) {
         emitWindowsArgs(a);
         return true;
     }
-    if (symbol != "$Args.Count" && symbol != "$Args.Get") return false;
+    const bool isCount = symbol == "$Args.Count";
+    if (!isCount && symbol != "$Args.Get") return false;
     const auto empty = a.newLabel();
     a.movLoad(RAX, R15, 0, false);
     a.testRr(RAX, false);
     a.jzLabel(empty);
     a.lea(RAX, RAX, -1);
-    if (symbol == "$Args.Count") {
+    if (isCount) {
         a.bind(empty);
     } else {
         a.movRr(RDX, argReg(target, 0), false);

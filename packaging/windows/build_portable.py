@@ -8,7 +8,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -72,8 +71,8 @@ def main() -> int:
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    base = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
-    temp = Path(tempfile.mkdtemp(prefix="nife-win-portable-", dir=str(base) if base else None))
+    base = Path("/tmp/opencode")
+    temp = Path(tempfile.mkdtemp(prefix="nife-win-portable-", dir=str(base) if base.is_dir() else None))
     try:
         root = temp / "root"
         root.mkdir()

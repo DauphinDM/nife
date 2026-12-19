@@ -482,10 +482,6 @@ Program Parser::parse() {
             expect(TokenKind::Semicolon, "';' after using directive");
             continue;
         }
-        if (at(TokenKind::Struct) || at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
-            skipUnsupportedItem();
-            continue;
-        }
 
         bool isPublic = false;
         bool isExport = false;
@@ -496,9 +492,7 @@ Program Parser::parse() {
                 isPublic = false;
             } else if (match(TokenKind::Export)) {
                 isExport = true;
-            } else if (match(TokenKind::Static)) {
-                continue;
-            } else {
+            } else if (!match(TokenKind::Static)) {
                 break;
             }
         }

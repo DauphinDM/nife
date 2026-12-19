@@ -351,6 +351,7 @@ void testSharedElfImports() {
     const auto symbols = readDynSymbols(elf, view);
     check(symbols.size() == 6, "shared ELF export+import symbol count");
     check(dynsym.size == 6 * 24, "shared ELF import dynsym size");
+    const std::vector<std::string> imports = {"abs", "cos", "getpid"};
     if (symbols.size() == 6) {
         check(symbols[0].name.empty() && symbols[0].shndx == 0, "shared ELF null symbol");
         const std::vector<std::pair<std::string, std::uint32_t>> exports = {
@@ -360,7 +361,6 @@ void testSharedElfImports() {
             check(s.name == exports[i].first && s.value == exports[i].second &&
                       s.info == 0x12 && s.shndx == 1, "shared ELF import-mode export " + s.name);
         }
-        const std::vector<std::string> imports = {"abs", "cos", "getpid"};
         for (std::size_t i = 0; i < imports.size(); ++i) {
             const auto& s = symbols[3 + i];
             check(s.name == imports[i] && s.value == 0 && s.info == 0x12 && s.shndx == 0,
@@ -372,11 +372,10 @@ void testSharedElfImports() {
         }
     }
 
-    const std::vector<std::string> importOrder = {"abs", "cos", "getpid"};
-    for (std::size_t i = 0; i < importOrder.size(); ++i) {
+    for (std::size_t i = 0; i < imports.size(); ++i) {
         const std::size_t pos = static_cast<std::size_t>(rela.offset + i * 24);
         const std::uint64_t info = readU64(elf, pos + 8);
-        check(readU64(elf, pos) == 0x1000 + i * 8, "shared ELF RELA slot " + importOrder[i]);
+        check(readU64(elf, pos) == 0x1000 + i * 8, "shared ELF RELA slot " + imports[i]);
         check((info & 0xFFFFFFFFu) == 6 && (info >> 32) == 3 + i, "shared ELF GLOB_DAT index");
         check(readU64(elf, pos + 16) == 0, "shared ELF GLOB_DAT addend");
     }

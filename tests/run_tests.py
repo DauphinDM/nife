@@ -847,41 +847,19 @@ def main() -> int:
     else:
         passed += 1
 
-    guard_passed, guard_failure = check_str_equal_page_guard(nifec, temp_root)
-    if guard_failure is not None:
-        failures.append(guard_failure)
-    else:
-        passed += guard_passed
-
-    len_guard_passed, len_guard_failure = check_str_length_page_guard(nifec, temp_root)
-    if len_guard_failure is not None:
-        failures.append(len_guard_failure)
-    else:
-        passed += len_guard_passed
-
-    find_guard_passed, find_guard_failure = check_find_page_guard(nifec, temp_root)
-    if find_guard_failure is not None:
-        failures.append(find_guard_failure)
-    else:
-        passed += find_guard_passed
-
-    ascii_passed, ascii_failure = check_ascii_end_page_guard(nifec, temp_root)
-    if ascii_failure is not None:
-        failures.append(ascii_failure)
-    else:
-        passed += ascii_passed
-
-    casefold_passed, casefold_failure = check_casefold_page_guard(nifec, temp_root)
-    if casefold_failure is not None:
-        failures.append(casefold_failure)
-    else:
-        passed += casefold_passed
-
-    prefix_passed, prefix_failure = check_prefix_suffix_page_guard(nifec, temp_root)
-    if prefix_failure is not None:
-        failures.append(prefix_failure)
-    else:
-        passed += prefix_passed
+    for guard_check in (
+        check_str_equal_page_guard,
+        check_str_length_page_guard,
+        check_find_page_guard,
+        check_ascii_end_page_guard,
+        check_casefold_page_guard,
+        check_prefix_suffix_page_guard,
+    ):
+        guard_passed, guard_failure = guard_check(nifec, temp_root)
+        if guard_failure is not None:
+            failures.append(guard_failure)
+        else:
+            passed += guard_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 

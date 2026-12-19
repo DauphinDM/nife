@@ -129,8 +129,8 @@ public i32 Main() {
     if (Text.Replace(in large, "aaaa", "雪", ref result) != 49153 || Text.Find(in result, "雪aaab", 49146) != 49146) { return 44; }
     if (large[0] != 97 || large[65535] != 98 || !Ascii.EqualsIgnoreCase("", "")) { return 45; }
     if (Ascii.EqualsIgnoreCase("[", "{") || Ascii.EqualsIgnoreCase("_", "?") ||
-        Ascii.EqualsIgnoreCase("@", "`") || Ascii.EqualsIgnoreCase("AZ", "az") != true ||
-        Ascii.EqualsIgnoreCase("HELLO", "hello") != true || Ascii.EqualsIgnoreCase("a", "A ")) { return 48; }
+        Ascii.EqualsIgnoreCase("@", "`") || !Ascii.EqualsIgnoreCase("AZ", "az") ||
+        !Ascii.EqualsIgnoreCase("HELLO", "hello") || Ascii.EqualsIgnoreCase("a", "A ")) { return 48; }
     str swPrefix = "0123456789abcdef0123456789abcdef";
     str swText = "0123456789abcdef0123456789abcdefTAIL";
     if (!Text.StartsWith(swText, swPrefix) || !Text.StartsWith(swText, "") ||

@@ -52,12 +52,12 @@ install(FILES engine/README.md DESTINATION share/doc/nife/engine)
 install(DIRECTORY plans/ DESTINATION share/doc/nife/plans FILES_MATCHING PATTERN "*.md")
 
 if(MSVC)
-    target_compile_options(nife_core PRIVATE /W4 /permissive- /utf-8)
-    target_compile_options(nifec PRIVATE /W4 /permissive- /utf-8)
+    set(nife_warning_flags /W4 /permissive- /utf-8)
 else()
-    target_compile_options(nife_core PRIVATE -Wall -Wextra -Wpedantic)
-    target_compile_options(nifec PRIVATE -Wall -Wextra -Wpedantic)
+    set(nife_warning_flags -Wall -Wextra -Wpedantic)
 endif()
+target_compile_options(nife_core PRIVATE ${nife_warning_flags})
+target_compile_options(nifec PRIVATE ${nife_warning_flags})
 
 function(nife_example name)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.nife")
@@ -93,8 +93,7 @@ nife_example(vulkan_scene)
 set(engine_linux_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64/libgameplay.so")
 set(engine_windows_plugin "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64/gameplay.dll")
 add_custom_command(OUTPUT "${engine_linux_plugin}" "${engine_windows_plugin}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/engine/linux-x64" "${CMAKE_CURRENT_BINARY_DIR}/engine/windows-x64"
     COMMAND nifec --target linux-x64 --shared -o "${engine_linux_plugin}" "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
     COMMAND nifec --target windows-x64 --shared -o "${engine_windows_plugin}" "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
     DEPENDS nifec "${CMAKE_CURRENT_SOURCE_DIR}/engine/gameplay.nife"
@@ -128,11 +127,7 @@ if(BUILD_TESTING)
     foreach(test IN ITEMS binary_tests elf_imports pe_imports shared_tests)
         add_executable(nife_${test} tests/unit/${test}.cpp)
         target_link_libraries(nife_${test} PRIVATE nife_core)
-        if(MSVC)
-            target_compile_options(nife_${test} PRIVATE /W4 /permissive- /utf-8)
-        else()
-            target_compile_options(nife_${test} PRIVATE -Wall -Wextra -Wpedantic)
-        endif()
+        target_compile_options(nife_${test} PRIVATE ${nife_warning_flags})
     endforeach()
     add_test(NAME binary_emitters COMMAND nife_binary_tests)
     add_test(NAME elf_imports COMMAND nife_elf_imports)
@@ -142,29 +137,29 @@ if(BUILD_TESTING)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME integration
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/run_tests.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME applications
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/applications.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/applications.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME library_driver
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/library_driver.py
-                    --nifec $<TARGET_FILE:nifec> --build-dir "${CMAKE_BINARY_DIR}"
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/library_driver.py
+                    --nifec $<TARGET_FILE:nifec> --build-dir "${CMAKE_CURRENT_BINARY_DIR}"
                     --cmake "${CMAKE_COMMAND}" --config "$<CONFIG>")
         add_test(NAME libraries
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/libraries.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/libraries.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME window
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/window.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME engine
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
         set_tests_properties(integration applications libraries window engine PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
         set_tests_properties(window engine PROPERTIES SKIP_RETURN_CODE 77)
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)
             set_tests_properties(opengl PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
         endif()
         if(NIFE_TEST_VULKAN)
             add_test(NAME vulkan
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/vulkan.py --nifec $<TARGET_FILE:nifec>)
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan.py --nifec $<TARGET_FILE:nifec>)
             set_tests_properties(vulkan PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
         endif()
     endif()

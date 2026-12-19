@@ -37,11 +37,12 @@ void compareLimit(Assembler& a, Type type, double limit) {
 void floatToInteger(Assembler& a, Type source, Type target) {
     const auto done = a.newLabel();
     const bool wide = is64Bit(target);
+    const bool sgn = isSigned(target);
     const double bound = wide ? 0x1p63 : 0x1p31;
     const auto signBit = std::uint64_t{1} << (bitWidth(target) - 1);
     toXmm(a, 0, RAX, source);
     a.xorRr(RAX, RAX, false);
-    if (isSigned(target)) {
+    if (sgn) {
         if (source == Type::F64) a.code.push_back(0x66);
         a.code.insert(a.code.end(), {0x0F, 0x2E, 0xC0});
         a.jccLabel(Cond::B, done);
@@ -52,8 +53,8 @@ void floatToInteger(Assembler& a, Type source, Type target) {
     }
     a.jccLabel(Cond::BE, done);
 
-    a.movRi(RAX, isSigned(target) ? signBit - 1 : signBit * 2 - 1, wide);
-    compareLimit(a, source, isSigned(target) ? bound : bound * 2);
+    a.movRi(RAX, sgn ? signBit - 1 : signBit * 2 - 1, wide);
+    compareLimit(a, source, sgn ? bound : bound * 2);
     a.jccLabel(Cond::AE, done);
     if (target == Type::U64) {
         const auto low = a.newLabel();
@@ -123,12 +124,12 @@ void emitFloatBinary(x64::Assembler& a, TokenKind op, Type type) {
     }
     if (predicate < 0) {
         fromXmm(a, RAX, 0, type);
-    } else {
-        scalar(a, type, 0xC2, 0xC1);
-        a.code.push_back(static_cast<std::uint8_t>(predicate));
-        fromXmm(a, RAX, 0, Type::F32);
-        a.negR(RAX, false);
+        return;
     }
+    scalar(a, type, 0xC2, 0xC1);
+    a.code.push_back(static_cast<std::uint8_t>(predicate));
+    fromXmm(a, RAX, 0, Type::F32);
+    a.negR(RAX, false);
 }
 
 void emitFloatCast(x64::Assembler& a, Type source, Type target) {

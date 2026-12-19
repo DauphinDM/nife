@@ -5,10 +5,10 @@ public i32 Main() {
     mut i64 sum = 0;
     mut i32 round = 0;
     while (round < 50000) {
-        i32 year = 1 + ((round * 7919) % 9999);
-        i32 month = 1 + ((round * 13) % 12);
+        i32 year = 1 + round * 7919 % 9999;
+        i32 month = 1 + round * 13 % 12;
         i32 dim = DateTime.DaysInMonth(year, month);
-        i32 day = 1 + ((round * 29) % dim);
+        i32 day = 1 + round * 29 % dim;
         mut i32 epoch = 0;
         if (!DateTime.ToEpochDay(year, month, day, ref epoch)) { return 1; }
         mut i32 y2 = 0;

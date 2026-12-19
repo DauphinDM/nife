@@ -58,13 +58,12 @@ def ok(message: str) -> None:
 def clean_output(text: str) -> str:
     lines = []
     for line in (text or "").replace("\r", "").splitlines():
-        if line.startswith("MESA-EGL:"):
-            continue
-        if line.startswith("pci id for fd "):
-            continue
-        if line.startswith("wine: created the configuration directory"):
-            continue
-        if line.startswith("fixme:"):
+        if line.startswith((
+            "MESA-EGL:",
+            "pci id for fd ",
+            "wine: created the configuration directory",
+            "fixme:",
+        )):
             continue
         lines.append(line)
     return "\n".join(lines).strip()
@@ -91,8 +90,7 @@ def read_tail(path: Path, limit: int = 40) -> str:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    cleaned = clean_output(text).splitlines()
-    return "\n".join(cleaned[-limit:])
+    return tail_text(text, limit)
 
 
 class Harness:
@@ -110,7 +108,6 @@ class Harness:
         self.winpath_cache: dict[str, str] = {}
         self.owned_prefixes: list[Path] = []
         self.child_processes: list[subprocess.Popen[bytes]] = []
-        self.logs: list[Path] = []
 
         for name, value in (
             ("wine", self.wine),
@@ -147,7 +144,6 @@ class Harness:
               flush=True)
         if self.owned_prefix:
             log = self.work_dir / "wineboot.log"
-            self.logs.append(log)
             with log.open("wb") as handle:
                 try:
                     subprocess.run(
@@ -194,8 +190,6 @@ class Harness:
                 except (OSError, subprocess.TimeoutExpired):
                     pass
         for _ in range(5):
-            if not self.work_dir.exists():
-                break
             shutil.rmtree(self.work_dir, ignore_errors=True)
             if not self.work_dir.exists():
                 break

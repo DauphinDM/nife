@@ -7,6 +7,8 @@ using x64::Assembler;
 using x64::Cond;
 using enum x64::Reg;
 
+constexpr std::uint32_t eintr = 0xfffffffc;
+
 void transfer(Assembler& a, Target target, bool write, bool once) {
     const bool windows = target == Target::WindowsX64;
     const auto handle = argReg(target, 0);
@@ -53,7 +55,7 @@ void transfer(Assembler& a, Target target, bool write, bool once) {
     } else {
         a.movRi(RAX, write ? 1 : 0, false);
         a.syscall();
-        a.movRi(R10, 0xfffffffc, false);
+        a.movRi(R10, eintr, false);
         a.cmpRr(RAX, R10, false);
         a.jzLabel(loop);
         a.testRr(RAX, true);
@@ -89,7 +91,7 @@ void transfer(Assembler& a, Target target, bool write, bool once) {
 
 void openWindows(Assembler& a, bool write, std::uint32_t failure) {
     a.movStore(RCX, RBP, -24, true);
-    auto convert = [&](bool measure) {
+    auto convert = [&a](bool measure) {
         a.movRi(RCX, 65001, false);
         a.movRi(RDX, 8, false);
         a.movLoad(R8, RBP, -24, true);
@@ -179,7 +181,7 @@ void io(Assembler& a, Target target, Stream stream, bool write, bool buffer) {
             a.bind(retry);
             a.movRi(RAX, 2, false);
             a.syscall();
-            a.movRi(R10, 0xfffffffc, false);
+            a.movRi(R10, eintr, false);
             a.cmpRr(RAX, R10, false);
             a.jzLabel(retry);
             a.testRr(RAX, true);

@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import ctypes
 import graphlib
 import json
 import os
@@ -126,8 +127,6 @@ def suite(nifec, names, target, cwd, env, runner):
     shared = cwd / ("smoke.dll" if windows else "smoke.so")
     run([*compiler, "--shared", "-o", shared, "../smoke.nife"], cwd, env)
     if not windows and runner is not None:
-        import ctypes
-
         width = ctypes.CDLL(str(shared)).CanvasWidth()
         check(width == 7, f"CanvasWidth returned {width}, expected 7")
 

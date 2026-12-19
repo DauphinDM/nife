@@ -188,15 +188,14 @@ void release(x64::Assembler& a, Target target, bool shared) {
     a.bind(full);
     if (shared) unlockList(a, RDX, R9);
     a.bind(destroy);
+    a.lea(ptr, ptr, -16);
     if (target == Target::WindowsX64) {
-        a.lea(ptr, ptr, -16);
         enterFrame(a, 32);
         a.movRi(RDX, 0, false);
         a.movRi(R8, 0x8000, false);
         a.callIat("VirtualFree");
         leaveFrame(a);
     } else {
-        a.lea(ptr, ptr, -16);
         a.lea(RSI, R11, 16);
         a.movRi(RAX, 11, false);
         a.syscall();
@@ -255,7 +254,6 @@ void scanString(x64::Assembler& a, Target target, bool byteAt) {
         return;
     }
     const auto nextBlock = a.newLabel();
-    const auto blockLoop = a.newLabel();
     a.movRr(R9, ptr, true);
     a.movRr(R10, ptr, true);
     a.andImm(R10, -16, true);
@@ -273,7 +271,6 @@ void scanString(x64::Assembler& a, Target target, bool byteAt) {
     a.ret();
     a.bind(nextBlock);
     a.lea(R10, R10, 16);
-    a.bind(blockLoop);
     a.movdqaXmmLoad(0, R10);
     a.pcmpeqbXmm(0, 1);
     a.pmovmskb(RAX, 0);

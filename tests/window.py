@@ -17,6 +17,8 @@ def main():
     compiler = args.nifec.resolve()
     root = Path(__file__).resolve().parents[1]
     app = "crystal" if args.opengl else "preview"
+    expected = (b"OpenGL: verified 3 rotating crystal frames by RGBA readback" if args.opengl else
+                b"SDL2: verified 3 frames at 640x360 by RGB readback")
     sources = [root / f"examples/{app}.nife", root / "lib/Graphics.nife", root / "lib/Window.nife"]
     if args.opengl:
         sources.append(root / "lib/OpenGL.nife")
@@ -69,8 +71,6 @@ def main():
                 env.update(SDL_VIDEODRIVER=driver, SDL_VIDEO_DRIVER=driver)
             cmd = [wine, out] if windows and wine else [out]
             result = subprocess.run([*cmd, "--test"], cwd=work, env=env, capture_output=True, timeout=90)
-            expected = (b"OpenGL: verified 3 rotating crystal frames by RGBA readback" if args.opengl else
-                        b"SDL2: verified 3 frames at 640x360 by RGB readback")
             if result.returncode or result.stdout.strip() != expected:
                 raise RuntimeError(f"{target}: {app} --test exited {result.returncode}: "
                                    f"stdout={result.stdout!r} stderr={result.stderr!r}")

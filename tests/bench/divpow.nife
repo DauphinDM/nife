@@ -8,9 +8,9 @@ public i32 Main() {
         i += 1;
     }
     Console.WriteLine(sum);
-    mut u32 u = 4000000000;
+    u32 u = 4000000000;
     Console.WriteLine((u / 16) + (u % 16));
-    mut i64 x = -900000000000;
+    i64 x = -900000000000;
     Console.WriteLine((x / 1024) + (x % 1024));
     return 0;
 }

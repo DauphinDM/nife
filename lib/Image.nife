@@ -29,10 +29,12 @@ public buffer Resize(in buffer canvas, i32 width, i32 height) {
         return Graphics.Create(0, 0);
     }
     mut buffer result = Graphics.Create(width, height);
-    i64 colStep = (sourceWidth as i64) / (width as i64);
-    i64 colCarry = (sourceWidth as i64) % (width as i64);
-    i64 rowStep = (sourceHeight as i64) / (height as i64);
-    i64 rowCarry = (sourceHeight as i64) % (height as i64);
+    i64 width64 = width as i64;
+    i64 height64 = height as i64;
+    i64 colStep = (sourceWidth as i64) / width64;
+    i64 colCarry = (sourceWidth as i64) % width64;
+    i64 rowStep = (sourceHeight as i64) / height64;
+    i64 rowCarry = (sourceHeight as i64) % height64;
     if (colCarry == 0 && rowCarry == 0) {
         i32 colBytes = (colStep as i32) * 4;
         i32 rowPixels = (rowStep as i32) * sourceWidth;
@@ -68,16 +70,16 @@ public buffer Resize(in buffer canvas, i32 width, i32 height) {
             dest += 4;
             sourceCol += colStep;
             colRemainder += colCarry;
-            if (colRemainder >= (width as i64)) {
-                colRemainder -= width as i64;
+            if (colRemainder >= width64) {
+                colRemainder -= width64;
                 sourceCol += 1;
             }
             x += 1;
         }
         sourceRow += rowStep;
         rowRemainder += rowCarry;
-        if (rowRemainder >= (height as i64)) {
-            rowRemainder -= height as i64;
+        if (rowRemainder >= height64) {
+            rowRemainder -= height64;
             sourceRow += 1;
         }
         y += 1;

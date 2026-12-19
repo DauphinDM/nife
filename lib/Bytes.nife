@@ -5,10 +5,6 @@ public buffer FromString(str text) {
     return Str.ToBuffer(text);
 }
 
-private bool Fits(i32 length, i32 offset, i32 count) {
-    return offset >= 0 && count >= 0 && offset <= length - count;
-}
-
 public bool Copy(in buffer source, i32 start, ref buffer dest, i32 offset, i32 count) =>
     Buffer.Copy(in source, start, ref dest, offset, count);
 
@@ -16,7 +12,8 @@ public bool Move(ref buffer data, i32 start, i32 offset, i32 count) =>
     Buffer.Move(ref data, start, offset, count);
 
 public buffer Slice(in buffer source, i32 start, i32 count) {
-    if (!Fits(Buffer.Length(in source), start, count)) { return Buffer.New(0); }
+    i32 length = Buffer.Length(in source);
+    if (start < 0 || count < 0 || start > length - count) { return Buffer.New(0); }
     mut buffer result = Buffer.New(count);
     Copy(in source, start, ref result, 0, count);
     return result;

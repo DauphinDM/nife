@@ -41,17 +41,6 @@ public i32 Height(in buffer canvas) {
     return Dimensions(in canvas, ref width, ref height) ? height : 0;
 }
 
-private i32 Offset(in buffer canvas, i32 x, i32 y) {
-    i32 bytes = Buffer.Length(in canvas) - 8;
-    if (bytes <= 0) { return -1; }
-    i32 width = Buffer.Read32(in canvas, bytes);
-    i32 height = Buffer.Read32(in canvas, bytes + 4);
-    if (PixelCount(width, height) * 4 != bytes || x < 0 || x >= width || y < 0 || y >= height) {
-        return -1;
-    }
-    return (y * width + x) * 4;
-}
-
 public i32 GetPixel(in buffer canvas, i32 x, i32 y) {
     i32 bytes = Buffer.Length(in canvas) - 8;
     if (bytes <= 0) { return 0; }
@@ -135,10 +124,10 @@ private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i
     i32 end = Clip(c + 1, limit);
     if (pos >= end) { return; }
     i64 delta = d - b;
+    i64 half = length / 2;
     mut i64 t = (pos as i64) - a;
     mut i64 sum = (length - t) * b + t * d;
     if ((b >= 0 && d >= 0) || (b <= 0 && d <= 0)) {
-        i64 half = length / 2;
         i64 numerator = sum + ((b > 0 || d > 0) ? half : -half);
         mut i64 q = numerator / length;
         mut i64 r = numerator - q * length;
@@ -164,7 +153,7 @@ private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i
     while (pos < end) {
         t = (pos as i64) - a;
         sum = (length - t) * b + t * d;
-        i64 other = (sum + (sum < 0 ? -(length / 2) : length / 2)) / length;
+        i64 other = (sum + (sum < 0 ? -half : half)) / length;
         if (other >= 0 && other < (cross as i64)) {
             i32 x = steep ? (other as i32) : pos;
             i32 y = steep ? pos : (other as i32);

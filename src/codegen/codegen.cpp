@@ -707,14 +707,7 @@ private:
             case TokenKind::Gt:
             case TokenKind::Ge: {
                 asm_.cmpRr(x64::Reg::RAX, x64::Reg::RCX, w);
-                x64::Cond c = x64::Cond::E;
-                if (op == TokenKind::EqEq) c = x64::Cond::E;
-                else if (op == TokenKind::BangEq) c = x64::Cond::NE;
-                else if (op == TokenKind::Lt) c = sgn ? x64::Cond::L : x64::Cond::B;
-                else if (op == TokenKind::Le) c = sgn ? x64::Cond::LE : x64::Cond::BE;
-                else if (op == TokenKind::Gt) c = sgn ? x64::Cond::G : x64::Cond::A;
-                else if (op == TokenKind::Ge) c = sgn ? x64::Cond::GE : x64::Cond::AE;
-                asm_.setccAl(c);
+                asm_.setccAl(comparisonCond(op, sgn));
                 break;
             }
             default: break;
@@ -757,14 +750,9 @@ private:
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
-                if (is64Bit(e.type)) asm_.movRi(x64::Reg::RAX, e.intValue, true);
-                else asm_.movRi(x64::Reg::RAX, e.intValue & 0xFFFFFFFFULL, false);
-                break;
             case Expr::Kind::BoolLit:
-                asm_.movRi(x64::Reg::RAX, e.boolValue ? 1 : 0, false);
-                break;
             case Expr::Kind::StringLit:
-                asm_.leaString(x64::Reg::RAX, e.name);
+                emitLeaf(x64::Reg::RAX, e);
                 break;
             case Expr::Kind::Index:
                 throw std::logic_error("unlowered index expression");

@@ -29,11 +29,9 @@ extern("libGL.so.1", "opengl32.dll") void glReadPixels(i32 x, i32 y, i32 width, 
 extern("libGL.so.1", "opengl32.dll") u32 glGetError();
 
 public unsafe void Close(ref u64 window, ref u64 context) {
-    unsafe {
-        if (context != 0) { SDL_GL_DeleteContext(context); }
-        if (window != 0) { SDL_DestroyWindow(window); }
-        SDL_Quit();
-    }
+    if (context != 0) { SDL_GL_DeleteContext(context); }
+    if (window != 0) { SDL_DestroyWindow(window); }
+    SDL_Quit();
     context = 0;
     window = 0;
 }
@@ -63,17 +61,15 @@ public unsafe bool Perspective(u64 window, f64 halfHeight, f64 nearPlane, f64 fa
     if (window == 0 || halfHeight <= 0.0 || nearPlane <= 0.0 || farPlane <= nearPlane) { return false; }
     mut i32 width = 0;
     mut i32 height = 0;
-    unsafe {
-        SDL_GL_GetDrawableSize(window, ref width, ref height);
-        if (width <= 0 || height <= 0) { return false; }
-        f64 halfWidth = halfHeight * (width as f64) / (height as f64);
-        glViewport(0, 0, width, height);
-        glMatrixMode(0x1701);
-        glLoadIdentity();
-        glFrustum(-halfWidth, halfWidth, -halfHeight, halfHeight, nearPlane, farPlane);
-        glMatrixMode(0x1700);
-        return glGetError() == 0;
-    }
+    SDL_GL_GetDrawableSize(window, ref width, ref height);
+    if (width <= 0 || height <= 0) { return false; }
+    f64 halfWidth = halfHeight * (width as f64) / (height as f64);
+    glViewport(0, 0, width, height);
+    glMatrixMode(0x1701);
+    glLoadIdentity();
+    glFrustum(-halfWidth, halfWidth, -halfHeight, halfHeight, nearPlane, farPlane);
+    glMatrixMode(0x1700);
+    return glGetError() == 0;
 }
 
 public void Clear(f32 red, f32 green, f32 blue) {
@@ -117,18 +113,14 @@ public unsafe bool ReadRGBA(u64 window, i32 x, i32 y, i32 width, i32 height, ref
     if (width > Buffer.Length(in pixels) / 4 / height) { return false; }
     mut i32 w = 0;
     mut i32 h = 0;
-    unsafe {
-        SDL_GL_GetDrawableSize(window, ref w, ref h);
-        if (x > w - width || y > h - height) { return false; }
-        glReadPixels(x, y, width, height, 0x1908, 0x1401, ref pixels);
-        return glGetError() == 0;
-    }
+    SDL_GL_GetDrawableSize(window, ref w, ref h);
+    if (x > w - width || y > h - height) { return false; }
+    glReadPixels(x, y, width, height, 0x1908, 0x1401, ref pixels);
+    return glGetError() == 0;
 }
 
 public unsafe bool Present(u64 window) {
-    unsafe {
-        if (window == 0 || glGetError() != 0) { return false; }
-        SDL_GL_SwapWindow(window);
-        return glGetError() == 0;
-    }
+    if (window == 0 || glGetError() != 0) { return false; }
+    SDL_GL_SwapWindow(window);
+    return glGetError() == 0;
 }

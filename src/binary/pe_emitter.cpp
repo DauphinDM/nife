@@ -77,8 +77,9 @@ std::vector<std::uint8_t> emit_pe(const MachineModule& module) {
             for (std::string_view key : keys) {
                 slots.emplace(key, iatRva + thunk);
                 idata.zeroes(idata.size() % 2);
-                idata.patch_u32(iltRel + thunk, currentRva());
-                idata.patch_u32(iatRel + thunk, currentRva());
+                const std::uint32_t thunkNameRva = currentRva();
+                idata.patch_u32(iltRel + thunk, thunkNameRva);
+                idata.patch_u32(iatRel + thunk, thunkNameRva);
                 idata.u16(0);
                 const auto separator = key.find('!');
                 writeName(separator == key.npos ? key : key.substr(separator + 1));
@@ -230,7 +231,7 @@ std::vector<std::uint8_t> emit_pe(const MachineModule& module) {
     out.u32(0);
     out.u32(0);
     out.u16(0xF0);
-    out.u16(module.shared ? 0x2022 : 0x0023);
+    out.u16(hasEdata ? 0x2022 : 0x0023);
 
     out.u16(0x20B);
     out.u8(1);

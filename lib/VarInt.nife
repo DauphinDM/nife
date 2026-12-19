@@ -31,9 +31,10 @@ public i32 Write(ref buffer dest, i32 offset, u64 value) {
 public i32 TryRead(in buffer data, i32 offset, ref u64 value) {
     i32 length = Buffer.Length(in data);
     if (offset < 0 || offset >= length) { return -1; }
+    i32 limit = length - offset;
     mut u64 result = 0;
     mut i32 i = 0;
-    while (i < length - offset) {
+    while (i < limit) {
         i32 part = data[offset + i];
         if (i == 9 && part > 1) { return -1; }
         result = result | (((part & 127) as u64) << ((i * 7) as u64));

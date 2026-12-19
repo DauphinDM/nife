@@ -73,10 +73,10 @@ public i32 Main() {
     if (Vector.Normalize(nan, 1.0, 0.0, ref x, ref y, ref z)) { return 43; }
     if (Vector.Normalize(2.0, -infinity, 3.0, ref x, ref y, ref z)) { return 44; }
     if (!Near(x, 0.70710678) || !Near(y, 0.70710678) || z != 0.0) { return 45; }
-    mut i32 old0 = Buffer.Read32(in q, 0);
-    mut i32 old1 = Buffer.Read32(in q, 4);
-    mut i32 old2 = Buffer.Read32(in q, 8);
-    mut i32 old3 = Buffer.Read32(in q, 12);
+    i32 old0 = Buffer.Read32(in q, 0);
+    i32 old1 = Buffer.Read32(in q, 4);
+    i32 old2 = Buffer.Read32(in q, 8);
+    i32 old3 = Buffer.Read32(in q, 12);
     if (Quaternion.Set(ref q, 1.0, infinity, 2.0, 3.0) || Quaternion.Set(ref q, nan, 0.0, 0.0, 1.0) ||
         Buffer.Read32(in q, 0) != old0 || Buffer.Read32(in q, 4) != old1 ||
         Buffer.Read32(in q, 8) != old2 || Buffer.Read32(in q, 12) != old3) { return 46; }

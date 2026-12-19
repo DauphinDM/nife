@@ -493,14 +493,7 @@ void Assembler::movdquXmmStore(unsigned xmm, Reg base) {
     modrmMem(static_cast<int>(xmm), base, 0);
 }
 
-void Assembler::movdqaXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F);
-    u8(0x6F);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::movdqaXmm(unsigned dst, unsigned src) { packedReg(0x6F, dst, src); }
 
 void Assembler::movdXmm(Reg src, unsigned xmm) {
     u8(0x66);
@@ -509,7 +502,7 @@ void Assembler::movdXmm(Reg src, unsigned xmm) {
     if (rexByte != 0x40) u8(rexByte);
     u8(0x0F);
     u8(0x6E);
-    u8(static_cast<std::uint8_t>(0xC0 | ((xmm & 7) << 3) | (srcNum & 7)));
+    modrmReg(xmm, srcNum);
 }
 
 void Assembler::packedReg(std::uint8_t opcode, unsigned dst, unsigned src) {
@@ -531,55 +524,22 @@ void Assembler::pmaddwdXmm(unsigned dst, unsigned src) { packedReg(0xF5, dst, sr
 
 void Assembler::pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm) {
     u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
+    rex(false, (dst & 8) != 0, false, (src & 8) != 0);
     u8(0x0F);
     u8(0x70);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+    modrmReg(dst, src);
     u8(imm);
 }
 
-void Assembler::pandXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F); u8(0xDB);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::pandXmm(unsigned dst, unsigned src) { packedReg(0xDB, dst, src); }
 
-void Assembler::paddbXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F); u8(0xFC);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::paddbXmm(unsigned dst, unsigned src) { packedReg(0xFC, dst, src); }
 
-void Assembler::pcmpgtbXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F); u8(0x64);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::pcmpgtbXmm(unsigned dst, unsigned src) { packedReg(0x64, dst, src); }
 
-void Assembler::pxorXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F);
-    u8(0xEF);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::pxorXmm(unsigned dst, unsigned src) { packedReg(0xEF, dst, src); }
 
-void Assembler::pcmpeqbXmm(unsigned dst, unsigned src) {
-    u8(0x66);
-    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
-    if (rexByte != 0x40) u8(rexByte);
-    u8(0x0F);
-    u8(0x74);
-    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
-}
+void Assembler::pcmpeqbXmm(unsigned dst, unsigned src) { packedReg(0x74, dst, src); }
 
 void Assembler::pmovmskb(Reg dst, unsigned xmm) {
     u8(0x66);

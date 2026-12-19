@@ -10,10 +10,14 @@ public i32 Main() {
     while (k < 32) {
         text[pos] = 34;
         pos += 1;
-        text[pos] = 107; pos += 1;
-        text[pos] = 101; pos += 1;
-        text[pos] = 121; pos += 1;
-        text[pos] = 95; pos += 1;
+        text[pos] = 107;
+        pos += 1;
+        text[pos] = 101;
+        pos += 1;
+        text[pos] = 121;
+        pos += 1;
+        text[pos] = 95;
+        pos += 1;
         mut i32 z = 0;
         while (z < 13) {
             text[pos] = 48;
@@ -28,10 +32,14 @@ public i32 Main() {
         pos += 1;
         text[pos] = 58;
         pos += 1;
-        text[pos] = 116; pos += 1;
-        text[pos] = 114; pos += 1;
-        text[pos] = 117; pos += 1;
-        text[pos] = 101; pos += 1;
+        text[pos] = 116;
+        pos += 1;
+        text[pos] = 114;
+        pos += 1;
+        text[pos] = 117;
+        pos += 1;
+        text[pos] = 101;
+        pos += 1;
         if (k < 31) {
             text[pos] = 44;
             pos += 1;

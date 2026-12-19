@@ -48,15 +48,17 @@ def check_rejections(compiler, cwd, env):
                  "public i32 Main() { return Foreign(); }",
         "E0333": "public i32 Main() { return Helpers.Secret(); }",
     }
+    header = "namespace Invalid;\nusing std;\n"
+    helpers = APPS / "helpers.nife"
     for code, body in cases.items():
         source = cwd / (code + ".nife")
-        source.write_text("namespace Invalid;\nusing std;\n" + body, encoding="utf-8")
-        result = run([*compiler, "-o", "invalid", APPS / "helpers.nife", source], cwd, env, status=1)
+        source.write_text(header + body, encoding="utf-8")
+        result = run([*compiler, "-o", "invalid", helpers, source], cwd, env, status=1)
         check(source.name.encode() in result.stderr and f"error[{code}]".encode() in result.stderr,
               f"{code}: expected diagnostic in second input: {result.stderr!r}")
 
     source = cwd / "library.nife"
-    original = (APPS / "helpers.nife").read_bytes()
+    original = helpers.read_bytes()
     source.write_bytes(original)
     alias = cwd / "alias"
     os.link(source, alias)
@@ -67,7 +69,8 @@ def check_rejections(compiler, cwd, env):
 
     unsafe_source = cwd / "unsafe_handle.nife"
     unsafe_source.write_text(
-        "namespace Invalid;\nusing std;\npublic void Main() {\n"
+        header +
+        "public void Main() {\n"
         "    mut u64 window = 1;\n    mut u64 renderer = 0;\n    mut u64 texture = 0;\n"
         "    Window.Close(ref window, ref renderer, ref texture);\n}\n", encoding="utf-8")
     result = run([*compiler, "-o", "invalid", unsafe_source, GRAPHICS, WINDOW], cwd, env, status=1)

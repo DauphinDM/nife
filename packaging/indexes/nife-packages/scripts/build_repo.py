@@ -95,12 +95,11 @@ def gpg_verify(*args: str, fingerprint: str) -> None:
     result = run(
         gpg_cmd() + ["--status-fd", "1", "--verify", *args], capture=True
     )
-    valid = [
-        line
+    if not any(
+        fingerprint in line.split()
         for line in result.stdout.splitlines()
         if line.startswith("[GNUPG:] VALIDSIG ")
-    ]
-    if not any(fingerprint in line.split() for line in valid):
+    ):
         fail(
             f"gpg verification did not report a valid signature from {fingerprint}: "
             f"{' '.join(args)}"
@@ -246,15 +245,13 @@ def apt_packages_stanza(deb: Path, repo_filename: str) -> tuple[str, str]:
         installed_size = deb_installed_size(deb)
 
     size, digests = file_digests(deb)
-    lines: list[str] = []
-    for field in (
-        "Package",
-        "Version",
-        "Architecture",
-        "Maintainer",
-    ):
-        lines.append(f"{field}: {control[field]}")
-    lines.append(f"Installed-Size: {installed_size}")
+    lines = [
+        f"Package: {control['Package']}",
+        f"Version: {control['Version']}",
+        f"Architecture: {control['Architecture']}",
+        f"Maintainer: {control['Maintainer']}",
+        f"Installed-Size: {installed_size}",
+    ]
     for field in ("Depends", "Section", "Priority", "Homepage"):
         value = control.get(field, "").strip()
         if value:

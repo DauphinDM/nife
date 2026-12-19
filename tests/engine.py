@@ -372,8 +372,9 @@ def check_shared_imports(work, compiler):
     sections = elf_sections(linux_so.read_bytes())
     check(".rela.dyn" in sections and ".got" in sections,
           "shared ELF import plugin missing .rela.dyn or .got")
-    pe = pe_sections(windows_dll.read_bytes())
-    check(u32(windows_dll.read_bytes(), pe["directories"] + 8) != 0,
+    windows_bytes = windows_dll.read_bytes()
+    pe = pe_sections(windows_bytes)
+    check(u32(windows_bytes, pe["directories"] + 8) != 0,
           "shared PE import plugin has no import directory")
     if platform.system() != "Windows":
         imported = ctypes.CDLL(str(linux_so))
@@ -466,8 +467,9 @@ def check_shared_allocator(work, compiler, require_windows):
         "}\n",
         encoding="utf-8",
     )
-    linux_so = compile_shared(work, compiler, "shared_alloc", source.read_text(encoding="utf-8"), "linux-x64")
-    windows_dll = compile_shared(work, compiler, "shared_alloc", source.read_text(encoding="utf-8"), "windows-x64")
+    source_text = source.read_text(encoding="utf-8")
+    linux_so = compile_shared(work, compiler, "shared_alloc", source_text, "linux-x64")
+    windows_dll = compile_shared(work, compiler, "shared_alloc", source_text, "windows-x64")
     host_windows = platform.system() == "Windows"
     if not host_windows:
         lib = ctypes.CDLL(str(linux_so))
@@ -749,24 +751,21 @@ def main():
         host_windows = platform.system() == "Windows"
         if host_windows:
             print("linux-x64: ctypes plugin check skipped on a Windows host")
-        else:
-            plugin = ctypes.CDLL(str(linux_so))
-            exercise_plugin(plugin)
-
-        if host_windows:
             imported = ctypes.WinDLL(str(import_dll))
             abs_fn = imported.Abs
             abs_fn.argtypes = [ctypes.c_int32]
             abs_fn.restype = ctypes.c_int32
             check(abs_fn(-123) == 123, "shared PE import plugin returned wrong value")
-        windows_ran = check_windows_loader(work, windows_dll, import_dll, args.require_windows)
+        else:
+            plugin = ctypes.CDLL(str(linux_so))
+            exercise_plugin(plugin)
+        check_windows_loader(work, windows_dll, import_dll, args.require_windows)
         if host_windows:
             host_ran = check_dotnet_host(work, compiler, windows_dll, "windows-x64")
         else:
             host_ran = check_dotnet_host(work, compiler, linux_so, "linux-x64")
         if not host_ran:
             return 77
-        _ = windows_ran
     return 0
 
 

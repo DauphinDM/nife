@@ -28,8 +28,9 @@ public bool HasDrive(str path) {
 }
 
 public bool IsAbsolute(str path) {
+    i32 length = Str.Length(path);
     i32 start = HasDrive(path) ? 2 : 0;
-    return Str.Length(path) > start && IsSeparator(path[start]);
+    return length > start && IsSeparator(path[start]);
 }
 
 public i32 FileNameStart(str path) {
@@ -51,8 +52,8 @@ public i32 ExtensionStart(str path) {
     buffer bytes = Str.ToBuffer(path);
     i32 length = Buffer.Length(in bytes);
     i32 start = FileNameStartBytes(in bytes, length);
-    mut i32 pos = length;
-    if (pos == start || bytes[pos - 1] == 46) { return -1; }
+    if (length == start || bytes[length - 1] == 46) { return -1; }
+    mut i32 pos = length - 1;
     while (pos - start > 1) {
         pos -= 1;
         if (bytes[pos] == 46) { return pos; }

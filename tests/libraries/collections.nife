@@ -18,7 +18,7 @@ private bool CheckSort(i32 count, u32 seed) {
         state = state * 1664525 + 1013904223;
         mut i32 v = state as i32;
         if (i == 0) { v = -2147483647 - 1; }
-        if (i == 1 && count > 1) { v = 2147483647; }
+        if (i == 1) { v = 2147483647; }
         Buffer.Write32(ref data, i << 2, v);
         sum = sum + (v as i64);
         bits = bits ^ (v as u32);

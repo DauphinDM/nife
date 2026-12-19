@@ -7,7 +7,7 @@ private i32 Space(in buffer text, i32 start, i32 n) {
     while (i < n) {
         i32 c = text[i];
         if (c == 32) {
-            if (n - i >= 4 && text[i + 1] == 32 && Buffer.Read32(in text, i) == 0x20202020) {
+            if (n - i >= 4 && Buffer.Read32(in text, i) == 0x20202020) {
                 if (n - i >= 16 &&
                     Buffer.Read32(in text, i + 4) == 0x20202020 &&
                     Buffer.Read32(in text, i + 8) == 0x20202020 &&
@@ -109,22 +109,16 @@ private i32 NumberEnd(in buffer text, i32 start, i32 n) {
         }
         if (i == fractionStart) { return -1; }
     }
-    if (i < n) {
-        i32 exponent = text[i];
-        if (exponent == 69 || exponent == 101) {
+    if (i < n && (text[i] == 69 || text[i] == 101)) {
+        i += 1;
+        if (i < n && (text[i] == 43 || text[i] == 45)) { i += 1; }
+        i32 exponentStart = i;
+        while (i < n) {
+            i32 c = text[i];
+            if (c < 48 || c > 57) { break; }
             i += 1;
-            if (i < n) {
-                i32 sign = text[i];
-                if (sign == 43 || sign == 45) { i += 1; }
-            }
-            i32 exponentStart = i;
-            while (i < n) {
-                i32 c = text[i];
-                if (c < 48 || c > 57) { break; }
-                i += 1;
-            }
-            if (i == exponentStart) { return -1; }
         }
+        if (i == exponentStart) { return -1; }
     }
     return i;
 }
@@ -323,9 +317,8 @@ public bool TryGetValidBytes(in buffer source, in buffer key, ref i32 offset, re
 }
 
 public bool TryGet(in buffer source, str key, ref i32 offset, ref i32 length) {
-    if (!IsValidBytes(in source)) { return false; }
     buffer name = Str.ToBuffer(key);
-    return FindKey(in source, in name, ref offset, ref length);
+    return TryGetBytes(in source, in name, ref offset, ref length);
 }
 
 public i32 Quote(str text, ref buffer dest) {

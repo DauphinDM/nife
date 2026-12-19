@@ -139,6 +139,7 @@ private bool CompareLengths() {
     }
     return true;
 }
+
 private bool CompareLengthsPair(i32 firstSize, i32 secondSize) {
     mut buffer first = Buffer.New(firstSize);
     mut buffer second = Buffer.New(secondSize);
@@ -204,6 +205,7 @@ private bool CopyLengths() {
     }
     return true;
 }
+
 private bool CopyExactSize(i32 size, i32 sourceStart, i32 destStart) {
     mut buffer source = Buffer.New(sourceStart + size);
     mut buffer dest = Buffer.New(destStart + size);
@@ -267,6 +269,7 @@ private bool MoveLengths() {
     }
     return true;
 }
+
 private bool MoveExactPattern(i32 count, i32 start, i32 dest) {
     i32 length = (start > dest ? start : dest) + count;
     mut buffer data = Buffer.New(length);

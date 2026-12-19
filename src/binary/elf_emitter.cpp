@@ -239,13 +239,13 @@ SharedLayout emitSharedTables(const MachineModule& module, ByteBuffer& out, Sect
         libraries[library] = appendString(strings, library);
     }
     std::vector<std::uint32_t> exportNameOffsets;
-    for (const auto& [name, offset] : exportOffsets) {
-        (void)offset;
-        exportNameOffsets.push_back(appendString(strings, name));
+    for (const auto& entry : exportOffsets) {
+        exportNameOffsets.push_back(appendString(strings, entry.first));
     }
-    for (auto& entry : imports) {
+    for (std::size_t i = 0; i < imports.size(); ++i) {
+        auto& entry = imports[i];
         entry.nameOffset = appendString(strings, entry.key.substr(entry.key.find('!') + 1));
-        entry.symbolIndex = static_cast<std::uint32_t>(1 + exportNameOffsets.size() + (&entry - imports.data()));
+        entry.symbolIndex = static_cast<std::uint32_t>(1 + exportNameOffsets.size() + i);
     }
     const std::size_t strtab = out.size();
     out.append(strings.data());
@@ -447,8 +447,11 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
     Sections sections;
     sections.add(".text", 1, 6, textOffset, module.text.size(), kTextAlign);
     DynamicLayout layout;
-    layout.readEnd = out.size();
-    if (dynamic) layout = emitImports(module, out, sections, textOffset);
+    if (dynamic) {
+        layout = emitImports(module, out, sections, textOffset);
+    } else {
+        layout.readEnd = out.size();
+    }
     const bool zeroData = hasData && !dynamic &&
         std::all_of(module.data.begin(), module.data.end(),
                     [](std::uint8_t byte) { return byte == 0; });

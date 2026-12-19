@@ -39,19 +39,22 @@ public bool Rotation(ref buffer out, in buffer quaternion) {
     f32 y = Read(in quaternion, 4);
     f32 z = Read(in quaternion, 8);
     f32 w = Read(in quaternion, 12);
-    f32 square = x*x + y*y + z*z + w*w;
+    f32 xx = x*x;
+    f32 yy = y*y;
+    f32 zz = z*z;
+    f32 square = xx + yy + zz + w*w;
     i32 bits = F32.Bits(square) as i32;
     if (bits < 0x00800000 || bits >= 0x7f800000 || !Identity(ref out)) { return false; }
     f32 s = 2.0 / square;
-    Write(ref out, 0, 1.0 - s * (y*y + z*z));
+    Write(ref out, 0, 1.0 - s * (yy + zz));
     Write(ref out, 4, s * (x*y + w*z));
     Write(ref out, 8, s * (x*z - w*y));
     Write(ref out, 16, s * (x*y - w*z));
-    Write(ref out, 20, 1.0 - s * (x*x + z*z));
+    Write(ref out, 20, 1.0 - s * (xx + zz));
     Write(ref out, 24, s * (y*z + w*x));
     Write(ref out, 32, s * (x*z + w*y));
     Write(ref out, 36, s * (y*z - w*x));
-    Write(ref out, 40, 1.0 - s * (x*x + y*y));
+    Write(ref out, 40, 1.0 - s * (xx + yy));
     return true;
 }
 

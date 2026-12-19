@@ -13,21 +13,14 @@ public bool MatchesBytes(in buffer tokens, in buffer bytes) {
     if (length == 0) { return size == 0; }
     mut i32 prefix = 0;
     while (prefix < length && tokens[prefix] != 42 && tokens[prefix] != 63) { prefix += 1; }
-    if (prefix == length) {
-        if (size != length) { return false; }
-        mut i32 index = 0;
-        while (index < length) {
-            if (tokens[index] != bytes[index]) { return false; }
-            index += 1;
-        }
-        return true;
-    }
     if (size < prefix) { return false; }
+    if (prefix == length && size != length) { return false; }
     mut i32 index = 0;
     while (index < prefix) {
         if (tokens[index] != bytes[index]) { return false; }
         index += 1;
     }
+    if (prefix == length) { return true; }
     mut i32 last = length - 1;
     while (last >= prefix && tokens[last] != 42 && tokens[last] != 63) { last -= 1; }
     i32 suffixStart = last + 1;

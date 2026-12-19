@@ -61,6 +61,7 @@ internal static class Native
 {
     private const string SdlLibrary = "SDL2";
     private const string GlLibrary = "GL";
+    private const string UnknownSdlError = "unknown SDL error";
 
     static Native()
     {
@@ -101,7 +102,7 @@ internal static class Native
     public static string GetSdlError()
     {
         IntPtr error = SDL_GetError();
-        return error == IntPtr.Zero ? "unknown SDL error" : Marshal.PtrToStringUTF8(error) ?? "unknown SDL error";
+        return error == IntPtr.Zero ? UnknownSdlError : Marshal.PtrToStringUTF8(error) ?? UnknownSdlError;
     }
 
     [DllImport(SdlLibrary, EntryPoint = "SDL_Init", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

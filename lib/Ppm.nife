@@ -4,6 +4,8 @@ using Graphics;
 
 private bool Space(i32 c) => c == 32 || (c >= 9 && c <= 13);
 
+private i32 Rgb(i32 x) => ((x & 255) << 16) | (x & 65280) | ((x >> 16) & 255);
+
 private i32 Number(in buffer data, ref i32 pos, i32 end) {
     while (pos < end) {
         if (data[pos] == 35) {
@@ -54,16 +56,16 @@ private buffer Raster(in buffer data, i32 size) {
         i32 v1 = ((w0 >> 24) & 255) | ((w1 & 65535) << 8);
         i32 v2 = ((w1 >> 16) & 65535) | ((w2 & 255) << 16);
         i32 v3 = (w2 >> 8) & 16777215;
-        Buffer.Write32(ref canvas, offset, ((v0 & 255) << 16) | (v0 & 65280) | ((v0 >> 16) & 255));
-        Buffer.Write32(ref canvas, offset + 4, ((v1 & 255) << 16) | (v1 & 65280) | ((v1 >> 16) & 255));
-        Buffer.Write32(ref canvas, offset + 8, ((v2 & 255) << 16) | (v2 & 65280) | ((v2 >> 16) & 255));
-        Buffer.Write32(ref canvas, offset + 12, ((v3 & 255) << 16) | (v3 & 65280) | ((v3 >> 16) & 255));
+        Buffer.Write32(ref canvas, offset, Rgb(v0));
+        Buffer.Write32(ref canvas, offset + 4, Rgb(v1));
+        Buffer.Write32(ref canvas, offset + 8, Rgb(v2));
+        Buffer.Write32(ref canvas, offset + 12, Rgb(v3));
         pos += 12;
         offset += 16;
     }
     while (pos + 4 <= size) {
         i32 word = Buffer.Read32(in data, pos);
-        i32 rgb = ((word & 255) << 16) | (word & 65280) | ((word >> 16) & 255);
+        i32 rgb = Rgb(word);
         Buffer.Write32(ref canvas, offset, rgb);
         pos += 3;
         offset += 4;
@@ -106,10 +108,10 @@ public buffer Encode(in buffer canvas) {
         i32 w1 = Buffer.Read32(in canvas, offset + 4);
         i32 w2 = Buffer.Read32(in canvas, offset + 8);
         i32 w3 = Buffer.Read32(in canvas, offset + 12);
-        i32 v0 = ((w0 & 255) << 16) | (w0 & 65280) | ((w0 >> 16) & 255);
-        i32 v1 = ((w1 & 255) << 16) | (w1 & 65280) | ((w1 >> 16) & 255);
-        i32 v2 = ((w2 & 255) << 16) | (w2 & 65280) | ((w2 >> 16) & 255);
-        i32 v3 = ((w3 & 255) << 16) | (w3 & 65280) | ((w3 >> 16) & 255);
+        i32 v0 = Rgb(w0);
+        i32 v1 = Rgb(w1);
+        i32 v2 = Rgb(w2);
+        i32 v3 = Rgb(w3);
         Buffer.Write32(ref data, pos, v0 | (v1 << 24));
         Buffer.Write32(ref data, pos + 4, (v1 >> 8) | (v2 << 16));
         Buffer.Write32(ref data, pos + 8, (v2 >> 16) | (v3 << 8));
@@ -118,7 +120,7 @@ public buffer Encode(in buffer canvas) {
     }
     while (pos + 4 <= end) {
         i32 word = Buffer.Read32(in canvas, offset);
-        i32 rgb = ((word & 255) << 16) | (word & 65280) | ((word >> 16) & 255);
+        i32 rgb = Rgb(word);
         Buffer.Write32(ref data, pos, rgb);
         pos += 3;
         offset += 4;

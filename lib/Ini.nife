@@ -54,18 +54,8 @@ public i32 GetBytes(in buffer text, str section, str key, ref buffer dest) {
             if (c == 10 || c == 13) { break; }
             pos += 1;
         }
-        mut i32 start = line;
-        while (start < pos) {
-            i32 c = text[start];
-            if (c != 32 && c != 9) { break; }
-            start += 1;
-        }
-        mut i32 end = pos;
-        while (end > start) {
-            i32 c = text[end - 1];
-            if (c != 32 && c != 9) { break; }
-            end -= 1;
-        }
+        i32 start = Skip(in text, line, pos);
+        i32 end = TrimEnd(in text, start, pos);
         if (pos < n) { pos += 1; }
         if (start == end) { continue; }
         i32 firstByte = text[start];
@@ -74,38 +64,18 @@ public i32 GetBytes(in buffer text, str section, str key, ref buffer dest) {
             mut i32 close = start + 1;
             while (close < end && text[close] != 93) { close += 1; }
             if (close != end - 1) { return -1; }
-            mut i32 first = start + 1;
-            while (first < close) {
-                i32 c = text[first];
-                if (c != 32 && c != 9) { break; }
-                first += 1;
-            }
+            i32 first = Skip(in text, start + 1, close);
             if (first == close) { return -1; }
-            mut i32 last = close;
-            while (last > first) {
-                i32 c = text[last - 1];
-                if (c != 32 && c != 9) { break; }
-                last -= 1;
-            }
+            i32 last = TrimEnd(in text, first, close);
             active = Matches(in text, first, last, in group);
         } else {
             mut i32 eq = start;
             while (eq < end && text[eq] != 61) { eq += 1; }
             if (eq == start || eq == end) { return -1; }
             if (active) {
-                mut i32 last = eq;
-                while (last > start) {
-                    i32 c = text[last - 1];
-                    if (c != 32 && c != 9) { break; }
-                    last -= 1;
-                }
+                i32 last = TrimEnd(in text, start, eq);
                 if (Matches(in text, start, last, in name)) {
-                    mut i32 v = eq + 1;
-                    while (v < end) {
-                        i32 c = text[v];
-                        if (c != 32 && c != 9) { break; }
-                        v += 1;
-                    }
+                    i32 v = Skip(in text, eq + 1, end);
                     value = v;
                     size = end - v;
                 }

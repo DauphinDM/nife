@@ -45,9 +45,12 @@ private f32 OrbitAngle(i32 id, f32 time) => OrbitPhase(id) + time * OrbitSpeed(i
 private f32 OrbitDistance(i32 id, f32 angle) => OrbitRadius(id) + 0.18 * Sin(angle * 2.0 + RingOf(id) * 1.3);
 
 private f32 BaseScale(i32 id) {
-    if (KindFor(id) == 0) { return 0.56 + RingOf(id) * 0.05 + LaneOf(id) * 0.015; }
-    if (KindFor(id) == 1) { return 0.66 + RingOf(id) * 0.05 + LaneOf(id) * 0.02; }
-    return 0.62 + RingOf(id) * 0.05 + LaneOf(id) * 0.02;
+    i32 kind = KindFor(id);
+    f32 ring = RingOf(id);
+    f32 lane = LaneOf(id);
+    if (kind == 0) { return 0.56 + ring * 0.05 + lane * 0.015; }
+    if (kind == 1) { return 0.66 + ring * 0.05 + lane * 0.02; }
+    return 0.62 + ring * 0.05 + lane * 0.02;
 }
 
 private i32 Palette(i32 index) {
