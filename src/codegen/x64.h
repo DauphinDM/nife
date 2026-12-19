@@ -132,9 +132,12 @@ public:
 
 private:
     struct LabelFixup {
+        std::uint32_t startOffset = 0;
         std::uint32_t dispOffset = 0;
         std::uint32_t label = 0;
+        std::uint8_t shortOpcode = 0;
         bool shortJump = false;
+        bool unconditional = false;
     };
 
     void u8(std::uint8_t v);

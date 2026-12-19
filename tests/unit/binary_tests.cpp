@@ -54,6 +54,14 @@ std::uint32_t readU32(const std::vector<std::uint8_t>& data, std::size_t offset)
     return static_cast<std::uint32_t>(readLe(data, offset, 4));
 }
 
+std::int8_t readI8(const std::vector<std::uint8_t>& data, std::size_t offset) {
+    return static_cast<std::int8_t>(readU8(data, offset));
+}
+
+std::int32_t readI32(const std::vector<std::uint8_t>& data, std::size_t offset) {
+    return static_cast<std::int32_t>(readU32(data, offset));
+}
+
 std::uint64_t readU64(const std::vector<std::uint8_t>& data, std::size_t offset) {
     return readLe(data, offset, 8);
 }
@@ -404,6 +412,212 @@ void testIndexedEncoders() {
             threw = true;
         }
         check(threw, "SIB rejects RSP index byte store");
+    }
+}
+
+void testBranchRelaxation() {
+    using namespace nife::x64;
+    using enum nife::x64::Reg;
+    auto fill = [](Assembler& a, int count) {
+        for (int i = 0; i < count; ++i) a.ret();
+    };
+
+    for (int bytes : {127, 128, 129}) {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.jmpLabel(target);
+        fill(a, bytes);
+        a.bind(target);
+        a.finalizeLabels();
+        if (bytes <= 127) {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(bytes + 2), "forward jmp short size");
+            checkEq(readU8(a.code, 0), 0xEB, "forward jmp short opcode");
+            check(a.code.size() >= 2 && readI8(a.code, 1) == bytes, "forward jmp short displacement");
+        } else {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(bytes + 5), "forward jmp long size");
+            checkEq(readU8(a.code, 0), 0xE9, "forward jmp long opcode");
+            check(readI32(a.code, 1) == bytes, "forward jmp long displacement");
+        }
+    }
+    for (int bytes : {127, 128, 129}) {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.jccLabel(Cond::E, target);
+        fill(a, bytes);
+        a.bind(target);
+        a.finalizeLabels();
+        if (bytes <= 127) {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(bytes + 2), "forward jcc short size");
+            checkEq(readU8(a.code, 0), 0x74, "forward jcc short opcode");
+            check(a.code.size() >= 2 && readI8(a.code, 1) == bytes, "forward jcc short displacement");
+        } else {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(bytes + 6), "forward jcc long size");
+            checkEq(readU8(a.code, 0), 0x0F, "forward jcc long prefix");
+            checkEq(readU8(a.code, 1), 0x84, "forward jcc long opcode");
+            check(readI32(a.code, 2) == bytes, "forward jcc long displacement");
+        }
+    }
+
+    for (int fillers : {125, 126, 127}) {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.bind(target);
+        fill(a, fillers);
+        a.jmpLabel(target);
+        a.finalizeLabels();
+        const int shortDelta = -(fillers + 2);
+        if (shortDelta >= -128) {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(fillers + 2), "backward jmp short size");
+            checkEq(readU8(a.code, static_cast<std::size_t>(fillers)), 0xEB, "backward jmp short opcode");
+            check(readI8(a.code, static_cast<std::size_t>(fillers + 1)) == shortDelta,
+                  "backward jmp short displacement");
+        } else {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(fillers + 5), "backward jmp long size");
+            checkEq(readU8(a.code, static_cast<std::size_t>(fillers)), 0xE9, "backward jmp long opcode");
+            check(readI32(a.code, static_cast<std::size_t>(fillers + 1)) == -(fillers + 5),
+                  "backward jmp long displacement");
+        }
+    }
+    for (int fillers : {125, 126, 127}) {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.bind(target);
+        fill(a, fillers);
+        a.jccLabel(Cond::NE, target);
+        a.finalizeLabels();
+        const int shortDelta = -(fillers + 2);
+        if (shortDelta >= -128) {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(fillers + 2), "backward jcc short size");
+            checkEq(readU8(a.code, static_cast<std::size_t>(fillers)), 0x75, "backward jcc short opcode");
+            check(readI8(a.code, static_cast<std::size_t>(fillers + 1)) == shortDelta,
+                  "backward jcc short displacement");
+        } else {
+            checkEq(a.code.size(), static_cast<std::uint64_t>(fillers + 6), "backward jcc long size");
+            checkEq(readU8(a.code, static_cast<std::size_t>(fillers)), 0x0F, "backward jcc long prefix");
+            checkEq(readU8(a.code, static_cast<std::size_t>(fillers + 1)), 0x85, "backward jcc long opcode");
+            check(readI32(a.code, static_cast<std::size_t>(fillers + 2)) == -(fillers + 6),
+                  "backward jcc long displacement");
+        }
+    }
+    {
+        Assembler a;
+        const auto loop = a.newLabel();
+        a.bind(loop);
+        a.jmpLabel(loop);
+        a.finalizeLabels();
+        checkBytes(a, {0xEB, 0xFE}, "self jmp relaxes to short");
+    }
+
+    {
+        Assembler a;
+        const auto next = a.newLabel();
+        a.jmpLabel(next);
+        a.bind(next);
+        a.ret();
+        a.finalizeLabels();
+        checkBytes(a, {0xC3}, "jmp to next instruction removed");
+    }
+    {
+        Assembler a;
+        const auto next = a.newLabel();
+        a.jmpShortLabel(next);
+        a.bind(next);
+        a.finalizeLabels();
+        check(a.code.empty(), "short jmp to next instruction removed");
+    }
+    {
+        Assembler a;
+        const auto next = a.newLabel();
+        a.jccLabel(Cond::NE, next);
+        a.bind(next);
+        a.finalizeLabels();
+        checkBytes(a, {0x75, 0x00}, "jcc to next instruction shortens");
+    }
+
+    {
+        Assembler a;
+        const auto outerTarget = a.newLabel();
+        const auto innerTarget = a.newLabel();
+        a.jccLabel(Cond::NE, outerTarget);
+        a.jmpLabel(innerTarget);
+        a.ret();
+        a.bind(innerTarget);
+        fill(a, 124);
+        a.bind(outerTarget);
+        a.finalizeLabels();
+        checkEq(a.code.size(), 129, "nested relaxations total size");
+        check(rangeEqualBytes(a.code, 0, {0x75, 0x7F, 0xEB, 0x01, 0xC3}),
+              "nested relaxation prefix bytes");
+    }
+    {
+        Assembler a;
+        const auto target = a.newLabel();
+        const auto next = a.newLabel();
+        a.jccLabel(Cond::NE, target);
+        a.jmpLabel(next);
+        a.bind(next);
+        fill(a, 126);
+        a.bind(target);
+        a.finalizeLabels();
+        checkEq(a.code.size(), 128, "removal enables relaxation size");
+        check(rangeEqualBytes(a.code, 0, {0x75, 0x7E}),
+              "removal enables relaxation prefix bytes");
+    }
+
+    {
+        Assembler a;
+        const auto skip = a.newLabel();
+        const auto target = a.newLabel();
+        a.jmpLabel(target);
+        a.jmpLabel(skip);
+        a.bind(skip);
+        a.callSymbol("callee");
+        a.callIat("libc.so.6!getpid");
+        a.leaData(RAX, 24);
+        a.bind(target);
+        a.finalizeLabels();
+        checkEq(a.code.size(), 20, "relaxation fixup total size");
+        check(rangeEqualBytes(a.code, 0, {0xEB, 0x12}), "relaxation fixup branch bytes");
+        checkEq(a.calls.size(), 1, "relaxation calls count");
+        checkEq(a.calls.at(0).dispOffset, 3, "relaxation call offset");
+        checkEq(readU8(a.code, 2), 0xE8, "relaxation call opcode");
+        checkEq(a.iatFixups.size(), 1, "relaxation iat count");
+        checkEq(a.iatFixups.at(0).dispOffset, 9, "relaxation iat offset");
+        checkEq(readU8(a.code, 7), 0xFF, "relaxation iat prefix");
+        checkEq(readU8(a.code, 8), 0x15, "relaxation iat opcode");
+        checkEq(a.dataFixups.size(), 1, "relaxation data count");
+        checkEq(a.dataFixups.at(0).dispOffset, 16, "relaxation data offset");
+        checkEq(readU8(a.code, 13), 0x48, "relaxation data prefix");
+        checkEq(readU8(a.code, 14), 0x8D, "relaxation data opcode");
+        checkEq(readU8(a.code, 15), 0x05, "relaxation data modrm");
+    }
+
+    {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.jmpLabel(target);
+        bool threw = false;
+        try {
+            a.finalizeLabels();
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "relaxed finalize rejects unbound label");
+    }
+    {
+        Assembler a;
+        const auto target = a.newLabel();
+        a.bind(target);
+        fill(a, 127);
+        a.jccShortLabel(Cond::E, target);
+        bool threw = false;
+        try {
+            a.finalizeLabels();
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "forced short branch still range checked");
+        checkEq(a.code.size(), 129, "forced short rejection leaves code size");
     }
 }
 
@@ -842,6 +1056,7 @@ void testPeErrors() {
 int main() {
     testBitEncoders();
     testIndexedEncoders();
+    testBranchRelaxation();
     testElf();
     testElfZeroData();
     testPeWithImports();

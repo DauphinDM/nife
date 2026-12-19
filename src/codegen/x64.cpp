@@ -1,6 +1,9 @@
 #include "codegen/x64.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <stdexcept>
+#include <utility>
 
 namespace nife::x64 {
 
@@ -85,6 +88,110 @@ void Assembler::bind(std::uint32_t label) {
 }
 
 void Assembler::finalizeLabels() {
+    for (;;) {
+        struct Change {
+            std::size_t index = 0;
+            std::uint32_t start = 0;
+            std::uint32_t oldSize = 0;
+            std::uint32_t newSize = 0;
+            std::uint8_t shortOpcode = 0;
+            bool remove = false;
+        };
+        std::vector<Change> changes;
+        for (std::size_t i = 0; i < labelFixups_.size(); ++i) {
+            const auto& f = labelFixups_[i];
+            if (f.label >= labelOffsets_.size() || labelOffsets_[f.label] == 0xFFFFFFFFu) continue;
+            const auto target = static_cast<std::int64_t>(labelOffsets_[f.label]);
+            const auto start = static_cast<std::int64_t>(f.startOffset);
+            if (f.shortJump) {
+                if (f.unconditional && target == start + 2) {
+                    changes.push_back({i, f.startOffset, 2, 0, 0, true});
+                }
+                continue;
+            }
+            const std::int64_t oldSize = f.unconditional ? 5 : 6;
+            if (f.unconditional && target == start + oldSize) {
+                changes.push_back({i, f.startOffset, static_cast<std::uint32_t>(oldSize), 0, 0, true});
+                continue;
+            }
+            if (target > start && target < start + oldSize) continue;
+            std::int64_t delta = target - start - 2;
+            if (target >= start + oldSize) delta -= oldSize - 2;
+            if (delta >= -128 && delta <= 127) {
+                changes.push_back({i, f.startOffset, static_cast<std::uint32_t>(oldSize), 2,
+                                   f.shortOpcode, false});
+            }
+        }
+        if (changes.empty()) break;
+        std::sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) {
+            return a.start < b.start;
+        });
+        std::vector<std::uint32_t> ends;
+        std::vector<std::uint32_t> deltas;
+        ends.reserve(changes.size());
+        deltas.reserve(changes.size());
+        std::uint32_t total = 0;
+        for (const auto& c : changes) {
+            total += c.oldSize - c.newSize;
+            ends.push_back(c.start + c.oldSize);
+            deltas.push_back(total);
+        }
+        auto mapOffset = [&](std::uint32_t oldOffset) {
+            if (oldOffset == 0xFFFFFFFFu) return oldOffset;
+            const auto count = static_cast<std::size_t>(
+                std::upper_bound(ends.begin(), ends.end(), oldOffset) - ends.begin());
+            const auto delta = count == 0 ? std::uint32_t{0} : deltas[count - 1];
+            return oldOffset - delta;
+        };
+
+        std::vector<std::uint8_t> nextCode;
+        nextCode.reserve(code.size() - total);
+        std::size_t cursor = 0;
+        for (const auto& c : changes) {
+            nextCode.insert(nextCode.end(),
+                            code.begin() + static_cast<std::ptrdiff_t>(cursor),
+                            code.begin() + static_cast<std::ptrdiff_t>(c.start));
+            if (!c.remove) {
+                nextCode.push_back(c.shortOpcode);
+                nextCode.push_back(0);
+            }
+            cursor = static_cast<std::size_t>(c.start + c.oldSize);
+        }
+        nextCode.insert(nextCode.end(), code.begin() + static_cast<std::ptrdiff_t>(cursor), code.end());
+        code = std::move(nextCode);
+
+        for (auto& offset : labelOffsets_) {
+            if (offset != 0xFFFFFFFFu) offset = mapOffset(offset);
+        }
+        for (auto& f : calls) f.dispOffset = mapOffset(f.dispOffset);
+        for (auto& f : iatFixups) f.dispOffset = mapOffset(f.dispOffset);
+        for (auto& f : dataFixups) f.dispOffset = mapOffset(f.dispOffset);
+
+        std::vector<std::ptrdiff_t> changeFor(labelFixups_.size(), -1);
+        for (std::size_t i = 0; i < changes.size(); ++i) {
+            changeFor[changes[i].index] = static_cast<std::ptrdiff_t>(i);
+        }
+        std::vector<LabelFixup> nextFixups;
+        nextFixups.reserve(labelFixups_.size());
+        for (std::size_t i = 0; i < labelFixups_.size(); ++i) {
+            auto f = labelFixups_[i];
+            const auto changeIndex = changeFor[i];
+            if (changeIndex >= 0) {
+                const auto& c = changes[static_cast<std::size_t>(changeIndex)];
+                if (c.remove) continue;
+                f.startOffset = mapOffset(c.start);
+                f.dispOffset = f.startOffset + 1;
+                f.shortOpcode = c.shortOpcode;
+                f.shortJump = true;
+                nextFixups.push_back(f);
+                continue;
+            }
+            f.startOffset = mapOffset(f.startOffset);
+            f.dispOffset = mapOffset(f.dispOffset);
+            nextFixups.push_back(f);
+        }
+        labelFixups_ = std::move(nextFixups);
+    }
     for (const auto& f : labelFixups_) {
         if (f.label >= labelOffsets_.size() || labelOffsets_[f.label] == 0xFFFFFFFFu) {
             throw std::runtime_error("unbound x64 label");
@@ -106,35 +213,41 @@ void Assembler::finalizeLabels() {
 }
 
 void Assembler::jmpLabel(std::uint32_t label) {
+    const auto start = static_cast<std::uint32_t>(code.size());
     u8(0xE9);
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u32(0);
-    labelFixups_.push_back({off, label});
+    labelFixups_.push_back({start, off, label, 0xEB, false, true});
 }
 
 void Assembler::jmpShortLabel(std::uint32_t label) {
+    const auto start = static_cast<std::uint32_t>(code.size());
     u8(0xEB);
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u8(0);
-    labelFixups_.push_back({off, label, true});
+    labelFixups_.push_back({start, off, label, 0xEB, true, true});
 }
 
 void Assembler::jccShortLabel(Cond cond, std::uint32_t label) {
-    u8(static_cast<std::uint8_t>(condCode(cond) - 0x20));
+    const auto start = static_cast<std::uint32_t>(code.size());
+    const auto shortOpcode = static_cast<std::uint8_t>(condCode(cond) - 0x20);
+    u8(shortOpcode);
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u8(0);
-    labelFixups_.push_back({off, label, true});
+    labelFixups_.push_back({start, off, label, shortOpcode, true, false});
 }
 
 void Assembler::jzLabel(std::uint32_t label) { jccLabel(Cond::E, label); }
 void Assembler::jnzLabel(std::uint32_t label) { jccLabel(Cond::NE, label); }
 
 void Assembler::jccLabel(Cond cond, std::uint32_t label) {
+    const auto start = static_cast<std::uint32_t>(code.size());
     u8(0x0F);
+    const auto shortOpcode = static_cast<std::uint8_t>(condCode(cond) - 0x20);
     u8(static_cast<std::uint8_t>(condCode(cond) - 0x10));
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u32(0);
-    labelFixups_.push_back({off, label});
+    labelFixups_.push_back({start, off, label, shortOpcode, false, false});
 }
 
 void Assembler::callSymbol(const std::string& target) {
