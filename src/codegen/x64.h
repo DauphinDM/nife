@@ -62,8 +62,15 @@ public:
     void orRr(Reg dst, Reg src, bool is64);
     void xorRr(Reg dst, Reg src, bool is64);
     void cmpRr(Reg dst, Reg src, bool is64);
+    void addImm(Reg dst, std::int32_t imm, bool is64);
+    void subImm(Reg dst, std::int32_t imm, bool is64);
+    void andImm(Reg dst, std::int32_t imm, bool is64);
+    void orImm(Reg dst, std::int32_t imm, bool is64);
+    void xorImm(Reg dst, std::int32_t imm, bool is64);
+    void cmpImm(Reg dst, std::int32_t imm, bool is64);
     void testRr(Reg r, bool is64);
     void imulRr(Reg dst, Reg src, bool is64);
+    void imulImm(Reg dst, Reg src, std::int32_t imm, bool is64);
     void cqo();
     void cdq();
     void idivR(Reg src, bool is64);
@@ -71,6 +78,7 @@ public:
     void negR(Reg dst, bool is64);
     void notR(Reg dst, bool is64);
     void shiftCl(ShiftOp op, Reg dst, bool is64);
+    void shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64);
     void setccAl(Cond cond);
     void xorEaxImm32(std::uint32_t imm);
 
@@ -86,6 +94,7 @@ private:
     void modrmReg(int regField, int rmField);
     void modrmMem(int regField, Reg base, std::int32_t disp);
     void patchU32(std::uint32_t offset, std::uint32_t v);
+    void aluImm(Reg dst, int ext, std::int32_t imm, bool is64);
 
     std::vector<std::uint32_t> labelOffsets_;
     std::vector<LabelFixup> labelFixups_;

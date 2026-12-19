@@ -98,7 +98,14 @@ struct Function {
     int localCount = 0;
 
     bool isExternal() const { return !linuxLibrary.empty(); }
-    std::string linkName() const { return namespaceName.empty() ? name : namespaceName + "." + name; }
+    const std::string& linkName() const {
+        if (linkedName_.empty()) linkedName_ = namespaceName.empty() ? name : namespaceName + "." + name;
+        return linkedName_;
+    }
+
+private:
+    mutable std::string linkedName_;
+public:
 };
 
 struct Program {

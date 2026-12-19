@@ -2,29 +2,64 @@ namespace Glob;
 using std;
 
 public bool Matches(str pattern, str text) {
-    buffer bytes = Str.ToBuffer(text);
     buffer tokens = Str.ToBuffer(pattern);
-    i32 size = Buffer.Length(in bytes);
+    buffer bytes = Str.ToBuffer(text);
     i32 length = Buffer.Length(in tokens);
-    mut i32 pos = 0;
-    mut i32 token = 0;
+    i32 size = Buffer.Length(in bytes);
+    if (length == 0) { return size == 0; }
+    mut i32 prefix = 0;
+    while (prefix < length && tokens[prefix] != 42 && tokens[prefix] != 63) { prefix += 1; }
+    if (prefix == length) {
+        if (size != length) { return false; }
+        mut i32 index = 0;
+        while (index < length) {
+            if (tokens[index] != bytes[index]) { return false; }
+            index += 1;
+        }
+        return true;
+    }
+    if (size < prefix) { return false; }
+    mut i32 index = 0;
+    while (index < prefix) {
+        if (tokens[index] != bytes[index]) { return false; }
+        index += 1;
+    }
+    mut i32 last = length - 1;
+    while (last >= prefix && tokens[last] != 42 && tokens[last] != 63) { last -= 1; }
+    i32 suffixStart = last + 1;
+    i32 suffixLength = length - suffixStart;
+    if (size - prefix < suffixLength) { return false; }
+    i32 suffixText = size - suffixLength;
+    index = 0;
+    while (index < suffixLength) {
+        if (tokens[suffixStart + index] != bytes[suffixText + index]) { return false; }
+        index += 1;
+    }
+    mut i32 pos = prefix;
+    mut i32 token = prefix;
     mut i32 star = -1;
     mut i32 retry = 0;
-    while (pos < size) {
-        if (token < length && tokens[token] == 42) {
-            star = token;
-            retry = pos;
-            token += 1;
-        } else if (token < length && (tokens[token] == 63 || tokens[token] == bytes[pos])) {
-            token += 1;
-            pos += 1;
-        } else {
-            if (star < 0) { return false; }
-            retry += 1;
-            pos = retry;
-            token = star + 1;
+    while (pos < suffixText) {
+        if (token < suffixStart) {
+            i32 current = tokens[token];
+            if (current == 42) {
+                star = token;
+                retry = pos;
+                token += 1;
+                if (token == suffixStart) { return true; }
+                continue;
+            }
+            if (current == 63 || current == bytes[pos]) {
+                token += 1;
+                pos += 1;
+                continue;
+            }
         }
+        if (star < 0) { return false; }
+        retry += 1;
+        pos = retry;
+        token = star + 1;
     }
-    while (token < length && tokens[token] == 42) { token += 1; }
-    return token == length;
+    while (token < suffixStart && tokens[token] == 42) { token += 1; }
+    return token == suffixStart;
 }

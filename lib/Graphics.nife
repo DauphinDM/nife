@@ -2,10 +2,21 @@ namespace Graphics;
 using std;
 
 private i32 PixelCount(i32 width, i32 height) {
-    if (width <= 0 || height <= 0 || width > (2147483647 - 54) / 4 / height) {
+    if (width <= 0 || height <= 0 || (width as i64) * (height as i64) > 536870898) {
         return 0;
     }
     return width * height;
+}
+
+private bool Dimensions(in buffer canvas, ref i32 width, ref i32 height) {
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    if (bytes <= 0) { return false; }
+    i32 w = Buffer.Read32(in canvas, bytes);
+    i32 h = Buffer.Read32(in canvas, bytes + 4);
+    if (PixelCount(w, h) * 4 != bytes) { return false; }
+    width = w;
+    height = h;
+    return true;
 }
 
 public buffer Create(i32 width, i32 height) {
@@ -19,21 +30,25 @@ public buffer Create(i32 width, i32 height) {
 }
 
 public i32 Width(in buffer canvas) {
-    i32 bytes = Buffer.Length(in canvas) - 8;
-    if (bytes <= 0) { return 0; }
-    i32 width = Buffer.Read32(in canvas, bytes);
-    i32 height = Buffer.Read32(in canvas, bytes + 4);
-    return PixelCount(width, height) * 4 == bytes ? width : 0;
+    mut i32 width = 0;
+    mut i32 height = 0;
+    return Dimensions(in canvas, ref width, ref height) ? width : 0;
 }
 
 public i32 Height(in buffer canvas) {
-    if (Width(in canvas) == 0) { return 0; }
-    return Buffer.Read32(in canvas, Buffer.Length(in canvas) - 4);
+    mut i32 width = 0;
+    mut i32 height = 0;
+    return Dimensions(in canvas, ref width, ref height) ? height : 0;
 }
 
 private i32 Offset(in buffer canvas, i32 x, i32 y) {
-    i32 width = Width(in canvas);
-    if (x < 0 || x >= width || y < 0 || y >= Height(in canvas)) { return -1; }
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    if (bytes <= 0) { return -1; }
+    i32 width = Buffer.Read32(in canvas, bytes);
+    i32 height = Buffer.Read32(in canvas, bytes + 4);
+    if (PixelCount(width, height) * 4 != bytes || x < 0 || x >= width || y < 0 || y >= height) {
+        return -1;
+    }
     return (y * width + x) * 4;
 }
 
@@ -49,17 +64,19 @@ public void SetPixel(ref buffer canvas, i32 x, i32 y, i32 color) {
 }
 
 private void Span(ref buffer canvas, i32 start, i32 end, i32 color) {
+    i32 rgb = color & 0xFFFFFF;
     mut i32 pos = start;
     while (pos < end) {
-        Buffer.Write32(ref canvas, pos, color & 0xFFFFFF);
+        Buffer.Write32(ref canvas, pos, rgb);
         pos += 4;
     }
 }
 
 public void Clear(ref buffer canvas, i32 color) {
-    if (Width(in canvas) == 0) { return; }
-    i32 bytes = Buffer.Length(in canvas) - 8;
-    Span(ref canvas, 0, bytes, color);
+    mut i32 width = 0;
+    mut i32 height = 0;
+    if (!Dimensions(in canvas, ref width, ref height)) { return; }
+    Span(ref canvas, 0, width * height * 4, color);
 }
 
 private i32 Clip(i64 value, i32 limit) {
@@ -69,8 +86,9 @@ private i32 Clip(i64 value, i32 limit) {
 }
 
 public void FillRect(ref buffer canvas, i32 x, i32 y, i32 w, i32 h, i32 color) {
-    i32 width = Width(in canvas);
-    i32 height = Height(in canvas);
+    mut i32 width = 0;
+    mut i32 height = 0;
+    if (!Dimensions(in canvas, ref width, ref height)) { return; }
     i32 left = Clip(x as i64, width);
     i32 right = Clip((x as i64) + (w as i64), width);
     if (left >= right) { return; }
@@ -86,8 +104,10 @@ public void FillRect(ref buffer canvas, i32 x, i32 y, i32 w, i32 h, i32 color) {
 private i64 Abs(i64 n) => n < 0 ? -n : n;
 
 private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i32 color) {
-    i32 width = Width(in canvas);
-    i32 height = Height(in canvas);
+    mut i32 width = 0;
+    mut i32 height = 0;
+    if (!Dimensions(in canvas, ref width, ref height)) { return; }
+    i32 rgb = color & 0xFFFFFF;
     i32 limit = steep ? height : width;
     i32 cross = steep ? width : height;
     i64 length = c - a;
@@ -100,7 +120,7 @@ private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i
         if (other >= 0 && other < (cross as i64)) {
             i32 x = steep ? (other as i32) : pos;
             i32 y = steep ? pos : (other as i32);
-            Buffer.Write32(ref canvas, (y * width + x) * 4, color & 0xFFFFFF);
+            Buffer.Write32(ref canvas, (y * width + x) * 4, rgb);
         }
         pos += 1;
     }
@@ -126,8 +146,9 @@ public void Line(ref buffer canvas, i32 x0, i32 y0, i32 x1, i32 y1, i32 color) {
 
 public void FillCircle(ref buffer canvas, i32 cx, i32 cy, i32 radius, i32 color) {
     if (radius < 0) { return; }
-    i32 width = Width(in canvas);
-    i32 height = Height(in canvas);
+    mut i32 width = 0;
+    mut i32 height = 0;
+    if (!Dimensions(in canvas, ref width, ref height)) { return; }
     i64 x = cx as i64;
     i64 y = cy as i64;
     i64 r = radius as i64;

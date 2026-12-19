@@ -1,0 +1,13 @@
+using std;
+using Glob;
+
+public i32 Main() {
+    mut i32 runs = 0;
+    mut bool result = true;
+    while (runs < 50000) {
+        result = Glob.Matches("*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        runs += 1;
+    }
+    Console.WriteLine(result);
+    return 0;
+}

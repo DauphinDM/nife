@@ -2,13 +2,13 @@ namespace Heap;
 using std;
 
 public buffer Create(i32 capacity) {
-    if (capacity <= 0 || capacity > (2147483647 - 4) / 4) { return Buffer.New(0); }
+    if (capacity <= 0 || capacity > 536870910) { return Buffer.New(0); }
     return Buffer.New(4 + capacity * 4);
 }
 
 public i32 Capacity(in buffer heap) {
     i32 bytes = Buffer.Length(in heap);
-    return bytes >= 8 && bytes % 4 == 0 ? bytes / 4 - 1 : 0;
+    return bytes >= 8 && (bytes & 3) == 0 ? (bytes >> 2) - 1 : 0;
 }
 
 public i32 Count(in buffer heap) {
@@ -23,12 +23,12 @@ public bool Push(ref buffer heap, i32 value) {
     if (count < 0 || count == Capacity(in heap)) { return false; }
     mut i32 pos = count + 1;
     while (pos > 1) {
-        i32 parent = Buffer.Read32(in heap, pos / 2 * 4);
+        i32 parent = Buffer.Read32(in heap, (pos >> 1) << 2);
         if (parent <= value) { break; }
-        Buffer.Write32(ref heap, pos * 4, parent);
-        pos /= 2;
+        Buffer.Write32(ref heap, pos << 2, parent);
+        pos = pos >> 1;
     }
-    Buffer.Write32(ref heap, pos * 4, value);
+    Buffer.Write32(ref heap, pos << 2, value);
     Buffer.Write32(ref heap, 0, count + 1);
     return true;
 }
@@ -42,19 +42,19 @@ public bool Peek(in buffer heap, ref i32 value) {
 public bool Pop(ref buffer heap, ref i32 value) {
     if (!Peek(in heap, ref value)) { return false; }
     i32 count = Buffer.Read32(in heap, 0);
-    i32 last = Buffer.Read32(in heap, count * 4);
+    i32 last = Buffer.Read32(in heap, count << 2);
     mut i32 pos = 1;
-    while (pos * 2 < count) {
-        mut i32 child = pos * 2;
-        if (child + 1 < count && Buffer.Read32(in heap, child * 4 + 4) < Buffer.Read32(in heap, child * 4)) {
+    while ((pos << 1) < count) {
+        mut i32 child = pos << 1;
+        if (child + 1 < count && Buffer.Read32(in heap, (child << 2) + 4) < Buffer.Read32(in heap, child << 2)) {
             child += 1;
         }
-        i32 next = Buffer.Read32(in heap, child * 4);
+        i32 next = Buffer.Read32(in heap, child << 2);
         if (last <= next) { break; }
-        Buffer.Write32(ref heap, pos * 4, next);
+        Buffer.Write32(ref heap, pos << 2, next);
         pos = child;
     }
-    Buffer.Write32(ref heap, pos * 4, last);
+    Buffer.Write32(ref heap, pos << 2, last);
     Buffer.Write32(ref heap, 0, count - 1);
     return true;
 }

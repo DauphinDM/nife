@@ -2,14 +2,14 @@
 
 #include "frontend/token.h"
 
-#include <string>
+#include <string_view>
 #include <vector>
 
 namespace nife {
 
 class Lexer {
 public:
-    Lexer(std::string source, Diagnostics& diagnostics);
+    Lexer(std::string_view source, Diagnostics& diagnostics);
 
     std::vector<Token> lex();
 
@@ -22,7 +22,7 @@ private:
     Token lexNumber();
     Token lexString();
 
-    std::string source_;
+    std::string_view source_;
     Diagnostics& diags_;
     std::size_t pos_ = 0;
     int line_ = 1;

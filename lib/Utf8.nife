@@ -8,8 +8,7 @@ public i32 Width(i32 scalar) {
     return scalar < 65536 ? 3 : 4;
 }
 
-public i32 Decode(in buffer data, i32 offset, ref i32 scalar) {
-    i32 size = Buffer.Length(in data);
+private i32 DecodeAt(in buffer data, i32 size, i32 offset, ref i32 scalar) {
     if (offset < 0 || offset >= size) { return -1; }
     i32 lead = data[offset];
     if (lead < 128) {
@@ -32,12 +31,22 @@ public i32 Decode(in buffer data, i32 offset, ref i32 scalar) {
     return width;
 }
 
+public i32 Decode(in buffer data, i32 offset, ref i32 scalar) {
+    return DecodeAt(in data, Buffer.Length(in data), offset, ref scalar);
+}
+
 public i32 Count(in buffer data) {
+    i32 size = Buffer.Length(in data);
     mut i32 scalar = 0;
     mut i32 offset = 0;
     mut i32 count = 0;
-    while (offset < Buffer.Length(in data)) {
-        i32 width = Decode(in data, offset, ref scalar);
+    while (offset < size) {
+        if (data[offset] < 128) {
+            offset += 1;
+            count += 1;
+            continue;
+        }
+        i32 width = DecodeAt(in data, size, offset, ref scalar);
         if (width < 0) { return -1; }
         offset += width;
         count += 1;
@@ -45,7 +54,21 @@ public i32 Count(in buffer data) {
     return count;
 }
 
-public bool Validate(in buffer data) => Count(in data) >= 0;
+public bool Validate(in buffer data) {
+    i32 size = Buffer.Length(in data);
+    mut i32 scalar = 0;
+    mut i32 offset = 0;
+    while (offset < size) {
+        if (data[offset] < 128) {
+            offset += 1;
+            continue;
+        }
+        i32 width = DecodeAt(in data, size, offset, ref scalar);
+        if (width < 0) { return false; }
+        offset += width;
+    }
+    return true;
+}
 
 public i32 Encode(ref buffer data, i32 offset, i32 scalar) {
     i32 width = Width(scalar);

@@ -3,32 +3,32 @@ using std;
 
 private void Sink(ref buffer data, i32 start, i32 count, i32 value) {
     mut i32 pos = start;
-    while (pos * 2 + 1 < count) {
-        mut i32 child = pos * 2 + 1;
-        if (child + 1 < count && Buffer.Read32(in data, child * 4 + 4) > Buffer.Read32(in data, child * 4)) {
+    while ((pos << 1) + 1 < count) {
+        mut i32 child = (pos << 1) + 1;
+        if (child + 1 < count && Buffer.Read32(in data, (child << 2) + 4) > Buffer.Read32(in data, child << 2)) {
             child += 1;
         }
-        i32 next = Buffer.Read32(in data, child * 4);
+        i32 next = Buffer.Read32(in data, child << 2);
         if (next <= value) { break; }
-        Buffer.Write32(ref data, pos * 4, next);
+        Buffer.Write32(ref data, pos << 2, next);
         pos = child;
     }
-    Buffer.Write32(ref data, pos * 4, value);
+    Buffer.Write32(ref data, pos << 2, value);
 }
 
 public bool Ascending(ref buffer data, i32 count) {
-    if (count < 0 || count > Buffer.Length(in data) / 4) { return false; }
-    mut i32 root = count / 2;
+    if (count < 0 || count > (Buffer.Length(in data) >> 2)) { return false; }
+    mut i32 root = count >> 1;
     while (root > 0) {
         root -= 1;
-        i32 value = Buffer.Read32(in data, root * 4);
+        i32 value = Buffer.Read32(in data, root << 2);
         Sink(ref data, root, count, value);
     }
     mut i32 end = count - 1;
     while (end > 0) {
-        i32 last = Buffer.Read32(in data, end * 4);
+        i32 last = Buffer.Read32(in data, end << 2);
         i32 max = Buffer.Read32(in data, 0);
-        Buffer.Write32(ref data, end * 4, max);
+        Buffer.Write32(ref data, end << 2, max);
         Sink(ref data, 0, end, last);
         end -= 1;
     }
@@ -36,17 +36,17 @@ public bool Ascending(ref buffer data, i32 count) {
 }
 
 public i32 BinarySearch(in buffer data, i32 count, i32 value) {
-    if (count < 0 || count > Buffer.Length(in data) / 4) { return -1; }
+    if (count < 0 || count > (Buffer.Length(in data) >> 2)) { return -1; }
     mut i32 low = 0;
     mut i32 high = count;
     while (low < high) {
-        i32 mid = low + (high - low) / 2;
-        if (Buffer.Read32(in data, mid * 4) < value) {
+        i32 mid = low + ((high - low) >> 1);
+        if (Buffer.Read32(in data, mid << 2) < value) {
             low = mid + 1;
         } else {
             high = mid;
         }
     }
-    if (low < count && Buffer.Read32(in data, low * 4) == value) { return low; }
+    if (low < count && Buffer.Read32(in data, low << 2) == value) { return low; }
     return -1;
 }

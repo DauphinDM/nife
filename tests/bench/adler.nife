@@ -1,0 +1,20 @@
+using std;
+using Checksum;
+
+public i32 Main() {
+    i32 size = 4000000;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    mut u32 total = 0;
+    mut i32 runs = 0;
+    while (runs < 4) {
+        total += Checksum.Adler32(in data);
+        runs += 1;
+    }
+    Console.WriteLine(total);
+    return 0;
+}

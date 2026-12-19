@@ -2,14 +2,15 @@ namespace Numbers;
 using std;
 
 public bool ParseI64(str text, ref i64 value) {
-    i32 size = Str.Length(text);
+    buffer bytes = Str.ToBuffer(text);
+    i32 size = Buffer.Length(in bytes);
     if (size == 0) { return false; }
-    bool negative = text[0] == 45;
-    mut i32 pos = (negative || text[0] == 43) ? 1 : 0;
+    bool negative = bytes[0] == 45;
+    mut i32 pos = (negative || bytes[0] == 43) ? 1 : 0;
     if (pos == size) { return false; }
     mut i64 result = 0;
     while (pos < size) {
-        i64 digit = (text[pos] - 48) as i64;
+        i64 digit = (bytes[pos] - 48) as i64;
         if (digit < 0 || digit > 9 || result < -922337203685477580) { return false; }
         if (result == -922337203685477580 && (digit > 8 || (!negative && digit == 8))) { return false; }
         result = result * 10 - digit;

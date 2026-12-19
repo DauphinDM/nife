@@ -53,6 +53,35 @@ cmake --install build --prefix /usr/local
 
 This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shaders, and engine sources under `share/nife/`, and installs the README files under `share/doc/nife/`.
 
+## Performance
+
+Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused branch conditions, inline buffer access and length operations, register placement for pure call arguments, power-of-two division/modulo, and word-at-a-time string length scans. Libraries avoid repeated string rescans, hoist validation, use arithmetic Base64/hex alphabets and UTF-8 ASCII fast paths, write canvas/image pixels directly, and reduce hot-loop divisions.
+
+A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
+
+```sh
+python3 tests/bench.py --nifec build/nifec --runs 5 --warmup 1 --json build/bench/results.json
+```
+
+Example medians on the development x86-64 Linux machine (Release build, `0328cf6` baseline -> current):
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| 20M integer loop | 39.16 ms | 19.87 ms | -49% |
+| Recursive `Fib(32)` | 16.70 ms | 14.52 ms | -13% |
+| 4M byte writes + reads | 19.57 ms | 11.20 ms | -43% |
+| JSON array validation | 197.93 ms | 64.66 ms | -67% |
+| Base64 encode + 3 decodes | 354.52 ms | 127.79 ms | -64% |
+| 50k glob matches | 545.59 ms | 497.18 ms | -9% |
+| 20M `Str.Length` loop | 416.19 ms | 169.69 ms | -59% |
+| Guard-rich 20M loop | 39.23 ms | 15.62 ms | -60% |
+| 20M power-of-two div/mod | 222.82 ms | 29.31 ms | -87% |
+| `landscape` example | 28.71 ms | 13.06 ms | -55% |
+| `terrain` example | 35.61 ms | 25.91 ms | -27% |
+| `tone` example | 5.04 ms | 3.21 ms | -36% |
+
+Compile times for small programs stay around 1-2 ms. The full table and follow-up targets are in [`plans/performance.md`](plans/performance.md).
+
 ## Install and packages
 
 The public release is **0.5.0**. For the library catalog and commands below, build from this checkout. The [packaging scripts](packaging/README.md) write local **0.6.0** artifacts under the ignored `dist/` directory; they do not publish a release or upload to AUR.
@@ -226,7 +255,7 @@ GitHub renders the README in each directory as you browse it. The main ones are:
 | [`lib/`](lib/README.md) | Built-ins, buffer rules, native calls, and reusable libraries |
 | [`shaders/`](shaders/README.md) | GLSL shader sources compiled to SPIR-V and embedded in `lib/Vulkan.nife` |
 | [`src/`](src/README.md) | Compiler architecture and source map |
-| [`tests/`](tests/README.md) | Test layout, commands, and optional runtime checks |
+| [`tests/`](tests/README.md) | Test layout, commands, benchmarks, and optional runtime checks |
 | [`plans/`](plans/README.md) | Milestone notes and design history |
 | [`packaging/`](packaging/README.md) | AUR/Arch, Debian, RPM, AppImage, Nix, and Windows component-manager packaging |
 

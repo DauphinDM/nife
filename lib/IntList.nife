@@ -2,31 +2,31 @@ namespace IntList;
 using std;
 
 public buffer Create(i32 capacity) {
-    if (capacity <= 0 || capacity > (2147483647 - 4) / 4) { return Buffer.New(0); }
+    if (capacity <= 0 || capacity > 536870910) { return Buffer.New(0); }
     return Buffer.New(capacity * 4 + 4);
 }
 
 public i32 Capacity(in buffer list) {
     i32 bytes = Buffer.Length(in list);
-    return bytes >= 8 && bytes % 4 == 0 ? bytes / 4 - 1 : 0;
+    return bytes >= 8 && (bytes & 3) == 0 ? (bytes >> 2) - 1 : 0;
 }
 
 public i32 Count(in buffer list) {
     i32 capacity = Capacity(in list);
     if (capacity == 0) { return -1; }
-    i32 count = Buffer.Read32(in list, capacity * 4);
+    i32 count = Buffer.Read32(in list, capacity << 2);
     return count >= 0 && count <= capacity ? count : -1;
 }
 
 public bool Get(in buffer list, i32 index, ref i32 value) {
     if (index < 0 || index >= Count(in list)) { return false; }
-    value = Buffer.Read32(in list, index * 4);
+    value = Buffer.Read32(in list, index << 2);
     return true;
 }
 
 public bool Set(ref buffer list, i32 index, i32 value) {
     if (index < 0 || index >= Count(in list)) { return false; }
-    Buffer.Write32(ref list, index * 4, value);
+    Buffer.Write32(ref list, index << 2, value);
     return true;
 }
 
@@ -34,8 +34,8 @@ public bool Add(ref buffer list, i32 value) {
     i32 count = Count(in list);
     i32 capacity = Capacity(in list);
     if (count < 0 || count == capacity) { return false; }
-    Buffer.Write32(ref list, count * 4, value);
-    Buffer.Write32(ref list, capacity * 4, count + 1);
+    Buffer.Write32(ref list, count << 2, value);
+    Buffer.Write32(ref list, capacity << 2, count + 1);
     return true;
 }
 
@@ -44,10 +44,10 @@ public bool RemoveAt(ref buffer list, i32 index) {
     if (index < 0 || index >= count) { return false; }
     mut i32 pos = index + 1;
     while (pos < count) {
-        i32 value = Buffer.Read32(in list, pos * 4);
-        Buffer.Write32(ref list, pos * 4 - 4, value);
+        i32 value = Buffer.Read32(in list, pos << 2);
+        Buffer.Write32(ref list, (pos << 2) - 4, value);
         pos += 1;
     }
-    Buffer.Write32(ref list, Capacity(in list) * 4, count - 1);
+    Buffer.Write32(ref list, Capacity(in list) << 2, count - 1);
     return true;
 }

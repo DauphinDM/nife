@@ -1,0 +1,31 @@
+using std;
+using Json;
+using Utf8;
+
+public i32 Main() {
+    i32 size = 2000000;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = 32;
+        i += 1;
+    }
+    data[0] = 91;
+    mut i32 pos = 1;
+    mut i32 count = 0;
+    while (count < 300000) {
+        data[pos] = 49;
+        data[pos + 1] = 44;
+        pos += 2;
+        count += 1;
+    }
+    data[pos - 1] = 93;
+    mut i32 runs = 0;
+    mut bool ok = true;
+    while (runs < 5) {
+        ok = ok && Json.IsValidBytes(in data);
+        runs += 1;
+    }
+    Console.WriteLine(ok);
+    return 0;
+}

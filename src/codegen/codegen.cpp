@@ -4,6 +4,7 @@
 #include "codegen/runtime.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -87,6 +88,10 @@ private:
         asm_.movStore(src, x64::Reg::RBP, slotDisp(slot), true);
     }
 
+    void storeSlotTyped(x64::Reg src, int slot, Type t) {
+        asm_.movStore(src, x64::Reg::RBP, slotDisp(slot), is64Bit(t));
+    }
+
     int spill() {
         const int slot = nextSlot_++;
         maxSlots_ = std::max(maxSlots_, nextSlot_);
@@ -105,7 +110,7 @@ private:
             } else {
                 asm_.movRr(x64::Reg::RAX, argReg(target_, loc.reg), is64Bit(loc.type));
             }
-            storeSlot(x64::Reg::RAX, p.slot);
+            storeSlotTyped(x64::Reg::RAX, p.slot, p.mode == Mode::Value ? p.type : Type::U64);
         }
     }
 
@@ -118,6 +123,342 @@ private:
             case TokenKind::PercentEq: return TokenKind::Percent;
             default: return k;
         }
+    }
+
+    bool isLeaf(const Expr& e) const {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
+            case Expr::Kind::BoolLit:
+            case Expr::Kind::StringLit:
+                return true;
+            case Expr::Kind::Var:
+                return !e.take;
+            default:
+                return false;
+        }
+    }
+
+    bool isPure(const Expr& e) const {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
+            case Expr::Kind::BoolLit:
+            case Expr::Kind::StringLit:
+                return true;
+            case Expr::Kind::Var:
+                return !e.take;
+            case Expr::Kind::Unary:
+            case Expr::Kind::Cast:
+                return e.a && isPure(*e.a);
+            case Expr::Kind::Binary:
+                return e.a && e.b && isPure(*e.a) && isPure(*e.b);
+            case Expr::Kind::Ternary:
+                return e.a && e.b && e.c && isPure(*e.a) && isPure(*e.b) && isPure(*e.c);
+            default:
+                return false;
+        }
+    }
+
+    void emitLeaf(x64::Reg dst, const Expr& e) {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
+                if (is64Bit(e.type)) asm_.movRi(dst, e.intValue, true);
+                else asm_.movRi(dst, e.intValue & 0xFFFFFFFFULL, false);
+                break;
+            case Expr::Kind::BoolLit:
+                asm_.movRi(dst, e.boolValue ? 1 : 0, false);
+                break;
+            case Expr::Kind::StringLit:
+                asm_.leaString(dst, e.name);
+                break;
+            case Expr::Kind::Var:
+                if (e.indirect && e.type != Type::Buffer) {
+                    loadSlot(dst, e.symbol, Type::U64);
+                    asm_.movLoad(dst, dst, 0, is64Bit(e.type));
+                } else {
+                    loadSlot(dst, e.symbol, e.type);
+                }
+                break;
+            default:
+                throw std::logic_error("non-leaf operand");
+        }
+    }
+
+    void placeArg(const ArgLocation& loc, int slot, bool inRax) {
+        if (loc.stackOffset >= 0) {
+            if (!inRax) loadSlot(x64::Reg::RAX, slot, Type::U64);
+            asm_.movStore(x64::Reg::RAX, x64::Reg::RSP, loc.stackOffset, true);
+        } else if (isFloat(loc.type)) {
+            if (!inRax) loadSlot(x64::Reg::RAX, slot, loc.type);
+            toXmm(asm_, loc.reg, x64::Reg::RAX, loc.type);
+        } else if (inRax) {
+            asm_.movRr(argReg(target_, loc.reg), x64::Reg::RAX, is64Bit(loc.type));
+        } else {
+            loadSlot(argReg(target_, loc.reg), slot, loc.type);
+        }
+    }
+
+    static bool isImmediateBinary(TokenKind op) {
+        switch (op) {
+            case TokenKind::Plus:
+            case TokenKind::Minus:
+            case TokenKind::Star:
+            case TokenKind::Amp:
+            case TokenKind::Pipe:
+            case TokenKind::Caret:
+            case TokenKind::LtLt:
+            case TokenKind::GtGt:
+            case TokenKind::EqEq:
+            case TokenKind::BangEq:
+            case TokenKind::Lt:
+            case TokenKind::Le:
+            case TokenKind::Gt:
+            case TokenKind::Ge:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static bool immediate32(const Expr& e, Type t, std::uint32_t& bits) {
+        if (e.kind != Expr::Kind::IntLit) return false;
+        if (is64Bit(t)) {
+            if (e.intValue > 0x7FFFFFFFULL) return false;
+        } else if (e.intValue > 0xFFFFFFFFULL) {
+            return false;
+        }
+        bits = static_cast<std::uint32_t>(e.intValue);
+        return true;
+    }
+
+    static x64::Cond comparisonCond(TokenKind op, bool sgn) {
+        switch (op) {
+            case TokenKind::EqEq: return x64::Cond::E;
+            case TokenKind::BangEq: return x64::Cond::NE;
+            case TokenKind::Lt: return sgn ? x64::Cond::L : x64::Cond::B;
+            case TokenKind::Le: return sgn ? x64::Cond::LE : x64::Cond::BE;
+            case TokenKind::Gt: return sgn ? x64::Cond::G : x64::Cond::A;
+            case TokenKind::Ge: return sgn ? x64::Cond::GE : x64::Cond::AE;
+            default: return x64::Cond::E;
+        }
+    }
+
+    static x64::Cond inverseCond(x64::Cond c) {
+        switch (c) {
+            case x64::Cond::E: return x64::Cond::NE;
+            case x64::Cond::NE: return x64::Cond::E;
+            case x64::Cond::L: return x64::Cond::GE;
+            case x64::Cond::LE: return x64::Cond::G;
+            case x64::Cond::G: return x64::Cond::LE;
+            case x64::Cond::GE: return x64::Cond::L;
+            case x64::Cond::B: return x64::Cond::AE;
+            case x64::Cond::BE: return x64::Cond::A;
+            case x64::Cond::A: return x64::Cond::BE;
+            case x64::Cond::AE: return x64::Cond::B;
+        }
+        return x64::Cond::NE;
+    }
+
+    void emitBinaryImmediate(TokenKind op, Type operandType, std::uint32_t bits) {
+        const bool w = is64Bit(operandType);
+        const bool sgn = isSigned(operandType);
+        const auto imm = static_cast<std::int32_t>(bits);
+        switch (op) {
+            case TokenKind::Plus: asm_.addImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::Minus: asm_.subImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::Star: asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, imm, w); return;
+            case TokenKind::Amp: asm_.andImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::Pipe: asm_.orImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::Caret: asm_.xorImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::LtLt: asm_.shiftImm(x64::ShiftOp::Shl, x64::Reg::RAX, bits & 0xFF, w); return;
+            case TokenKind::GtGt:
+                asm_.shiftImm(sgn ? x64::ShiftOp::Sar : x64::ShiftOp::Shr, x64::Reg::RAX, bits & 0xFF, w);
+                return;
+            default:
+                break;
+        }
+        asm_.cmpImm(x64::Reg::RAX, imm, w);
+        asm_.setccAl(comparisonCond(op, sgn));
+    }
+
+    static bool powerOfTwo(std::uint64_t value, Type t, int& shift) {
+        if (value == 0) return false;
+        if (t == Type::I32 || t == Type::U32) {
+            if (value > 0x80000000ULL) return false;
+        }
+        if ((value & (value - 1)) != 0) return false;
+        shift = std::countr_zero(value);
+        return true;
+    }
+
+    void emitDivModPowerOfTwo(TokenKind op, Type t, int shift) {
+        const bool w = is64Bit(t);
+        const bool sgn = isSigned(t);
+        if (shift == 0) {
+            if (op == TokenKind::Percent) asm_.movRi(x64::Reg::RAX, 0, false);
+            return;
+        }
+        if (!sgn) {
+            if (op == TokenKind::Slash) {
+                asm_.shiftImm(x64::ShiftOp::Shr, x64::Reg::RAX, static_cast<std::uint8_t>(shift), w);
+            } else {
+                const std::uint64_t mask = (std::uint64_t{1} << shift) - 1;
+                if (w && mask > 0x7FFFFFFFULL) {
+                    asm_.movRi(x64::Reg::R10, mask, true);
+                    asm_.andRr(x64::Reg::RAX, x64::Reg::R10, true);
+                } else {
+                    asm_.andImm(x64::Reg::RAX, static_cast<std::int32_t>(mask), w);
+                }
+            }
+            return;
+        }
+        if (op == TokenKind::Percent) asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+        if (w) asm_.cqo(); else asm_.cdq();
+        const std::uint64_t mask = (std::uint64_t{1} << shift) - 1;
+        if (w) {
+            if (mask > 0x7FFFFFFFULL) {
+                asm_.movRi(x64::Reg::R10, mask, true);
+                asm_.andRr(x64::Reg::RDX, x64::Reg::R10, true);
+            } else {
+                asm_.andImm(x64::Reg::RDX, static_cast<std::int32_t>(mask), true);
+            }
+        } else {
+            asm_.andImm(x64::Reg::RDX, static_cast<std::int32_t>(mask), false);
+        }
+        asm_.addRr(x64::Reg::RAX, x64::Reg::RDX, w);
+        asm_.shiftImm(x64::ShiftOp::Sar, x64::Reg::RAX, static_cast<std::uint8_t>(shift), w);
+        if (op == TokenKind::Percent) {
+            asm_.shiftImm(x64::ShiftOp::Shl, x64::Reg::RAX, static_cast<std::uint8_t>(shift), w);
+            asm_.subRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            asm_.movRr(x64::Reg::RAX, x64::Reg::RCX, w);
+        }
+    }
+
+    bool emitInlineBufferAccess(Expr& e, bool write, bool word) {
+        if (e.args.size() != (write ? 3u : 2u)) return false;
+        const Expr& base = *e.args[0];
+        if (base.kind != Expr::Kind::Var || base.type != Type::Buffer || base.take) return false;
+        if (write) {
+            genExpr(*e.args[1]);
+            const int indexSlot = spill();
+            genExpr(*e.args[2]);
+            asm_.movRr(x64::Reg::RDX, x64::Reg::RAX, false);
+            loadSlot(x64::Reg::RAX, indexSlot, Type::I32);
+        } else {
+            genExpr(*e.args[1]);
+        }
+        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, false);
+        loadSlot(x64::Reg::R10, base.symbol, Type::Buffer);
+        asm_.lea(x64::Reg::RAX, x64::Reg::R11, word ? 4 : 1);
+        asm_.movLoad(x64::Reg::R8, x64::Reg::R10, -8, true);
+        asm_.cmpRr(x64::Reg::RAX, x64::Reg::R8, true);
+        const auto invalid = asm_.newLabel();
+        const auto done = asm_.newLabel();
+        asm_.jccLabel(x64::Cond::A, invalid);
+        asm_.addRr(x64::Reg::R10, x64::Reg::R11, true);
+        if (write) {
+            if (word) asm_.movStore(x64::Reg::RDX, x64::Reg::R10, 0, false);
+            else asm_.movStore8(x64::Reg::RDX, x64::Reg::R10, 0);
+        } else {
+            if (word) asm_.movLoad(x64::Reg::RAX, x64::Reg::R10, 0, false);
+            else asm_.movLoad8(x64::Reg::RAX, x64::Reg::R10, 0);
+        }
+        asm_.jmpLabel(done);
+        asm_.bind(invalid);
+        maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+        asm_.callSymbol("$Buffer.BoundsFail");
+        asm_.bind(done);
+        return true;
+    }
+
+    bool emitIntComparison(Expr& e, x64::Cond& condition) {
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) return false;
+        if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq && e.op != TokenKind::Lt &&
+            e.op != TokenKind::Le && e.op != TokenKind::Gt && e.op != TokenKind::Ge) return false;
+        const Type operandType = e.a->type != Type::Error ? e.a->type : e.b->type;
+        if (!isInteger(operandType)) return false;
+        const bool w = is64Bit(operandType);
+        const bool sgn = isSigned(operandType);
+        std::uint32_t bits = 0;
+        if (immediate32(*e.b, operandType, bits)) {
+            genExpr(*e.a);
+            asm_.cmpImm(x64::Reg::RAX, static_cast<std::int32_t>(bits), w);
+            condition = comparisonCond(e.op, sgn);
+            return true;
+        }
+        if (isLeaf(*e.b)) {
+            genExpr(*e.a);
+            emitLeaf(x64::Reg::RCX, *e.b);
+        } else if (isLeaf(*e.a) && isPure(*e.b)) {
+            genExpr(*e.b);
+            asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            emitLeaf(x64::Reg::RAX, *e.a);
+        } else {
+            genExpr(*e.a);
+            const int temp = spill();
+            genExpr(*e.b);
+            asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            loadSlot(x64::Reg::RAX, temp, operandType);
+        }
+        asm_.cmpRr(x64::Reg::RAX, x64::Reg::RCX, w);
+        condition = comparisonCond(e.op, sgn);
+        return true;
+    }
+
+    void emitConditionJumpFalse(Expr& e, std::uint32_t label) {
+        if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
+            emitConditionJumpFalse(*e.a, label);
+            emitConditionJumpFalse(*e.b, label);
+            return;
+        }
+        if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::PipePipe) {
+            const auto pass = asm_.newLabel();
+            emitConditionJumpTrue(*e.a, pass);
+            emitConditionJumpFalse(*e.b, label);
+            asm_.bind(pass);
+            return;
+        }
+        if (e.kind == Expr::Kind::Unary && e.a && e.op == TokenKind::Bang) {
+            emitConditionJumpTrue(*e.a, label);
+            return;
+        }
+        x64::Cond condition = x64::Cond::NE;
+        if (emitIntComparison(e, condition)) {
+            asm_.jccLabel(inverseCond(condition), label);
+            return;
+        }
+        genExpr(e);
+        asm_.testRr(x64::Reg::RAX, false);
+        asm_.jzLabel(label);
+    }
+
+    void emitConditionJumpTrue(Expr& e, std::uint32_t label) {
+        if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::PipePipe) {
+            emitConditionJumpTrue(*e.a, label);
+            emitConditionJumpTrue(*e.b, label);
+            return;
+        }
+        if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
+            const auto fail = asm_.newLabel();
+            emitConditionJumpFalse(*e.a, fail);
+            emitConditionJumpTrue(*e.b, label);
+            asm_.bind(fail);
+            return;
+        }
+        if (e.kind == Expr::Kind::Unary && e.a && e.op == TokenKind::Bang) {
+            emitConditionJumpFalse(*e.a, label);
+            return;
+        }
+        x64::Cond condition = x64::Cond::NE;
+        if (emitIntComparison(e, condition)) {
+            asm_.jccLabel(condition, label);
+            return;
+        }
+        genExpr(e);
+        asm_.testRr(x64::Reg::RAX, false);
+        asm_.jnzLabel(label);
     }
 
     void emitBinaryOp(TokenKind op, Type operandType) {
@@ -188,7 +529,7 @@ private:
                 genExpr(*e.a);
                 if (isFloat(e.type) || isFloat(e.a->type)) emitFloatCast(asm_, e.a->type, e.type);
                 else if (is64Bit(e.type) && e.a->type == Type::I32) asm_.movsxd(x64::Reg::RAX, x64::Reg::RAX);
-                else if (!is64Bit(e.type) || !is64Bit(e.a->type)) asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                else if (!is64Bit(e.type) && e.a->type != e.type) asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
                 break;
             case Expr::Kind::Var:
                 if (e.indirect && e.type != Type::Buffer) {
@@ -199,7 +540,7 @@ private:
                 }
                 if (e.take) {
                     asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
-                    storeSlot(x64::Reg::RCX, e.symbol);
+                    storeSlotTyped(x64::Reg::RCX, e.symbol, e.type);
                 }
                 break;
             case Expr::Kind::Unary: {
@@ -209,7 +550,7 @@ private:
                     asm_.xorRr(x64::Reg::RAX, x64::Reg::RCX, is64Bit(e.type));
                 } else if (e.op == TokenKind::Minus) asm_.negR(x64::Reg::RAX, is64Bit(e.type));
                 else if (e.op == TokenKind::Tilde) asm_.notR(x64::Reg::RAX, is64Bit(e.type));
-                else if (e.op == TokenKind::Bang) asm_.xorEaxImm32(1);
+                else if (e.op == TokenKind::Bang) asm_.xorImm(x64::Reg::RAX, 1, false);
                 break;
             }
             case Expr::Kind::Binary: {
@@ -248,12 +589,34 @@ private:
                 Type operandType = e.a->type != Type::Error ? e.a->type : e.b->type;
                 if (operandType == Type::Error || operandType == Type::Void) operandType = Type::I32;
                 const bool w = is64Bit(operandType);
-                genExpr(*e.a);
-                const int temp = spill();
-                genExpr(*e.b);
-                asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
-                loadSlot(x64::Reg::RAX, temp, operandType);
-                emitBinaryOp(e.op, operandType);
+                std::uint32_t bits = 0;
+                bool emittedImmediate = false;
+                int shift = 0;
+                if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
+                    e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, operandType, shift)) {
+                    genExpr(*e.a);
+                    emitDivModPowerOfTwo(e.op, operandType, shift);
+                    emittedImmediate = true;
+                } else if (isInteger(operandType) && isImmediateBinary(e.op) &&
+                    immediate32(*e.b, operandType, bits)) {
+                    genExpr(*e.a);
+                    emitBinaryImmediate(e.op, operandType, bits);
+                    emittedImmediate = true;
+                } else if (isLeaf(*e.b)) {
+                    genExpr(*e.a);
+                    emitLeaf(x64::Reg::RCX, *e.b);
+                } else if (isLeaf(*e.a) && isPure(*e.b)) {
+                    genExpr(*e.b);
+                    asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+                    emitLeaf(x64::Reg::RAX, *e.a);
+                } else {
+                    genExpr(*e.a);
+                    const int temp = spill();
+                    genExpr(*e.b);
+                    asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+                    loadSlot(x64::Reg::RAX, temp, operandType);
+                }
+                if (!emittedImmediate) emitBinaryOp(e.op, operandType);
                 break;
             }
             case Expr::Kind::Assign: {
@@ -262,47 +625,116 @@ private:
                     genExpr(*e.b);
                 } else {
                     const Type t = e.a->type;
-                    genExpr(*e.a);
-                    const int temp = spill();
-                    genExpr(*e.b);
-                    asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
-                    loadSlot(x64::Reg::RAX, temp, t);
-                    emitBinaryOp(compoundOp(e.op), t);
+                    std::uint32_t bits = 0;
+                    const TokenKind op = compoundOp(e.op);
+                    bool emittedImmediate = false;
+                    int shift = 0;
+                    if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
+                        e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, t, shift)) {
+                        genExpr(*e.a);
+                        emitDivModPowerOfTwo(op, t, shift);
+                        emittedImmediate = true;
+                    } else if (isInteger(t) && (op == TokenKind::Plus || op == TokenKind::Minus ||
+                                         op == TokenKind::Star) &&
+                        immediate32(*e.b, t, bits)) {
+                        genExpr(*e.a);
+                        emitBinaryImmediate(op, t, bits);
+                        emittedImmediate = true;
+                    } else if (isLeaf(*e.b)) {
+                        genExpr(*e.a);
+                        emitLeaf(x64::Reg::RCX, *e.b);
+                    } else if (isLeaf(*e.a) && isPure(*e.b)) {
+                        genExpr(*e.b);
+                        asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
+                        emitLeaf(x64::Reg::RAX, *e.a);
+                    } else {
+                        genExpr(*e.a);
+                        const int temp = spill();
+                        genExpr(*e.b);
+                        asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
+                        loadSlot(x64::Reg::RAX, temp, t);
+                    }
+                    if (!emittedImmediate) emitBinaryOp(op, t);
                 }
                 if (e.a->indirect && e.a->type != Type::Buffer) {
                     loadSlot(x64::Reg::RCX, slot, Type::U64);
                     asm_.movStore(x64::Reg::RAX, x64::Reg::RCX, 0, is64Bit(e.a->type));
                 } else {
-                    storeSlot(x64::Reg::RAX, slot);
+                    storeSlotTyped(x64::Reg::RAX, slot, e.a->type);
                 }
                 break;
             }
             case Expr::Kind::Call: {
-                for (auto& arg : e.args) {
-                    if (arg->mode != Mode::Value && arg->type != Type::Buffer) {
-                        if (arg->indirect) loadSlot(x64::Reg::RAX, arg->symbol, Type::U64);
-                        else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg->symbol));
-                    } else {
-                        genExpr(*arg);
-                    }
-                    spill();
+                if (e.builtin == "$Str.Length" && e.args.size() == 1 &&
+                    e.args[0]->kind == Expr::Kind::StringLit) {
+                    asm_.movRi(x64::Reg::RAX, e.args[0]->name.size(), false);
+                    break;
                 }
+                if (e.builtin == "$Str.ByteAt" && e.args.size() == 2 &&
+                    e.args[0]->kind == Expr::Kind::StringLit && e.args[1]->kind == Expr::Kind::IntLit &&
+                    e.args[1]->intValue < e.args[0]->name.size()) {
+                    asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
+                        e.args[0]->name[static_cast<std::size_t>(e.args[1]->intValue)]), false);
+                    break;
+                }
+                if (e.builtin == "$Buffer.Length" && e.args.size() == 1 &&
+                    e.args[0]->kind == Expr::Kind::Var && e.args[0]->type == Type::Buffer &&
+                    !e.args[0]->take) {
+                    loadSlot(x64::Reg::RAX, e.args[0]->symbol, Type::Buffer);
+                    asm_.movLoad(x64::Reg::RAX, x64::Reg::RAX, -8, false);
+                    break;
+                }
+                if (e.builtin == "$Buffer.Pointer" && e.args.size() == 1 &&
+                    e.args[0]->kind == Expr::Kind::Var && e.args[0]->type == Type::Buffer &&
+                    !e.args[0]->take) {
+                    loadSlot(x64::Reg::RAX, e.args[0]->symbol, Type::Buffer);
+                    break;
+                }
+                if (e.builtin == "$Buffer.ReadByte" && emitInlineBufferAccess(e, false, false)) break;
+                if (e.builtin == "$Buffer.WriteByte" && emitInlineBufferAccess(e, true, false)) break;
+                if (e.builtin == "$Buffer.Read32" && emitInlineBufferAccess(e, false, true)) break;
+                if (e.builtin == "$Buffer.Write32" && emitInlineBufferAccess(e, true, true)) break;
                 ArgLayout layout{target_, shadowSpace()};
-                for (unsigned i = 0; i < e.args.size(); ++i) {
-                    const int slot = base + static_cast<int>(i);
-                    const Expr& arg = *e.args[i];
-                    const auto loc = layout.next(arg.type, arg.mode);
-                    if (loc.stackOffset >= 0) {
-                        loadSlot(x64::Reg::RAX, slot, Type::U64);
-                        asm_.movStore(x64::Reg::RAX, x64::Reg::RSP, loc.stackOffset, true);
-                    } else if (isFloat(loc.type)) {
-                        loadSlot(x64::Reg::RAX, slot, loc.type);
-                        toXmm(asm_, loc.reg, x64::Reg::RAX, loc.type);
-                    } else {
-                        loadSlot(argReg(target_, loc.reg), slot, loc.type);
+                std::vector<ArgLocation> locations;
+                locations.reserve(e.args.size());
+                for (const auto& arg : e.args) locations.push_back(layout.next(arg->type, arg->mode));
+                maxOutgoing_ = std::max(maxOutgoing_, layout.outgoing);
+                bool allLeaves = true;
+                for (const auto& arg : e.args) {
+                    if (arg->mode != Mode::Value && arg->type != Type::Buffer) {
+                        if (arg->kind != Expr::Kind::Var || arg->symbol < 0) { allLeaves = false; break; }
+                    } else if (!isLeaf(*arg)) {
+                        allLeaves = false;
+                        break;
                     }
                 }
-                maxOutgoing_ = std::max(maxOutgoing_, layout.outgoing);
+                if (allLeaves && !e.args.empty()) {
+                    for (std::size_t i = 0; i < e.args.size(); ++i) {
+                        const Expr& arg = *e.args[i];
+                        if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
+                            if (arg.indirect) loadSlot(x64::Reg::RAX, arg.symbol, Type::U64);
+                            else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg.symbol));
+                        } else {
+                            emitLeaf(x64::Reg::RAX, arg);
+                        }
+                        placeArg(locations[i], 0, true);
+                    }
+                } else {
+                    for (std::size_t i = 0; i < e.args.size(); ++i) {
+                        auto& arg = *e.args[i];
+                        if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
+                            if (arg.indirect) loadSlot(x64::Reg::RAX, arg.symbol, Type::U64);
+                            else asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(arg.symbol));
+                        } else {
+                            genExpr(arg);
+                        }
+                        if (i + 1 < e.args.size()) spill();
+                    }
+                    for (std::size_t i = e.args.size(); i-- > 0;) {
+                        const int slot = base + static_cast<int>(i);
+                        placeArg(locations[i], slot, i + 1 == e.args.size());
+                    }
+                }
                 if (!e.builtin.empty()) {
                     asm_.callSymbol(e.builtin);
                 } else {
@@ -362,7 +794,7 @@ private:
                 break;
             case Stmt::Kind::VarDecl:
                 genExpr(*s.expr);
-                storeSlot(x64::Reg::RAX, s.localSlot);
+                storeSlotTyped(x64::Reg::RAX, s.localSlot, s.declaredType != Type::Error ? s.declaredType : s.expr->type);
                 if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
                 break;
             case Stmt::Kind::ExprStmt:
@@ -379,12 +811,10 @@ private:
                 leaveFrame(asm_);
                 break;
             case Stmt::Kind::If: {
-                genExpr(*s.expr);
-                asm_.testRr(x64::Reg::RAX, false);
                 if (s.elseBranch) {
                     const std::uint32_t elseLabel = asm_.newLabel();
                     const std::uint32_t endLabel = asm_.newLabel();
-                    asm_.jzLabel(elseLabel);
+                    emitConditionJumpFalse(*s.expr, elseLabel);
                     genScope(*s.thenBranch);
                     asm_.jmpLabel(endLabel);
                     asm_.bind(elseLabel);
@@ -392,7 +822,7 @@ private:
                     asm_.bind(endLabel);
                 } else {
                     const std::uint32_t endLabel = asm_.newLabel();
-                    asm_.jzLabel(endLabel);
+                    emitConditionJumpFalse(*s.expr, endLabel);
                     genScope(*s.thenBranch);
                     asm_.bind(endLabel);
                 }
@@ -402,9 +832,7 @@ private:
                 const std::uint32_t condLabel = asm_.newLabel();
                 const std::uint32_t endLabel = asm_.newLabel();
                 asm_.bind(condLabel);
-                genExpr(*s.expr);
-                asm_.testRr(x64::Reg::RAX, false);
-                asm_.jzLabel(endLabel);
+                emitConditionJumpFalse(*s.expr, endLabel);
                 loops_.push_back({endLabel, condLabel, owners_.size()});
                 genScope(*s.thenBranch);
                 loops_.pop_back();

@@ -1,0 +1,23 @@
+using std;
+using Base64;
+using Bytes;
+
+public i32 Main() {
+    i32 size = 3000000;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        Buffer.WriteByte(ref data, i, (i * 13) & 255);
+        i += 1;
+    }
+    buffer encoded = Base64.Encode(in data);
+    mut buffer decoded = Buffer.New(size);
+    mut i32 total = 0;
+    mut i32 runs = 0;
+    while (runs < 3) {
+        total += Base64.TryDecode(in encoded, ref decoded);
+        runs += 1;
+    }
+    Console.WriteLine(Bytes.Compare(in data, in decoded));
+    return 0;
+}

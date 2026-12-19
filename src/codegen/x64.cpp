@@ -45,9 +45,16 @@ void Assembler::modrmReg(int regField, int rmField) {
 
 void Assembler::modrmMem(int regField, Reg base, std::int32_t disp) {
     const int rm = regNum(base) & 7;
-    u8(static_cast<std::uint8_t>(0x80 | ((regField & 7) << 3) | rm));
+    int mod = 2;
+    if (disp == 0 && rm != 5) mod = 0;
+    else if (disp >= -128 && disp <= 127) mod = 1;
+    u8(static_cast<std::uint8_t>((mod << 6) | ((regField & 7) << 3) | rm));
     if (rm == 4) u8(0x24);
-    u32(static_cast<std::uint32_t>(disp));
+    if (mod == 1) {
+        u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
+    } else if (mod == 2) {
+        u32(static_cast<std::uint32_t>(disp));
+    }
 }
 
 void Assembler::patchU32(std::uint32_t offset, std::uint32_t v) {
@@ -143,7 +150,12 @@ void Assembler::subRspImm8(std::uint8_t imm) {
 }
 
 void Assembler::subRspImm32(std::uint32_t imm) {
-    u8(0x48); u8(0x81); u8(0xEC); u32(imm);
+    u8(0x48);
+    if (imm <= 127) {
+        u8(0x83); u8(0xEC); u8(static_cast<std::uint8_t>(imm));
+    } else {
+        u8(0x81); u8(0xEC); u32(imm);
+    }
 }
 
 void Assembler::movRr(Reg dst, Reg src, bool is64) {
@@ -153,13 +165,24 @@ void Assembler::movRr(Reg dst, Reg src, bool is64) {
 }
 
 void Assembler::movRi(Reg dst, std::uint64_t imm, bool is64) {
-    rex(is64, false, false, (regNum(dst) & 8) != 0);
-    u8(static_cast<std::uint8_t>(0xB8 + (regNum(dst) & 7)));
-    if (is64) {
-        for (int i = 0; i < 8; ++i) u8(static_cast<std::uint8_t>(imm >> (8 * i)));
-    } else {
+    const bool high = (regNum(dst) & 8) != 0;
+    if (!is64 || imm <= 0xFFFFFFFFULL) {
+        rex(false, false, false, high);
+        u8(static_cast<std::uint8_t>(0xB8 + (regNum(dst) & 7)));
         u32(static_cast<std::uint32_t>(imm));
+        return;
     }
+    const auto signedImm = static_cast<std::int64_t>(imm);
+    if (signedImm >= -2147483648LL && signedImm <= 2147483647LL) {
+        rex(true, false, false, high);
+        u8(0xC7);
+        modrmReg(0, regNum(dst));
+        u32(static_cast<std::uint32_t>(imm));
+        return;
+    }
+    rex(true, false, false, high);
+    u8(static_cast<std::uint8_t>(0xB8 + (regNum(dst) & 7)));
+    for (int i = 0; i < 8; ++i) u8(static_cast<std::uint8_t>(imm >> (8 * i)));
 }
 
 void Assembler::movLoad(Reg dst, Reg base, std::int32_t disp, bool is64) {
@@ -284,6 +307,49 @@ void Assembler::shiftCl(ShiftOp op, Reg dst, bool is64) {
     rex(is64, false, false, (regNum(dst) & 8) != 0);
     u8(0xD3);
     modrmReg(ext, regNum(dst));
+}
+
+void Assembler::aluImm(Reg dst, int ext, std::int32_t imm, bool is64) {
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    if (imm >= -128 && imm <= 127) {
+        u8(0x83);
+        modrmReg(ext, regNum(dst));
+        u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(imm)));
+    } else {
+        u8(0x81);
+        modrmReg(ext, regNum(dst));
+        u32(static_cast<std::uint32_t>(imm));
+    }
+}
+
+void Assembler::addImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 0, imm, is64); }
+void Assembler::orImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 1, imm, is64); }
+void Assembler::andImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 4, imm, is64); }
+void Assembler::subImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 5, imm, is64); }
+void Assembler::xorImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 6, imm, is64); }
+void Assembler::cmpImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 7, imm, is64); }
+
+void Assembler::imulImm(Reg dst, Reg src, std::int32_t imm, bool is64) {
+    rex(is64, (regNum(dst) & 8) != 0, false, (regNum(src) & 8) != 0);
+    if (imm >= -128 && imm <= 127) {
+        u8(0x6B);
+        modrmReg(regNum(dst), regNum(src));
+        u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(imm)));
+    } else {
+        u8(0x69);
+        modrmReg(regNum(dst), regNum(src));
+        u32(static_cast<std::uint32_t>(imm));
+    }
+}
+
+void Assembler::shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64) {
+    int ext = 4;
+    if (op == ShiftOp::Shr) ext = 5;
+    if (op == ShiftOp::Sar) ext = 7;
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    u8(0xC1);
+    modrmReg(ext, regNum(dst));
+    u8(count);
 }
 
 void Assembler::setccAl(Cond cond) {

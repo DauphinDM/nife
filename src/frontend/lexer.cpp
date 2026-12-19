@@ -6,8 +6,8 @@
 
 namespace nife {
 
-Lexer::Lexer(std::string source, Diagnostics& diagnostics)
-    : source_(std::move(source)), diags_(diagnostics) {}
+Lexer::Lexer(std::string_view source, Diagnostics& diagnostics)
+    : source_(source), diags_(diagnostics) {}
 
 bool Lexer::atEnd() const { return pos_ >= source_.size(); }
 
@@ -64,8 +64,8 @@ Token Lexer::lexIdentifierOrKeyword() {
         if (!std::isalnum(c) && c != '_') break;
         advance();
     }
-    t.text = source_.substr(start, pos_ - start);
-    static const std::unordered_map<std::string, TokenKind> keywords = {
+    t.text = std::string(source_.substr(start, pos_ - start));
+    static const std::unordered_map<std::string_view, TokenKind> keywords = {
         {"namespace", TokenKind::Namespace}, {"using", TokenKind::Using},
         {"public", TokenKind::Public}, {"private", TokenKind::Private},
         {"export", TokenKind::Export},
@@ -154,7 +154,7 @@ Token Lexer::lexNumber() {
         }
     } else {
         t.kind = TokenKind::Integer;
-        t.text = source_.substr(start, pos_ - start);
+        t.text = std::string(source_.substr(start, pos_ - start));
         t.intValue = value;
         t.intOverflow = overflow;
     }
@@ -218,6 +218,7 @@ Token Lexer::lexString() {
 
 std::vector<Token> Lexer::lex() {
     std::vector<Token> tokens;
+    tokens.reserve(source_.size() / 8 + 16);
     for (;;) {
         skipSpaceAndComments();
         if (atEnd()) {
@@ -245,7 +246,7 @@ std::vector<Token> Lexer::lex() {
         t.loc = {line_, col_, pos_};
         auto emit = [&](TokenKind kind, std::size_t len) {
             t.kind = kind;
-            t.text = source_.substr(pos_, len);
+            t.text = std::string(source_.substr(pos_, len));
             for (std::size_t i = 0; i < len; ++i) advance();
             tokens.push_back(std::move(t));
         };

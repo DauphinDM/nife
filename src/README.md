@@ -30,7 +30,7 @@ The driver locates `share/nife/lib` relative to the compiler, not the applicatio
 
 The frontend checks names, types, mutability, buffer ownership and borrows, unsafe-call rules, return paths, and the scalar-only rules for `export` functions.
 
-Code generation keeps function values in stack slots. Calls follow the target ABI: System V AMD64 on Linux and Windows x64 on Windows, including floating-point register arguments. Temporary slots are reused between expressions to keep frames small, and larger frames get stack probes on Windows. Normally only runtime routines that are actually reachable from `Main` are emitted. With `--shared`, `Main` is not required, the reachable graph starts at every `export` function, and a small `mov eax, 1; ret` stub occupies the entry slot for the PE loader.
+Code generation keeps persistent locals in stack slots, but takes fast paths for leaf and pure operands, immediate ALU operations and comparisons, power-of-two division/modulo, fused boolean branches, leaf call arguments, and inline bounds-checked buffer accesses. Calls follow the target ABI: System V AMD64 on Linux and Windows x64 on Windows, including floating-point register arguments. Stack displacements use short encodings, small immediates use compact moves, and temporary slots are reused between expressions. Frames get stack probes on Windows when needed. Normally only runtime routines actually reachable from `Main` are emitted. With `--shared`, `Main` is not required, the reachable graph starts at every `export` function, and a small `mov eax, 1; ret` stub occupies the entry slot for the PE loader.
 
 The result is a `MachineModule` containing `.text`, entry information, symbols, call fixups, import records, and export names/offsets when building a shared library. The target emitters turn that into standalone binary bytes:
 
@@ -45,7 +45,7 @@ Some built-ins have small machine-code implementations emitted into the output o
 
 - `runtime_io.cpp` handles console and file I/O, UTF-8 Windows paths, formatted integers, and booleans.
 - `runtime_args.cpp` reads UTF-8 arguments from the process stack on Linux and builds a decoded argument block on Windows.
-- `runtime_memory.cpp` implements buffer allocation, release, bounds-checked access, raw buffer addresses, and string operations.
+- `runtime_memory.cpp` implements buffer allocation, release, inline bounds failure, raw buffer addresses, and string operations (including word-at-a-time `Str.Length` scans).
 - `runtime_math.cpp` implements raw `F32`/`F64` bit-reinterpretation routines used by the float bit-cast built-ins.
 - `float.cpp` implements SSE/SSE2 scalar conversions, arithmetic, and comparisons for `f32` and `f64`.
 

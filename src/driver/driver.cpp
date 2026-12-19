@@ -159,6 +159,9 @@ std::optional<std::string> readFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     std::string data;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (!ec) data.reserve(static_cast<std::size_t>(size));
     char chunk[8192];
     while (in.read(chunk, sizeof chunk)) data.append(chunk, sizeof chunk);
     if (in.bad() || !in.eof()) return std::nullopt;

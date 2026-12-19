@@ -1,10 +1,16 @@
 namespace Base64;
 using std;
 
+private i32 Char(i32 value) {
+    if (value < 26) { return value + 65; }
+    if (value < 52) { return value + 71; }
+    if (value < 62) { return value - 4; }
+    return value == 62 ? 43 : 47;
+}
+
 public buffer Encode(in buffer data) {
     i32 length = Buffer.Length(in data);
     if (length > 2147483647 / 4 * 3) { return Buffer.New(0); }
-    str alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     mut buffer result = Buffer.New((length + 2) / 3 * 4);
     mut i32 i = 0;
     mut i32 j = 0;
@@ -12,10 +18,10 @@ public buffer Encode(in buffer data) {
         i32 a = data[i];
         i32 b = i + 1 < length ? data[i + 1] : 0;
         i32 c = i + 2 < length ? data[i + 2] : 0;
-        result[j] = alphabet[a >> 2];
-        result[j + 1] = alphabet[((a & 3) << 4) | (b >> 4)];
-        result[j + 2] = i + 1 < length ? alphabet[((b & 15) << 2) | (c >> 6)] : 61;
-        result[j + 3] = i + 2 < length ? alphabet[c & 63] : 61;
+        result[j] = Char(a >> 2);
+        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
+        result[j + 2] = i + 1 < length ? Char(((b & 15) << 2) | (c >> 6)) : 61;
+        result[j + 3] = i + 2 < length ? Char(c & 63) : 61;
         i += 3;
         j += 4;
     }

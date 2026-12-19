@@ -40,6 +40,19 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 
 The runners put build products in temporary directories. They do not modify source files.
 
+## Benchmarks
+
+`tests/bench.py` builds deterministic Nife fixtures from `tests/bench/` and the `landscape`, `terrain`, and `tone` examples with `--target linux-x64`, records compile time, then times warm runs:
+
+```sh
+python3 tests/bench.py --nifec build/nifec
+python3 tests/bench.py --nifec build/nifec --filter loop,json --runs 9
+python3 tests/bench.py --nifec build/nifec --no-examples --json build/bench/results.json
+python3 tests/bench.py --list
+```
+
+It is not part of the default CTest run. Each case verifies its deterministic output (and exit status for examples); process launch overhead is included in run medians. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
+
 ## Linux, Windows, and Wine
 
 Linux target binaries run directly on a Linux host. Windows PE binaries run through Wine on Linux, or directly on Windows. If neither Wine nor Windows is available, Windows execution checks are skipped; the binaries are still compiled.

@@ -1,0 +1,16 @@
+using std;
+
+public i32 Main() {
+    mut i32 i = -10000000;
+    mut i32 sum = 0;
+    while (i < 10000000) {
+        sum += (i / 8) + (i % 8);
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    mut u32 u = 4000000000;
+    Console.WriteLine((u / 16) + (u % 16));
+    mut i64 x = -900000000000;
+    Console.WriteLine((x / 1024) + (x % 1024));
+    return 0;
+}

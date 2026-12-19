@@ -105,35 +105,73 @@ void accessBuffer(x64::Assembler& a, Target target, bool write, bool word) {
 
 void scanString(x64::Assembler& a, Target target, bool byteAt) {
     const auto ptr = argReg(target, 0);
-    const auto loop = a.newLabel();
     const auto end = a.newLabel();
     if (byteAt) {
+        const auto loop = a.newLabel();
         a.testRr(argReg(target, 1), false);
         a.jccLabel(Cond::L, end);
-    }
-    a.movRi(RAX, 0, false);
-    a.bind(loop);
-    a.movLoad8(R10, ptr, 0);
-    a.testRr(R10, false);
-    a.jzLabel(end);
-    if (byteAt) {
+        a.movRi(RAX, 0, false);
+        a.bind(loop);
+        a.movLoad8(R10, ptr, 0);
+        a.testRr(R10, false);
+        a.jzLabel(end);
         const auto next = a.newLabel();
         a.cmpRr(RAX, argReg(target, 1), false);
         a.jccLabel(Cond::NE, next);
         a.movRr(RAX, R10, false);
         a.ret();
         a.bind(next);
-    }
-    a.lea(ptr, ptr, 1);
-    a.lea(RAX, RAX, 1);
-    a.jmpLabel(loop);
-    a.bind(end);
-    if (byteAt) {
+        a.lea(ptr, ptr, 1);
+        a.lea(RAX, RAX, 1);
+        a.jmpLabel(loop);
+        a.bind(end);
         enterFrame(a, 32);
         fail(a, target, "string index out of bounds\n");
-    } else {
-        a.ret();
+        return;
     }
+    const auto alignLoop = a.newLabel();
+    const auto wordLoop = a.newLabel();
+    const auto found = a.newLabel();
+    const auto tailLoop = a.newLabel();
+    const auto finish = a.newLabel();
+    a.movRr(R9, ptr, true);
+    a.movRr(R10, ptr, true);
+    a.andImm(R10, 7, true);
+    a.testRr(R10, true);
+    a.jzLabel(wordLoop);
+    a.bind(alignLoop);
+    a.movLoad8(R10, ptr, 0);
+    a.testRr(R10, false);
+    a.jzLabel(finish);
+    a.lea(ptr, ptr, 1);
+    a.movRr(R10, ptr, true);
+    a.andImm(R10, 7, true);
+    a.testRr(R10, true);
+    a.jnzLabel(alignLoop);
+    a.bind(wordLoop);
+    a.movRi(R11, 0x0101010101010101ULL, true);
+    a.movRi(RDX, 0x8080808080808080ULL, true);
+    a.bind(found);
+    a.movLoad(R10, ptr, 0, true);
+    a.movRr(R8, R10, true);
+    a.subRr(R8, R11, true);
+    a.notR(R10, true);
+    a.andRr(R10, RDX, true);
+    a.andRr(R8, R10, true);
+    a.testRr(R8, true);
+    a.jnzLabel(tailLoop);
+    a.lea(ptr, ptr, 8);
+    a.jmpLabel(found);
+    a.bind(tailLoop);
+    a.movLoad8(R10, ptr, 0);
+    a.testRr(R10, false);
+    a.jzLabel(finish);
+    a.lea(ptr, ptr, 1);
+    a.jmpLabel(tailLoop);
+    a.bind(finish);
+    a.movRr(RAX, ptr, true);
+    a.subRr(RAX, R9, true);
+    a.ret();
 }
 
 void stringToBuffer(x64::Assembler& a, Target target) {
@@ -189,8 +227,15 @@ void compareStrings(x64::Assembler& a, Target target, bool equal) {
 
 }
 
+void boundsFail(x64::Assembler& a, Target target) {
+    enterFrame(a, 32);
+    fail(a, target, "buffer index out of bounds\n");
+}
+
 bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol) {
-    if (symbol == "$Buffer.New") {
+    if (symbol == "$Buffer.BoundsFail") {
+        boundsFail(a, target);
+    } else if (symbol == "$Buffer.New") {
         allocate(a, target);
     } else if (symbol == "$Buffer.Drop") {
         release(a, target);

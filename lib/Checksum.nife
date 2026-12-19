@@ -23,8 +23,10 @@ public u32 Adler32(in buffer data) {
     i32 length = Buffer.Length(in data);
     mut i32 i = 0;
     while (i < length) {
-        a = (a + (data[i] as u32)) % 65521;
-        b = (b + a) % 65521;
+        a = a + (data[i] as u32);
+        if (a >= 65521) { a -= 65521; }
+        b = b + a;
+        if (b >= 65521) { b -= 65521; }
         i += 1;
     }
     return (b << 16) | a;
