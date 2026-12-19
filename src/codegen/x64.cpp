@@ -436,6 +436,17 @@ void Assembler::notR(Reg dst, bool is64) {
     modrmReg(2, regNum(dst));
 }
 
+void Assembler::bitImm(Reg dst, int ext, std::uint8_t bit, bool is64) {
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    u8(0x0F);
+    u8(0xBA);
+    modrmReg(ext, regNum(dst));
+    u8(bit);
+}
+
+void Assembler::btcImm(Reg dst, std::uint8_t bit, bool is64) { bitImm(dst, 7, bit, is64); }
+void Assembler::btrImm(Reg dst, std::uint8_t bit, bool is64) { bitImm(dst, 6, bit, is64); }
+
 void Assembler::shiftCl(ShiftOp op, Reg dst, bool is64) {
     int ext = 4;
     if (op == ShiftOp::Shr) ext = 5;

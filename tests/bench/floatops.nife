@@ -1,0 +1,37 @@
+using std;
+
+public i32 Main() {
+    mut f64 x = 1.25;
+    mut f32 p = -1.5;
+    mut u64 sum = 0;
+    mut i32 i = 0;
+    while (i < 300000) {
+        f64 t = (i & 255) as f64;
+        f64 r = (x + t) * 0.5;
+        f64 neg = -r;
+        f64 out = -r / 2.0 + r / 4.0 + (neg + t) / -2.0;
+        x = (out + t) * 0.25;
+
+        mut f64 compound = out;
+        compound /= 2.0;
+        compound /= 4.0;
+        compound /= -2.0;
+
+        f32 tf = (i & 127) as f32;
+        f32 fr = (p + tf) * 0.5;
+        f32 fneg = -fr;
+        f32 fout = -fr / 2.0 + fr / 4.0 + (fneg + tf) / -2.0;
+        p = (fout + tf) * 0.25;
+
+        mut f32 fcompound = fout;
+        fcompound /= 2.0;
+        fcompound /= 4.0;
+        fcompound /= -2.0;
+
+        sum = (sum * 33 + F64.Bits(out)) ^ F64.Bits(compound);
+        sum = (sum * 33 + (F32.Bits(fout) as u64)) ^ (F32.Bits(fcompound) as u64);
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

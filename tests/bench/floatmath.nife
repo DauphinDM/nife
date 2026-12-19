@@ -1,0 +1,16 @@
+using std;
+using Math;
+
+public i32 Main() {
+    mut u64 sum = 0;
+    mut i32 i = 0;
+    while (i < 900000) {
+        f64 n = ((i & 65535) + 1) as f64;
+        f64 square = n * n;
+        f64 root = Math.Sqrt(Math.Abs(-square));
+        sum = (sum * 131 + F64.Bits(root)) ^ F64.Bits(Math.Abs(-square + 0.0));
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

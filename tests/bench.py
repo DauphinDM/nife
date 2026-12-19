@@ -31,6 +31,8 @@ FIXTURES = [
     ("add", BENCH / "add.nife", [], "0"),
     ("utf8", BENCH / "utf8.nife", [], "true"),
     ("divpow", BENCH / "divpow.nife", [], "-1250000\n250000000\n-878906250"),
+    ("floatmath", BENCH / "floatmath.nife", [], "9158538323264798720"),
+    ("floatops", BENCH / "floatops.nife", [], "6622879761729323008"),
     ("adler", BENCH / "adler.nife", [], "604180008"),
     ("alloc", BENCH / "alloc.nife", [], "13000000"),
     ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),

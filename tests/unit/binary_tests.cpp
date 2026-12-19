@@ -128,6 +128,41 @@ void checkBytes(const nife::x64::Assembler& a,
     check(a.code == std::vector<std::uint8_t>(expected), what);
 }
 
+void testBitEncoders() {
+    using namespace nife::x64;
+    using enum nife::x64::Reg;
+    {
+        Assembler a;
+        a.btrImm(RAX, 63, true);
+        checkBytes(a, {0x48, 0x0F, 0xBA, 0xF0, 0x3F}, "BTR rax, 63");
+    }
+    {
+        Assembler a;
+        a.btrImm(R8, 63, true);
+        checkBytes(a, {0x49, 0x0F, 0xBA, 0xF0, 0x3F}, "BTR r8, 63");
+    }
+    {
+        Assembler a;
+        a.btcImm(RAX, 63, true);
+        checkBytes(a, {0x48, 0x0F, 0xBA, 0xF8, 0x3F}, "BTC rax, 63");
+    }
+    {
+        Assembler a;
+        a.btcImm(R8, 63, true);
+        checkBytes(a, {0x49, 0x0F, 0xBA, 0xF8, 0x3F}, "BTC r8, 63");
+    }
+    {
+        Assembler a;
+        a.btcImm(RAX, 31, false);
+        checkBytes(a, {0x0F, 0xBA, 0xF8, 0x1F}, "BTC eax, 31");
+    }
+    {
+        Assembler a;
+        a.btcImm(R8, 31, false);
+        checkBytes(a, {0x41, 0x0F, 0xBA, 0xF8, 0x1F}, "BTC r8d, 31");
+    }
+}
+
 void testIndexedEncoders() {
     using namespace nife::x64;
     using enum nife::x64::Reg;
@@ -775,6 +810,7 @@ void testPeErrors() {
 }
 
 int main() {
+    testBitEncoders();
     testIndexedEncoders();
     testElf();
     testElfZeroData();

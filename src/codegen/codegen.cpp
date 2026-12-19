@@ -157,6 +157,44 @@ private:
         return true;
     }
 
+    static bool negativeFloatLiteral(const Expr& e, std::uint64_t& bits) {
+        if (e.kind != Expr::Kind::Unary || e.op != TokenKind::Minus || !e.a ||
+            !isFloat(e.type) || e.a->kind != Expr::Kind::FloatLit || e.a->type != e.type) {
+            return false;
+        }
+        const auto sign = std::uint64_t{1} << (bitWidth(e.type) - 1);
+        bits = e.a->intValue ^ sign;
+        if (e.type == Type::F32) bits &= 0xFFFFFFFFULL;
+        return true;
+    }
+
+    static bool floatLiteralBits(const Expr& e, Type type, std::uint64_t& bits) {
+        if (!isFloat(type) || e.type != type) return false;
+        if (e.kind == Expr::Kind::FloatLit) {
+            bits = e.intValue;
+            if (type == Type::F32) bits &= 0xFFFFFFFFULL;
+            return true;
+        }
+        return negativeFloatLiteral(e, bits);
+    }
+
+    static bool floatReciprocalBits(const Expr& divisor, Type type, std::uint64_t& reciprocal) {
+        std::uint64_t bits = 0;
+        if (!floatLiteralBits(divisor, type, bits)) return false;
+        if (type == Type::F64) {
+            if ((bits & 0x000FFFFFFFFFFFFFULL) != 0) return false;
+            const unsigned exponent = static_cast<unsigned>((bits >> 52) & 0x7FFu);
+            if (exponent < 1 || exponent > 2045) return false;
+            reciprocal = (bits & 0x8000000000000000ULL) | (std::uint64_t{2046u - exponent} << 52);
+            return true;
+        }
+        if ((bits & 0x7FFFFFULL) != 0) return false;
+        const unsigned exponent = static_cast<unsigned>((bits >> 23) & 0xFFu);
+        if (exponent < 1 || exponent > 253) return false;
+        reciprocal = (bits & 0x80000000ULL) | (std::uint64_t{254u - exponent} << 23);
+        return true;
+    }
+
     static bool literalMask(const Expr& e, std::int64_t& mask) {
         if (e.kind != Expr::Kind::IntLit || e.intOverflow || !isInteger(e.type)) return false;
         if (e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) return false;
@@ -878,7 +916,7 @@ private:
 
     bool isLeaf(const Expr& e) const {
         std::uint64_t bits = 0;
-        if (negativeIntLiteral(e, bits)) return true;
+        if (negativeIntLiteral(e, bits) || negativeFloatLiteral(e, bits)) return true;
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
@@ -909,6 +947,16 @@ private:
                 return e.a && e.b && isPure(*e.a, budget) && isPure(*e.b, budget);
             case Expr::Kind::Ternary:
                 return e.a && e.b && e.c && isPure(*e.a, budget) && isPure(*e.b, budget) && isPure(*e.c, budget);
+            case Expr::Kind::Call:
+                if (e.builtin != "$F64.Abs" && e.builtin != "$F64.Bits" &&
+                    e.builtin != "$F64.FromBits" && e.builtin != "$F64.Sqrt" &&
+                    e.builtin != "$F32.Bits" && e.builtin != "$F32.FromBits") {
+                    return false;
+                }
+                for (const auto& arg : e.args) {
+                    if (!arg || !isPure(*arg, budget)) return false;
+                }
+                return true;
             default:
                 return false;
         }
@@ -924,7 +972,7 @@ private:
 
     void emitRawLeaf(x64::Reg dst, const Expr& e) {
         std::uint64_t literalBits = 0;
-        if (negativeIntLiteral(e, literalBits)) {
+        if (negativeIntLiteral(e, literalBits) || negativeFloatLiteral(e, literalBits)) {
             asm_.movRi(dst, literalBits, is64Bit(e.type));
             return;
         }
@@ -1510,16 +1558,20 @@ private:
             if (!isLeaf(arg) || arg.indirect) allLeaves = false;
         }
         const int base = nextSlot_;
-        if (!allLeaves) {
+        if (!allLeaves || inlineCall_) {
             for (const auto& arg : call.args) {
                 genExpr(*arg);
                 spill();
             }
+            allLeaves = false;
         }
+        const Expr* savedCall = inlineCall_;
+        const int savedBase = inlineBase_;
         inlineCall_ = &call;
         inlineBase_ = allLeaves ? -1 : base;
         genExpr(*stmt->expr);
-        inlineCall_ = nullptr;
+        inlineCall_ = savedCall;
+        inlineBase_ = savedBase;
         return true;
     }
 
@@ -1554,14 +1606,14 @@ private:
                 break;
             case Expr::Kind::Unary: {
                 std::uint64_t literalBits = 0;
-                if (negativeIntLiteral(e, literalBits)) {
+                if (negativeIntLiteral(e, literalBits) || negativeFloatLiteral(e, literalBits)) {
                     asm_.movRi(x64::Reg::RAX, literalBits, is64Bit(e.type));
                     break;
                 }
                 genExpr(*e.a);
                 if (e.op == TokenKind::Minus && isFloat(e.type)) {
-                    asm_.movRi(x64::Reg::RCX, 1ULL << (bitWidth(e.type) - 1), is64Bit(e.type));
-                    asm_.xorRr(x64::Reg::RAX, x64::Reg::RCX, is64Bit(e.type));
+                    asm_.btcImm(x64::Reg::RAX, static_cast<std::uint8_t>(bitWidth(e.type) - 1),
+                                is64Bit(e.type));
                 } else if (e.op == TokenKind::Minus) asm_.negR(x64::Reg::RAX, is64Bit(e.type));
                 else if (e.op == TokenKind::Tilde) asm_.notR(x64::Reg::RAX, is64Bit(e.type));
                 else if (e.op == TokenKind::Bang) asm_.xorImm(x64::Reg::RAX, 1, false);
@@ -1629,6 +1681,7 @@ private:
                 int magicShift = 0;
                 std::uint64_t magic64 = 0;
                 int magicShift64 = 0;
+                std::uint64_t reciprocal = 0;
                 if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
                     e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, operandType, shift)) {
                     genExpr(*e.a);
@@ -1646,6 +1699,12 @@ private:
                            magic64Divisor(e.b->intValue, operandType, magic64, magicShift64)) {
                     genExpr(*e.a);
                     emitDivModMagic64(e.op, operandType, magic64, magicShift64, e.b->intValue);
+                    emittedImmediate = true;
+                } else if (isFloat(operandType) && e.op == TokenKind::Slash &&
+                           floatReciprocalBits(*e.b, operandType, reciprocal)) {
+                    genExpr(*e.a);
+                    asm_.movRi(x64::Reg::RCX, reciprocal, is64Bit(operandType));
+                    emitBinaryOp(TokenKind::Star, operandType);
                     emittedImmediate = true;
                 } else if (isInteger(operandType) && isImmediateBinary(e.op) &&
                     immediate32(*e.b, operandType, bits)) {
@@ -1683,6 +1742,7 @@ private:
                     int magicShift = 0;
                     std::uint64_t magic64 = 0;
                     int magicShift64 = 0;
+                    std::uint64_t reciprocal = 0;
                     if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
                         e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, t, shift)) {
                         genExpr(*e.a);
@@ -1700,6 +1760,12 @@ private:
                                magic64Divisor(e.b->intValue, t, magic64, magicShift64)) {
                         genExpr(*e.a);
                         emitDivModMagic64(op, t, magic64, magicShift64, e.b->intValue);
+                        emittedImmediate = true;
+                    } else if (isFloat(t) && op == TokenKind::Slash &&
+                               floatReciprocalBits(*e.b, t, reciprocal)) {
+                        genExpr(*e.a);
+                        asm_.movRi(x64::Reg::RCX, reciprocal, is64Bit(t));
+                        emitBinaryOp(TokenKind::Star, t);
                         emittedImmediate = true;
                     } else if (isInteger(t) && (op == TokenKind::Plus || op == TokenKind::Minus ||
                                          op == TokenKind::Star) &&
@@ -1781,6 +1847,20 @@ private:
                 if (e.builtin == "$Buffer.WriteByte" && emitInlineBufferAccess(e, true, false)) break;
                 if (e.builtin == "$Buffer.Read32" && emitInlineBufferAccess(e, false, true)) break;
                 if (e.builtin == "$Buffer.Write32" && emitInlineBufferAccess(e, true, true)) break;
+                if (e.builtin == "$F64.Abs" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::F64) {
+                    genExpr(*e.args[0]);
+                    asm_.btrImm(x64::Reg::RAX, 63, true);
+                    break;
+                }
+                if (e.builtin == "$F64.Sqrt" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::F64) {
+                    genExpr(*e.args[0]);
+                    toXmm(asm_, 0, x64::Reg::RAX, Type::F64);
+                    asm_.code.insert(asm_.code.end(), {0xF2, 0x0F, 0x51, 0xC0});
+                    fromXmm(asm_, x64::Reg::RAX, 0, Type::F64);
+                    break;
+                }
                 ArgLayout layout{target_, shadowSpace()};
                 std::vector<ArgLocation> locations;
                 locations.reserve(e.args.size());

@@ -14,6 +14,12 @@ bool emitMath(x64::Assembler& a, Target target, std::string_view symbol) {
     } else if (symbol == "$F64.FromBits") {
         a.movRr(RAX, argReg(target, 0), true);
         a.code.insert(a.code.end(), {0x66, 0x48, 0x0F, 0x6E, 0xC0});
+    } else if (symbol == "$F64.Abs") {
+        a.code.insert(a.code.end(), {0x66, 0x48, 0x0F, 0x7E, 0xC0});
+        a.btrImm(RAX, 63, true);
+        a.code.insert(a.code.end(), {0x66, 0x48, 0x0F, 0x6E, 0xC0});
+    } else if (symbol == "$F64.Sqrt") {
+        a.code.insert(a.code.end(), {0xF2, 0x0F, 0x51, 0xC0});
     } else {
         return false;
     }

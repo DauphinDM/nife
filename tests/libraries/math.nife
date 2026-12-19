@@ -86,6 +86,31 @@ public i32 Main() {
     if (Math.Lerp(-1e308, 1e308, 0.5) != 0.0 || Math.Lerp(3.0, 7.0, 1.5) != 9.0) { return 9; }
     if (Math.Clamp(-2.0, 0.0, 1.0) != 0.0 || !IsNaN(Math.Clamp(0.0, 1.0, -1.0))) { return 10; }
 
+    if (F64.Bits(Math.Sqrt(0.0)) != 0x0000000000000000) { return 62; }
+    if (F64.Bits(Math.Sqrt(-0.0)) != 0x8000000000000000) { return 63; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(1))) != 0x1E60000000000000) { return 64; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x000FFFFFFFFFFFFF))) != 0x1FFFFFFFFFFFFFFF) { return 65; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x0010000000000000))) != 0x2000000000000000) { return 66; }
+    if (F64.Bits(Math.Sqrt(2.0)) != 0x3FF6A09E667F3BCD) { return 67; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FEFFFFFFFFFFFFF))) != 0x5FEFFFFFFFFFFFFF) { return 68; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF0000000000000))) != 0x7FF0000000000000) { return 69; }
+    if (F64.Bits(Math.Sqrt(-1.0)) != 0xFFF8000000000000) { return 70; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x8000000000000001))) != 0xFFF8000000000000) { return 71; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF0000000000000))) != 0xFFF8000000000000) { return 72; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF8000000001234))) != 0x7FF8000000001234) { return 73; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF8000000001234))) != 0xFFF8000000001234) { return 74; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF0000000001234))) != 0x7FF0000000001234) { return 75; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF0000000001234))) != 0xFFF0000000001234) { return 76; }
+    if (F64.Bits(Math.Abs(-0.0)) != 0x0000000000000000) { return 77; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0x8000000000000001))) != 0x0000000000000001) { return 78; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0xFFF8000000001234))) != 0x7FF8000000001234) { return 79; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0xFFF4000000001234))) != 0x7FF4000000001234) { return 80; }
+    if (F32.Bits(-0.0) != 0x80000000) { return 81; }
+    if (F64.Bits(-0.0) != 0x8000000000000000) { return 82; }
+    if (F64.Bits(F64.FromBits(1) / 2.0) != 0 || F64.Bits(F64.FromBits(3) / 2.0) != 2) { return 83; }
+    if (F32.Bits(F32.FromBits(0x80000000) / -2.0) != 0) { return 84; }
+    if (F64.Bits(1.0 / 3.0) != 0x3FD5555555555555) { return 85; }
+
     mut u64 state = 0;
     if (Random.Next(ref state) != 0xE220A8397B1DCDAF) { return 11; }
     if (Random.Next(ref state) != 0x6E789E6AA1B965F4) { return 12; }

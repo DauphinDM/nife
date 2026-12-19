@@ -1,0 +1,175 @@
+// expect-exit: 42
+using std;
+using Math;
+
+private f64 Echo(f64 value) => value;
+private f64 Keep(f64 value) => value;
+
+private u64 SqrtHalf(u64 bits) => F64.Bits(Math.Sqrt(F64.FromBits(bits)));
+
+public i32 Main() {
+    // Math.Sqrt legacy nonfinite contract and exact hardware results.
+    if (F64.Bits(Math.Sqrt(0.0)) != 0x0000000000000000) { return 1; }
+    if (F64.Bits(Math.Sqrt(-0.0)) != 0x8000000000000000) { return 2; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(1))) != 0x1E60000000000000) { return 3; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x000FFFFFFFFFFFFF))) != 0x1FFFFFFFFFFFFFFF) { return 4; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x0010000000000000))) != 0x2000000000000000) { return 5; }
+    if (F64.Bits(Math.Sqrt(2.0)) != 0x3FF6A09E667F3BCD) { return 6; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FEFFFFFFFFFFFFF))) != 0x5FEFFFFFFFFFFFFF) { return 7; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF0000000000000))) != 0x7FF0000000000000) { return 8; }
+    if (F64.Bits(Math.Sqrt(-1.0)) != 0xFFF8000000000000) { return 9; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x8000000000000001))) != 0xFFF8000000000000) { return 10; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF0000000000000))) != 0xFFF8000000000000) { return 11; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF8000000001234))) != 0x7FF8000000001234) { return 12; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF8000000001234))) != 0xFFF8000000001234) { return 13; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0x7FF0000000001234))) != 0x7FF0000000001234) { return 14; }
+    if (F64.Bits(Math.Sqrt(F64.FromBits(0xFFF0000000001234))) != 0xFFF0000000001234) { return 15; }
+    if (SqrtHalf(0x4000000000000000) != 0x3FF6A09E667F3BCD) { return 16; }
+    if (F64.Bits(Keep(Math.Sqrt(F64.FromBits(1)))) != 0x1E60000000000000) { return 17; }
+
+    // F64.Sqrt raw SSE2 sqrtsd contract.
+    if (F64.Bits(F64.Sqrt(0.0)) != 0x0000000000000000) { return 20; }
+    if (F64.Bits(F64.Sqrt(-0.0)) != 0x8000000000000000) { return 21; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(1))) != 0x1E60000000000000) { return 22; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x000FFFFFFFFFFFFF))) != 0x1FFFFFFFFFFFFFFF) { return 23; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x0010000000000000))) != 0x2000000000000000) { return 24; }
+    if (F64.Bits(F64.Sqrt(2.0)) != 0x3FF6A09E667F3BCD) { return 25; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x7FEFFFFFFFFFFFFF))) != 0x5FEFFFFFFFFFFFFF) { return 26; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x7FF0000000000000))) != 0x7FF0000000000000) { return 27; }
+    if (F64.Bits(F64.Sqrt(-1.0)) != 0xFFF8000000000000) { return 28; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x8000000000000001))) != 0xFFF8000000000000) { return 29; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0xFFF0000000000000))) != 0xFFF8000000000000) { return 30; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x7FF8000000001234))) != 0x7FF8000000001234) { return 31; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0xFFF8000000001234))) != 0xFFF8000000001234) { return 32; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x7FF0000000001234))) != 0x7FF8000000001234) { return 33; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0xFFF0000000001234))) != 0xFFF8000000001234) { return 34; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0x7FF4000000001234))) != 0x7FFC000000001234) { return 35; }
+    if (F64.Bits(F64.Sqrt(F64.FromBits(0xFFF4000000001234))) != 0xFFFC000000001234) { return 36; }
+
+    // Abs clears only the sign bit, preserving payload and quiet state.
+    if (F64.Bits(Math.Abs(0.0)) != 0x0000000000000000) { return 40; }
+    if (F64.Bits(Math.Abs(-0.0)) != 0x0000000000000000) { return 41; }
+    if (F64.Bits(Math.Abs(-1.0)) != 0x3FF0000000000000) { return 42; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0x8000000000000001))) != 0x0000000000000001) { return 43; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0xFFF0000000000000))) != 0x7FF0000000000000) { return 44; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0xFFF8000000001234))) != 0x7FF8000000001234) { return 45; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0xFFF4000000001234))) != 0x7FF4000000001234) { return 46; }
+    if (F64.Bits(Math.Abs(F64.FromBits(0x7FF8000000001234))) != 0x7FF8000000001234) { return 47; }
+    if (F64.Bits(F64.Abs(-0.0)) != 0x0000000000000000) { return 48; }
+    if (F64.Bits(F64.Abs(F64.FromBits(0x8000000000000001))) != 0x0000000000000001) { return 49; }
+    if (F64.Bits(F64.Abs(F64.FromBits(0xFFF8000000001234))) != 0x7FF8000000001234) { return 50; }
+    if (F64.Bits(F64.Abs(F64.FromBits(0xFFF4000000001234))) != 0x7FF4000000001234) { return 51; }
+    if (F64.Bits(F64.Abs(-1.0)) != 0x3FF0000000000000) { return 52; }
+
+    // Negative float literal folding and dynamic sign-bit toggling.
+    if (F64.Bits(-0.0) != 0x8000000000000000) { return 60; }
+    if (F32.Bits(-0.0) != 0x80000000) { return 61; }
+    if (F64.Bits(-2.0) != 0xC000000000000000) { return 62; }
+    if (F32.Bits(-2.0) != 0xC0000000) { return 63; }
+    if (F64.Bits(-(-0.0)) != 0x0000000000000000) { return 64; }
+    if (F64.Bits(Echo(-0.0)) != 0x8000000000000000) { return 65; }
+    if (F64.Bits(Echo(-2.5)) != 0xC004000000000000) { return 66; }
+    f64 negativePayload = F64.FromBits(0x7FF4000000001234);
+    if (F64.Bits(-negativePayload) != 0xFFF4000000001234) { return 67; }
+    f64 negativeZero = F64.FromBits(0x8000000000000000);
+    if (F64.Bits(-negativeZero) != 0x0000000000000000) { return 68; }
+    f32 negativeF32 = F32.FromBits(0x7FA01234);
+    if (F32.Bits(-negativeF32) != 0xFFA01234) { return 69; }
+    f32 negativeF32Zero = F32.FromBits(0x80000000);
+    if (F32.Bits(-negativeF32Zero) != 0x00000000) { return 70; }
+
+    // Power-of-two f64 division lowering (literal /2 /-2 /4 /0.5).
+    if (F64.Bits(F64.FromBits(0x0000000000000000) / 2.0) != 0x0000000000000000) { return 80; }
+    if (F64.Bits(F64.FromBits(0x8000000000000000) / 2.0) != 0x8000000000000000) { return 81; }
+    if (F64.Bits(F64.FromBits(0x0000000000000000) / -2.0) != 0x8000000000000000) { return 82; }
+    if (F64.Bits(F64.FromBits(0x8000000000000000) / -2.0) != 0x0000000000000000) { return 83; }
+    if (F64.Bits(F64.FromBits(0x7FF0000000000000) / 2.0) != 0x7FF0000000000000) { return 84; }
+    if (F64.Bits(F64.FromBits(0xFFF0000000000000) / 2.0) != 0xFFF0000000000000) { return 85; }
+    if (F64.Bits(F64.FromBits(0x7FF0000000000000) / -2.0) != 0xFFF0000000000000) { return 86; }
+    if (F64.Bits(F64.FromBits(0x0000000000000001) / 2.0) != 0x0000000000000000) { return 87; }
+    if (F64.Bits(F64.FromBits(0x0000000000000001) / -2.0) != 0x8000000000000000) { return 88; }
+    if (F64.Bits(F64.FromBits(0x0000000000000003) / 2.0) != 0x0000000000000002) { return 89; }
+    if (F64.Bits(F64.FromBits(0x0000000000000005) / 2.0) != 0x0000000000000002) { return 90; }
+    if (F64.Bits(F64.FromBits(0x000FFFFFFFFFFFFF) / 2.0) != 0x0008000000000000) { return 91; }
+    if (F64.Bits(F64.FromBits(0x0010000000000000) / 2.0) != 0x0008000000000000) { return 92; }
+    if (F64.Bits(F64.FromBits(0x7FEFFFFFFFFFFFFF) / 2.0) != 0x7FDFFFFFFFFFFFFF) { return 93; }
+    if (F64.Bits(F64.FromBits(0x7FEFFFFFFFFFFFFF) / 0.5) != 0x7FF0000000000000) { return 94; }
+    if (F64.Bits(1.0 / 2.0) != 0x3FE0000000000000) { return 95; }
+    if (F64.Bits(1.0 / -2.0) != 0xBFE0000000000000) { return 96; }
+    if (F64.Bits(1.0 / 4.0) != 0x3FD0000000000000) { return 97; }
+    if (F64.Bits(1.0 / 0.5) != 0x4000000000000000) { return 98; }
+    if (F64.Bits(1.0 / 3.0) != 0x3FD5555555555555) { return 99; }
+    if (F64.Bits(F64.FromBits(0x0010000000000000) / 2.2250738585072014e-308) != 0x3FF0000000000000) { return 100; }
+    if (F64.Bits(1.0 / 2.2250738585072014e-308) != 0x7FD0000000000000) { return 101; }
+    if (F64.Bits(1.0 / 4.49423283715579e307) != 0x0010000000000000) { return 102; }
+    if (F64.Bits(F64.FromBits(0x7FEFFFFFFFFFFFFF) / 4.49423283715579e307) != 0x400FFFFFFFFFFFFF) { return 103; }
+    if (F64.Bits(1.0 / 8.98846567431158e307) != 0x0008000000000000) { return 104; }
+    if (F64.Bits(F64.FromBits(0x0000000000000001) / 0.0) != 0x7FF0000000000000) { return 105; }
+    if (F64.Bits(F64.FromBits(0x0000000000000001) / -0.0) != 0xFFF0000000000000) { return 106; }
+    if (F64.Bits(F64.FromBits(0x0000000000000000) / 0.0) != 0xFFF8000000000000) { return 107; }
+    if (F64.Bits(F64.FromBits(0x7FF8000000001234) / 2.0) != 0x7FF8000000001234) { return 108; }
+    if (F64.Bits(F64.FromBits(0xFFF8000000001234) / 2.0) != 0xFFF8000000001234) { return 109; }
+    if (F64.Bits(F64.FromBits(0x7FF8000000001234) / -2.0) != 0x7FF8000000001234) { return 110; }
+    if (F64.Bits(F64.FromBits(0x7FF4000000001234) / 2.0) != 0x7FFC000000001234) { return 111; }
+    if (F64.Bits(F64.FromBits(0xFFF4000000001234) / 2.0) != 0xFFFC000000001234) { return 112; }
+
+    // Power-of-two f32 division lowering.
+    if (F32.Bits(F32.FromBits(0) / 2.0) != 0x00000000) { return 120; }
+    if (F32.Bits(F32.FromBits(0x80000000) / 2.0) != 0x80000000) { return 121; }
+    if (F32.Bits(F32.FromBits(0) / -2.0) != 0x80000000) { return 122; }
+    if (F32.Bits(F32.FromBits(0x80000000) / -2.0) != 0x00000000) { return 123; }
+    if (F32.Bits(F32.FromBits(0x7F800000) / 2.0) != 0x7F800000) { return 124; }
+    if (F32.Bits(F32.FromBits(0xFF800000) / 2.0) != 0xFF800000) { return 125; }
+    if (F32.Bits(F32.FromBits(1) / 2.0) != 0x00000000) { return 126; }
+    if (F32.Bits(F32.FromBits(1) / -2.0) != 0x80000000) { return 127; }
+    if (F32.Bits(F32.FromBits(3) / 2.0) != 0x00000002) { return 128; }
+    if (F32.Bits(F32.FromBits(5) / 2.0) != 0x00000002) { return 129; }
+    if (F32.Bits(F32.FromBits(0x007FFFFF) / 2.0) != 0x00400000) { return 130; }
+    if (F32.Bits(F32.FromBits(0x00800000) / 2.0) != 0x00400000) { return 131; }
+    if (F32.Bits(F32.FromBits(0x7F7FFFFF) / 2.0) != 0x7EFFFFFF) { return 132; }
+    if (F32.Bits(F32.FromBits(0x7F7FFFFF) / 0.5) != 0x7F800000) { return 133; }
+    if (F32.Bits(1.0 / 2.0) != 0x3F000000) { return 134; }
+    if (F32.Bits(1.0 / -2.0) != 0xBF000000) { return 135; }
+    if (F32.Bits(1.0 / 4.0) != 0x3E800000) { return 136; }
+    if (F32.Bits(1.0 / 3.0) != 0x3EAAAAAB) { return 137; }
+    if (F32.Bits(1.0 / 1.17549435e-38) != 0x7E800000) { return 138; }
+    if (F32.Bits(1.0 / 8.507059e37) != 0x00800000) { return 139; }
+    if (F32.Bits(1.0 / 1.7014118346046923e38) != 0x00400000) { return 140; }
+    if (F32.Bits(F32.FromBits(1) / 0.0) != 0x7F800000) { return 141; }
+    if (F32.Bits(F32.FromBits(0x7FC01234) / 2.0) != 0x7FC01234) { return 142; }
+    if (F32.Bits(F32.FromBits(0xFFC01234) / 2.0) != 0xFFC01234) { return 143; }
+    if (F32.Bits(F32.FromBits(0x7FA01234) / 2.0) != 0x7FE01234) { return 144; }
+    if (F32.Bits(F32.FromBits(0xFFA01234) / 2.0) != 0xFFE01234) { return 145; }
+
+    // Compound division by exact power-of-two literals.
+    mut f64 half = F64.FromBits(0x3FF0000000000000);
+    half /= 2.0;
+    if (F64.Bits(half) != 0x3FE0000000000000) { return 150; }
+    mut f64 negHalf = F64.FromBits(0x3FF0000000000000);
+    negHalf /= -2.0;
+    if (F64.Bits(negHalf) != 0xBFE0000000000000) { return 151; }
+    mut f64 quarter = F64.FromBits(0x3FF0000000000000);
+    quarter /= 4.0;
+    if (F64.Bits(quarter) != 0x3FD0000000000000) { return 152; }
+    mut f64 signedZero = F64.FromBits(0x8000000000000000);
+    signedZero /= -2.0;
+    if (F64.Bits(signedZero) != 0x0000000000000000) { return 153; }
+    mut f32 fhalf = F32.FromBits(0x3F800000);
+    fhalf /= 2.0;
+    if (F32.Bits(fhalf) != 0x3F000000) { return 154; }
+    mut f32 fnegHalf = F32.FromBits(0x3F800000);
+    fnegHalf /= -2.0;
+    if (F32.Bits(fnegHalf) != 0xBF000000) { return 155; }
+    mut f32 fquarter = F32.FromBits(0x3F800000);
+    fquarter /= 4.0;
+    if (F32.Bits(fquarter) != 0x3E800000) { return 156; }
+    mut f32 fzero = F32.FromBits(0);
+    fzero /= -2.0;
+    if (F32.Bits(fzero) != 0x80000000) { return 157; }
+
+    // Non-power and nested arithmetic sanity.
+    if (F64.Bits(F64.FromBits(0x7FEFFFFFFFFFFFFF) / 3.0) != 0x7FD5555555555555) { return 160; }
+    if (F64.Bits((1.0 + 3.0) * 0.5 / 2.0) != 0x3FF0000000000000) { return 161; }
+    if (F32.Bits((1.0 + 3.0) * 0.5 / 2.0) != 0x3F800000) { return 162; }
+    return 42;
+}

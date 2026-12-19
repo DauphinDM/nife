@@ -95,6 +95,8 @@ public:
     void divR(Reg src, bool is64);
     void negR(Reg dst, bool is64);
     void notR(Reg dst, bool is64);
+    void btcImm(Reg dst, std::uint8_t bit, bool is64);
+    void btrImm(Reg dst, std::uint8_t bit, bool is64);
     void shiftCl(ShiftOp op, Reg dst, bool is64);
     void shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64);
     void shrdImm(Reg dst, Reg src, std::uint8_t count);
@@ -142,6 +144,7 @@ private:
     void modrmSib(int regField, Reg base, Reg index, int scaleBits, std::int32_t disp);
     void patchU32(std::uint32_t offset, std::uint32_t v);
     void aluImm(Reg dst, int ext, std::int32_t imm, bool is64);
+    void bitImm(Reg dst, int ext, std::uint8_t bit, bool is64);
     void packedReg(std::uint8_t opcode, unsigned dst, unsigned src);
 
     std::vector<std::uint32_t> labelOffsets_;
