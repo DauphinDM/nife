@@ -1177,6 +1177,260 @@ def check_csv_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_trim_space_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    guard_source = temp_root / "guard_trim_space.nife"
+    guard_source.write_text("""using std;
+using Text;
+extern("libc.so.6", "msvcrt.dll") i32 mprotect(u64 address, u64 size, i32 prot);
+
+private unsafe u64 ReservePages() {
+    buffer pages = Buffer.New(8176);
+    return Buffer.Pointer(in pages);
+}
+
+private void FillTrimSpace(ref buffer data, i32 start, i32 count) {
+    mut i32 i = 0;
+    while (i < count) {
+        i32 m = i % 6;
+        data[start + i] = m == 5 ? 32 : 9 + m;
+        i += 1;
+    }
+}
+
+private bool CheckTrim(ref buffer data, i32 lead, i32 trail) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = 65 + i % 26;
+        i += 1;
+    }
+    FillTrimSpace(ref data, 0, lead);
+    FillTrimSpace(ref data, n - trail, trail);
+    i32 core = n - lead - trail;
+    if (core > 3) {
+        data[lead] = 0;
+        data[lead + 1] = 255;
+        data[n - trail - 1] = 8;
+        data[n - trail - 2] = 128;
+    }
+    buffer result = Text.Trim(in data);
+    if (Buffer.Length(in result) != core) { return false; }
+    i = 0;
+    while (i < core) {
+        if (result[i] != data[lead + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool CheckBlank(ref buffer data) {
+    i32 n = Buffer.Length(in data);
+    FillTrimSpace(ref data, 0, n);
+    buffer result = Text.Trim(in data);
+    return Buffer.Length(in result) == 0;
+}
+
+public i32 Main() {
+    unsafe {
+        u64 base = ReservePages();
+        mut buffer data = Buffer.New(4080);
+        if (base == 0 || Buffer.Pointer(in data) != base) { return 1; }
+        if (mprotect(base + 4080, 4096, 0) != 0) { return 2; }
+        mut i32 lead = 0;
+        while (lead <= 36) {
+            mut i32 trail = 0;
+            while (trail <= 36) {
+                if (!CheckTrim(ref data, lead, trail)) { return 3; }
+                trail += 1;
+            }
+            lead += 1;
+        }
+        if (!CheckBlank(ref data)) { return 4; }
+        mut i32 k = 1;
+        while (k <= 80) {
+            FillTrimSpace(ref data, 4080 - k, k);
+            i32 start = 4080 - k;
+            if (Buffer.SkipSpace(in data, start, 4080) != 4080) { return 5; }
+            if (Buffer.TrimEndSpace(in data, start, 4080) != start) { return 6; }
+            if (Buffer.SkipSpace(in data, 0, 4081) != -1 ||
+                Buffer.TrimEndSpace(in data, -1, 4080) != -1 ||
+                Buffer.SkipSpace(in data, 1, 0) != -1 ||
+                Buffer.TrimEndSpace(in data, 4080, 4079) != -1) { return 7; }
+            k += 1;
+        }
+    }
+    return 0;
+}
+""", encoding="utf-8")
+    guard_exe = temp_root / "guard_trim_space"
+    comp = compile_case(nifec, "linux-x64", guard_source, guard_exe)
+    if comp.returncode != 0:
+        return 0, f"trim space guard page test: guard compile failed: {comp.stderr[:500]}"
+    result = run([str(guard_exe)], 20)
+    if result.returncode != 0:
+        return 0, f"trim space guard page test: guard program exit {result.returncode}: {result.stderr[:500]}"
+
+    source = temp_root / "guard_trim_space_helpers.nife"
+    source.write_text(
+        "using std;\n"
+        "using Text;\n"
+        "public i32 Main() {\n"
+        "    buffer sample = Str.ToBuffer(\" \\tabc  \");\n"
+        "    buffer trimmed = Text.Trim(in sample);\n"
+        "    return Buffer.Length(in trimmed);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_trim_space_helpers"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"trim space guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    start_sig = bytes.fromhex("4863c64c63ca4989c04989fa4d8b5af8")
+    end_marker = bytes.fromhex("b8ffffffffc3")
+    starts = []
+    idx = 0
+    while True:
+        pos = data.find(start_sig, idx)
+        if pos < 0:
+            break
+        starts.append(pos)
+        idx = pos + 1
+    skip_code = None
+    trim_end_code = None
+    for pos in starts:
+        end = data.find(end_marker, pos)
+        if end < 0:
+            continue
+        code = data[pos:end + len(end_marker)]
+        if b"\x0f\xbc" in code and skip_code is None:
+            skip_code = code
+        elif b"\x0f\xbd" in code and trim_end_code is None:
+            trim_end_code = code
+    if skip_code is None or trim_end_code is None or len(skip_code) > 512 or len(trim_end_code) > 512:
+        return 0, "trim space guard page test: emitted helpers not found"
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        def load_fn(code):
+            addr = allocate(page, 1 | 2)
+            ctypes.memmove(addr, code, len(code))
+            if libc.mprotect(addr, page, 1 | 4) != 0:
+                raise OSError(ctypes.get_errno(), "mprotect code failed")
+            return ctypes.CFUNCTYPE(ctypes.c_int, void_p, ctypes.c_int, ctypes.c_int)(addr)
+
+        skip_fn = load_fn(skip_code)
+        trim_end_fn = load_fn(trim_end_code)
+        buf_mem = allocate(page * 2, 1 | 2)
+        if libc.mprotect(buf_mem + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+
+        def ref_skip(raw, start, end):
+            if start < 0 or start > end or end > len(raw):
+                return -1
+            i = start
+            while i < end and (raw[i] == 32 or 9 <= raw[i] <= 13):
+                i += 1
+            return i
+
+        def ref_trim_end(raw, start, end):
+            if start < 0 or start > end or end > len(raw):
+                return -1
+            i = end
+            while i > start and (raw[i - 1] == 32 or 9 <= raw[i - 1] <= 13):
+                i -= 1
+            return i
+
+        def space_bytes(n):
+            return bytes(32 if i % 6 == 5 else 9 + i % 6 for i in range(n))
+
+        def place(raw):
+            n = len(raw)
+            ptr = buf_mem + page - n
+            ctypes.memmove(ptr - 8, n.to_bytes(8, "little"), 8)
+            if n:
+                ctypes.memmove(ptr, raw, n)
+            return ptr
+
+        def check_pattern(raw, label):
+            n = len(raw)
+            ptr = place(raw)
+            ranges = [
+                (0, n), (0, n // 2), (n // 2, n), (n, n),
+                (0, n + 1), (1, 0), (-1, n), (n + 1, n + 1),
+                (-2147483648, 0), (0, 2147483647),
+            ]
+            if n:
+                ranges.extend([(1, n), (0, n - 1)])
+                for k in (1, 2, 15, 16, 17, 31, 32, 33):
+                    if k <= n:
+                        ranges.append((n - k, n))
+            for start, end in ranges:
+                want_skip = ref_skip(raw, start, end)
+                want_trim = ref_trim_end(raw, start, end)
+                if skip_fn(ptr, start, end) != want_skip:
+                    return f"trim space guard page test: SkipSpace {label} range ({start}, {end})"
+                if trim_end_fn(ptr, start, end) != want_trim:
+                    return f"trim space guard page test: TrimEndSpace {label} range ({start}, {end})"
+            return None
+
+        lengths = [
+            0, 1, 2, 3, 4, 5, 7, 8, 9, 14, 15, 16, 17, 30, 31, 32, 33,
+            47, 48, 49, 63, 64, 65, 66, 79, 80, 81, 95, 96, 97, 127, 128,
+            129, 255, 256, 257, 511, 512, 513, 4079, 4080,
+        ]
+        runs = (1, 2, 8, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65)
+        for n in lengths:
+            ws = space_bytes(n)
+            patterns = [("plain", b"A" * n), ("spaces", ws)]
+            for k in runs:
+                if k <= n:
+                    patterns.append((f"lead{k}", space_bytes(k) + b"B" * (n - k)))
+                    patterns.append((f"trail{k}", b"C" * (n - k) + space_bytes(k)))
+            if n >= 4:
+                stops = bytearray(ws)
+                stops[n // 2] = 0
+                stops[n - 1] = 8
+                stops[0] = 255
+                if n > 2:
+                    stops[n - 2] = 128
+                patterns.append(("stops", bytes(stops)))
+            if n >= 64:
+                for lead, trail in ((15, 17), (16, 16), (17, 15), (31, 33), (32, 32), (33, 31)):
+                    patterns.append((f"both{lead}_{trail}",
+                                     space_bytes(lead) + b"D" * (n - lead - trail) + space_bytes(trail)))
+            for name, raw in patterns:
+                failure = check_pattern(raw, f"{name} len {n}")
+                if failure is not None:
+                    return 0, failure
+        return 1, None
+    except OSError as exc:
+        return 0, f"trim space guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -1298,6 +1552,7 @@ def main() -> int:
         check_prefix_suffix_page_guard,
         check_reverse_scan_page_guard,
         check_csv_page_guard,
+        check_trim_space_page_guard,
     ):
         guard_passed, guard_failure = guard_check(nifec, temp_root)
         if guard_failure is not None:

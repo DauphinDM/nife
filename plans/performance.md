@@ -1423,3 +1423,17 @@ Pass 54 changes:
 ## Next targets (pass 55)
 
 Evaluate native large-path Base64/Hex encode/decode kernels on top of the codegen wins, then canonical loop-induction bounds proofs or SIB indexed addressing, and broader allocator/media reuse recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 55 results (native SSE2 whitespace trim scans)
+
+Controlled 53-fixture comparison of pass 54 baseline `p55-base` vs candidate `p55-cand` (each with own staged libraries, 7 runs after 2 warmups): all outputs matched, `trim` fell 28.676 -> 4.435 ms (-84.5%; focused 11-run 28.877 -> 4.494 ms, -84.4%), `text` stayed within noise (+2.4%), and full-suite aggregate median runtime fell 618.492 -> 589.168 ms (-4.7%) with total executable bytes 219,384 -> 219,368 B.
+
+Pass 55 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: add `Buffer.SkipSpace(in buffer, start, end) -> i32` and `Buffer.TrimEndSpace(in buffer, start, end) -> i32`. Validate signed `0 <= start <= end <= length` (invalid returns `-1` without reads); forward/backward 16-byte SSE2 blocks classify bytes as whitespace iff signed `byte > 8 && 14 > byte` or `byte == 0x20` (exactly 9..13 and 32; bytes >=128 excluded), using `pcmpgtb`/`pcmpeqb`/`pand`/`por`/`pmovmskb` and `bsf`/`bsr`, plus scalar tails. Volatile GPRs + XMM0-3 only, no frame/calls, both ABIs.
+- `lib/Text.nife`: `Trim` delegates leading/trailing scans to the new builtins and keeps `Buffer.New`/`Buffer.Copy` core copy; dead private `Space`/`SpaceWord` removed. Public whitespace set and NUL/high-byte behavior preserved.
+- `tests/libraries/text.nife`, `tests/cases/trim_space.nife`, `tests/run_tests.py`: direct range/edge/oracle and invalid-bound tests, LCG trim/range/copy oracle, and Linux PROT_NONE page-end probes for both helpers and Text.Trim. Full non-GPU CTest 10/10 passed.
+
+## Next targets (pass 56)
+
+Evaluate native large-path Base64/Hex encode/decode kernels, then canonical loop-induction bounds proofs or SIB indexed addressing, and broader allocator/media reuse or output formatting/buffering candidates recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

@@ -1,0 +1,189 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+using Text;
+
+private bool IsTrimSpace(i32 c) {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+private i32 RefSkip(in buffer data, i32 start, i32 end) {
+    i32 n = Buffer.Length(in data);
+    if (start < 0 || start > end || end > n) { return -1; }
+    mut i32 i = start;
+    while (i < end && IsTrimSpace(data[i])) { i += 1; }
+    return i;
+}
+
+private i32 RefTrimEnd(in buffer data, i32 start, i32 end) {
+    i32 n = Buffer.Length(in data);
+    if (start < 0 || start > end || end > n) { return -1; }
+    mut i32 i = end;
+    while (i > start && IsTrimSpace(data[i - 1])) { i -= 1; }
+    return i;
+}
+
+private u32 Next(ref u32 seed) {
+    seed = seed * 1664525 + 1013904223;
+    return seed;
+}
+
+private i32 NextByte(ref u32 seed, i32 mode) {
+    u32 a = Next(ref seed);
+    u32 b = Next(ref seed);
+    i32 x = ((a >> 16) & 255) as i32;
+    i32 y = ((b >> 16) & 255) as i32;
+    if (mode == 0) {
+        if (x < 200) {
+            i32 w = y % 6;
+            return w == 5 ? 32 : 9 + w;
+        }
+        if (x < 210) { return 0; }
+        if (x < 220) { return 8; }
+        if (x < 230) { return 14; }
+        if (x < 240) { return 127; }
+        if (x < 250) { return 128; }
+        return 255;
+    }
+    if (mode == 1) {
+        i32 k = y % 16;
+        if (k == 0) { return 32; }
+        if (k == 1) { return 9; }
+        if (k == 2) { return 10; }
+        if (k == 3) { return 11; }
+        if (k == 4) { return 12; }
+        if (k == 5) { return 13; }
+        if (k == 6) { return 0; }
+        if (k == 7) { return 8; }
+        if (k == 8) { return 14; }
+        if (k == 9) { return 15; }
+        if (k == 10) { return 127; }
+        if (k == 11) { return 128; }
+        if (k == 12) { return 31; }
+        if (k == 13) { return 1; }
+        if (k == 14) { return 255; }
+        return 65 + k % 26;
+    }
+    if (mode == 2) {
+        i32 w = y % 6;
+        return w == 5 ? 32 : 9 + w;
+    }
+    return x;
+}
+
+private void FillRandom(ref buffer data, ref u32 seed, i32 mode) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = NextByte(ref seed, mode);
+        i += 1;
+    }
+}
+
+private bool CheckRange(in buffer data, i32 start, i32 end) {
+    if (Buffer.SkipSpace(in data, start, end) != RefSkip(in data, start, end)) { return false; }
+    if (Buffer.TrimEndSpace(in data, start, end) != RefTrimEnd(in data, start, end)) { return false; }
+    return true;
+}
+
+private bool CheckAllRanges(in buffer data) {
+    i32 n = Buffer.Length(in data);
+    mut i32 start = 0;
+    while (start <= n) {
+        mut i32 end = start;
+        while (end <= n) {
+            if (!CheckRange(in data, start, end)) { return false; }
+            end += 1;
+        }
+        start += 1;
+    }
+    if (Buffer.SkipSpace(in data, -1, 0) != -1 ||
+        Buffer.SkipSpace(in data, 0, -1) != -1 ||
+        Buffer.SkipSpace(in data, -2147483648, 0) != -1 ||
+        Buffer.SkipSpace(in data, 0, 2147483647) != -1 ||
+        Buffer.SkipSpace(in data, n, n + 1) != -1 ||
+        Buffer.SkipSpace(in data, n + 1, n + 1) != -1 ||
+        Buffer.SkipSpace(in data, 1, 0) != -1 ||
+        Buffer.TrimEndSpace(in data, -1, 0) != -1 ||
+        Buffer.TrimEndSpace(in data, 0, -1) != -1 ||
+        Buffer.TrimEndSpace(in data, -2147483648, 0) != -1 ||
+        Buffer.TrimEndSpace(in data, 0, 2147483647) != -1 ||
+        Buffer.TrimEndSpace(in data, n, n + 1) != -1 ||
+        Buffer.TrimEndSpace(in data, n + 1, n + 1) != -1 ||
+        Buffer.TrimEndSpace(in data, 1, 0) != -1) { return false; }
+    return true;
+}
+
+private bool TrimMatches(in buffer data) {
+    i32 n = Buffer.Length(in data);
+    i32 start = RefSkip(in data, 0, n);
+    i32 end = RefTrimEnd(in data, start, n);
+    mut buffer result = Text.Trim(in data);
+    if (Buffer.Length(in result) != end - start) { return false; }
+    mut i32 i = 0;
+    while (i < end - start) {
+        if (result[i] != data[start + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public i32 Main() {
+    mut u32 seed = 0x13579BDF;
+    mut i32 size = 0;
+    while (size <= 70) {
+        mut buffer data = Buffer.New(size);
+        FillRandom(ref data, ref seed, size & 3);
+        if (!CheckAllRanges(in data) || !TrimMatches(in data)) { return 1; }
+        size += 1;
+    }
+    size = 0;
+    while (size <= 34) {
+        mut buffer spaces = Buffer.New(size);
+        mut i32 i = 0;
+        while (i < size) {
+            i32 w = i % 6;
+            spaces[i] = w == 5 ? 32 : 9 + w;
+            i += 1;
+        }
+        if (!CheckAllRanges(in spaces) || !TrimMatches(in spaces)) { return 2; }
+        size += 1;
+    }
+    size = 14;
+    while (size <= 66) {
+        if (size <= 17 || (size >= 31 && size <= 33) || (size >= 63 && size <= 66)) {
+            mut i32 mode = 0;
+            while (mode < 4) {
+                mut buffer boundary = Buffer.New(size);
+                FillRandom(ref boundary, ref seed, mode);
+                if (!CheckAllRanges(in boundary) || !TrimMatches(in boundary)) { return 3; }
+                mode += 1;
+            }
+        }
+        size += 1;
+    }
+    mut i32 round = 0;
+    while (round < 64) {
+        u32 pick = Next(ref seed);
+        i32 rvalue = (pick >> 16) as i32;
+        i32 rsize = rvalue % 81;
+        i32 rmode = ((pick >> 8) & 3) as i32;
+        mut buffer data = Buffer.New(rsize);
+        FillRandom(ref data, ref seed, rmode);
+        if (!CheckAllRanges(in data) || !TrimMatches(in data)) { return 4; }
+        round += 1;
+    }
+    mut buffer edges = Buffer.New(50);
+    mut i32 i = 0;
+    while (i < 50) {
+        i32 w = i % 6;
+        edges[i] = w == 5 ? 32 : 9 + w;
+        i += 1;
+    }
+    edges[16] = 0;
+    edges[33] = 255;
+    edges[34] = 8;
+    edges[49] = 88;
+    if (!CheckAllRanges(in edges) || !TrimMatches(in edges)) { return 5; }
+    return 0;
+}

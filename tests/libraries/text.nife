@@ -18,6 +18,88 @@ private bool FormatMatches(i64 value, str expected) {
     return true;
 }
 
+private bool TrimSpaceByte(i32 c) {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+private i32 RefSkipSpace(in buffer data, i32 start, i32 end) {
+    i32 n = Buffer.Length(in data);
+    if (start < 0 || start > end || end > n) { return -1; }
+    mut i32 i = start;
+    while (i < end && TrimSpaceByte(data[i])) { i += 1; }
+    return i;
+}
+
+private i32 RefTrimEndSpace(in buffer data, i32 start, i32 end) {
+    i32 n = Buffer.Length(in data);
+    if (start < 0 || start > end || end > n) { return -1; }
+    mut i32 i = end;
+    while (i > start && TrimSpaceByte(data[i - 1])) { i -= 1; }
+    return i;
+}
+
+private bool CheckSpaceRange(in buffer data, i32 start, i32 end) {
+    return Buffer.SkipSpace(in data, start, end) == RefSkipSpace(in data, start, end) &&
+           Buffer.TrimEndSpace(in data, start, end) == RefTrimEndSpace(in data, start, end);
+}
+
+private bool CheckSpaceRanges(in buffer data) {
+    i32 n = Buffer.Length(in data);
+    mut i32 start = -1;
+    while (start <= n + 1) {
+        mut i32 end = -1;
+        while (end <= n + 1) {
+            if (!CheckSpaceRange(in data, start, end)) { return false; }
+            end += 1;
+        }
+        start += 1;
+    }
+    return CheckSpaceRange(in data, -2147483648, n) &&
+           CheckSpaceRange(in data, 0, 2147483647) &&
+           CheckSpaceRange(in data, 2147483647, 2147483647);
+}
+
+private bool TrimMatches(in buffer data) {
+    i32 n = Buffer.Length(in data);
+    i32 start = RefSkipSpace(in data, 0, n);
+    i32 end = RefTrimEndSpace(in data, start, n);
+    buffer result = Text.Trim(in data);
+    if (Buffer.Length(in result) != end - start) { return false; }
+    mut i32 i = 0;
+    while (i < end - start) {
+        if (result[i] != data[start + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private void FillTrimSpace(ref buffer data, i32 start, i32 count) {
+    mut i32 i = 0;
+    while (i < count) {
+        i32 m = i % 6;
+        data[start + i] = m == 5 ? 32 : 9 + m;
+        i += 1;
+    }
+}
+
+private void FillTrimMixed(ref buffer data, i32 seed) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        i32 pick = (i * 37 + seed * 11) % 64;
+        if (pick < 16) { data[i] = 32; }
+        else if (pick < 24) { data[i] = 9 + pick % 5; }
+        else if (pick < 28) { data[i] = 0; }
+        else if (pick < 32) { data[i] = 255; }
+        else if (pick < 36) { data[i] = 8; }
+        else if (pick < 40) { data[i] = 14 + pick % 2; }
+        else if (pick < 44) { data[i] = 127; }
+        else if (pick < 48) { data[i] = 128; }
+        else { data[i] = 65 + pick % 26; }
+        i += 1;
+    }
+}
+
 public i32 Main() {
     if (!Ascii.IsAscii(127) || Ascii.IsAscii(-1) || Ascii.IsAscii(128)) { return 1; }
     if (!Ascii.IsControl(127) || !Ascii.IsPrintable(32) || Ascii.IsPrintable(127)) { return 2; }
@@ -279,5 +361,102 @@ public i32 Main() {
         Path.IsAbsolute("x//y") || Path.IsAbsolute("dir/") || Path.IsAbsolute("a.") || Path.IsAbsolute(".env") ||
         Path.IsAbsolute("a.b/.env") || Path.IsAbsolute("a\\b/c") ||
         !Path.IsAbsolute("C:/dir\\sub/file.tar.gz")) { return 86; }
+    buffer emptySpace = Buffer.New(0);
+    if (!CheckSpaceRanges(in emptySpace) || !TrimMatches(in emptySpace)) { return 87; }
+    mut buffer allSpace = Buffer.New(40);
+    FillTrimSpace(ref allSpace, 0, 40);
+    if (!CheckSpaceRanges(in allSpace) || !TrimMatches(in allSpace)) { return 88; }
+    mut buffer edgeSpace = Buffer.New(34);
+    FillTrimSpace(ref edgeSpace, 0, 34);
+    edgeSpace[0] = 65;
+    edgeSpace[33] = 66;
+    if (!CheckSpaceRanges(in edgeSpace) || !TrimMatches(in edgeSpace)) { return 89; }
+    mut buffer leadSpace = Buffer.New(33);
+    FillTrimSpace(ref leadSpace, 0, 24);
+    mut i32 ts = 24;
+    while (ts < 33) {
+        leadSpace[ts] = 65 + ts % 3;
+        ts += 1;
+    }
+    if (!CheckSpaceRanges(in leadSpace) || !TrimMatches(in leadSpace)) { return 90; }
+    mut buffer trailSpace = Buffer.New(33);
+    ts = 0;
+    while (ts < 9) {
+        trailSpace[ts] = 66 + ts % 4;
+        ts += 1;
+    }
+    FillTrimSpace(ref trailSpace, 9, 24);
+    if (!CheckSpaceRanges(in trailSpace) || !TrimMatches(in trailSpace)) { return 91; }
+    mut buffer mixSpace = Buffer.New(41);
+    FillTrimMixed(ref mixSpace, 5);
+    if (!CheckSpaceRanges(in mixSpace) || !TrimMatches(in mixSpace)) { return 92; }
+    mut buffer vtffSpace = Buffer.New(10);
+    vtffSpace[0] = 32;
+    vtffSpace[1] = 9;
+    vtffSpace[2] = 10;
+    vtffSpace[3] = 11;
+    vtffSpace[4] = 12;
+    vtffSpace[5] = 13;
+    vtffSpace[6] = 32;
+    vtffSpace[7] = 88;
+    vtffSpace[8] = 9;
+    vtffSpace[9] = 32;
+    if (Buffer.SkipSpace(in vtffSpace, 0, 10) != 7 ||
+        Buffer.TrimEndSpace(in vtffSpace, 0, 10) != 8 ||
+        Buffer.SkipSpace(in vtffSpace, 0, 7) != 7 ||
+        Buffer.TrimEndSpace(in vtffSpace, 0, 7) != 0 ||
+        !CheckSpaceRanges(in vtffSpace) || !TrimMatches(in vtffSpace)) { return 93; }
+    mut buffer stopSpace = Buffer.New(12);
+    FillTrimSpace(ref stopSpace, 0, 12);
+    stopSpace[3] = 0;
+    stopSpace[4] = 8;
+    stopSpace[5] = 14;
+    stopSpace[6] = 127;
+    stopSpace[7] = 128;
+    stopSpace[8] = 255;
+    stopSpace[9] = 1;
+    if (!CheckSpaceRanges(in stopSpace) || !TrimMatches(in stopSpace)) { return 94; }
+    if (Buffer.SkipSpace(in vtffSpace, -1, 10) != -1 ||
+        Buffer.SkipSpace(in vtffSpace, 8, 7) != -1 ||
+        Buffer.SkipSpace(in vtffSpace, 0, 11) != -1 ||
+        Buffer.TrimEndSpace(in vtffSpace, -1, 10) != -1 ||
+        Buffer.TrimEndSpace(in vtffSpace, 8, 7) != -1 ||
+        Buffer.TrimEndSpace(in vtffSpace, 0, 11) != -1 ||
+        Buffer.SkipSpace(in emptySpace, 1, 0) != -1 ||
+        Buffer.TrimEndSpace(in emptySpace, 0, -1) != -1) { return 95; }
+    mut i32 sweep = 0;
+    while (sweep <= 66) {
+        mut buffer sweepData = Buffer.New(sweep);
+        FillTrimMixed(ref sweepData, sweep + 3);
+        if (!TrimMatches(in sweepData)) { return 96; }
+        sweep += 1;
+    }
+    mut i32 longLen = 255;
+    while (longLen <= 1025) {
+        mut buffer longData = Buffer.New(longLen);
+        FillTrimMixed(ref longData, longLen % 31);
+        i32 lead = 17 + longLen % 3;
+        i32 trail = 33 + longLen % 5;
+        FillTrimSpace(ref longData, 0, lead);
+        FillTrimSpace(ref longData, longLen - trail, trail);
+        if (!TrimMatches(in longData) ||
+            !CheckSpaceRange(in longData, 0, longLen) ||
+            !CheckSpaceRange(in longData, lead, longLen) ||
+            !CheckSpaceRange(in longData, 0, longLen - trail) ||
+            !CheckSpaceRange(in longData, 0, longLen + 1) ||
+            !CheckSpaceRange(in longData, -1, longLen) ||
+            !CheckSpaceRange(in longData, longLen, longLen)) { return 97; }
+        if (longLen == 257) { longLen = 511; }
+        else if (longLen == 513) { longLen = 1023; }
+        else { longLen += 1; }
+    }
+    mut buffer copySource = Str.ToBuffer(" \tabc  ");
+    mut buffer copyResult = Text.Trim(in copySource);
+    if (Buffer.Length(in copyResult) != 3 || copyResult[0] != 97 ||
+        copyResult[1] != 98 || copyResult[2] != 99) { return 98; }
+    copySource[2] = 88;
+    if (copyResult[0] != 97 || copyResult[1] != 98 || copyResult[2] != 99) { return 99; }
+    copyResult[1] = 89;
+    if (copySource[2] != 88 || copySource[3] != 98) { return 100; }
     return 0;
 }

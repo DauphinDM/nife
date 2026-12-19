@@ -800,6 +800,154 @@ void bufferMean32(x64::Assembler& a, Target target) {
     a.ret();
 }
 
+void trimWhitespaceMask(x64::Assembler& a, x64::Reg mask, x64::Reg fourteen, x64::Reg space) {
+    a.movdXmm(fourteen, 2);
+    a.pshufdXmm(2, 2, 0);
+    a.movdXmm(space, 3);
+    a.pshufdXmm(3, 3, 0);
+    a.pcmpeqbXmm(3, 0);
+    a.pcmpgtbXmm(2, 0);
+    a.pcmpgtbXmm(0, 1);
+    a.pandXmm(2, 0);
+    a.porXmm(2, 3);
+    a.pmovmskb(mask, 2);
+}
+
+void bufferSkipSpace(x64::Assembler& a, Target target) {
+    const auto blocks = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto advanceBlock = a.newLabel();
+    const auto advanceByte = a.newLabel();
+    const auto returnEnd = a.newLabel();
+    const auto invalid = a.newLabel();
+    a.movsxd(RAX, argReg(target, 1));
+    a.movsxd(R9, argReg(target, 2));
+    a.movRr(R8, RAX, true);
+    a.movRr(R10, argReg(target, 0), true);
+    a.movLoad(R11, R10, -8, true);
+    a.testRr(R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.cmpRr(R9, R11, true);
+    a.jccLabel(Cond::G, invalid);
+    a.movRr(RAX, R8, true);
+    a.movRi(R8, 0x08080808, false);
+    a.movdXmm(R8, 1);
+    a.pshufdXmm(1, 1, 0);
+    a.movRi(RDX, 0x0e0e0e0e, false);
+    a.movRi(R11, 0x20202020, false);
+    a.bind(blocks);
+    a.movRr(RCX, R9, true);
+    a.subRr(RCX, RAX, true);
+    a.cmpImm(RCX, 16, true);
+    a.jccLabel(Cond::L, tail);
+    a.movRr(RCX, R10, true);
+    a.addRr(RCX, RAX, true);
+    a.movdquXmmLoad(0, RCX);
+    trimWhitespaceMask(a, R8, RDX, R11);
+    a.cmpImm(R8, 0xFFFF, false);
+    a.jccLabel(Cond::E, advanceBlock);
+    a.xorImm(R8, 0xFFFF, false);
+    a.bsfRr(R8, R8);
+    a.addRr(RAX, R8, true);
+    a.ret();
+    a.bind(advanceBlock);
+    a.addImm(RAX, 16, true);
+    a.jmpLabel(blocks);
+    a.bind(tail);
+    a.cmpRr(RAX, R9, true);
+    a.jccLabel(Cond::GE, returnEnd);
+    a.movRr(RCX, R10, true);
+    a.addRr(RCX, RAX, true);
+    a.movLoad8(R8, RCX, 0);
+    a.cmpImm(R8, 32, false);
+    a.jccLabel(Cond::E, advanceByte);
+    a.subImm(R8, 9, false);
+    a.cmpImm(R8, 4, false);
+    a.jccLabel(Cond::BE, advanceByte);
+    a.ret();
+    a.bind(advanceByte);
+    a.incR(RAX, true);
+    a.jmpLabel(tail);
+    a.bind(returnEnd);
+    a.movRr(RAX, R9, false);
+    a.ret();
+    a.bind(invalid);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+}
+
+void bufferTrimEndSpace(x64::Assembler& a, Target target) {
+    const auto blocks = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto allSpace = a.newLabel();
+    const auto returnStart = a.newLabel();
+    const auto invalid = a.newLabel();
+    a.movsxd(RAX, argReg(target, 1));
+    a.movsxd(R9, argReg(target, 2));
+    a.movRr(R8, RAX, true);
+    a.movRr(R10, argReg(target, 0), true);
+    a.movLoad(R11, R10, -8, true);
+    a.testRr(R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.cmpRr(R9, R11, true);
+    a.jccLabel(Cond::G, invalid);
+    a.movRr(RAX, R9, true);
+    a.movRi(R9, 0x08080808, false);
+    a.movdXmm(R9, 1);
+    a.pshufdXmm(1, 1, 0);
+    a.movRi(RDX, 0x0e0e0e0e, false);
+    a.movRi(R11, 0x20202020, false);
+    a.bind(blocks);
+    a.movRr(R9, RAX, true);
+    a.subRr(R9, R8, true);
+    a.cmpImm(R9, 16, true);
+    a.jccLabel(Cond::L, tail);
+    a.movRr(RCX, R10, true);
+    a.addRr(RCX, RAX, true);
+    a.subImm(RCX, 16, true);
+    a.movdquXmmLoad(0, RCX);
+    trimWhitespaceMask(a, R9, RDX, R11);
+    a.cmpImm(R9, 0xFFFF, false);
+    a.jccLabel(Cond::E, allSpace);
+    a.xorImm(R9, 0xFFFF, false);
+    a.bsrRr(R9, R9);
+    a.subImm(RAX, 16, true);
+    a.addRr(RAX, R9, true);
+    a.incR(RAX, true);
+    a.ret();
+    a.bind(allSpace);
+    a.subImm(RAX, 16, true);
+    a.jmpLabel(blocks);
+    a.bind(tail);
+    a.cmpRr(RAX, R8, true);
+    a.jccLabel(Cond::LE, returnStart);
+    a.subImm(RAX, 1, true);
+    a.movRr(RCX, R10, true);
+    a.addRr(RCX, RAX, true);
+    a.movLoad8(R9, RCX, 0);
+    a.cmpImm(R9, 32, false);
+    a.jccLabel(Cond::E, tail);
+    a.subImm(R9, 9, false);
+    a.cmpImm(R9, 4, false);
+    a.jccLabel(Cond::BE, tail);
+    a.incR(RAX, true);
+    a.ret();
+    a.bind(returnStart);
+    a.movRr(RAX, R8, false);
+    a.ret();
+    a.bind(invalid);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+}
+
 void bufferSkipJsonSpace(x64::Assembler& a, Target target) {
     const auto scan = a.newLabel();
     const auto space = a.newLabel();
@@ -1969,6 +2117,10 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         bufferMean32(a, target);
     } else if (symbol == "$Buffer.SkipJsonSpace") {
         bufferSkipJsonSpace(a, target);
+    } else if (symbol == "$Buffer.SkipSpace") {
+        bufferSkipSpace(a, target);
+    } else if (symbol == "$Buffer.TrimEndSpace") {
+        bufferTrimEndSpace(a, target);
     } else if (symbol == "$Buffer.Compare") {
         bufferCompare(a, target);
     } else if (symbol == "$Buffer.Copy") {

@@ -8,25 +8,12 @@ public i32 Find(in buffer text, str part, i32 offset) => Buffer.Find(in text, pa
 
 public i32 IndexOf(str text, str part) => Str.Find(text, part, 0);
 
-private bool Space(i32 c) => c == 32 || (c >= 9 && c <= 13);
-
-private bool SpaceWord(u32 w) {
-    if (w == 0x20202020 || w == 0x09090909) { return true; }
-    if ((w & 0x80808080) != 0) { return false; }
-    u32 controls = (w + 0x77777777) ^ (w + 0x72727272);
-    u32 spaces = ((w ^ 0x20202020) + 0x7F7F7F7F) ^ 0x80808080;
-    return ((controls | spaces) & 0x80808080) == 0x80808080;
-}
-
 public buffer Trim(in buffer text) {
-    mut i32 end = Buffer.Length(in text);
-    mut i32 start = 0;
-    if (end >= 16) {
-        while (end - start >= 4 && SpaceWord(Buffer.Read32(in text, start) as u32)) { start += 4; }
-        while (end - start >= 4 && SpaceWord(Buffer.Read32(in text, end - 4) as u32)) { end -= 4; }
-    }
-    while (start < end && Space(text[start])) { start += 1; }
-    while (end > start && Space(text[end - 1])) { end -= 1; }
+    i32 length = Buffer.Length(in text);
+    i32 start = Buffer.SkipSpace(in text, 0, length);
+    if (start < 0) { return Buffer.New(0); }
+    i32 end = Buffer.TrimEndSpace(in text, start, length);
+    if (end < 0) { return Buffer.New(0); }
     mut buffer result = Buffer.New(end - start);
     if (end > start) { Buffer.Copy(in text, start, ref result, 0, end - start); }
     return result;
