@@ -23,8 +23,9 @@ public i32 FormatI64(i64 value, ref buffer output, i32 offset) {
     mut i32 pos = offset + size;
     while (pos > offset) {
         pos -= 1;
-        output[pos] = 48 - ((remaining % 10) as i32);
-        remaining /= 10;
+        i64 q = remaining / 10;
+        output[pos] = 48 - ((remaining - q * 10) as i32);
+        remaining = q;
         if (remaining == 0) { break; }
     }
     return size;

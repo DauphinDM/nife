@@ -46,7 +46,25 @@ public buffer Encode(in buffer data) {
     }
     mut i32 i = 0;
     mut i32 j = 0;
-    while (i + 4 <= length) {
+    while (length - i >= 7) {
+        i32 w0 = Buffer.Read32(in data, i);
+        i32 w1 = Buffer.Read32(in data, i + 3);
+        i32 a = w0 & 255;
+        i32 b = (w0 >> 8) & 255;
+        i32 c = (w0 >> 16) & 255;
+        i32 d = w1 & 255;
+        i32 e = (w1 >> 8) & 255;
+        i32 f = (w1 >> 16) & 255;
+        Buffer.Write32(ref result, j,
+            map[a >> 2] | (map[((a & 3) << 4) | (b >> 4)] << 8) |
+            (map[((b & 15) << 2) | (c >> 6)] << 16) | (map[c & 63] << 24));
+        Buffer.Write32(ref result, j + 4,
+            map[d >> 2] | (map[((d & 3) << 4) | (e >> 4)] << 8) |
+            (map[((e & 15) << 2) | (f >> 6)] << 16) | (map[f & 63] << 24));
+        i += 6;
+        j += 8;
+    }
+    while (length - i >= 4) {
         i32 word = Buffer.Read32(in data, i);
         i32 a = word & 255;
         i32 b = (word >> 8) & 255;
@@ -152,7 +170,16 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
         if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
     }
     mut i32 i = 0;
-    while (i + 4 <= end) {
+    while (end - i >= 8) {
+        i32 w0 = Buffer.Read32(in text, i);
+        i32 w1 = Buffer.Read32(in text, i + 4);
+        if (map[w0 & 255] == 0 || map[(w0 >> 8) & 255] == 0 ||
+            map[(w0 >> 16) & 255] == 0 || map[(w0 >> 24) & 255] == 0 ||
+            map[w1 & 255] == 0 || map[(w1 >> 8) & 255] == 0 ||
+            map[(w1 >> 16) & 255] == 0 || map[(w1 >> 24) & 255] == 0) { return -1; }
+        i += 8;
+    }
+    while (end - i >= 4) {
         i32 w = Buffer.Read32(in text, i);
         if (map[w & 255] == 0 || map[(w >> 8) & 255] == 0 ||
             map[(w >> 16) & 255] == 0 || map[(w >> 24) & 255] == 0) { return -1; }
@@ -164,6 +191,19 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     i = 0;
     mut i32 j = 0;
+    while (end - i >= 8) {
+        i32 w = Buffer.Read32(in text, i);
+        i32 d0 = map[w & 255] - 1;
+        i32 d1 = map[(w >> 8) & 255] - 1;
+        i32 d2 = map[(w >> 16) & 255] - 1;
+        i32 d3 = map[(w >> 24) & 255] - 1;
+        i32 b0 = (d0 << 2) | (d1 >> 4);
+        i32 b1 = (d1 << 4) | (d2 >> 2);
+        i32 b2 = (d2 << 6) | d3;
+        Buffer.Write32(ref dest, j, (b0 & 255) | ((b1 & 255) << 8) | ((b2 & 255) << 16));
+        i += 4;
+        j += 3;
+    }
     while (i + 4 <= end) {
         i32 w = Buffer.Read32(in text, i);
         i32 d0 = map[w & 255] - 1;

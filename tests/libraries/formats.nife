@@ -122,5 +122,12 @@ public i32 Main() {
     if (!DateTime.FromEpochDay(2932896, ref year, ref month, ref day) || year != 9999 || month != 12 || day != 31) { return 30; }
     if (DateTime.FromEpochDay(2932897, ref year, ref month, ref day) || DateTime.FromEpochDay(-719163, ref year, ref month, ref day)) { return 31; }
     if (DateTime.IsValid(0, 1, 1) || DateTime.IsValid(2147483647, 1, 1) || DateTime.DaysInMonth(2023, 13) != 0) { return 32; }
+    if (!Json.IsValid("               1               ") ||
+        !Json.IsValid("                1") ||
+        !Json.IsValid("1                 ") ||
+        !Json.IsValid(" \t\r\n  \n\t [ 1 , 2 ]  \r\n ") ||
+        Json.IsValid("16               x") ||
+        Json.IsValid("                x") ||
+        Json.IsValid("0123456789abcdef0123456789abcde")) { return 57; }
     return 0;
 }

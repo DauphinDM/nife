@@ -7,8 +7,15 @@ private i32 Space(in buffer text, i32 start, i32 n) {
     while (i < n) {
         i32 c = text[i];
         if (c == 32) {
-            if (i + 4 <= n && text[i + 1] == 32 && Buffer.Read32(in text, i) == 0x20202020) {
-                i += 4;
+            if (n - i >= 4 && text[i + 1] == 32 && Buffer.Read32(in text, i) == 0x20202020) {
+                if (n - i >= 16 &&
+                    Buffer.Read32(in text, i + 4) == 0x20202020 &&
+                    Buffer.Read32(in text, i + 8) == 0x20202020 &&
+                    Buffer.Read32(in text, i + 12) == 0x20202020) {
+                    i += 16;
+                } else {
+                    i += 4;
+                }
             } else {
                 i += 1;
             }

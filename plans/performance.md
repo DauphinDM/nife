@@ -758,3 +758,31 @@ Pass 27 changes:
 - Prototype grouped 32-bit `Hex.Encode` with a 16-entry nibble map and two `Buffer.Write32` stores per 4 input bytes (`hex` ~42.8 → ~35.6 ms, custom `hexencode` ~32.5 → ~20.7 ms; `formats` tests passed).
 - Prototype 16-space skipping in `Json.Space` with overflow-safe `n - i` bounds (`json` ~31.3 → ~29.4 ms; `formats` tests passed).
 - Review scout findings for remaining library/runtime hot loops; continue benchmark, full tests, package, review, publish.
+
+## Pass 28 results (grouped codecs, JSON space runs, single-division formatting)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `json` (5x JSON array validation) | 200.728 ms | 29.082 ms | -85.5% |
+| `jsonlit` (JSON literal validation) | 198.038 ms | 27.721 ms | -86.0% |
+| `base64` (Base64 encode + 3 decodes of 3MB) | 359.576 ms | 44.035 ms | -87.8% |
+| `hex` (Hex encode + 3 decodes of 2MB) | 225.397 ms | 35.073 ms | -84.4% |
+| `i64fmt` (200k `Numbers.FormatI64` calls) | 36.609 ms | 15.769 ms | -56.9% |
+
+Pass 28 changes:
+
+- `lib/Hex.nife`: `Encode` keeps the direct nibble branch loop for payloads under 32 bytes; larger payloads build a 16-entry nibble map and encode 4 input bytes per loop with two `Buffer.Write32` stores (8 hex characters) plus a byte tail. `TryDecode` large path validates 8 characters per loop with two 32-bit reads before the existing 8-character-to-4-byte decode loop; validation and decode loop bounds use `length - i` to avoid wrapping.
+- `lib/Base64.nife`: `Encode` large path unrolls two 3-byte groups per loop via two 32-bit loads at `i`/`i+3` and two `Buffer.Write32` stores, with overflow-safe `length - i >= 7` bounds; `TryDecode` large path validates 8 characters per loop and decodes nonfinal 4-character groups with one overlapping `Buffer.Write32` (masking each byte lane) before the scalar final group and partial tail, preserving no-write-on-invalid validation order and exact destination bounds.
+- `lib/Json.nife`: `Space` advances 16 spaces per iteration when four 32-bit words equal `0x20202020`, then 4 spaces, then 1 whitespace byte, using `n - i` bounds.
+- `lib/Numbers.nife`: `FormatI64` computes `q = remaining / 10` once and derives the digit from `remaining - q * 10`, removing the duplicate modulo division per digit.
+- `tests/libraries/binary.nife`: added `CodecRoundtripSize`/`CodecSizes` Base64 and Hex roundtrips for every size 0–130 (exact-capacity destinations). `tests/libraries/formats.nife`: added JSON whitespace checks for 15/16/17-space runs, leading/trailing runs, mixed tabs/CR/LF, and invalid spaced input.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented grouped Hex encode, unrolled Base64 encode, overlapping Base64 decode stores, 16-space JSON runs, single-division `FormatI64`, and boundary test coverage.
+- Verified `binary`, `formats`, `text` library tests on Linux and Windows under Wine; `json` 200.73 → 29.08 ms, `jsonlit` 198.04 → 27.72 ms, `base64` 359.58 → 44.04 ms, `hex` 225.40 → 35.07 ms, `i64fmt` 36.61 → 15.77 ms.
+
+## Next targets (pass 29)
+
+- Inline Base64 small-path ASCII arithmetic and remove private `Char`/`Digit` helpers (prototype `smalldecode` ~13.1 → ~11.2 ms, `smallencode` ~7.0 → ~6.3 ms).
+- Add 16-byte SSE2 `Str.ToBuffer` copy loop and a `strtobuf` benchmark fixture (custom prototype ~6.4 → ~5.1 ms).
+- Unroll Adler-32 chunk loop to 16 bytes per iteration (prototype `adler` ~19.4 → ~18.5 ms); continue full tests, packaging, review, publish.
