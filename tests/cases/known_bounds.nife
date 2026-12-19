@@ -1,0 +1,162 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 RepeatByte(i32 index) {
+    mut buffer data = Buffer.New(8);
+    data[0] = 7;
+    data[3] = 9;
+    data[7] = 11;
+    i32 first = data[index];
+    i32 second = data[index];
+    data[index] = first + second;
+    return data[index];
+}
+
+private i32 WidthReuse(i32 index) {
+    mut buffer data = Buffer.New(12);
+    Buffer.Write32(ref data, 0, 0x11223344);
+    i32 low = data[index];
+    i32 word = Buffer.Read32(in data, index);
+    i32 low2 = data[index];
+    return low + low2 + (word & 255);
+}
+
+private i32 Mutated(i32 base) {
+    mut buffer data = Buffer.New(8);
+    data[0] = 3;
+    data[4] = 5;
+    mut i32 index = 0;
+    index = base;
+    i32 first = data[index];
+    index += 4;
+    i32 second = data[index];
+    return first * 10 + second;
+}
+
+private i32 KeepValue(i32 value) => value;
+
+public i32 Main() {
+    mut buffer four = Buffer.New(4);
+    four[0] = 10;
+    four[3] = 40;
+    if (four[0] + four[3] != 50) { return 1; }
+
+    mut buffer five = Buffer.New(5);
+    Buffer.Write32(ref five, 1, 0x01020304);
+    if (Buffer.Read32(in five, 1) != 0x01020304) { return 2; }
+
+    mut buffer eight = Buffer.New(8);
+    mut i32 idx = 7;
+    eight[idx & 7] = 77;
+    if (eight[7 & idx] != 77) { return 3; }
+    i32 signedIdx = -1;
+    eight[signedIdx & 7] = 88;
+    if (eight[7] != 88) { return 4; }
+    if (eight[signedIdx & 7] != 88) { return 5; }
+
+    mut buffer bytes = Buffer.New(256);
+    mut buffer source = Buffer.New(1);
+    source[0] = 255;
+    bytes[source[0]] = 9;
+    if (bytes[Buffer.ReadByte(in source, 0)] != 9) { return 6; }
+
+    mut buffer sixtyFour = Buffer.New(64);
+    i32 s100 = 100;
+    i32 half = s100 >> 1;
+    sixtyFour[half] = 5;
+    if (sixtyFour[50] != 5) { return 7; }
+
+    mut buffer twoFiftySix = Buffer.New(256);
+    i32 one = 1;
+    i32 off = one << 7;
+    twoFiftySix[off] = 6;
+    if (twoFiftySix[128] != 6) { return 8; }
+
+    mut buffer sixtyTwo = Buffer.New(62);
+    i32 a2 = 10;
+    i32 b2 = 20;
+    i32 sum = a2 + b2;
+    i32 mask3 = 3;
+    i32 orv = (sum & 31) | (mask3 & 8);
+    sixtyTwo[orv] = 11;
+    if (sixtyTwo[30] != 11) { return 9; }
+
+    mut buffer castBuf = Buffer.New(256);
+    u32 ux = 1000;
+    i32 castIdx = ((ux & 255) as i32);
+    castBuf[castIdx] = 12;
+    if (castBuf[232] != 12) { return 10; }
+
+    mut buffer combo = Buffer.New(64);
+    i32 small = 15;
+    i32 nibble = small & 7;
+    i32 shifted = nibble << 3;
+    i32 bytev = Buffer.ReadByte(in source, 0) & 1;
+    i32 combined = shifted | bytev;
+    combo[combined] = 13;
+    if (combo[57] != 13) { return 11; }
+
+    if (RepeatByte(0) != 14) { return 12; }
+    if (RepeatByte(3) != 18) { return 13; }
+    if (RepeatByte(7) != 22) { return 14; }
+    if (WidthReuse(0) != 204) { return 15; }
+    if (WidthReuse(8) != 0) { return 16; }
+    if (Mutated(0) != 35) { return 17; }
+
+    mut i32 choice = 1;
+    if (choice == 1) {
+        mut buffer branch = Buffer.New(16);
+        mut i32 bi = 9;
+        bi = 5;
+        branch[bi & 15] = 21;
+        if (branch[bi] != 21) { return 18; }
+    } else {
+        mut buffer branch2 = Buffer.New(16);
+        branch2[0] = 1;
+        if (branch2[0] != 1) { return 19; }
+    }
+
+    mut buffer loopBuf = Buffer.New(16);
+    mut i32 li = 0;
+    while (li < 16) {
+        loopBuf[li & 15] = li;
+        if (loopBuf[li & 15] != li) { return 20; }
+        li += 1;
+    }
+
+    mut buffer loop2 = Buffer.New(8);
+    mut i32 li2 = 0;
+    while (li2 < 8) {
+        loop2[li2] = 1;
+        i32 r = loop2[li2];
+        if (r != 1) { return 21; }
+        li2 += 1;
+    }
+
+    i32 ternaryIndex = choice == 1 ? 2 : 3;
+    mut buffer tern = Buffer.New(4);
+    tern[choice == 1 ? ternaryIndex : 1] = 30;
+    if (tern[2] != 30) { return 22; }
+
+    mut buffer callBuf = Buffer.New(8);
+    mut i32 ci = 0;
+    mut i32 csum = 0;
+    while (ci < 4) {
+        callBuf[ci & 7] = ci;
+        csum += KeepValue(callBuf[ci & 7]);
+        ci += 1;
+    }
+    if (csum != 6) { return 25; }
+
+    unsafe {
+        mut buffer ub = Buffer.New(4);
+        ub[3] = 33;
+        if (ub[3] != 33) { return 23; }
+    }
+
+    mut buffer afterUnsafe = Buffer.New(4);
+    afterUnsafe[2] = 44;
+    if (afterUnsafe[2] != 44) { return 24; }
+    return 0;
+}

@@ -1,0 +1,125 @@
+// expect-exit: 0
+namespace Tests;
+
+private i32 CheckArgs(i32 a, i64 b, u32 c, u64 d) {
+    if (a != -123) { return 1; }
+    if (b != -5000000000) { return 2; }
+    if (c != 4294967295) { return 3; }
+    if (d != 18446744073709551615) { return 4; }
+    return 0;
+}
+
+private i32 RegNegativeUpdate() {
+    mut i32 x = 0;
+    mut i32 warm = 0;
+    while (warm < 4) {
+        x = x + warm;
+        warm += 1;
+    }
+    x += -10;
+    if (x != -4) { return 1; }
+    x -= -5;
+    if (x != 1) { return 2; }
+    x += -1;
+    if (x != 0) { return 3; }
+    return 0;
+}
+
+public i32 Main() {
+    i32 a = -17;
+    if (a + -5 != -22) { return 10; }
+    if (a - -5 != -12) { return 11; }
+    if (a * -3 != 51) { return 12; }
+    if (a / -5 != 3) { return 13; }
+    if (a % -5 != -2) { return 14; }
+
+    mut i32 m = -17;
+    if (m + -5 != -22) { return 15; }
+    m += -5;
+    if (m != -22) { return 16; }
+    m -= -3;
+    if (m != -19) { return 17; }
+    m *= -2;
+    if (m != 38) { return 18; }
+    m /= -3;
+    if (m != -12) { return 19; }
+    m %= 5;
+    if (m != -2) { return 20; }
+
+    m = -2147483648;
+    if (m != -2147483648) { return 21; }
+    if (m + -1 != 2147483647) { return 22; }
+    if (2147483647 + 1 != -2147483648) { return 23; }
+    i32 high = 2147483647;
+    if (high - -1 != -2147483648) { return 24; }
+    if (high + -1 != 2147483646) { return 25; }
+
+    u32 u = -1;
+    if (u != 4294967295) { return 30; }
+    if (u + -1 != 4294967294) { return 31; }
+    if (u * -1 != 1) { return 32; }
+    if (!(u == -1) || !(u >= -1) || u > -1) { return 33; }
+    u32 uzero = -4294967295;
+    if (uzero != 1) { return 34; }
+    u32 umin = -2147483648;
+    if (umin != 2147483648) { return 35; }
+
+    u64 uw = -1;
+    if (uw != 18446744073709551615) { return 40; }
+    if (uw + -1 != 18446744073709551614) { return 41; }
+    if (uw * -1 != 1) { return 42; }
+    if (!(uw == -1) || !(uw >= -1) || uw > -1) { return 43; }
+    u64 ubad = -4294967295;
+    if (ubad != 18446744069414584321) { return 44; }
+    if (ubad + -1 != 18446744069414584320) { return 45; }
+    u64 ubigmin = -9223372036854775808;
+    if (ubigmin != 9223372036854775808) { return 46; }
+
+    i64 wmin = -9223372036854775808;
+    if (wmin >= 0) { return 50; }
+    if (wmin != -9223372036854775808) { return 51; }
+    if (wmin + -1 != 9223372036854775807) { return 52; }
+    i64 wneg = -5000000000;
+    if (wneg + -5000000000 != -10000000000) { return 53; }
+    if (wneg != -5000000000) { return 54; }
+    i64 wnear = -2147483648;
+    if (wnear + -1 != -2147483649) { return 55; }
+    i64 wfar = -2147483649;
+    if (wfar != -2147483649) { return 56; }
+
+    i32 n = -5;
+    if (!(n == -5 && n < -1 && n <= -5 && n > -6 && n >= -5 && n != -4)) { return 60; }
+    u32 uc = 10;
+    if (!(uc < -1 && uc <= -1 && !(uc > -1) && !(uc >= -1))) { return 61; }
+    i64 wc = -5;
+    if (!(wc < -1 && wc <= -5 && wc > -6 && wc >= -5 && wc == -5 && wc != -4)) { return 62; }
+
+    i32 sh = -8;
+    if ((sh >> -1) != -1) { return 70; }
+    i32 one = 1;
+    if ((one << -1) != -2147483648) { return 71; }
+    i64 one64 = 1;
+    if ((one64 << -1) != -9223372036854775808) { return 72; }
+
+    i32 negone = -1;
+    if ((negone as u32) != 4294967295) { return 80; }
+    if ((negone as i64) != -1) { return 81; }
+    if (((-1) as u64) != 18446744073709551615) { return 82; }
+    if (((-1) as i64) != -1) { return 83; }
+    u64 mone = -1;
+    if ((mone as u32) != 4294967295) { return 84; }
+    if ((mone as i32) != -1) { return 85; }
+
+    i32 t1 = true ? -7 : 9;
+    if (t1 != -7) { return 90; }
+    i32 t2 = false ? 9 : -2147483648;
+    if (t2 != -2147483648) { return 91; }
+    i64 t3 = true ? -5000000000 : 5000000000;
+    if (t3 != -5000000000) { return 92; }
+    i32 t4 = (true ? 1 : 2) + -3;
+    if (t4 != -2) { return 93; }
+
+    if (CheckArgs(-123, -5000000000, -1, -1) != 0) { return 94; }
+    if (RegNegativeUpdate() != 0) { return 95; }
+    return 0;
+}

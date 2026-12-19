@@ -139,6 +139,243 @@ private:
         return slotRegister(e.symbol);
     }
 
+    static constexpr std::int64_t maxTrackedBound = 2147483647;
+
+    static bool negativeIntLiteral(const Expr& e, std::uint64_t& bits) {
+        if (e.kind != Expr::Kind::Unary || e.op != TokenKind::Minus || !e.a ||
+            e.a->kind != Expr::Kind::IntLit || e.intOverflow || e.a->intOverflow ||
+            !isInteger(e.type) || e.a->type != e.type) {
+            return false;
+        }
+        const std::uint64_t magnitude = e.a->intValue;
+        if (is64Bit(e.type)) {
+            bits = 0ULL - magnitude;
+            return true;
+        }
+        if (magnitude > 0xFFFFFFFFULL) return false;
+        bits = (0ULL - magnitude) & 0xFFFFFFFFULL;
+        return true;
+    }
+
+    static bool literalMask(const Expr& e, std::int64_t& mask) {
+        if (e.kind != Expr::Kind::IntLit || e.intOverflow || !isInteger(e.type)) return false;
+        if (e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) return false;
+        mask = static_cast<std::int64_t>(e.intValue);
+        return true;
+    }
+
+    static bool mayMutateState(const Expr& e) {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
+            case Expr::Kind::BoolLit:
+            case Expr::Kind::StringLit:
+                return false;
+            case Expr::Kind::Var:
+                return e.take;
+            case Expr::Kind::Unary:
+            case Expr::Kind::Cast:
+                return e.a && mayMutateState(*e.a);
+            case Expr::Kind::Binary:
+                return (e.a && mayMutateState(*e.a)) || (e.b && mayMutateState(*e.b));
+            case Expr::Kind::Ternary:
+                return (e.a && mayMutateState(*e.a)) || (e.b && mayMutateState(*e.b)) ||
+                       (e.c && mayMutateState(*e.c));
+            case Expr::Kind::Assign:
+            case Expr::Kind::Call:
+            case Expr::Kind::Index:
+                return true;
+        }
+        return true;
+    }
+
+    std::optional<std::int64_t> boundOf(const Expr& e, bool allowVarBounds = true) const {
+        if (!isInteger(e.type)) return std::nullopt;
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+                if (e.intOverflow || e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) return std::nullopt;
+                return static_cast<std::int64_t>(e.intValue);
+            case Expr::Kind::Var: {
+                if (!allowVarBounds || e.indirect || e.take || e.symbol < 0) return std::nullopt;
+                const auto it = valueBounds_.find(e.symbol);
+                if (it == valueBounds_.end()) return std::nullopt;
+                return it->second;
+            }
+            case Expr::Kind::Cast: {
+                if (!e.a || !isInteger(e.a->type)) return std::nullopt;
+                return boundOf(*e.a, allowVarBounds);
+            }
+            case Expr::Kind::Call:
+                if (e.builtin == "$Buffer.ReadByte" && e.args.size() == 2) return 255;
+                return std::nullopt;
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b) return std::nullopt;
+                if (e.op == TokenKind::Amp) {
+                    std::int64_t mask = 0;
+                    if (literalMask(*e.a, mask) && isInteger(e.b->type)) return mask;
+                    if (literalMask(*e.b, mask) && isInteger(e.a->type)) return mask;
+                    return std::nullopt;
+                }
+                if (e.op == TokenKind::GtGt) {
+                    if (e.b->kind != Expr::Kind::IntLit || e.b->intOverflow ||
+                        !isInteger(e.b->type) || e.b->intValue > 31) {
+                        return std::nullopt;
+                    }
+                    const auto lhs = boundOf(*e.a, allowVarBounds);
+                    if (!lhs) return std::nullopt;
+                    return *lhs >> e.b->intValue;
+                }
+                if (e.op == TokenKind::LtLt) {
+                    if (e.b->kind != Expr::Kind::IntLit || e.b->intOverflow ||
+                        !isInteger(e.b->type) || e.b->intValue > 31) {
+                        return std::nullopt;
+                    }
+                    const auto lhs = boundOf(*e.a, allowVarBounds);
+                    if (!lhs) return std::nullopt;
+                    const std::uint64_t result = static_cast<std::uint64_t>(*lhs) << e.b->intValue;
+                    if (result > static_cast<std::uint64_t>(maxTrackedBound)) return std::nullopt;
+                    return static_cast<std::int64_t>(result);
+                }
+                if (e.op == TokenKind::Plus || e.op == TokenKind::Pipe) {
+                    const auto left = boundOf(*e.a, allowVarBounds);
+                    const bool rightVars = allowVarBounds && !mayMutateState(*e.a);
+                    const auto right = boundOf(*e.b, rightVars);
+                    if (!left || !right || *left > maxTrackedBound - *right) return std::nullopt;
+                    return *left + *right;
+                }
+                return std::nullopt;
+            }
+            default:
+                return std::nullopt;
+        }
+    }
+
+    static std::optional<std::int64_t> constantBufferLength(const Stmt& s) {
+        if (s.declaredType != Type::Buffer || s.localSlot < 0 || !s.expr) return std::nullopt;
+        const Expr& init = *s.expr;
+        if (init.kind != Expr::Kind::Call || init.builtin != "$Buffer.New" || init.args.size() != 1) {
+            return std::nullopt;
+        }
+        const Expr& arg = *init.args[0];
+        if (arg.kind != Expr::Kind::IntLit || arg.intOverflow || !isInteger(arg.type) ||
+            arg.intValue > static_cast<std::uint64_t>(maxTrackedBound)) {
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(arg.intValue);
+    }
+
+    static bool safeLoopCall(const Expr& e) {
+        return e.builtin == "$Buffer.ReadByte" || e.builtin == "$Buffer.WriteByte" ||
+               e.builtin == "$Buffer.Read32" || e.builtin == "$Buffer.Write32" ||
+               e.builtin == "$Buffer.Length" || e.builtin == "$Str.Length" ||
+               e.builtin == "$Str.ByteAt";
+    }
+
+    static bool exprHasLoopEffect(const Expr& e) {
+        if (e.kind == Expr::Kind::Call && !safeLoopCall(e)) return true;
+        if (e.a && exprHasLoopEffect(*e.a)) return true;
+        if (e.b && exprHasLoopEffect(*e.b)) return true;
+        if (e.c && exprHasLoopEffect(*e.c)) return true;
+        for (const auto& arg : e.args) {
+            if (arg && exprHasLoopEffect(*arg)) return true;
+        }
+        return false;
+    }
+
+    static bool stmtHasLoopEffect(const Stmt& s) {
+        if (s.unsafeBlock) return true;
+        if (s.expr && exprHasLoopEffect(*s.expr)) return true;
+        if (s.thenBranch && stmtHasLoopEffect(*s.thenBranch)) return true;
+        if (s.elseBranch && stmtHasLoopEffect(*s.elseBranch)) return true;
+        for (const auto& child : s.stmts) {
+            if (child && stmtHasLoopEffect(*child)) return true;
+        }
+        return false;
+    }
+
+    bool stateEnabled() const {
+        return !fn_.isUnsafe && unsafeDepth_ == 0 && inlineCall_ == nullptr && proofSuspend_ == 0;
+    }
+
+    struct FlowState {
+        std::unordered_map<int, std::int64_t> known;
+        std::unordered_map<int, std::int64_t> bounds;
+    };
+
+    FlowState saveFlow() const { return {knownLength_, valueBounds_}; }
+
+    void restoreFlow(FlowState state) {
+        knownLength_ = std::move(state.known);
+        valueBounds_ = std::move(state.bounds);
+    }
+
+    void joinFlow(const FlowState& left, const FlowState& right) {
+        knownLength_.clear();
+        for (const auto& [slot, length] : left.known) {
+            const auto it = right.known.find(slot);
+            if (it != right.known.end() && it->second == length) knownLength_.emplace(slot, length);
+        }
+        valueBounds_.clear();
+        for (const auto& [slot, bound] : left.bounds) {
+            const auto it = right.bounds.find(slot);
+            if (it != right.bounds.end()) valueBounds_.emplace(slot, std::max(bound, it->second));
+        }
+    }
+
+    void clearValueBounds() { valueBounds_.clear(); }
+
+    void clearChecks() {
+        checked_.clear();
+        ++checkEpoch_;
+    }
+
+    void clearCodegenState() {
+        knownLength_.clear();
+        valueBounds_.clear();
+        clearChecks();
+    }
+
+    struct CheckedEntry {
+        int baseSlot;
+        int indexSlot;
+        int maxWidth;
+    };
+
+    CheckedEntry* findChecked(int baseSlot, int indexSlot) {
+        for (auto& entry : checked_) {
+            if (entry.baseSlot == baseSlot && entry.indexSlot == indexSlot) return &entry;
+        }
+        return nullptr;
+    }
+
+    void recordChecked(int baseSlot, int indexSlot, int width) {
+        if (auto* entry = findChecked(baseSlot, indexSlot)) {
+            if (width > entry->maxWidth) entry->maxWidth = width;
+            return;
+        }
+        checked_.push_back({baseSlot, indexSlot, width});
+    }
+
+    void invalidateSlot(int slot) {
+        knownLength_.erase(slot);
+        valueBounds_.erase(slot);
+        checked_.erase(std::remove_if(checked_.begin(), checked_.end(),
+                                      [slot](const CheckedEntry& entry) {
+                                          return entry.baseSlot == slot || entry.indexSlot == slot;
+                                      }),
+                       checked_.end());
+        ++checkEpoch_;
+    }
+
+    void invalidateIndirectAssignment() {
+        clearValueBounds();
+        clearChecks();
+    }
+
+    void invalidateForCall() {
+        clearCodegenState();
+    }
+
     void loadSlot(x64::Reg dst, int slot, Type t) {
         if (auto reg = slotRegister(slot)) return asm_.movRr(dst, *reg, is64Bit(t));
         asm_.movLoad(dst, x64::Reg::RBP, slotDisp(slot), is64Bit(t));
@@ -187,6 +424,8 @@ private:
     }
 
     bool isLeaf(const Expr& e) const {
+        std::uint64_t bits = 0;
+        if (negativeIntLiteral(e, bits)) return true;
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
@@ -231,6 +470,11 @@ private:
     }
 
     void emitRawLeaf(x64::Reg dst, const Expr& e) {
+        std::uint64_t literalBits = 0;
+        if (negativeIntLiteral(e, literalBits)) {
+            asm_.movRi(dst, literalBits, is64Bit(e.type));
+            return;
+        }
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
@@ -293,13 +537,26 @@ private:
     }
 
     static bool immediate32(const Expr& e, Type t, std::uint32_t& bits) {
-        if (e.kind != Expr::Kind::IntLit) return false;
-        if (is64Bit(t)) {
-            if (e.intValue > 0x7FFFFFFFULL) return false;
-        } else if (e.intValue > 0xFFFFFFFFULL) {
-            return false;
+        if (!isInteger(t)) return false;
+        if (e.kind == Expr::Kind::IntLit) {
+            if (e.intOverflow) return false;
+            if (is64Bit(t)) {
+                if (e.intValue > 0x7FFFFFFFULL) return false;
+            } else if (e.intValue > 0xFFFFFFFFULL) {
+                return false;
+            }
+            bits = static_cast<std::uint32_t>(e.intValue);
+            return true;
         }
-        bits = static_cast<std::uint32_t>(e.intValue);
+        std::uint64_t full = 0;
+        if (e.type != t || !negativeIntLiteral(e, full)) return false;
+        const auto low = static_cast<std::uint32_t>(full);
+        if (is64Bit(t)) {
+            const std::uint64_t extended =
+                static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(low)));
+            if (extended != full) return false;
+        }
+        bits = low;
         return true;
     }
 
@@ -529,6 +786,19 @@ private:
         const Expr& base = *e.args[0];
         if (base.kind != Expr::Kind::Var || base.type != Type::Buffer || base.take) return false;
         Expr& index = *e.args[1];
+        const bool optimize = stateEnabled();
+        std::optional<std::int64_t> indexMax;
+        std::optional<std::int64_t> knownLen;
+        if (optimize) {
+            indexMax = boundOf(index);
+            if (const auto it = knownLength_.find(base.symbol); it != knownLength_.end()) {
+                knownLen = it->second;
+            }
+        }
+        const bool cacheableIndex = optimize && index.kind == Expr::Kind::Var && !index.indirect &&
+                                    !index.take && isInteger(index.type) && index.symbol >= 0;
+        const int indexKey = cacheableIndex ? index.symbol : -1;
+        const auto epoch = checkEpoch_;
         if (write && !isLeaf(*e.args[2])) {
             genExpr(index);
             const int indexSlot = spill();
@@ -547,10 +817,30 @@ private:
         const auto reg = slotRegister(base.symbol);
         const auto buffer = reg ? *reg : x64::Reg::R10;
         if (!reg) loadSlot(buffer, base.symbol, Type::Buffer);
-        asm_.lea(x64::Reg::RAX, x64::Reg::R11, word ? 4 : 1);
-        asm_.cmpRrMem(x64::Reg::RAX, buffer, -8, true);
-        if (!boundsFail_) boundsFail_ = asm_.newLabel();
-        asm_.jccLabel(x64::Cond::A, *boundsFail_);
+        const int width = word ? 4 : 1;
+        bool skipCheck = false;
+        if (optimize && cacheableIndex && epoch == checkEpoch_) {
+            if (const auto* entry = findChecked(base.symbol, indexKey); entry && entry->maxWidth >= width) {
+                skipCheck = true;
+            }
+        }
+        if (optimize && knownLen && *knownLen >= width && indexMax && *indexMax <= *knownLen - width) {
+            skipCheck = true;
+        }
+        if (!skipCheck) {
+            if (optimize && knownLen && *knownLen >= width) {
+                const auto limit = static_cast<std::int32_t>(*knownLen - width);
+                asm_.cmpImm(x64::Reg::R11, limit, false);
+            } else {
+                asm_.lea(x64::Reg::RAX, x64::Reg::R11, width);
+                asm_.cmpRrMem(x64::Reg::RAX, buffer, -8, true);
+            }
+            if (!boundsFail_) boundsFail_ = asm_.newLabel();
+            asm_.jccLabel(x64::Cond::A, *boundsFail_);
+            if (optimize && cacheableIndex && epoch == checkEpoch_) {
+                recordChecked(base.symbol, indexKey, width);
+            }
+        }
         asm_.addRr(x64::Reg::R11, buffer, true);
         if (write) {
             if (word) asm_.movStore(x64::Reg::RDX, x64::Reg::R11, 0, false);
@@ -572,6 +862,7 @@ private:
         const bool w = is64Bit(e.a->type);
         if (e.op == TokenKind::PlusEq) asm_.addImm(*reg, imm, w);
         else asm_.subImm(*reg, imm, w);
+        invalidateSlot(e.a->symbol);
         return true;
     }
 
@@ -615,15 +906,21 @@ private:
 
     void emitConditionJumpFalse(Expr& e, std::uint32_t label) {
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
+            clearChecks();
             emitConditionJumpFalse(*e.a, label);
+            clearChecks();
             emitConditionJumpFalse(*e.b, label);
+            clearChecks();
             return;
         }
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::PipePipe) {
             const auto pass = asm_.newLabel();
+            clearChecks();
             emitConditionJumpTrue(*e.a, pass);
+            clearChecks();
             emitConditionJumpFalse(*e.b, label);
             asm_.bind(pass);
+            clearChecks();
             return;
         }
         if (e.kind == Expr::Kind::Unary && e.a && e.op == TokenKind::Bang) {
@@ -645,15 +942,21 @@ private:
 
     void emitConditionJumpTrue(Expr& e, std::uint32_t label) {
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::PipePipe) {
+            clearChecks();
             emitConditionJumpTrue(*e.a, label);
+            clearChecks();
             emitConditionJumpTrue(*e.b, label);
+            clearChecks();
             return;
         }
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
             const auto fail = asm_.newLabel();
+            clearChecks();
             emitConditionJumpFalse(*e.a, fail);
+            clearChecks();
             emitConditionJumpTrue(*e.b, label);
             asm_.bind(fail);
+            clearChecks();
             return;
         }
         if (e.kind == Expr::Kind::Unary && e.a && e.op == TokenKind::Bang) {
@@ -767,9 +1070,17 @@ private:
                 if (e.take) {
                     asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
                     storeSlotTyped(x64::Reg::RCX, e.symbol, e.type);
+                    knownLength_.erase(e.symbol);
+                    valueBounds_.erase(e.symbol);
+                    clearChecks();
                 }
                 break;
             case Expr::Kind::Unary: {
+                std::uint64_t literalBits = 0;
+                if (negativeIntLiteral(e, literalBits)) {
+                    asm_.movRi(x64::Reg::RAX, literalBits, is64Bit(e.type));
+                    break;
+                }
                 genExpr(*e.a);
                 if (e.op == TokenKind::Minus && isFloat(e.type)) {
                     asm_.movRi(x64::Reg::RCX, 1ULL << (bitWidth(e.type) - 1), is64Bit(e.type));
@@ -788,10 +1099,15 @@ private:
                 if (e.op == TokenKind::AmpAmp) {
                     const std::uint32_t falseLabel = asm_.newLabel();
                     const std::uint32_t endLabel = asm_.newLabel();
+                    clearChecks();
                     genExpr(*e.a);
+                    clearChecks();
+                    const FlowState beforeRight = saveFlow();
                     asm_.testRr(x64::Reg::RAX, false);
                     asm_.jzLabel(falseLabel);
                     genExpr(*e.b);
+                    clearChecks();
+                    const FlowState afterRight = saveFlow();
                     asm_.testRr(x64::Reg::RAX, false);
                     asm_.jzLabel(falseLabel);
                     asm_.movRi(x64::Reg::RAX, 1, false);
@@ -799,15 +1115,22 @@ private:
                     asm_.bind(falseLabel);
                     asm_.movRi(x64::Reg::RAX, 0, false);
                     asm_.bind(endLabel);
+                    joinFlow(beforeRight, afterRight);
+                    clearChecks();
                     break;
                 }
                 if (e.op == TokenKind::PipePipe) {
                     const std::uint32_t trueLabel = asm_.newLabel();
                     const std::uint32_t endLabel = asm_.newLabel();
+                    clearChecks();
                     genExpr(*e.a);
+                    clearChecks();
+                    const FlowState beforeRight = saveFlow();
                     asm_.testRr(x64::Reg::RAX, false);
                     asm_.jnzLabel(trueLabel);
                     genExpr(*e.b);
+                    clearChecks();
+                    const FlowState afterRight = saveFlow();
                     asm_.testRr(x64::Reg::RAX, false);
                     asm_.jnzLabel(trueLabel);
                     asm_.movRi(x64::Reg::RAX, 0, false);
@@ -815,6 +1138,8 @@ private:
                     asm_.bind(trueLabel);
                     asm_.movRi(x64::Reg::RAX, 1, false);
                     asm_.bind(endLabel);
+                    joinFlow(beforeRight, afterRight);
+                    clearChecks();
                     break;
                 }
                 Type operandType = e.a->type != Type::Error ? e.a->type : e.b->type;
@@ -924,8 +1249,11 @@ private:
                 if (e.a->indirect && e.a->type != Type::Buffer) {
                     loadSlot(x64::Reg::RCX, slot, Type::U64);
                     asm_.movStore(x64::Reg::RAX, x64::Reg::RCX, 0, is64Bit(e.a->type));
+                    invalidateIndirectAssignment();
                 } else {
                     storeSlotTyped(x64::Reg::RAX, slot, e.a->type);
+                    invalidateSlot(slot);
+                    if (e.a->type == Type::Buffer) clearChecks();
                 }
                 break;
             }
@@ -1013,17 +1341,29 @@ private:
                     }
                 }
                 if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
+                invalidateForCall();
                 break;
             }
             case Expr::Kind::Ternary: {
                 const std::uint32_t elseLabel = asm_.newLabel();
                 const std::uint32_t endLabel = asm_.newLabel();
+                clearChecks();
                 emitConditionJumpFalse(*e.a, elseLabel);
+                clearChecks();
+                const FlowState start = saveFlow();
                 genExpr(*e.b);
+                clearChecks();
+                const FlowState thenState = saveFlow();
                 asm_.jmpLabel(endLabel);
                 asm_.bind(elseLabel);
+                restoreFlow(start);
+                clearChecks();
                 genExpr(*e.c);
+                clearChecks();
+                const FlowState elseState = saveFlow();
                 asm_.bind(endLabel);
+                joinFlow(thenState, elseState);
+                clearChecks();
                 break;
             }
         }
@@ -1032,6 +1372,8 @@ private:
 
     void dropOwners(std::size_t keep) {
         for (auto i = owners_.size(); i > keep; --i) {
+            knownLength_.erase(owners_[i - 1]);
+            valueBounds_.erase(owners_[i - 1]);
             maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
             loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
             asm_.callSymbol("$Buffer.Drop");
@@ -1040,6 +1382,11 @@ private:
 
     void genScope(Stmt& s) {
         const auto keep = owners_.size();
+        const bool unsafeBlock = s.unsafeBlock;
+        if (unsafeBlock) {
+            ++unsafeDepth_;
+            clearCodegenState();
+        }
         if (s.kind == Stmt::Kind::Block) {
             for (auto& child : s.stmts) {
                 if (child) genStmt(*child);
@@ -1047,8 +1394,18 @@ private:
         } else {
             genStmt(s);
         }
+        clearChecks();
+        if (unsafeBlock) {
+            clearCodegenState();
+            --unsafeDepth_;
+        }
         dropOwners(keep);
+        for (auto i = owners_.size(); i > keep; --i) {
+            knownLength_.erase(owners_[i - 1]);
+            valueBounds_.erase(owners_[i - 1]);
+        }
         owners_.resize(keep);
+        clearChecks();
     }
 
     void genStmt(Stmt& s) {
@@ -1056,16 +1413,34 @@ private:
             case Stmt::Kind::Block:
                 genScope(s);
                 break;
-            case Stmt::Kind::VarDecl:
+            case Stmt::Kind::VarDecl: {
+                std::optional<std::int64_t> valueBound;
+                std::optional<std::int64_t> bufferLength;
+                if (stateEnabled()) {
+                    if (s.declaredType == Type::Buffer) {
+                        bufferLength = constantBufferLength(s);
+                    } else if (isInteger(s.declaredType) && s.localSlot >= 0 &&
+                               s.expr && isInteger(s.expr->type)) {
+                        valueBound = boundOf(*s.expr);
+                    }
+                }
                 genExpr(*s.expr);
                 storeSlotTyped(x64::Reg::RAX, s.localSlot, s.declaredType != Type::Error ? s.declaredType : s.expr->type);
                 if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
+                knownLength_.erase(s.localSlot);
+                valueBounds_.erase(s.localSlot);
+                if (stateEnabled()) {
+                    if (bufferLength) knownLength_[s.localSlot] = *bufferLength;
+                    if (valueBound) valueBounds_[s.localSlot] = *valueBound;
+                }
                 break;
+            }
             case Stmt::Kind::ExprStmt:
                 if (!emitRegisterUpdate(*s.expr)) genExpr(*s.expr);
                 break;
             case Stmt::Kind::Return:
                 if (s.expr) genExpr(*s.expr);
+                clearChecks();
                 if (!owners_.empty()) {
                     if (s.expr) spill();
                     dropOwners(0);
@@ -1074,35 +1449,72 @@ private:
                 if (isFloat(fn_.returnType)) toXmm(asm_, 0, x64::Reg::RAX, fn_.returnType);
                 if (registers_.empty()) leaveFrame(asm_);
                 else asm_.jmpLabel(epilogue_);
+                clearChecks();
                 break;
             case Stmt::Kind::If: {
+                clearChecks();
                 if (s.elseBranch) {
                     const std::uint32_t elseLabel = asm_.newLabel();
                     const std::uint32_t endLabel = asm_.newLabel();
                     emitConditionJumpFalse(*s.expr, elseLabel);
+                    clearChecks();
+                    const FlowState start = saveFlow();
                     genScope(*s.thenBranch);
+                    clearChecks();
+                    const FlowState thenState = saveFlow();
                     asm_.jmpLabel(endLabel);
                     asm_.bind(elseLabel);
+                    restoreFlow(start);
+                    clearChecks();
                     genScope(*s.elseBranch);
+                    clearChecks();
+                    const FlowState elseState = saveFlow();
                     asm_.bind(endLabel);
+                    joinFlow(thenState, elseState);
+                    clearChecks();
                 } else {
                     const std::uint32_t endLabel = asm_.newLabel();
                     emitConditionJumpFalse(*s.expr, endLabel);
+                    clearChecks();
+                    const FlowState start = saveFlow();
                     genScope(*s.thenBranch);
+                    clearChecks();
+                    const FlowState thenState = saveFlow();
                     asm_.bind(endLabel);
+                    joinFlow(thenState, start);
+                    clearChecks();
                 }
                 break;
             }
             case Stmt::Kind::While: {
                 const std::uint32_t condLabel = asm_.newLabel();
                 const std::uint32_t endLabel = asm_.newLabel();
+                const bool disableProofs = (s.expr && exprHasLoopEffect(*s.expr)) ||
+                                           (s.thenBranch && stmtHasLoopEffect(*s.thenBranch));
+                if (disableProofs) {
+                    ++proofSuspend_;
+                    clearCodegenState();
+                } else {
+                    clearChecks();
+                    clearValueBounds();
+                }
                 asm_.bind(condLabel);
                 emitConditionJumpFalse(*s.expr, endLabel);
+                clearChecks();
+                clearValueBounds();
                 loops_.push_back({endLabel, condLabel, owners_.size()});
                 genScope(*s.thenBranch);
                 loops_.pop_back();
+                clearChecks();
+                clearValueBounds();
                 asm_.jmpLabel(condLabel);
                 asm_.bind(endLabel);
+                clearChecks();
+                clearValueBounds();
+                if (disableProofs) {
+                    clearCodegenState();
+                    --proofSuspend_;
+                }
                 break;
             }
             case Stmt::Kind::Break:
@@ -1110,6 +1522,7 @@ private:
                 const auto& loop = loops_.back();
                 dropOwners(loop.ownerCount);
                 asm_.jmpLabel(s.kind == Stmt::Kind::Break ? loop.breakLabel : loop.continueLabel);
+                clearChecks();
                 break;
             }
         }
@@ -1128,6 +1541,12 @@ private:
     std::uint32_t epilogue_ = 0;
     std::vector<int> owners_;
     std::vector<LoopLabels> loops_;
+    std::unordered_map<int, std::int64_t> knownLength_;
+    std::unordered_map<int, std::int64_t> valueBounds_;
+    std::vector<CheckedEntry> checked_;
+    std::uint64_t checkEpoch_ = 0;
+    int unsafeDepth_ = 0;
+    int proofSuspend_ = 0;
     std::optional<std::uint32_t> boundsFail_;
 };
 

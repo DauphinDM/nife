@@ -220,9 +220,14 @@ def suite(nifec, target, cwd, env, runner):
     app("files", "a 雪🙂", src, dst, stdout="a 雪🙂\n".encode() + payload)
     check((cwd / dst).read_bytes() == payload, f"{dst}: binary copy mismatch")
     for op in ("read", "write", "wide", "write-wide", "read-negative", "write-negative",
-               "read-max", "write-max", "string"):
+               "read-max", "write-max", "read-negative-var", "read-high-var", "mutated",
+               "mutated-add", "ref-mutated", "byte-then-word", "cross-buffer",
+               "word-off-by-one", "small-width", "write-small-width", "loop-leak",
+               "if-leak", "ref-mutated-word", "loop-ref-mutated", "loop-call",
+               "loop-header", "reg-plus", "reg-word", "reg-minus", "reg-negative", "string"):
         kind = b"string" if op == "string" else b"buffer"
         app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
+    app("bounds", "ref-no-effect")
     app("landscape")
     image = check_bmp(cwd / "landscape.bmp")
     check_transforms([*runner, cwd / ("bmp" + suffix)], cwd, env)

@@ -1399,3 +1399,27 @@ Pass 53 changes:
 ## Next targets (pass 54)
 
 Implement safe codegen bounds-check elimination for freshly allocated constant-length buffers and duplicate same-index check elision, plus negative-literal folding and immediate forms, targeting `hex`, `base64`, `crc32`, `audio` and `image` without changing failure semantics. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 54 results (known-length/duplicate bounds elision and negative literals)
+
+Controlled 53-fixture comparison of pass 53 baseline `p54-base` vs candidate `p54-cand2` (each with own staged libraries, 7 runs after 2 warmups, forward and reverse order): all deterministic outputs matched. Full aggregate median runtime 622.116 -> 615.009 ms forward (-1.1%) and 619.788 -> 614.107 ms reverse (-0.9%); total executable bytes 221,624 -> 219,384 B (-2,240 B, -1.0%). Reproducible focused gains:
+
+| Case | Baseline | Pass 54 | Change |
+| --- | ---: | ---: | ---: |
+| `hex` (Hex encode + 3 decodes) | 20.704 ms | 19.210 ms | -7.2% |
+| `base64` (Base64 encode + 3 decodes) | 28.775 ms | 26.570 ms | -7.7% |
+| `crc32` (5x 1MB CRC-32) | 6.968 ms | 6.615 ms | -5.1% |
+| `audio` (volume/mix workload) | 6.445 ms | 6.043 ms | -6.2% |
+| `jsonstr` (10x string/number JSON validation) | 4.289 ms | 4.048 ms | -5.6% |
+
+Pass 54 changes:
+
+- `src/codegen/codegen.cpp`: track `knownLength_` for direct local `Buffer.New(constant)` <= INT_MAX and `valueBounds_` for nonnegative scalar locals proven through `IntLit`, direct `Var`, integer `Cast`, `$Buffer.ReadByte`, masks, bounded shifts, `Plus` and `Pipe` (overflow rejected). Inline buffer checks skip entirely when the index bound fits, otherwise use a 32-bit immediate unsigned compare against `length - width`; `length < width` keeps the original 64-bit check. Shared failure stub/message/exit behavior remains.
+- `src/codegen/codegen.cpp`: straight-line duplicate-check cache keyed by direct buffer/index variable slots and max width, skipped only when an earlier emitted check covers the later access on the same path; invalidated on index updates, generic calls, control-flow boundaries, take/scope exit. Every generic non-inline call is a full state barrier; loops that may execute unsafe/extern calls or generic calls suspend proofs for the whole loop so earlier accesses cannot rely on stale state after later-iteration mutation; unsafe functions/blocks and `inlineCall_` disable state tracking. Flow joins intersect constant lengths and keep maximum upper bounds.
+- `src/codegen/codegen.cpp`: fold negative integer literals (`Unary Minus(IntLit)`) into single masked `movRi` leaves and exact signed-32-bit immediate operands, preserving 32-bit zero-extension and 64-bit wraparound.
+- `tests/cases/known_bounds.nife`, `tests/cases/neg_literals.nife`, `tests/apps/bounds.nife`, `tests/applications.py`: add positive edge/boundary cases and runtime failure regressions (negative/max/wide/constant-buffer/ref-call/register-update/loop-call/loop-header-mutation ops) verified on both targets with status 101 and exact diagnostic. Full non-GPU CTest 10/10 passed.
+- Rejected/deferred from this pass: loop-induction guard elimination (`len - idx >= K` across canonical loops), SIB indexed addressing, and interprocedural length tracking. They need larger proof surface; measure separately later.
+
+## Next targets (pass 55)
+
+Evaluate native large-path Base64/Hex encode/decode kernels on top of the codegen wins, then canonical loop-induction bounds proofs or SIB indexed addressing, and broader allocator/media reuse recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

@@ -1,5 +1,79 @@
 using std;
 
+extern("libc.so.6", "msvcrt.dll") u64 memcpy(u64 destination, u64 source, u64 count);
+
+private void BumpIndex(ref i32 index, i32 amount) {
+    index += amount;
+}
+
+private void NoopIndex(ref i32 index) {
+    return;
+}
+
+private void CopyHeader(in buffer source, in buffer target) {
+    unsafe {
+        u64 dst = Buffer.Pointer(in target) - 8;
+        u64 src = Buffer.Pointer(in source) - 8;
+        memcpy(dst, src, 8);
+    }
+}
+
+private i32 RegPlusUpdate() {
+    mut buffer data = Buffer.New(4);
+    mut i32 index = 0;
+    mut i32 warm = 0;
+    while (warm < 4) {
+        index = index + warm;
+        warm += 1;
+    }
+    index = 0;
+    i32 value = Buffer.ReadByte(in data, index);
+    index += 4;
+    return Buffer.ReadByte(in data, index) + (value & 0);
+}
+
+private i32 RegWordUpdate() {
+    mut buffer data = Buffer.New(4);
+    mut i32 index = 0;
+    mut i32 warm = 0;
+    while (warm < 4) {
+        index = index + warm;
+        warm += 1;
+    }
+    index = 0;
+    i32 value = Buffer.Read32(in data, index);
+    index += 4;
+    return Buffer.Read32(in data, index) + (value & 0);
+}
+
+private i32 RegMinusUpdate() {
+    mut buffer data = Buffer.New(8);
+    mut i32 index = 0;
+    mut i32 warm = 0;
+    while (warm < 4) {
+        index = index + warm;
+        warm += 1;
+    }
+    index = 7;
+    i32 value = Buffer.ReadByte(in data, index);
+    index -= 8;
+    return Buffer.ReadByte(in data, index) + (value & 0);
+}
+
+private i32 RegNegativeUpdate() {
+    mut buffer data = Buffer.New(4);
+    mut i32 index = 0;
+    mut i32 warm = 0;
+    while (warm < 4) {
+        index = index + warm;
+        warm += 1;
+    }
+    index = 0;
+    i32 value = Buffer.ReadByte(in data, index);
+    index += -1;
+    return Buffer.ReadByte(in data, index) + (value & 0);
+}
+
 public i32 Main() {
     mut buffer data = Buffer.New(4);
     str op = Args.Get(0);
@@ -9,6 +83,143 @@ public i32 Main() {
     if (op == "write-negative") { Buffer.Write32(ref data, -1, 1); }
     if (op == "read-max") { return Buffer.Read32(in data, 2147483647); }
     if (op == "write-max") { Buffer.Write32(ref data, 2147483647, 1); }
+    if (op == "read-negative-var") {
+        mut buffer four = Buffer.New(4);
+        mut i32 index = 0;
+        index = -1;
+        return Buffer.ReadByte(in four, index);
+    }
+    if (op == "read-high-var") {
+        mut buffer four = Buffer.New(4);
+        mut i32 index = 0;
+        index = 2147483647;
+        return Buffer.ReadByte(in four, index);
+    }
+    if (op == "mutated") {
+        mut buffer four = Buffer.New(4);
+        mut i32 index = 0;
+        i32 value = Buffer.ReadByte(in four, index);
+        index = 4;
+        return Buffer.ReadByte(in four, index) + (value & 0);
+    }
+    if (op == "mutated-add") {
+        mut buffer four = Buffer.New(4);
+        mut i32 index = 0;
+        i32 value = Buffer.ReadByte(in four, index);
+        index += 4;
+        return Buffer.ReadByte(in four, index) + (value & 0);
+    }
+    if (op == "ref-mutated") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        i32 value = Buffer.ReadByte(in eight, index);
+        BumpIndex(ref index, 8);
+        return Buffer.ReadByte(in eight, index) + (value & 0);
+    }
+    if (op == "ref-no-effect") {
+        mut buffer eight = Buffer.New(8);
+        eight[0] = 5;
+        mut i32 index = 0;
+        i32 first = Buffer.ReadByte(in eight, index);
+        NoopIndex(ref index);
+        i32 second = Buffer.ReadByte(in eight, index);
+        return first == second ? 0 : 1;
+    }
+    if (op == "byte-then-word") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        index = 5;
+        i32 value = Buffer.ReadByte(in eight, index);
+        return Buffer.Read32(in eight, index) + (value & 0);
+    }
+    if (op == "cross-buffer") {
+        mut buffer eight = Buffer.New(8);
+        mut buffer four = Buffer.New(4);
+        mut i32 index = 0;
+        index = 5;
+        i32 value = Buffer.ReadByte(in eight, index);
+        return Buffer.ReadByte(in four, index) + (value & 0);
+    }
+    if (op == "word-off-by-one") {
+        mut buffer five = Buffer.New(5);
+        mut i32 index = 0;
+        index = 2;
+        return Buffer.Read32(in five, index);
+    }
+    if (op == "small-width") {
+        mut buffer tiny = Buffer.New(3);
+        return Buffer.Read32(in tiny, 0);
+    }
+    if (op == "write-small-width") {
+        mut buffer tiny = Buffer.New(3);
+        Buffer.Write32(ref tiny, 0, 1);
+        return 0;
+    }
+    if (op == "loop-leak") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        i32 value = Buffer.ReadByte(in eight, index);
+        mut i32 last = value;
+        while (index < 10) {
+            last = Buffer.ReadByte(in eight, index);
+            index += 1;
+        }
+        return last;
+    }
+    if (op == "if-leak") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        index = 8;
+        mut i32 value = 0;
+        if (op == "if-leak" && value == 1) {
+            value = Buffer.ReadByte(in eight, index);
+        }
+        return Buffer.ReadByte(in eight, index) + (value & 0);
+    }
+    if (op == "ref-mutated-word") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        i32 value = Buffer.Read32(in eight, index);
+        BumpIndex(ref index, 5);
+        return Buffer.Read32(in eight, index) + (value & 0);
+    }
+    if (op == "loop-ref-mutated") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        while (index < 1) {
+            i32 value = Buffer.ReadByte(in eight, index);
+            BumpIndex(ref index, 8);
+            return Buffer.ReadByte(in eight, index) + (value & 0);
+        }
+        return 0;
+    }
+    if (op == "loop-call") {
+        mut buffer eight = Buffer.New(8);
+        mut i32 index = 0;
+        while (index < 10) {
+            i32 value = Buffer.ReadByte(in eight, index);
+            NoopIndex(ref index);
+            index += 1;
+        }
+        return 0;
+    }
+    if (op == "loop-header") {
+        mut buffer header2 = Buffer.New(2);
+        mut buffer header4 = Buffer.New(4);
+        mut buffer target = Buffer.New(4);
+        mut i32 round = 0;
+        while (round < 2) {
+            i32 value = Buffer.ReadByte(in target, 3);
+            CopyHeader(in header2, in target);
+            round += 1;
+        }
+        CopyHeader(in header4, in target);
+        return 0;
+    }
+    if (op == "reg-plus") { return RegPlusUpdate(); }
+    if (op == "reg-word") { return RegWordUpdate(); }
+    if (op == "reg-minus") { return RegMinusUpdate(); }
+    if (op == "reg-negative") { return RegNegativeUpdate(); }
     mut i32 i = 0;
     while (i < 2) {
         if (op == "wide") { if (Buffer.Read32(in data, i) != 0) { return 1; } }
