@@ -1348,3 +1348,26 @@ Pass 50 changes:
 ## Next targets (pass 51)
 
 Evaluate the next layer after these wins: faster JSON/CSV/INI delimiter and string classification helpers, remaining Base64/Hex encode paths, Statistics MinMax/Mean vectorization with exact outputs, broader allocator reuse/zeroing policy, loop bounds-check hoisting in codegen, and the language/compiler medium targets recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 51 results (native Statistics MinMax/Mean and JSON whitespace scan)
+
+Controlled comparisons used `/tmp/opencode/nife-loop-bench.py` with pass 50/refactor baseline `p51-base` and candidate `p51-cand2`, each with its own staged libraries, 53 fixtures including examples, 9 runs after 2 warmups, forward and reverse case order. All 53 deterministic outputs matched. Aggregate median runtime fell from 648.544 to 635.259 ms forward (-2.0%) and 646.814 to 630.596 ms reverse (-2.5%); executable bytes fell from 225,160 to 223,032 B (-0.9%) and compile medians were flat. The forward run had one transient `buffer` outlier (8.381 -> 13.063 ms); three direct reversed 11-run pairs returned `buffer` to 8.33-8.45 ms with identical 1,960-byte output, unrelated to any changed code path.
+
+| Case | Baseline | Pass 51 | Change |
+| --- | ---: | ---: | ---: |
+| `stats` (10x MinMax+Mean+Variance on 500k i32s) | 26.561 ms | 20.033 ms | -24.6% |
+| `json` (JSON array validation) | 19.493 ms | 14.885 ms | -23.6% |
+| `jsonlit` (JSON literal validation) | 19.238 ms | 14.111 ms | -26.7% |
+| `jsonlookup` (5000 key lookups) | 9.754 ms | 8.839 ms | -9.4% |
+| `jsonstr` (10x string/number JSON validation) | 4.591 ms | 4.317 ms | -6.0% |
+
+Pass 51 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/x64.{h,cpp}`, `src/codegen/runtime_memory.cpp`: add `Buffer.MinMax32`, `Buffer.Mean32`, and `Buffer.SkipJsonSpace`. `MinMax32` processes four signed `i32` lanes per 16-byte block with `pcmpgtd`/SSE2 select blends and a scalar tail; `Mean32` sign-extends lanes with `pcmpgtd` against zero plus `punpckldq`/`punpckhdq`/`paddq`, accumulates exact `i64` sums, scalar-tails, converts once to `f64` and divides by count; both reject empty/misaligned buffers and leave outputs unchanged on failure. `SkipJsonSpace` validates `0 <= start <= end <= length`, returns `-1` on invalid bounds, fast-returns non-whitespace, skips 16-byte all-space blocks within bounds, and accepts only `0x20/0x09/0x0A/0x0D`. New `paddq`/`pcmpgtd`/`punpckldq`/`punpckhdq` encoders use existing `packedReg`. Helpers use volatile GPRs and XMM0-5 only and preserve both Linux SysV and Windows x64 ABIs.
+- `lib/Statistics.nife`, `lib/Json.nife`: `MinMax`/`Mean` delegate to the new native helpers; `Variance` remains on `Buffer.Variance32`. Remove private `Json.Space` in favor of `Buffer.SkipJsonSpace` at every call site and remove the duplicated trailing 16-space loop in `IsValidBytes`.
+- `tests/libraries/math.nife`, `tests/libraries/formats.nife`, `tests/cases/skip_space.nife`, `tests/run_tests.py`: add MinMax/Mean oracle checks for counts 1-33, extremes/equal/negative/alternating buffers and unchanged outputs on failure; direct whitespace range/limit/VT/FF checks; an exhaustive range oracle test case; and exact-page-end guard probes for all three helpers. `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md` updated.
+- Rejected prototype: register-direct read-modify-write lowering in `src/codegen/codegen.cpp` (`x op= pure_rhs`, `x = x op pure_rhs`) produced no reproducible gain on `loop` or `cond` (results within +/-5% noise across forward/reverse runs, no reliable binary-size change beyond 16 B) and added ~80 lines of special-case code; reverted along with its probe test.
+
+## Next targets (pass 52)
+
+Evaluate zero-copy Path string scans via bounded reverse-match helpers, canonical loop bounds-check elimination or one-buffer length caching in codegen, Base64/Hex decode paths, CSV/INI delimiter classification, and broader allocator/media reuse or vectorization recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

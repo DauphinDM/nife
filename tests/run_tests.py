@@ -403,6 +403,15 @@ public i32 Main() {
         if (Buffer.Adler32(in data) != 0x0ff00001) { return 3; }
         mut f64 variance = -1.0;
         if (!Buffer.Variance32(in data, ref variance) || variance != 0.0) { return 12; }
+        mut i32 minimum = 123;
+        mut i32 maximum = -456;
+        if (!Buffer.MinMax32(in data, ref minimum, ref maximum) || minimum != 0 || maximum != 0) { return 13; }
+        mut f64 mean = -1.0;
+        if (!Buffer.Mean32(in data, ref mean) || mean != 0.0) { return 14; }
+        if (Buffer.SkipJsonSpace(in data, 0, 4080) != 0 ||
+            Buffer.SkipJsonSpace(in data, 4079, 4080) != 4079 ||
+            Buffer.SkipJsonSpace(in data, 4080, 4080) != 4080 ||
+            Buffer.SkipJsonSpace(in data, 0, 4081) != -1) { return 17; }
         mut i32 offset = 3951;
         while (offset <= 4080) {
             if (Buffer.AsciiEnd(in data, offset) != 4080) { return 4; }
@@ -422,6 +431,23 @@ public i32 Main() {
         data[4079] = 61;
         if (Buffer.IsHex(in data, 4080) || Buffer.IsBase64(in data, 4080)) { return 10; }
         if (!Buffer.IsHex(in data, 4079) || !Buffer.IsBase64(in data, 4079)) { return 11; }
+        offset = 0;
+        while (offset < 4080) {
+            data[offset] = 255;
+            offset += 1;
+        }
+        minimum = 123;
+        maximum = -456;
+        if (!Buffer.MinMax32(in data, ref minimum, ref maximum) || minimum != -1 || maximum != -1) { return 15; }
+        if (!Buffer.Mean32(in data, ref mean) || mean != -1.0) { return 16; }
+        offset = 0;
+        while (offset < 4080) {
+            data[offset] = 32;
+            offset += 1;
+        }
+        if (Buffer.SkipJsonSpace(in data, 0, 4080) != 4080 ||
+            Buffer.SkipJsonSpace(in data, 4064, 4080) != 4080 ||
+            Buffer.SkipJsonSpace(in data, 4079, 4080) != 4080) { return 18; }
     }
     return 0;
 }
@@ -429,10 +455,10 @@ public i32 Main() {
     exe = temp_root / "guard_ascii_end"
     comp = compile_case(nifec, "linux-x64", source, exe)
     if comp.returncode != 0:
-        return 0, f"Buffer.AsciiEnd/Adler32/Variance32/IsHex/IsBase64 guard page test: compile failed: {comp.stderr[:500]}"
+        return 0, f"Buffer.AsciiEnd/Adler32/Variance32/MinMax32/Mean32/SkipJsonSpace/IsHex/IsBase64 guard page test: compile failed: {comp.stderr[:500]}"
     result = run([str(exe)], 20)
     if result.returncode != 0:
-        return 0, f"Buffer.AsciiEnd/Adler32/Variance32/IsHex/IsBase64 guard page test: exit {result.returncode}: {result.stderr[:500]}"
+        return 0, f"Buffer.AsciiEnd/Adler32/Variance32/MinMax32/Mean32/SkipJsonSpace/IsHex/IsBase64 guard page test: exit {result.returncode}: {result.stderr[:500]}"
     return 1, None
 
 

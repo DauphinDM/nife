@@ -33,6 +33,47 @@ private f64 ReferenceVariance(in buffer data) {
     return sum / count;
 }
 
+private f64 ReferenceMean(in buffer data) {
+    i32 bytes = Buffer.Length(in data);
+    f64 count = (bytes >> 2) as f64;
+    mut i64 total = 0;
+    mut i32 pos = 0;
+    while (pos < bytes) {
+        total += Buffer.Read32(in data, pos) as i64;
+        pos += 4;
+    }
+    return (total as f64) / count;
+}
+
+private bool ReferenceMinMax(in buffer data, ref i32 minimum, ref i32 maximum) {
+    i32 bytes = Buffer.Length(in data);
+    if (bytes == 0 || (bytes & 3) != 0) { return false; }
+    minimum = Buffer.Read32(in data, 0);
+    maximum = minimum;
+    mut i32 pos = 4;
+    while (pos < bytes) {
+        i32 value = Buffer.Read32(in data, pos);
+        if (value < minimum) { minimum = value; }
+        if (value > maximum) { maximum = value; }
+        pos += 4;
+    }
+    return true;
+}
+
+private bool CheckStats(in buffer data) {
+    mut i32 expectedMin = 0;
+    mut i32 expectedMax = 0;
+    mut i32 minimum = 1234567;
+    mut i32 maximum = -1234567;
+    mut f64 mean = -123.5;
+    if (!ReferenceMinMax(in data, ref expectedMin, ref expectedMax)) { return false; }
+    if (!Statistics.MinMax(in data, ref minimum, ref maximum)) { return false; }
+    if (minimum != expectedMin || maximum != expectedMax) { return false; }
+    if (!Statistics.Mean(in data, ref mean)) { return false; }
+    if (mean != ReferenceMean(in data)) { return false; }
+    return true;
+}
+
 public i32 Main() {
     if (!Near(Math.Sqrt(2.0), 1.4142135623730951)) { return 1; }
     if (!IsNaN(Math.Sqrt(-1.0)) || Math.Sqrt(0.0) != 0.0) { return 2; }
@@ -76,6 +117,18 @@ public i32 Main() {
     if (Statistics.Mean(in empty, ref stat) || Statistics.MinMax(in partial, ref low, ref high)) { return 20; }
     if (Statistics.Variance(in empty, ref stat) || stat != 2.0 / 3.0 ||
         Statistics.Variance(in partial, ref stat) || stat != 2.0 / 3.0) { return 21; }
+    mut i32 savedLow = 111;
+    mut i32 savedHigh = -222;
+    mut f64 savedMean = 3.25;
+    if (Statistics.MinMax(in empty, ref savedLow, ref savedHigh) ||
+        savedLow != 111 || savedHigh != -222) { return 45; }
+    if (Statistics.Mean(in empty, ref savedMean) || savedMean != 3.25) { return 46; }
+    if (Statistics.MinMax(in partial, ref savedLow, ref savedHigh) ||
+        savedLow != 111 || savedHigh != -222) { return 47; }
+    if (Statistics.Mean(in partial, ref savedMean) || savedMean != 3.25) { return 48; }
+    if (Buffer.MinMax32(in empty, ref savedLow, ref savedHigh) ||
+        savedLow != 111 || savedHigh != -222) { return 49; }
+    if (Buffer.Mean32(in partial, ref savedMean) || savedMean != 3.25) { return 50; }
     mut i32 count = 1;
     while (count <= 33) {
         mut buffer samples = Buffer.New(count * 4);
@@ -85,6 +138,7 @@ public i32 Main() {
             i += 1;
         }
         if (!Statistics.Variance(in samples, ref stat) || stat != ReferenceVariance(in samples)) { return 33; }
+        if (!CheckStats(in samples)) { return 40; }
         Buffer.Write32(ref samples, 0, -2147483648);
         if (count > 1) { Buffer.Write32(ref samples, 4, 2147483647); }
         i = 2;
@@ -93,6 +147,25 @@ public i32 Main() {
             i += 1;
         }
         if (!Statistics.Variance(in samples, ref stat) || stat != ReferenceVariance(in samples)) { return 34; }
+        if (!CheckStats(in samples)) { return 41; }
+        i = 0;
+        while (i < count) {
+            Buffer.Write32(ref samples, i * 4, 123456789);
+            i += 1;
+        }
+        if (!CheckStats(in samples)) { return 42; }
+        i = 0;
+        while (i < count) {
+            Buffer.Write32(ref samples, i * 4, -1000000000 - i * 1000003);
+            i += 1;
+        }
+        if (!CheckStats(in samples)) { return 43; }
+        i = 0;
+        while (i < count) {
+            Buffer.Write32(ref samples, i * 4, (i & 1) == 0 ? -2147483648 : 2147483647);
+            i += 1;
+        }
+        if (!CheckStats(in samples)) { return 44; }
         count += 1;
     }
     mut buffer stat4 = Buffer.New(16);

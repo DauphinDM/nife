@@ -518,6 +518,7 @@ void Assembler::punpcklbwXmm(unsigned dst, unsigned src) { packedReg(0x60, dst, 
 void Assembler::punpckhbwXmm(unsigned dst, unsigned src) { packedReg(0x68, dst, src); }
 void Assembler::paddwXmm(unsigned dst, unsigned src) { packedReg(0xFD, dst, src); }
 void Assembler::padddXmm(unsigned dst, unsigned src) { packedReg(0xFE, dst, src); }
+void Assembler::paddqXmm(unsigned dst, unsigned src) { packedReg(0xD4, dst, src); }
 void Assembler::porXmm(unsigned dst, unsigned src) { packedReg(0xEB, dst, src); }
 void Assembler::psadbwXmm(unsigned dst, unsigned src) { packedReg(0xF6, dst, src); }
 void Assembler::pmaddwdXmm(unsigned dst, unsigned src) { packedReg(0xF5, dst, src); }
@@ -536,6 +537,12 @@ void Assembler::pandXmm(unsigned dst, unsigned src) { packedReg(0xDB, dst, src);
 void Assembler::paddbXmm(unsigned dst, unsigned src) { packedReg(0xFC, dst, src); }
 
 void Assembler::pcmpgtbXmm(unsigned dst, unsigned src) { packedReg(0x64, dst, src); }
+
+void Assembler::pcmpgtdXmm(unsigned dst, unsigned src) { packedReg(0x66, dst, src); }
+
+void Assembler::punpckldqXmm(unsigned dst, unsigned src) { packedReg(0x62, dst, src); }
+
+void Assembler::punpckhdqXmm(unsigned dst, unsigned src) { packedReg(0x6A, dst, src); }
 
 void Assembler::pxorXmm(unsigned dst, unsigned src) { packedReg(0xEF, dst, src); }
 

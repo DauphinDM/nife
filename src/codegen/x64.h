@@ -105,6 +105,7 @@ public:
     void punpckhbwXmm(unsigned dst, unsigned src);
     void paddwXmm(unsigned dst, unsigned src);
     void padddXmm(unsigned dst, unsigned src);
+    void paddqXmm(unsigned dst, unsigned src);
     void psadbwXmm(unsigned dst, unsigned src);
     void pmaddwdXmm(unsigned dst, unsigned src);
     void pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm);
@@ -112,6 +113,9 @@ public:
     void porXmm(unsigned dst, unsigned src);
     void paddbXmm(unsigned dst, unsigned src);
     void pcmpgtbXmm(unsigned dst, unsigned src);
+    void pcmpgtdXmm(unsigned dst, unsigned src);
+    void punpckldqXmm(unsigned dst, unsigned src);
+    void punpckhdqXmm(unsigned dst, unsigned src);
     void pxorXmm(unsigned dst, unsigned src);
     void pcmpeqbXmm(unsigned dst, unsigned src);
     void pmovmskb(Reg dst, unsigned xmm);

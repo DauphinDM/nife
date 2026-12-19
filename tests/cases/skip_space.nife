@@ -1,0 +1,75 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private bool IsSpace(i32 c) {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+private i32 RefSkip(in buffer data, i32 start, i32 end) {
+    i32 n = Buffer.Length(in data);
+    if (start < 0 || start > end || end > n) { return -1; }
+    mut i32 i = start;
+    while (i < end) {
+        if (!IsSpace(data[i])) { return i; }
+        i += 1;
+    }
+    return end;
+}
+
+private bool Check(in buffer data) {
+    i32 n = Buffer.Length(in data);
+    mut i32 start = -2;
+    while (start <= n + 2) {
+        mut i32 end = -2;
+        while (end <= n + 2) {
+            if (Buffer.SkipJsonSpace(in data, start, end) != RefSkip(in data, start, end)) { return false; }
+            end += 1;
+        }
+        start += 1;
+    }
+    return true;
+}
+
+private u32 Next(ref u32 seed) {
+    seed = seed * 1664525 + 1013904223;
+    return seed;
+}
+
+public i32 Main() {
+    buffer empty = Buffer.New(0);
+    if (!Check(in empty)) { return 1; }
+    mut i32 size = 1;
+    while (size <= 34) {
+        mut buffer spaces = Buffer.New(size);
+        mut i32 i = 0;
+        while (i < size) {
+            spaces[i] = 32;
+            i += 1;
+        }
+        if (!Check(in spaces)) { return 2; }
+        size += 1;
+    }
+    mut u32 seed = 305419896;
+    size = 0;
+    while (size <= 65) {
+        mut buffer mixed = Buffer.New(size);
+        mut i32 i = 0;
+        while (i < size) {
+            mut i32 pick = ((Next(ref seed) >> 16) & 255) as i32;
+            if (pick < 64) { mixed[i] = 32; }
+            else if (pick < 80) { mixed[i] = 9; }
+            else if (pick < 96) { mixed[i] = 10; }
+            else if (pick < 112) { mixed[i] = 13; }
+            else if (pick < 120) { mixed[i] = 11; }
+            else if (pick < 128) { mixed[i] = 12; }
+            else if (pick < 140) { mixed[i] = 0; }
+            else if (pick < 152) { mixed[i] = 255; }
+            else { mixed[i] = 65 + pick % 26; }
+            i += 1;
+        }
+        if (!Check(in mixed)) { return 3; }
+        size += 1;
+    }
+    return 0;
+}

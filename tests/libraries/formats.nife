@@ -238,5 +238,53 @@ public i32 Main() {
     if (!Same(in data, size, "55555")) { return 71; }
     size = Ini.Get(lineConfig, "g", "f", ref data);
     if (!Same(in data, size, "666666")) { return 71; }
+
+    mut buffer spaceText = Buffer.New(64);
+    mut i32 si = 0;
+    while (si < 64) {
+        spaceText[si] = 32;
+        si += 1;
+    }
+    si = 0;
+    while (si <= 33) {
+        spaceText[si] = 120;
+        if (Buffer.SkipJsonSpace(in spaceText, 0, si + 1) != si) { return 100; }
+        if (Buffer.SkipJsonSpace(in spaceText, 0, si) != si) { return 101; }
+        spaceText[si] = 32;
+        si += 1;
+    }
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 64) != 64 ||
+        Buffer.SkipJsonSpace(in spaceText, 5, 64) != 64 ||
+        Buffer.SkipJsonSpace(in spaceText, 64, 64) != 64) { return 102; }
+    spaceText[0] = 9;
+    spaceText[1] = 13;
+    spaceText[2] = 10;
+    spaceText[3] = 32;
+    spaceText[4] = 9;
+    spaceText[5] = 32;
+    spaceText[6] = 120;
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 7) != 6 ||
+        Buffer.SkipJsonSpace(in spaceText, 1, 6) != 6 ||
+        Buffer.SkipJsonSpace(in spaceText, 6, 6) != 6 ||
+        Buffer.SkipJsonSpace(in spaceText, 6, 7) != 6) { return 103; }
+    spaceText[2] = 11;
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 7) != 2) { return 104; }
+    spaceText[2] = 12;
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 7) != 2) { return 105; }
+    spaceText[2] = 10;
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 2) != 2) { return 106; }
+    if (Buffer.SkipJsonSpace(in spaceText, -1, 4) != -1 ||
+        Buffer.SkipJsonSpace(in spaceText, 5, 4) != -1 ||
+        Buffer.SkipJsonSpace(in spaceText, 0, 65) != -1 ||
+        Buffer.SkipJsonSpace(in spaceText, 0, -1) != -1 ||
+        Buffer.SkipJsonSpace(in spaceText, 65, 65) != -1) { return 107; }
+    spaceText[0] = 9;
+    spaceText[1] = 10;
+    spaceText[2] = 13;
+    spaceText[3] = 32;
+    spaceText[4] = 9;
+    spaceText[5] = 13;
+    spaceText[6] = 32;
+    if (Buffer.SkipJsonSpace(in spaceText, 0, 7) != 7) { return 108; }
     return 0;
 }
