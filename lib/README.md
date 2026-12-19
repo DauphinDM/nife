@@ -195,7 +195,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 | `Create(width, height) -> buffer` | Allocate a canvas. Invalid or overflowing dimensions return an empty canvas (`Width == 0`). |
 | `Width(in canvas) -> i32`, `Height(in canvas) -> i32` | Canvas size from the trailer; `0` for an invalid canvas. |
 | `GetPixel(in canvas, x, y) -> i32`, `SetPixel(ref canvas, x, y, color)` | Pixel access with inline canvas-header validation. Out-of-range positions are ignored or return `0`; color is masked to 24 bits. |
-| `Clear(ref canvas, color)`, `FillRect(ref canvas, x, y, w, h, color)` | Clear or fill an axis-aligned rectangle with clipping. |
+| `Clear(ref canvas, color)`, `FillRect(ref canvas, x, y, w, h, color)` | Clear or fill an axis-aligned rectangle with clipping; row spans write four 32-bit pixels per loop iteration with a single-pixel tail. |
 | `Line(ref canvas, x0, y0, x1, y1, color)` | Clipped straight line between two points; vertical and horizontal lines use direct column/span writes, other slopes use the DDA path. |
 | `FillCircle(ref canvas, cx, cy, radius, color)` | Clipped filled circle. |
 | `LoadBmp(str path) -> buffer` | Load a 24- or 32-bit uncompressed `BI_RGB` BMP. Returns an empty canvas on an invalid or truncated file. |

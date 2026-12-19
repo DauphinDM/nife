@@ -1,0 +1,13 @@
+using std;
+using Graphics;
+
+public i32 Main() {
+    mut buffer canvas = Graphics.Create(800, 600);
+    mut i32 runs = 0;
+    while (runs < 10) {
+        Graphics.FillRect(ref canvas, 0, 0, 800, 600, 0x123456);
+        runs += 1;
+    }
+    Console.WriteLine(Graphics.GetPixel(in canvas, 799, 599));
+    return 0;
+}

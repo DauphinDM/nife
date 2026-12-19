@@ -79,6 +79,13 @@ public void SetPixel(ref buffer canvas, i32 x, i32 y, i32 color) {
 private void Span(ref buffer canvas, i32 start, i32 end, i32 color) {
     i32 rgb = color & 0xFFFFFF;
     mut i32 pos = start;
+    while (end - pos >= 16) {
+        Buffer.Write32(ref canvas, pos, rgb);
+        Buffer.Write32(ref canvas, pos + 4, rgb);
+        Buffer.Write32(ref canvas, pos + 8, rgb);
+        Buffer.Write32(ref canvas, pos + 12, rgb);
+        pos += 16;
+    }
     while (pos < end) {
         Buffer.Write32(ref canvas, pos, rgb);
         pos += 4;

@@ -989,3 +989,23 @@ Pass 37 changes:
 
 - Evaluate `Graphics` `Span`/`GetPixel`/`SetPixel` validation and example `landscape` Lake/Sky loops; consider SSE2/word helpers for remaining library hot loops.
 - Investigate JSON `StringEnd`/`NumberEnd` and `Glob` matcher residual costs; continue benchmark, full tests, package, review, publish.
+
+## Pass 38 results (4-pixel Graphics span writes)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `fillrect` (10x 800x600 `FillRect`) | 12.437 ms | 5.285 ms | -57.5% |
+
+Pass 38 changes:
+
+- `lib/Graphics.nife`: private `Span` (used by `Clear`, `FillRect`, and horizontal `Line`) writes four 32-bit pixels per loop iteration while `end - pos >= 16`, then finishes the remaining pixels one at a time; pixel value masking and bounds remain unchanged.
+- `tests/bench/fillrect.nife`, `tests/bench.py`: added a `fillrect` fixture (ten full 800x600 fills, expected pixel `1193046`).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented 4-pixel span writes, the new fixture, and benchmark numbers.
+- Verified `media` and `formats` library tests on Linux and Windows under Wine; controlled before/after span microbench ~6.7 → ~5.2 ms, landscape output hash unchanged (timing ~10.6 ms unchanged), fresh benchmark 12.44 → 5.29 ms (-57.5%). Rejected: `Audio.Mix` unroll (~1% gain) and branchless clamp (slower ~7.4 → ~7.8 ms), `Graphics.GetPixel`/`SetPixel` validation rewrite (slower ~7.5 → ~7.8 ms), and earlier Ppm 8-pixel/Noise scale prototypes.
+
+## Next targets (pass 39)
+
+- Look for word-level helpers in remaining library loops (`Glob` matcher, JSON `StringEnd`/`NumberEnd`, `Url`/`Ini`) and evaluate any measurable benchmark wins.
+- Continue benchmark, full tests, package, review, publish.
