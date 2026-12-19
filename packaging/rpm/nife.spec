@@ -1,5 +1,5 @@
 Name:           nife
-Version:        0.6.1
+Version:        0.6.2
 Release:        1
 Summary:        Compiler for the Nife programming language
 License:        LicenseRef-Nife
@@ -30,6 +30,9 @@ DESTDIR=%{buildroot} cmake --install build
 %{_datadir}/doc/nife
 
 %changelog
+* Sat Dec 19 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.6.2-1
+- Add allocator, codegen bounds, JSON, math/float, string, Endian and CSV optimizations plus Rust parity harness.
+
 * Sat Dec 19 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.6.1-1
 - Add compact JSON paths, codegen and library optimizations, and console fast paths.
 

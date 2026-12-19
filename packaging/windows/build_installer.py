@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
-PREVIOUS_RELEASES = {"0.6.0": "3308ec1", "0.5.0": "569af62", "0.4.0": "8f69ed1"}
+PREVIOUS_RELEASES = {"0.6.1": "8464a5c", "0.6.0": "3308ec1", "0.5.0": "569af62", "0.4.0": "8f69ed1"}
 PAYLOAD_MAGIC = b"NIFEPAY1"
 
 REQUIRED_TOOLS = (

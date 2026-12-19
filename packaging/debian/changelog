@@ -1,3 +1,9 @@
+nife (0.6.2-1) unstable; urgency=medium
+
+  * Add allocator/R15/bounds improvements, JSON scanners, hardware Math/float codegen, string-literal folding, Endian bswap and CSV pair-load optimizations, plus Rust parity benchmarks.
+
+ -- Nife Maintainers <noreply@users.noreply.github.com>  Sat, 19 Dec 2026 18:00:00 +0000
+
 nife (0.6.1-1) unstable; urgency=medium
 
   * Add compact JSON paths, SIB indexed buffer access, multiply strength reduction, native codec and trim helpers, two-digit formatting, and console stdout fast paths.

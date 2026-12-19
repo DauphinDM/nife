@@ -6,7 +6,7 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
 
 ## Current baseline
 
-- Nife 0.6.1 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, fast startup/compile times, and strong microbenchmark results, but lacks structs/classes/generics/traits/methods/pattern matching/closures/networking/GUI/package tooling.
+- Nife 0.6.2 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, fast startup/compile times, and strong microbenchmark results, but lacks structs/classes/generics/traits/methods/pattern matching/closures/networking/GUI/package tooling.
 - Host has `rustc 1.99.1` / `cargo 1.99.1`; Nife benchmark suite lives in `tests/bench.py` with deterministic fixtures and artifact hashes.
 - Language roadmap is in [`language-completeness.md`](language-completeness.md); low-memory OS-WebView framework plan is in [`webframe.md`](webframe.md).
 - Head-to-head harness added in commit `93cebaa`: `tests/rust_parity.py` + 15 Rust std-only equivalents in `tests/bench/rust/`. Baseline against Nife pass66+67 (`/tmp/opencode/nife-rust-parity.json`, 11 runs after 2 warmups):

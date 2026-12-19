@@ -2,9 +2,9 @@
 
 ## Project release configuration
 
-- Version source: root `VERSION` (currently `0.6.1`).
+- Version source: root `VERSION` (currently `0.6.2`).
 - Default release branch: `main`; prepare changes on `feature/library-catalog` and fast-forward `main` before tagging.
-- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.6.1` / `Nife 0.6.1`).
+- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.6.2` / `Nife 0.6.2`).
 - Tag commit requirement: the tag must point at the commit whose `VERSION` matches the tag.
 - Release automation: `.github/workflows/release.yml` (workflow name `Release`).
 - Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`.
@@ -49,5 +49,5 @@ AUR publication is currently on hold. Do not configure `AUR_SSH_PRIVATE_KEY` or 
 ## Verification rules
 
 - Do not claim a release exists until the remote tag, successful Release workflow, GitHub release, and expected assets are verified.
-- Keep `v0.5.0`, `v0.6.0`, and all previously published tags/releases untouched; each release adds a new tag.
+- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, and all previously published tags/releases untouched; each release adds a new tag.
 - `main` and tag commits must match; rerun checks rather than moving a published tag.

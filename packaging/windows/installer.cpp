@@ -1175,7 +1175,7 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.6.1)\n"
+    L"  <version>     Release id from --list (for example 0.6.2)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
     L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
     L"                Required libraries are included automatically.\n"
