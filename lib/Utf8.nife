@@ -40,6 +40,13 @@ public i32 Count(in buffer data) {
     mut i32 scalar = 0;
     mut i32 offset = 0;
     mut i32 count = 0;
+    while (offset + 8 <= size) {
+        i32 w0 = Buffer.Read32(in data, offset);
+        i32 w1 = Buffer.Read32(in data, offset + 4);
+        if ((w0 & 0x7F7F7F7F) != w0 || (w1 & 0x7F7F7F7F) != w1) { break; }
+        offset += 8;
+        count += 8;
+    }
     while (offset < size) {
         if (data[offset] < 128) {
             offset += 1;
@@ -58,6 +65,12 @@ public bool Validate(in buffer data) {
     i32 size = Buffer.Length(in data);
     mut i32 scalar = 0;
     mut i32 offset = 0;
+    while (offset + 8 <= size) {
+        i32 w0 = Buffer.Read32(in data, offset);
+        i32 w1 = Buffer.Read32(in data, offset + 4);
+        if ((w0 & 0x7F7F7F7F) != w0 || (w1 & 0x7F7F7F7F) != w1) { break; }
+        offset += 8;
+    }
     while (offset < size) {
         if (data[offset] < 128) {
             offset += 1;

@@ -572,3 +572,29 @@ Pass 19 changes:
 - Investigate SSE2 `Str.Find`/first-byte scanning and `Buffer.Compare` for large buffers.
 - Reduce `Graphics.SetPixel` validation overhead in example loops; investigate console integer formatting throughput.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 20 results (UTF-8 ASCII fast path, unrolled Adler-32, Graphics hot paths)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte, including the `landscape` example BMP SHA-256.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `utf8` (5x 4MB ASCII validation) | 182.383 ms | 12.973 ms | -93% |
+| `adler` (4x 4MB Adler-32) | 119.978 ms | 33.077 ms | -72% |
+| `example-landscape` | 29.256 ms | 10.897 ms | -63% |
+
+Pass 20 changes:
+
+- `lib/Utf8.nife`: `Validate` and `Count` now scan 8-byte blocks using two `Buffer.Read32` reads and `(word & 0x7F7F7F7F) == word`; any block containing a high-bit byte breaks to the existing scalar/UTF-8 decoder, preserving rejection of invalid sequences and exact code-point counts.
+- `lib/Checksum.nife`: `Adler32` processes four bytes per iteration from one 32-bit read, applying the same per-byte 65521 modular reduction, with a byte tail for the remainder.
+- `lib/Graphics.nife`: `GetPixel`/`SetPixel` inline the canvas-header validation (removing `Offset`/`PixelCount` helper calls), and `Line` adds direct vertical column-write and horizontal span-write fast paths with clipping before the general DDA `/ length` loop.
+- `tests/libraries/text.nife`: added 17-byte ASCII `Utf8.Validate`/`Count` checks before and after corrupting a byte to high-bit invalid.
+- `lib/README.md`, `README.md`, `tests/README.md`: documented ASCII fast paths, Adler chunking, and `Graphics` fast paths.
+- Verified `text`, `binary`, and `graphics` tests on Linux and Windows under Wine; the example artifact hash matched expected.
+
+## Next targets (pass 21)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scanning; evaluate grouped reads or a reusable buffer delimiter helper.
+- Investigate SSE2 `Str.Find`/first-byte scanning and `Buffer.Compare` for large buffers; consider faster `Console` integer formatting.
+- Investigate `Text.Trim` word skip, `Path` string index rescans, and `Color`/`Ppm` hot loops.
+- Continue benchmark, full tests, package, review, publish.

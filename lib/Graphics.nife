@@ -53,14 +53,27 @@ private i32 Offset(in buffer canvas, i32 x, i32 y) {
 }
 
 public i32 GetPixel(in buffer canvas, i32 x, i32 y) {
-    i32 offset = Offset(in canvas, x, y);
-    if (offset < 0) { return 0; }
-    return Buffer.Read32(in canvas, offset);
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    if (bytes <= 0) { return 0; }
+    i32 width = Buffer.Read32(in canvas, bytes);
+    i32 height = Buffer.Read32(in canvas, bytes + 4);
+    if (width <= 0 || height <= 0) { return 0; }
+    i64 pixels = (width as i64) * (height as i64);
+    if (pixels > 536870898 || pixels * 4 != (bytes as i64) ||
+        x < 0 || x >= width || y < 0 || y >= height) { return 0; }
+    return Buffer.Read32(in canvas, (y * width + x) * 4);
 }
 
 public void SetPixel(ref buffer canvas, i32 x, i32 y, i32 color) {
-    i32 offset = Offset(in canvas, x, y);
-    if (offset >= 0) { Buffer.Write32(ref canvas, offset, color & 0xFFFFFF); }
+    i32 bytes = Buffer.Length(in canvas) - 8;
+    if (bytes <= 0) { return; }
+    i32 width = Buffer.Read32(in canvas, bytes);
+    i32 height = Buffer.Read32(in canvas, bytes + 4);
+    if (width <= 0 || height <= 0) { return; }
+    i64 pixels = (width as i64) * (height as i64);
+    if (pixels > 536870898 || pixels * 4 != (bytes as i64) ||
+        x < 0 || x >= width || y < 0 || y >= height) { return; }
+    Buffer.Write32(ref canvas, (y * width + x) * 4, color & 0xFFFFFF);
 }
 
 private void Span(ref buffer canvas, i32 start, i32 end, i32 color) {
@@ -129,6 +142,38 @@ private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i
 public void Line(ref buffer canvas, i32 x0, i32 y0, i32 x1, i32 y1, i32 color) {
     if (x0 == x1 && y0 == y1) {
         SetPixel(ref canvas, x0, y0, color);
+        return;
+    }
+    if (x0 == x1) {
+        mut i32 width = 0;
+        mut i32 height = 0;
+        if (!Dimensions(in canvas, ref width, ref height) || x0 < 0 || x0 >= width) { return; }
+        i32 low = y0 < y1 ? y0 : y1;
+        i32 high = y0 < y1 ? y1 : y0;
+        i32 start = low < 0 ? 0 : low;
+        i32 end = high >= height ? height - 1 : high;
+        if (start > end) { return; }
+        i32 rgb = color & 0xFFFFFF;
+        mut i32 pos = (start * width + x0) * 4;
+        i32 step = width * 4;
+        mut i32 y = start;
+        while (y <= end) {
+            Buffer.Write32(ref canvas, pos, rgb);
+            pos += step;
+            y += 1;
+        }
+        return;
+    }
+    if (y0 == y1) {
+        mut i32 width = 0;
+        mut i32 height = 0;
+        if (!Dimensions(in canvas, ref width, ref height) || y0 < 0 || y0 >= height) { return; }
+        i32 low = x0 < x1 ? x0 : x1;
+        i32 high = x0 < x1 ? x1 : x0;
+        i32 left = low < 0 ? 0 : low;
+        i32 right = high >= width ? width - 1 : high;
+        if (left > right) { return; }
+        Span(ref canvas, (y0 * width + left) * 4, (y0 * width + right + 1) * 4, color);
         return;
     }
     i64 ax = x0 as i64;
