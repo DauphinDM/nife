@@ -270,6 +270,15 @@ public i32 Main() {
         }
         return 0;
     }
+    if (op == "loop-overflow-plus") {
+        mut buffer large = Buffer.New(1000);
+        mut i32 i = 0;
+        while (i + 1000 < 2000) {
+            large[i] = 1;
+            i += 2147482648;
+        }
+        return 0;
+    }
     if (op == "loop-alias-other") {
         mut buffer small = Buffer.New(4);
         mut buffer other = Buffer.New(8);

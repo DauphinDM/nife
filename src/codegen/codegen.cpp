@@ -296,6 +296,7 @@ private:
     struct LoopBoundFact {
         int slot = -1;
         std::int64_t upper = -1;
+        std::int64_t overflowOffset = 0;
         int relativeBuffer = -1;
         std::int64_t relativeSlack = 0;
         std::int64_t step = 1;
@@ -423,10 +424,13 @@ private:
             if (!upperOfInvariant(rhs, bounds, mutated, limit)) return false;
             if (strict) {
                 if (limit < offset + 1) return false;
-                return apply(slot, limit - offset - 1);
+                if (!apply(slot, limit - offset - 1)) return false;
+            } else {
+                if (limit < offset) return false;
+                if (!apply(slot, limit - offset)) return false;
             }
-            if (limit < offset || limit >= maxTrackedBound) return false;
-            return apply(slot, limit - offset);
+            fact.overflowOffset = offset;
+            return true;
         };
         if (e.op == TokenKind::Lt && plusGuard(*e.a, *e.b, true)) return true;
         if (e.op == TokenKind::Le && plusGuard(*e.a, *e.b, false)) return true;
@@ -592,20 +596,23 @@ private:
         bool any = false;
         int absoluteSlot = -1;
         std::int64_t absoluteUpper = -1;
+        std::int64_t absoluteOffset = 0;
         for (const Expr* conjunct : conjuncts) {
             if (!conjunct) continue;
             LoopBoundFact fact;
             if (!extractGuardFact(*conjunct, valueBounds_, mutated, fact)) continue;
             if (fact.slot != updateSlot) continue;
-            if (absoluteSlot < 0) {
+            if (absoluteSlot < 0 || fact.upper < absoluteUpper) {
                 absoluteSlot = fact.slot;
                 absoluteUpper = fact.upper;
-            } else if (fact.upper < absoluteUpper) {
-                absoluteUpper = fact.upper;
+                absoluteOffset = fact.overflowOffset;
+            } else if (fact.upper == absoluteUpper && fact.overflowOffset > absoluteOffset) {
+                absoluteOffset = fact.overflowOffset;
             }
         }
-        if (absoluteSlot >= 0 && absoluteUpper >= 0 &&
-            step <= maxTrackedBound && absoluteUpper <= maxTrackedBound - step &&
+        if (absoluteSlot >= 0 && absoluteUpper >= 0 && absoluteOffset >= 0 &&
+            step <= maxTrackedBound &&
+            absoluteUpper + absoluteOffset <= maxTrackedBound - step &&
             start->second <= absoluteUpper) {
             result.upper = absoluteUpper;
             any = true;
