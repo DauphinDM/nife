@@ -1030,3 +1030,25 @@ Pass 39 changes:
 
 - Evaluate `Image.Resize` nearest-neighbor inner loop and `Statistics`/collection library loops; look for remaining word/SIMD wins in `Glob`, `Json` strings/numbers, and `Url`/`Ini`.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 40 results (exact integer-scale Image.Resize stride path)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `resize` (50x exact 2x `Image.Resize` downscale 320x180 → 160x90) | 56.829 ms | 2.411 ms | -95.8% |
+| `image` (20x Crop/Flip/Resize workload) | 176.026 ms | 5.010 ms | -97.2% |
+
+Pass 40 changes:
+
+- `lib/Image.nife`: `Resize` detects `colCarry == 0 && rowCarry == 0` and runs an i32 byte-stride nearest-neighbor loop (`source += colStep * 4`, `rowOffset += rowStep * sourceWidth`) instead of maintaining i64 quotient/remainder accumulators per output pixel; the general fractional-step loop is unchanged, as are dimension validation and the 16,777,214-pixel output cap.
+- `tests/bench/resize.nife`, `tests/bench.py`: added a `resize` fixture measuring 50 exact 2x downscales (expected `618428100`).
+- `tests/libraries/media.nife`: added a 4x2 → 2x1 exact `Image.Resize` check verifying selected source pixels `(0,0)` and `(2,0)`.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the exact-step path, fixture, tests, and benchmark rows.
+- Verified `media` and `formats` library tests on Linux and Windows under Wine; controlled pass-39→pass-40 `resize` ~2.97 → ~2.35 ms (~21%); fresh benchmark `resize` 56.83 → 2.41 ms (-95.8%), `image` 176.03 → 5.01 ms (-97.2%).
+
+## Next targets (pass 41)
+
+- Evaluate `Statistics`/collection library loops (`MinMax`/`Mean`/`Variance`, `Sort`, `IntList`) and general non-exact `Image.Resize` upscaling.
+- Evaluate `Glob` matcher and remaining `Json` string/number scanning; consider compiler codegen opportunities in hot runtime helpers. Continue benchmark, full tests, package, review, publish.

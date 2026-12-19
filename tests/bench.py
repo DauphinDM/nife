@@ -57,6 +57,7 @@ FIXTURES = [
     ("crc32", BENCH / "crc32.nife", [], "3550519002"),
     ("fillrect", BENCH / "fillrect.nife", [], "1193046"),
     ("image", BENCH / "image.nife", [], "767295420"),
+    ("resize", BENCH / "resize.nife", [], "618428100"),
 ]
 
 SINK_FIXTURES = [

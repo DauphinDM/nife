@@ -43,6 +43,14 @@ public i32 Main() {
         Graphics.GetPixel(in strip7, 4, 0) != 0x030303 ||
         Graphics.GetPixel(in strip7, 5, 0) != 0x020202 ||
         Graphics.GetPixel(in strip7, 6, 0) != 0x010101) { return 50; }
+    mut buffer exactSrc = Graphics.Create(4, 2);
+    Graphics.SetPixel(ref exactSrc, 0, 0, 0x111111);
+    Graphics.SetPixel(ref exactSrc, 2, 0, 0x222222);
+    Graphics.SetPixel(ref exactSrc, 0, 1, 0x333333);
+    buffer exactDown = Image.Resize(in exactSrc, 2, 1);
+    if (Graphics.Width(in exactDown) != 2 || Graphics.Height(in exactDown) != 1 ||
+        Graphics.GetPixel(in exactDown, 0, 0) != 0x111111 ||
+        Graphics.GetPixel(in exactDown, 1, 0) != 0x222222) { return 51; }
     buffer scaled = Image.Resize(in canvas, 24, 4);
     if (Graphics.GetPixel(in scaled, 3, 3) != 0xFF0011) { return 6; }
     buffer badCrop = Image.Crop(in canvas, 2147483647, 0, 2, 1);

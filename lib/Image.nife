@@ -33,6 +33,26 @@ public buffer Resize(in buffer canvas, i32 width, i32 height) {
     i64 colCarry = (sourceWidth as i64) % (width as i64);
     i64 rowStep = (sourceHeight as i64) / (height as i64);
     i64 rowCarry = (sourceHeight as i64) % (height as i64);
+    if (colCarry == 0 && rowCarry == 0) {
+        i32 colBytes = (colStep as i32) * 4;
+        i32 rowPixels = (rowStep as i32) * sourceWidth;
+        mut i32 rowOffset = 0;
+        mut i32 destFast = 0;
+        mut i32 yFast = 0;
+        while (yFast < height) {
+            mut i32 source = rowOffset * 4;
+            mut i32 xFast = 0;
+            while (xFast < width) {
+                Buffer.Write32(ref result, destFast, Buffer.Read32(in canvas, source));
+                source += colBytes;
+                destFast += 4;
+                xFast += 1;
+            }
+            rowOffset += rowPixels;
+            yFast += 1;
+        }
+        return result;
+    }
     mut i64 sourceRow = 0;
     mut i64 rowRemainder = 0;
     mut i32 y = 0;
