@@ -232,7 +232,8 @@ def suite(nifec, target, cwd, env, runner):
                "mutated-add", "ref-mutated", "byte-then-word", "cross-buffer",
                "word-off-by-one", "small-width", "write-small-width", "loop-leak",
                "if-leak", "ref-mutated-word", "loop-ref-mutated", "loop-call",
-               "loop-header", "reg-plus", "reg-word", "reg-minus", "reg-negative", "string"):
+               "loop-header", "index-call", "reg-plus", "reg-word", "reg-minus",
+               "reg-negative", "string"):
         kind = b"string" if op == "string" else b"buffer"
         app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
     app("bounds", "ref-no-effect")

@@ -18,6 +18,11 @@ private void CopyHeader(in buffer source, in buffer target) {
     }
 }
 
+private i32 ShrinkAndIndex(in buffer target, in buffer small) {
+    CopyHeader(in small, in target);
+    return 2;
+}
+
 private i32 RegPlusUpdate() {
     mut buffer data = Buffer.New(4);
     mut i32 index = 0;
@@ -215,6 +220,12 @@ public i32 Main() {
         }
         CopyHeader(in header4, in target);
         return 0;
+    }
+    if (op == "index-call") {
+        mut buffer small = Buffer.New(2);
+        mut buffer target = Buffer.New(4);
+        target[0] = 5;
+        return target[ShrinkAndIndex(in target, in small)];
     }
     if (op == "reg-plus") { return RegPlusUpdate(); }
     if (op == "reg-word") { return RegWordUpdate(); }

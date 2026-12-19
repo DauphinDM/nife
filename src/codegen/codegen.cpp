@@ -837,17 +837,18 @@ private:
         const auto buffer = reg ? *reg : x64::Reg::R10;
         if (!reg) loadSlot(buffer, base.symbol, Type::Buffer);
         const int width = word ? 4 : 1;
+        const bool proofValid = optimize && epoch == checkEpoch_;
         bool skipCheck = false;
-        if (optimize && cacheableIndex && epoch == checkEpoch_) {
+        if (proofValid && cacheableIndex) {
             if (const auto* entry = findChecked(base.symbol, indexKey); entry && entry->maxWidth >= width) {
                 skipCheck = true;
             }
         }
-        if (optimize && knownLen && *knownLen >= width && indexMax && *indexMax <= *knownLen - width) {
+        if (proofValid && knownLen && *knownLen >= width && indexMax && *indexMax <= *knownLen - width) {
             skipCheck = true;
         }
         if (!skipCheck) {
-            if (optimize && knownLen && *knownLen >= width) {
+            if (proofValid && knownLen && *knownLen >= width) {
                 const auto limit = static_cast<std::int32_t>(*knownLen - width);
                 asm_.cmpImm(x64::Reg::R11, limit, false);
             } else {
@@ -856,7 +857,7 @@ private:
             }
             if (!boundsFail_) boundsFail_ = asm_.newLabel();
             asm_.jccLabel(x64::Cond::A, *boundsFail_);
-            if (optimize && cacheableIndex && epoch == checkEpoch_) {
+            if (proofValid && cacheableIndex) {
                 recordChecked(base.symbol, indexKey, width);
             }
         }
