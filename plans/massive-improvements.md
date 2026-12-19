@@ -54,3 +54,12 @@
 ## Logo requirement
 
 The new README lockup logos are already on the feature branch commit `fa1dbe2` (`assets/nife-lockup-dark.png` 1,416,118 B, `assets/nife-lockup-light.png` 1,360,928 B) and README lines 1–6 reference them. Keep them; do not restore the old compact images.
+
+## Execution and assumptions
+
+Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of the previous Release compiler with its own staged libraries. Compare it with the candidate using the same `tests/bench.py` fixtures outside the checkout. Use repeated medians, check output and executable size, and keep repeatable improvements of about 5% or more. Record rejected approaches in `plans/performance.md`.
+
+1. The library specialist owns `lib/DateTime.nife` and date cases in `tests/libraries/formats.nife`. The benchmark specialist owns `tests/bench/datetime.nife` and the fixture registration. Check the full supported calendar against consecutive epoch days, invalid dates and unchanged output parameters.
+2. The compiler specialist owns each code generation prototype in sequence. Check both calling conventions, scalar widths, aliases, evaluation order, recursion and cleanup. The test specialist owns focused regression cases. Use the full benchmark suite for changes that affect arbitrary programs.
+3. The runtime specialist owns each measured bulk operation and allocator change. The test specialist owns independent reference and memory boundary checks. Keep zero-fill visible to every caller and reject unchecked reads or changes in floating-point results. Then evaluate bounds checks and the remaining library workloads.
+4. After measurements, the documentation specialist updates the relevant READMEs. The conductor integrates results, records timings, runs the non-GPU CTest suite, obtains one integrated review, builds and smoke-tests the packages, verifies the source checksum, and publishes both branches by fast-forward. Retain the feature branch between passes. No release or package-index publication is part of this work.

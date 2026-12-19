@@ -1,0 +1,24 @@
+using std;
+using DateTime;
+
+public i32 Main() {
+    mut i64 sum = 0;
+    mut i32 round = 0;
+    while (round < 50000) {
+        i32 year = 1 + ((round * 7919) % 9999);
+        i32 month = 1 + ((round * 13) % 12);
+        i32 dim = DateTime.DaysInMonth(year, month);
+        i32 day = 1 + ((round * 29) % dim);
+        mut i32 epoch = 0;
+        if (!DateTime.ToEpochDay(year, month, day, ref epoch)) { return 1; }
+        mut i32 y2 = 0;
+        mut i32 m2 = 0;
+        mut i32 d2 = 0;
+        if (!DateTime.FromEpochDay(epoch, ref y2, ref m2, ref d2) ||
+            y2 != year || m2 != month || d2 != day) { return 2; }
+        sum += (epoch as i64) + (y2 as i64) + (m2 as i64) + (d2 as i64);
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

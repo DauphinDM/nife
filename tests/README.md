@@ -35,6 +35,7 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 - `tests/compile_fail/*.nife` are negative programs. Each starts with `// expect-error: <diagnostic code>` and must fail on both targets with that code.
 - `tests/apps/*.nife` are test applications compiled by `tests/applications.py`.
 - `tests/libraries/*.nife` are group test programs for the reusable libraries; `lib/catalog.json` lists every library and its dependencies.
+  `formats.nife` checks both `DateTime` range endpoints, February in century years (1900, 2000 and 2400), and unchanged `ref` outputs on conversion failure.
 - `tests/unit/*.cpp` are standalone C++ unit tests linked against the compiler library.
 - `tests/run_tests.py`, `tests/applications.py`, `tests/library_driver.py`, `tests/libraries.py`, `tests/window.py`, `tests/engine.py`, and `tests/vulkan.py` are the Python test drivers.
 
@@ -47,9 +48,12 @@ The runners put build products in temporary directories. They do not modify sour
 ```sh
 python3 tests/bench.py --nifec build/nifec
 python3 tests/bench.py --nifec build/nifec --filter loop,json --runs 9
+python3 tests/bench.py --nifec build/nifec --filter datetime --runs 11 --warmup 3
 python3 tests/bench.py --nifec build/nifec --no-examples --json build/bench/results.json
 python3 tests/bench.py --list
 ```
+
+`datetime` checks 50,000 date-to-epoch-day round trips and prints the checksum `55592270346`.
 
 It is not part of the default CTest run. Each case verifies its deterministic output (or exit status for stdout-sink formatting runs); example cases verify the generated BMP/PPM/WAV artifact size and SHA-256 across every run. Process launch overhead is included in run medians. Fixtures cover loops, recursion, buffer access and allocation, JSON syntax and word-wise literal validation, Base64 and Hex encode/decode, glob, string scans (SSE2 find/length/equality), long string comparisons, `Str.ToBuffer` copies, SSE2 Text prefix/suffix compares and zero-copy find operations, ASCII case-insensitive comparisons, fixed-size Buffer/Bytes comparisons and copy/move loops, decimal integer parsing, small-input Base64 encode/decode, small Hex decodes, WAV encode/decode, large text replacement, CSV count/field parsing, branches, power-of-two and magic-number 32/64-bit constant div/mod, 64-bit integer formatting, Adler-32, CRC-32, UTF-8 ASCII validation, PPM encode/decode, 800x600 `FillRect` spans, Image Crop/Flip/Resize workloads (including exact 2x downscaling), packed `Sort` radix sort and `Statistics` MinMax/Mean/Variance workloads, a collection workload (IntMap/Queue/Heap/IntList), mixed 16/32/64-bit Endian reads/writes, long Path component scans, string/number JSON validation, JSON key lookup, URL encode/decode, INI config lookups, VarInt write/read cycles, diagonal Graphics lines, Audio volume/mix, integer console formatting, and the example programs. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
 

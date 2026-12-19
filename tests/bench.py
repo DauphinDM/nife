@@ -69,6 +69,7 @@ FIXTURES = [
     ("url", BENCH / "url.nife", [], "1427200"),
     ("ini", BENCH / "ini.nife", [], "3200"),
     ("varint", BENCH / "varint.nife", [], "1533945"),
+    ("datetime", BENCH / "datetime.nife", [], "55592270346"),
 ]
 
 SINK_FIXTURES = [

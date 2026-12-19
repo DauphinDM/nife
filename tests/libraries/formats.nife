@@ -133,8 +133,19 @@ public i32 Main() {
     if (!DateTime.FromEpochDay(days, ref year, ref month, ref day) || year != 2000 || month != 2 || day != 29) { return 27; }
     if (DateTime.ToEpochDay(1900, 2, 29, ref days) || days != 11016 || DateTime.IsValid(2024, 4, 31)) { return 28; }
     if (!DateTime.ToEpochDay(1, 1, 1, ref days) || days != -719162) { return 29; }
+    if (!DateTime.FromEpochDay(days, ref year, ref month, ref day) || year != 1 || month != 1 || day != 1) { return 72; }
+    if (!DateTime.ToEpochDay(9999, 12, 31, ref days) || days != 2932896) { return 73; }
     if (!DateTime.FromEpochDay(2932896, ref year, ref month, ref day) || year != 9999 || month != 12 || day != 31) { return 30; }
-    if (DateTime.FromEpochDay(2932897, ref year, ref month, ref day) || DateTime.FromEpochDay(-719163, ref year, ref month, ref day)) { return 31; }
+    if (DateTime.FromEpochDay(2932897, ref year, ref month, ref day) || year != 9999 || month != 12 || day != 31) { return 31; }
+    if (DateTime.FromEpochDay(-719163, ref year, ref month, ref day) || year != 9999 || month != 12 || day != 31) { return 74; }
+    if (!DateTime.ToEpochDay(1900, 3, 1, ref days) || days != -25508) { return 75; }
+    if (!DateTime.FromEpochDay(days - 1, ref year, ref month, ref day) || year != 1900 || month != 2 || day != 28) { return 76; }
+    if (!DateTime.ToEpochDay(2400, 2, 29, ref days) || days != 157113) { return 77; }
+    if (!DateTime.FromEpochDay(days + 1, ref year, ref month, ref day) || year != 2400 || month != 3 || day != 1) { return 78; }
+    if (DateTime.ToEpochDay(0, 1, 1, ref days) || DateTime.ToEpochDay(10000, 1, 1, ref days) || days != 157113) { return 79; }
+    if (DateTime.ToEpochDay(2024, 0, 1, ref days) || DateTime.ToEpochDay(2024, 13, 1, ref days) || days != 157113) { return 80; }
+    if (DateTime.ToEpochDay(2024, 1, 0, ref days) || DateTime.ToEpochDay(2024, 1, 32, ref days) || days != 157113) { return 81; }
+    if (DateTime.ToEpochDay(2024, 4, 31, ref days) || DateTime.ToEpochDay(2024, 2, 30, ref days) || days != 157113) { return 82; }
     if (DateTime.IsValid(0, 1, 1) || DateTime.IsValid(2147483647, 1, 1) || DateTime.DaysInMonth(2023, 13) != 0) { return 32; }
     if (!Json.IsValid("               1               ") ||
         !Json.IsValid("                1") ||

@@ -27,6 +27,7 @@
 The driver parses explicit inputs first, recording their namespaces and queuing `using` directives alongside any `--lib Name` requests. For each missing namespace it loads `Name.nife`, checks the namespace declaration, and queues that file's imports. Already provided namespaces, including built-in `std`, are skipped, so repeated imports and cycles do not reload modules.
 
 The driver locates `share/nife/lib` relative to the compiler, not the application source. `--lib-dir DIR` replaces that directory. `--list-libs` lists valid module filenames without their extension in sorted order, without compiling them. The [catalog](../lib/catalog.json) describes the 42 bundled modules for packaging; the compiler reads the source files directly.
+For example, [DateTime.nife](../lib/DateTime.nife) implements civil-date conversions in Nife without special code generation.
 
 The frontend checks names, types, mutability, buffer ownership and borrows, unsafe-call rules, return paths, and the scalar-only rules for `export` functions.
 

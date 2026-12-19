@@ -85,6 +85,7 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 200k `Str.ToBuffer` copies of a 124-byte string | 994.05 ms | 4.94 ms | -99% |
 | 400k Text prefix/suffix/find ops | 3782.84 ms | 7.40 ms | -99.8% |
 | 200k CSV count + field calls | 1145.41 ms | 51.61 ms | -95% |
+| 50k `DateTime` round trips (11 runs after 3 warmups; `9c667d3`: 11.088 ms) | 25.704 ms | 2.248 ms | -91% |
 | 200k mixed 16/32/64-bit endian ops | 30.69 ms | 9.93 ms | -68% |
 | 100k long path operations | 729.52 ms | 34.93 ms | -95% |
 | 10x string/number JSON validation | 63.67 ms | 5.79 ms | -91% |

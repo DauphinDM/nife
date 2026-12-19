@@ -1246,3 +1246,19 @@ Pass 47 changes:
 
 - Evaluate remaining library/codegen opportunities with fixtures: CSV word-level field scanning beyond simple splits, Base64/Hex validation/decode unrolling, `Audio`/`Ppm`/`Wav` residual cycles, `Text.Trim`/whitespace helpers, `DateTime` conversions, and any compiler codegen wins that reduce repeated stack-slot traffic in tight library loops.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 48 results (Gregorian date conversion)
+
+`python3 tests/bench.py --filter datetime --runs 11 --warmup 3` measures 50,000 round trips and checks `55592270346`. Each Release compiler used its own staged libraries. The last two columns use the same compiler.
+
+| Case | `0328cf6` | `9c667d3` | Pass 48 |
+| --- | ---: | ---: | ---: |
+| `datetime` | 25.704 ms | 11.088 ms | 2.248 ms |
+
+`DateTime.ToEpochDay` validates the date before writing the result. Both conversions use [Howard Hinnant's civil calendar algorithms](https://howardhinnant.github.io/date_algorithms.html) with a March-based year and 400-year eras. This removes the year search and month walks. A repeat measured 11.086 → 2.258 ms, about 80% less time. The fixture executable grew from 2,728 to 3,416 bytes.
+
+`tests/libraries/formats.nife` checks both endpoints, the February transitions around 1900 and 2400, invalid components and unchanged outputs on failure. A separate exhaustive check on Linux and Windows under Wine enumerated all 3,652,059 dates in years 1–9999, compared the forward conversion with consecutive epoch days from −719162 to 2932896 and checked the inverse for each date.
+
+## Next targets (pass 49)
+
+Measure the effect of keeping frequently accessed loop variables in nonvolatile registers. Reserve `R15` for process arguments and keep address-taken locals on the stack. Compare runtime, compile time and file size across the complete benchmark suite.
