@@ -241,11 +241,11 @@ The vertex layout is fixed at 36 bytes: `position` (`f32` × 3 at byte 0), `norm
 | `CreateWindow(u64 window, i32 width, i32 height, in buffer vertices) -> buffer` | Create a swapchain renderer for a window from `Window.OpenVulkan`. Returns a state buffer, or an empty buffer (`Buffer.Length == 0`) on failure. |
 | `CreateOffscreen(i32 width, i32 height, in buffer vertices) -> buffer` | Create a renderer with an `R8G8B8A8_UNORM` color image, depth image, and host-visible readback buffer. Returns a state buffer or an empty buffer. |
 | `Width(in state) -> i32`, `Height(in state) -> i32` | Current render target size, including any swapchain extent adjustment. |
-| `Frame(ref state, in buffer pushConstants) -> bool` | Upload a frame using the current pipeline. Swapchain mode acquires, renders, and presents; offscreen mode renders and copies to the readback buffer. |
+| `Frame(ref state, in buffer pushConstants) -> bool` | Upload a frame using the current pipeline. Swapchain mode acquires, renders, and presents; offscreen mode renders and copies to the readback buffer. Reuses a scratch arena stored in the state buffer instead of allocating native structures per frame. |
 | `ReadPixels(in state, ref buffer pixels) -> bool` | Offscreen mode only. Copy RGBA8 pixels into `pixels`, which must hold at least `width * height * 4` bytes. Call after `Frame`. |
 | `Destroy(ref state)` | Wait for the device and destroy all renderer resources. This does not close the SDL window; call `Window.CloseVulkan` after it. Safe to call on an empty state. |
 
-Matrix helpers write column-major `f32` data into buffers: `WriteIdentity`, `WritePerspective`, `WriteLookAt`, `WriteRotationX`, `WriteRotationY`, `WriteTranslation`, and `WriteMultiply`. Small scalar helpers `Sqrt`, `Sin`, `Cos`, and `Radians` are also included; `Sin`/`Cos` use a range-reduced polynomial.
+Matrix helpers write column-major `f32` data into buffers: `WriteIdentity`, `WritePerspective`, `WriteLookAt`, `WriteRotationX`, `WriteRotationY`, `WriteTranslation`, `WriteMultiply`, and `WriteMultiplyInPlace`. `WriteMultiplyInPlace(ref data, outOffset, leftOffset, rightOffset)` writes `left * right` into `data`; the output range must not overlap either input range. Small scalar helpers `Sqrt`, `Sin`, `Cos`, and `Radians` are also included; `Sin`/`Cos` use a range-reduced polynomial.
 
 The vertex shader and fragment shader sources are in `shaders/vulkan.vert` and `shaders/vulkan.frag`. Their SPIR-V words are embedded in `lib/Vulkan.nife`; `examples/vulkan_scene.nife` shows how to build the vertex buffer, animation matrices, interactive loop, and offscreen pixel verification.
 

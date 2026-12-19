@@ -105,7 +105,8 @@ private i32 SlotVertexCount() => 30;
 private i32 SlotDepthFormat() => 31;
 private i32 ArrayViews() => 64;
 private i32 ArrayFramebuffers() => 80;
-private i32 StateBytes() => 1024;
+private i32 StateBytes() => 1280;
+private i32 ArenaOffset() => 768;
 
 private u64 ReadU64(in buffer data, i32 offset) {
     u64 low = (Buffer.Read32(in data, offset) as u32) as u64;
@@ -1006,118 +1007,117 @@ public bool Frame(ref buffer state, in buffer pushConstants) {
     }
     if (framebuffer == 0) { return false; }
     if (vkResetCommandBuffer(commandBuffer, 0) != 0) { return false; }
-    mut buffer beginInfo = Buffer.New(32);
-    WriteU32(ref beginInfo, 0, 42);
-    WriteU32(ref beginInfo, 16, 1);
-    if (vkBeginCommandBuffer(commandBuffer, Buffer.Pointer(in beginInfo)) != 0) { return false; }
-    mut buffer hostBarrier = Buffer.New(24);
-    WriteU32(ref hostBarrier, 0, 46);
-    WriteU32(ref hostBarrier, 16, 0x4000);
-    WriteU32(ref hostBarrier, 20, 4);
-    vkCmdPipelineBarrier(commandBuffer, 0x4000, 4, 0, 1, Buffer.Pointer(in hostBarrier), 0, 0, 0, 0);
-    mut buffer viewport = Buffer.New(24);
-    WriteF32(ref viewport, 0, 0.0);
-    WriteF32(ref viewport, 4, 0.0);
-    WriteF32(ref viewport, 8, width as f32);
-    WriteF32(ref viewport, 12, height as f32);
-    WriteF32(ref viewport, 16, 0.0);
-    WriteF32(ref viewport, 20, 1.0);
-    vkCmdSetViewport(commandBuffer, 0, 1, Buffer.Pointer(in viewport));
-    mut buffer scissor = Buffer.New(16);
-    WriteU32(ref scissor, 0, 0);
-    WriteU32(ref scissor, 4, 0);
-    WriteU32(ref scissor, 8, width as u32);
-    WriteU32(ref scissor, 12, height as u32);
-    vkCmdSetScissor(commandBuffer, 0, 1, Buffer.Pointer(in scissor));
-    mut buffer clearValues = Buffer.New(32);
-    WriteF32(ref clearValues, 0, 0.035);
-    WriteF32(ref clearValues, 4, 0.028);
-    WriteF32(ref clearValues, 8, 0.050);
-    WriteF32(ref clearValues, 12, 1.0);
-    WriteF32(ref clearValues, 16, 1.0);
-    WriteF32(ref clearValues, 20, 0.0);
-    mut buffer passInfo = Buffer.New(64);
-    WriteU32(ref passInfo, 0, 43);
-    WriteU64(ref passInfo, 16, renderPass);
-    WriteU64(ref passInfo, 24, framebuffer);
-    WriteU32(ref passInfo, 32, 0);
-    WriteU32(ref passInfo, 36, 0);
-    WriteU32(ref passInfo, 40, width as u32);
-    WriteU32(ref passInfo, 44, height as u32);
-    WriteU32(ref passInfo, 48, 2);
-    WriteU64(ref passInfo, 56, Buffer.Pointer(in clearValues));
-    vkCmdBeginRenderPass(commandBuffer, Buffer.Pointer(in passInfo), 0);
+    i32 arenaOffset = ArenaOffset();
+    u64 arenaBase = Buffer.Pointer(in state) + (arenaOffset as u64);
+    WriteU32(ref state, arenaOffset + 0, 42);
+    WriteU64(ref state, arenaOffset + 8, 0);
+    WriteU32(ref state, arenaOffset + 16, 1);
+    WriteU64(ref state, arenaOffset + 24, 0);
+    if (vkBeginCommandBuffer(commandBuffer, arenaBase + 0) != 0) { return false; }
+    WriteU32(ref state, arenaOffset + 32, 46);
+    WriteU64(ref state, arenaOffset + 40, 0);
+    WriteU32(ref state, arenaOffset + 48, 0x4000);
+    WriteU32(ref state, arenaOffset + 52, 4);
+    vkCmdPipelineBarrier(commandBuffer, 0x4000, 4, 0, 1, arenaBase + 32, 0, 0, 0, 0);
+    WriteF32(ref state, arenaOffset + 56, 0.0);
+    WriteF32(ref state, arenaOffset + 60, 0.0);
+    WriteF32(ref state, arenaOffset + 64, width as f32);
+    WriteF32(ref state, arenaOffset + 68, height as f32);
+    WriteF32(ref state, arenaOffset + 72, 0.0);
+    WriteF32(ref state, arenaOffset + 76, 1.0);
+    vkCmdSetViewport(commandBuffer, 0, 1, arenaBase + 56);
+    WriteU32(ref state, arenaOffset + 80, 0);
+    WriteU32(ref state, arenaOffset + 84, 0);
+    WriteU32(ref state, arenaOffset + 88, width as u32);
+    WriteU32(ref state, arenaOffset + 92, height as u32);
+    vkCmdSetScissor(commandBuffer, 0, 1, arenaBase + 80);
+    WriteF32(ref state, arenaOffset + 96, 0.035);
+    WriteF32(ref state, arenaOffset + 100, 0.028);
+    WriteF32(ref state, arenaOffset + 104, 0.050);
+    WriteF32(ref state, arenaOffset + 108, 1.0);
+    WriteF32(ref state, arenaOffset + 112, 1.0);
+    WriteF32(ref state, arenaOffset + 116, 0.0);
+    WriteU32(ref state, arenaOffset + 128, 43);
+    WriteU64(ref state, arenaOffset + 136, 0);
+    WriteU64(ref state, arenaOffset + 144, renderPass);
+    WriteU64(ref state, arenaOffset + 152, framebuffer);
+    WriteU32(ref state, arenaOffset + 160, 0);
+    WriteU32(ref state, arenaOffset + 164, 0);
+    WriteU32(ref state, arenaOffset + 168, width as u32);
+    WriteU32(ref state, arenaOffset + 172, height as u32);
+    WriteU32(ref state, arenaOffset + 176, 2);
+    WriteU64(ref state, arenaOffset + 184, arenaBase + 96);
+    vkCmdBeginRenderPass(commandBuffer, arenaBase + 128, 0);
     vkCmdBindPipeline(commandBuffer, 0, pipeline);
-    mut buffer vertexBuffers = Buffer.New(8);
-    WriteU64(ref vertexBuffers, 0, vertexBuffer);
-    mut buffer vertexOffsets = Buffer.New(8);
-    WriteU64(ref vertexOffsets, 0, 0);
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, Buffer.Pointer(in vertexBuffers), Buffer.Pointer(in vertexOffsets));
+    WriteU64(ref state, arenaOffset + 192, vertexBuffer);
+    WriteU64(ref state, arenaOffset + 200, 0);
+    vkCmdBindVertexBuffers(commandBuffer, 0, 1, arenaBase + 192, arenaBase + 200);
     vkCmdPushConstants(commandBuffer, layout, 1, 0, 128, Buffer.Pointer(in pushConstants));
     vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
     vkCmdEndRenderPass(commandBuffer);
     if (offscreen) {
-        mut buffer colorBarrier = Buffer.New(24);
-        WriteU32(ref colorBarrier, 0, 46);
-        WriteU32(ref colorBarrier, 16, 0x100);
-        WriteU32(ref colorBarrier, 20, 0x800);
-        vkCmdPipelineBarrier(commandBuffer, 0x400, 0x1000, 0, 1, Buffer.Pointer(in colorBarrier), 0, 0, 0, 0);
-        mut buffer region = Buffer.New(56);
-        WriteU64(ref region, 0, 0);
-        WriteU32(ref region, 16, 1);
-        WriteU32(ref region, 20, 0);
-        WriteU32(ref region, 24, 0);
-        WriteU32(ref region, 28, 1);
-        WriteU32(ref region, 32, 0);
-        WriteU32(ref region, 36, 0);
-        WriteU32(ref region, 40, 0);
-        WriteU32(ref region, 44, width as u32);
-        WriteU32(ref region, 48, height as u32);
-        WriteU32(ref region, 52, 1);
+        WriteU32(ref state, arenaOffset + 208, 46);
+        WriteU64(ref state, arenaOffset + 216, 0);
+        WriteU32(ref state, arenaOffset + 224, 0x100);
+        WriteU32(ref state, arenaOffset + 228, 0x800);
+        vkCmdPipelineBarrier(commandBuffer, 0x400, 0x1000, 0, 1, arenaBase + 208, 0, 0, 0, 0);
+        WriteU64(ref state, arenaOffset + 232, 0);
+        WriteU32(ref state, arenaOffset + 240, 0);
+        WriteU32(ref state, arenaOffset + 244, 0);
+        WriteU32(ref state, arenaOffset + 248, 1);
+        WriteU32(ref state, arenaOffset + 252, 0);
+        WriteU32(ref state, arenaOffset + 256, 0);
+        WriteU32(ref state, arenaOffset + 260, 1);
+        WriteU32(ref state, arenaOffset + 264, 0);
+        WriteU32(ref state, arenaOffset + 268, 0);
+        WriteU32(ref state, arenaOffset + 272, 0);
+        WriteU32(ref state, arenaOffset + 276, width as u32);
+        WriteU32(ref state, arenaOffset + 280, height as u32);
+        WriteU32(ref state, arenaOffset + 284, 1);
         vkCmdCopyImageToBuffer(commandBuffer, GetWord(in state, SlotColorImage()), 6,
-                               GetWord(in state, SlotReadbackBuffer()), 1, Buffer.Pointer(in region));
-        mut buffer readBarrier = Buffer.New(24);
-        WriteU32(ref readBarrier, 0, 46);
-        WriteU32(ref readBarrier, 16, 0x1000);
-        WriteU32(ref readBarrier, 20, 0x2000);
-        vkCmdPipelineBarrier(commandBuffer, 0x1000, 0x4000, 0, 1, Buffer.Pointer(in readBarrier), 0, 0, 0, 0);
+                               GetWord(in state, SlotReadbackBuffer()), 1, arenaBase + 232);
+        WriteU32(ref state, arenaOffset + 288, 46);
+        WriteU64(ref state, arenaOffset + 296, 0);
+        WriteU32(ref state, arenaOffset + 304, 0x1000);
+        WriteU32(ref state, arenaOffset + 308, 0x2000);
+        vkCmdPipelineBarrier(commandBuffer, 0x1000, 0x4000, 0, 1, arenaBase + 288, 0, 0, 0, 0);
     }
     if (vkEndCommandBuffer(commandBuffer) != 0) { return false; }
-    mut buffer commandArray = Buffer.New(8);
-    WriteU64(ref commandArray, 0, commandBuffer);
-    mut buffer submitInfo = Buffer.New(72);
-    WriteU32(ref submitInfo, 0, 4);
-    WriteU32(ref submitInfo, 40, 1);
-    WriteU64(ref submitInfo, 48, Buffer.Pointer(in commandArray));
+    WriteU64(ref state, arenaOffset + 312, commandBuffer);
+    WriteU32(ref state, arenaOffset + 320, 4);
+    WriteU64(ref state, arenaOffset + 328, 0);
+    WriteU32(ref state, arenaOffset + 336, 0);
+    WriteU64(ref state, arenaOffset + 344, 0);
+    WriteU64(ref state, arenaOffset + 352, 0);
+    WriteU32(ref state, arenaOffset + 360, 1);
+    WriteU64(ref state, arenaOffset + 368, arenaBase + 312);
+    WriteU32(ref state, arenaOffset + 376, 0);
+    WriteU64(ref state, arenaOffset + 384, 0);
     if (!offscreen) {
-        mut buffer waitSemaphore = Buffer.New(8);
-        WriteU64(ref waitSemaphore, 0, GetWord(in state, SlotImageSemaphore()));
-        mut buffer waitStage = Buffer.New(4);
-        WriteU32(ref waitStage, 0, 0x400);
-        mut buffer signalSemaphore = Buffer.New(8);
-        WriteU64(ref signalSemaphore, 0, renderSemaphore);
-        WriteU32(ref submitInfo, 16, 1);
-        WriteU64(ref submitInfo, 24, Buffer.Pointer(in waitSemaphore));
-        WriteU64(ref submitInfo, 32, Buffer.Pointer(in waitStage));
-        WriteU32(ref submitInfo, 56, 1);
-        WriteU64(ref submitInfo, 64, Buffer.Pointer(in signalSemaphore));
-        if (vkQueueSubmit(queue, 1, Buffer.Pointer(in submitInfo), 0) != 0) { return false; }
-        mut buffer swapchainArray = Buffer.New(8);
-        WriteU64(ref swapchainArray, 0, GetWord(in state, SlotSwapchain()));
-        mut buffer imageIndexValue = Buffer.New(4);
-        WriteU32(ref imageIndexValue, 0, imageIndex);
-        mut buffer presentInfo = Buffer.New(64);
-        WriteU32(ref presentInfo, 0, 1000001001);
-        WriteU32(ref presentInfo, 16, 1);
-        WriteU64(ref presentInfo, 24, Buffer.Pointer(in signalSemaphore));
-        WriteU32(ref presentInfo, 32, 1);
-        WriteU64(ref presentInfo, 40, Buffer.Pointer(in swapchainArray));
-        WriteU64(ref presentInfo, 48, Buffer.Pointer(in imageIndexValue));
-        i32 presentResult = vkQueuePresentKHR(queue, Buffer.Pointer(in presentInfo));
+        WriteU64(ref state, arenaOffset + 392, GetWord(in state, SlotImageSemaphore()));
+        WriteU32(ref state, arenaOffset + 400, 0x400);
+        WriteU64(ref state, arenaOffset + 408, renderSemaphore);
+        WriteU32(ref state, arenaOffset + 336, 1);
+        WriteU64(ref state, arenaOffset + 344, arenaBase + 392);
+        WriteU64(ref state, arenaOffset + 352, arenaBase + 400);
+        WriteU32(ref state, arenaOffset + 376, 1);
+        WriteU64(ref state, arenaOffset + 384, arenaBase + 408);
+        if (vkQueueSubmit(queue, 1, arenaBase + 320, 0) != 0) { return false; }
+        WriteU64(ref state, arenaOffset + 416, GetWord(in state, SlotSwapchain()));
+        WriteU32(ref state, arenaOffset + 424, imageIndex);
+        WriteU32(ref state, arenaOffset + 432, 1000001001);
+        WriteU64(ref state, arenaOffset + 440, 0);
+        WriteU32(ref state, arenaOffset + 448, 1);
+        WriteU64(ref state, arenaOffset + 456, arenaBase + 408);
+        WriteU32(ref state, arenaOffset + 464, 1);
+        WriteU64(ref state, arenaOffset + 472, arenaBase + 416);
+        WriteU64(ref state, arenaOffset + 480, arenaBase + 424);
+        WriteU64(ref state, arenaOffset + 488, 0);
+        i32 presentResult = vkQueuePresentKHR(queue, arenaBase + 432);
         if (vkQueueWaitIdle(queue) != 0) { return false; }
         return presentResult == 0 || presentResult == 1000001003;
     }
-    if (vkQueueSubmit(queue, 1, Buffer.Pointer(in submitInfo), 0) != 0) { return false; }
+    if (vkQueueSubmit(queue, 1, arenaBase + 320, 0) != 0) { return false; }
     return vkQueueWaitIdle(queue) == 0;
     }}
 
@@ -1286,6 +1286,24 @@ public void WriteMultiply(ref buffer out, i32 outOffset, in buffer left, i32 lef
                 k += 1;
             }
             WriteF32(ref out, outOffset + (column * 4 + row) * 4, sum);
+            row += 1;
+        }
+        column += 1;
+    }
+}
+public void WriteMultiplyInPlace(ref buffer data, i32 outOffset, i32 leftOffset, i32 rightOffset) {
+    mut i32 column = 0;
+    while (column < 4) {
+        mut i32 row = 0;
+        while (row < 4) {
+            mut f32 sum = 0.0;
+            mut i32 k = 0;
+            while (k < 4) {
+                sum += ReadF32(in data, leftOffset + (k * 4 + row) * 4) *
+                       ReadF32(in data, rightOffset + (column * 4 + k) * 4);
+                k += 1;
+            }
+            WriteF32(ref data, outOffset + (column * 4 + row) * 4, sum);
             row += 1;
         }
         column += 1;

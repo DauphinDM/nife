@@ -358,3 +358,19 @@ Pass 10 changes:
 - `Numbers.ParseI64`/`ParseI32` and `Path`/`Ini` copy avoidance or range helpers; consider `Str.Find` first-byte/word skip for long text.
 - Optional `Bytes.Copy`/`Move` word-copy builtins and `Base64` small-input table setup strategy; grouped Hex encode.
 - Continue measure, full tests, package, review, publish.
+
+## Pass 11 results (renderer scratch reuse and embedded frame arena)
+
+Pass 11 changes:
+
+- `examples/vulkan_scene.nife`: `BuildPush` now writes projection, view, rotations, translation, and intermediate products into one 512-byte caller-owned scratch buffer using `WriteMultiplyInPlace` for non-overlapping intermediates, and copies the final `mvp`/`model` matrices into a reused 128-byte push-constant buffer. `RunTest` and `RunInteractive` allocate scratch and push buffers once before their frame loops instead of allocating ten 64-byte matrix buffers plus a 128-byte push buffer per frame. `RunTest` also verifies `WriteMultiplyInPlace` matches `WriteMultiply` byte-for-byte on a deterministic matrix pair.
+- `lib/Vulkan.nife`: added `WriteMultiplyInPlace(ref data, outOffset, leftOffset, rightOffset)`; `Frame` now packs all transient Vulkan structures (`VkCommandBufferBeginInfo`, barriers, viewport, scissor, clear values, render-pass begin info, buffer copy regions, submit/present infos) into a 512-byte arena appended to the state buffer (`ArenaOffset = 768`, `StateBytes = 1280`) instead of allocating thirteen temporary buffers per offscreen frame (nineteen in swapchain mode). All fields Vulkan reads (including `pNext` links, counts, and pointers) are explicitly written each frame so arena reuse cannot leak stale values; present-related handles are 8-byte aligned.
+- `lib/README.md`, `examples/README.md`: documented the arena reuse, `WriteMultiplyInPlace`, and loop-level buffer reuse.
+- Verified `tests/vulkan.py --require-both` offscreen 3-frame color readback on Linux and Windows under Wine with lavapipe, plus the interactive SDL/Vulkan window test under Xvfb; default `libraries` and `integration` CTest suites passed.
+
+## Next targets (pass 12)
+
+- `Numbers.ParseI64`/`ParseI32` and `Path`/`Ini` copy avoidance or range helpers; `Str.Find` first-byte/word skip for long text.
+- Optional `Bytes.Copy`/`Move` word-copy builtins and `Base64` small-input table setup strategy; grouped Hex encode.
+- Investigate remaining library allocations in `Json` parsing/token building and `Url`/`Csv`/`Ini` hot paths.
+- Continue benchmark, full tests, package, review, publish.

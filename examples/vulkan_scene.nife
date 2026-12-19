@@ -149,36 +149,24 @@ private buffer BuildScene() {
     return out;
 }
 
-private buffer BuildPush(in buffer state, f32 angle) {
+private void BuildPush(in buffer state, f32 angle, ref buffer scratch, ref buffer push) {
     i32 width = Vulkan.Width(in state);
     i32 height = Vulkan.Height(in state);
     f32 aspect = (width as f32) / (height as f32);
-    mut buffer projection = Buffer.New(64);
-    mut buffer view = Buffer.New(64);
-    mut buffer rotateY = Buffer.New(64);
-    mut buffer rotateX = Buffer.New(64);
-    mut buffer rotate = Buffer.New(64);
-    mut buffer bob = Buffer.New(64);
-    mut buffer model = Buffer.New(64);
-    mut buffer modelView = Buffer.New(64);
-    mut buffer mvp = Buffer.New(64);
-    mut buffer push = Buffer.New(128);
-    Vulkan.WritePerspective(ref projection, 0, Vulkan.Radians(46.0), aspect, 0.1, 30.0);
-    Vulkan.WriteLookAt(ref view, 0, 0.0, 1.05, 6.2, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
-    Vulkan.WriteRotationY(ref rotateY, 0, angle);
-    Vulkan.WriteRotationX(ref rotateX, 0, 0.24 + 0.06 * Vulkan.Sin(angle * 0.7));
-    Vulkan.WriteMultiply(ref rotate, 0, in rotateY, 0, in rotateX, 0);
-    Vulkan.WriteTranslation(ref bob, 0, 0.0, 0.10 * Vulkan.Sin(angle * 1.6), 0.0);
-    Vulkan.WriteMultiply(ref model, 0, in bob, 0, in rotate, 0);
-    Vulkan.WriteMultiply(ref modelView, 0, in view, 0, in model, 0);
-    Vulkan.WriteMultiply(ref mvp, 0, in projection, 0, in modelView, 0);
+    Vulkan.WritePerspective(ref scratch, 0, Vulkan.Radians(46.0), aspect, 0.1, 30.0);
+    Vulkan.WriteLookAt(ref scratch, 64, 0.0, 1.05, 6.2, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+    Vulkan.WriteRotationY(ref scratch, 128, angle);
+    Vulkan.WriteRotationX(ref scratch, 192, 0.24 + 0.06 * Vulkan.Sin(angle * 0.7));
+    Vulkan.WriteMultiplyInPlace(ref scratch, 256, 128, 192);
+    Vulkan.WriteTranslation(ref scratch, 320, 0.0, 0.10 * Vulkan.Sin(angle * 1.6), 0.0);
+    Vulkan.WriteMultiplyInPlace(ref scratch, 384, 320, 256);
+    Vulkan.WriteMultiplyInPlace(ref scratch, 448, 64, 384);
+    Vulkan.WriteMultiply(ref push, 0, in scratch, 0, in scratch, 448);
     mut i32 i = 0;
     while (i < 16) {
-        Buffer.Write32(ref push, i * 4, Buffer.Read32(in mvp, i * 4));
-        Buffer.Write32(ref push, 64 + i * 4, Buffer.Read32(in model, i * 4));
+        Buffer.Write32(ref push, 64 + i * 4, Buffer.Read32(in scratch, 384 + i * 4));
         i += 1;
     }
-    return push;
 }
 
 private i32 TestFail(ref buffer state, str message) {
@@ -188,6 +176,26 @@ private i32 TestFail(ref buffer state, str message) {
 }
 
 private i32 RunTest(in buffer vertices) {
+    mut buffer matrix = Buffer.New(192);
+    mut buffer expected = Buffer.New(64);
+    mut i32 mi = 0;
+    while (mi < 16) {
+        f32 mf = mi as f32;
+        PutF32(ref matrix, mi * 4, mf * 0.25 - 1.5);
+        PutF32(ref matrix, 64 + mi * 4, (15.0 - mf) * 0.125 + 0.5);
+        PutF32(ref matrix, 128 + mi * 4, 99.0);
+        mi += 1;
+    }
+    Vulkan.WriteMultiply(ref expected, 0, in matrix, 0, in matrix, 64);
+    Vulkan.WriteMultiplyInPlace(ref matrix, 128, 0, 64);
+    mi = 0;
+    while (mi < 16) {
+        if (Buffer.Read32(in expected, mi * 4) != Buffer.Read32(in matrix, 128 + mi * 4)) {
+            Console.WriteLine("Vulkan: in-place multiply mismatch");
+            return 1;
+        }
+        mi += 1;
+    }
     mut buffer state = Vulkan.CreateOffscreen(640, 360, in vertices);
     if (Vulkan.Width(in state) != 640 || Vulkan.Height(in state) != 360) {
         Console.WriteLine("Vulkan: offscreen initialization failed");
@@ -196,9 +204,11 @@ private i32 RunTest(in buffer vertices) {
     mut buffer pixels = Buffer.New(640 * 360 * 4);
     mut buffer previous = Buffer.New(640 * 360 * 4);
     mut f32 angle = 0.0;
+    mut buffer scratch = Buffer.New(512);
+    mut buffer push = Buffer.New(128);
     mut i32 frame = 0;
     while (frame < 3) {
-        mut buffer push = BuildPush(in state, angle);
+        BuildPush(in state, angle, ref scratch, ref push);
         if (!Vulkan.Frame(ref state, in push)) {
             return TestFail(ref state, "Vulkan: offscreen frame failed");
         }
@@ -262,6 +272,8 @@ private i32 RunInteractive(in buffer vertices) {
     mut bool paused = false;
     mut bool running = true;
     mut bool ok = true;
+    mut buffer scratch = Buffer.New(512);
+    mut buffer push = Buffer.New(128);
     while (running) {
         mut i32 key = Window.Poll(ref event);
         while (key != 0) {
@@ -276,7 +288,7 @@ private i32 RunInteractive(in buffer vertices) {
             angle += speed * 0.016;
             if (angle > 6.2831853) { angle -= 6.2831853; }
         }
-        mut buffer push = BuildPush(in state, angle);
+        BuildPush(in state, angle, ref scratch, ref push);
         if (!Vulkan.Frame(ref state, in push)) {
             ok = false;
             running = false;

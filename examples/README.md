@@ -73,7 +73,7 @@ This example needs SDL2 plus an OpenGL compatibility context: `libGL.so.1` on Li
 
 ![A faceted crystal and orbiting shards rendered with Vulkan](../assets/screenshots/vulkan.png)
 
-`vulkan_scene.nife` builds a warm crystal-and-shards 3D scene with Vulkan 1.0. It uses `lib/Vulkan.nife` for the instance, device, swapchain, depth buffer, SPIR-V shaders, vertex buffer, push-constant transforms, command submission, and cleanup. The GLSL shader sources live in `shaders/vulkan.vert` and `shaders/vulkan.frag`; their compiled SPIR-V is embedded in `lib/Vulkan.nife` so the executable stays standalone.
+`vulkan_scene.nife` builds a warm crystal-and-shards 3D scene with Vulkan 1.0. It uses `lib/Vulkan.nife` for the instance, device, swapchain, depth buffer, SPIR-V shaders, vertex buffer, push-constant transforms, command submission, and cleanup. The GLSL shader sources live in `shaders/vulkan.vert` and `shaders/vulkan.frag`; their compiled SPIR-V is embedded in `lib/Vulkan.nife` so the executable stays standalone. The frame loop allocates one reusable 512-byte matrix scratch buffer and one 128-byte push-constant buffer outside the loop; `Vulkan.Frame` uses a 512-byte arena embedded in its state buffer.
 
 | Input | Action |
 | --- | --- |
