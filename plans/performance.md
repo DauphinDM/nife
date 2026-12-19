@@ -1099,3 +1099,33 @@ Pass 42 changes:
 
 - Review remaining library loops (`Wav`, `Ppm`, `Ini`, `Url`, `Path`, `DateTime`, `VarInt`, `Endian`, `IntMap.Put/Get` header validation) and compiler codegen/runtime hot paths; prioritize changes with reproducible ~10%+ fixtures.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 43 plan (inline collection header validation)
+
+- Goal: remove redundant `Buffer.Length`/`Capacity`/`Count` helper calls from collection hot operations while preserving malformed-metadata rejection.
+- Prototype evidence: controlled `bench_collections.nife` 3.4 ms → 2.3 ms (~32%) with `collections`, `binary`, `formats` library tests passing.
+- Scope: `lib/Queue.nife`, `lib/IntMap.nife`, `lib/Heap.nife`, `lib/IntList.nife`; add malformed-size metadata checks in `tests/libraries/collections.nife` if gaps remain.
+- Verification: build, fresh `tests/bench.py --filter collections` baseline/current, full CTest, review, Linux/Nix/Windows packaging smoke tests, then publish.
+
+## Pass 43 results (inline collection header validation)
+
+Medians of 7 runs after 2 warmups; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `collections` (IntMap/Queue/Heap/IntList workload, 5 rounds) | 31.632 ms | 2.317 ms | -92.7% |
+
+Pass 43 changes:
+
+- `lib/Queue.nife`: `Enqueue`, `Peek`, and `Dequeue` validate the byte length, alignment, capacity, head, and count directly instead of calling `Count`/`Capacity`, and read the head/count once per call. Wrap arithmetic and results are unchanged.
+- `lib/IntMap.nife`: `Put`, `Get`, and `Remove` validate `(length - 4)` payload size and count directly and pass the computed capacity into `Slot`, removing helper calls while keeping modulo, probing, tombstone, and key-reuse behavior.
+- `lib/Heap.nife`: `Push`, `Peek`, and `Pop` compute capacity with a shift and validate header size/count once inline before the existing sift logic.
+- `lib/IntList.nife`: `Add` and `RemoveAt` validate size, alignment, and capacity inline before the existing write or SSE2 `Buffer.Move` tail shift.
+- `tests/libraries/collections.nife`: added short/malformed buffer rejection checks for all four collection operations (return codes 37–40).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented inline header validation and test coverage.
+- Verified `collections`, `binary`, and `formats` library tests on Linux and Windows under Wine; controlled pass-42→pass-43 `collections` ~3.4 → ~2.3 ms (~32%); fresh benchmark 31.63 → 2.32 ms (-92.7%).
+
+## Next targets (pass 44)
+
+- Evaluate inlining `IntMap.Slot` probing, power-of-two map capacity masking, and remaining library loops (`Ini`, `Url`, `Path`, `DateTime`, `VarInt`, `Endian`, `Wav`, `Ppm`, `Graphics.Line`, `Text.Trim`/`Replace`, `Json.StringEnd`/`NumberEnd`/`FindKey`); benchmark before adopting.
+- Continue benchmark, full tests, package, review, publish.

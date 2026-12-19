@@ -31,21 +31,26 @@ public bool Set(ref buffer list, i32 index, i32 value) {
 }
 
 public bool Add(ref buffer list, i32 value) {
-    i32 count = Count(in list);
-    i32 capacity = Capacity(in list);
-    if (count < 0 || count == capacity) { return false; }
+    i32 bytes = Buffer.Length(in list);
+    if (bytes < 8 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 1;
+    i32 count = Buffer.Read32(in list, capacity << 2);
+    if (count < 0 || count >= capacity) { return false; }
     Buffer.Write32(ref list, count << 2, value);
     Buffer.Write32(ref list, capacity << 2, count + 1);
     return true;
 }
 
 public bool RemoveAt(ref buffer list, i32 index) {
-    i32 count = Count(in list);
-    if (index < 0 || index >= count) { return false; }
+    i32 bytes = Buffer.Length(in list);
+    if (bytes < 8 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 1;
+    i32 count = Buffer.Read32(in list, capacity << 2);
+    if (count < 0 || count > capacity || index < 0 || index >= count) { return false; }
     i32 tail = count - index - 1;
     if (tail > 0) {
         Buffer.Move(ref list, (index + 1) << 2, index << 2, tail << 2);
     }
-    Buffer.Write32(ref list, Capacity(in list) << 2, count - 1);
+    Buffer.Write32(ref list, capacity << 2, count - 1);
     return true;
 }

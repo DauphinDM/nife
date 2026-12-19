@@ -21,10 +21,13 @@ public i32 Count(in buffer queue) {
 }
 
 public bool Enqueue(ref buffer queue, i32 value) {
-    i32 count = Count(in queue);
-    i32 capacity = Capacity(in queue);
-    if (count < 0 || count == capacity) { return false; }
-    mut i32 tail = Buffer.Read32(in queue, 0) + count;
+    i32 bytes = Buffer.Length(in queue);
+    if (bytes < 12 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 2;
+    i32 head = Buffer.Read32(in queue, 0);
+    i32 count = Buffer.Read32(in queue, 4);
+    if (head < 0 || head >= capacity || count < 0 || count >= capacity) { return false; }
+    mut i32 tail = head + count;
     if (tail >= capacity) { tail -= capacity; }
     Buffer.Write32(ref queue, 8 + tail * 4, value);
     Buffer.Write32(ref queue, 4, count + 1);
@@ -32,16 +35,26 @@ public bool Enqueue(ref buffer queue, i32 value) {
 }
 
 public bool Peek(in buffer queue, ref i32 value) {
-    if (Count(in queue) <= 0) { return false; }
-    value = Buffer.Read32(in queue, 8 + Buffer.Read32(in queue, 0) * 4);
+    i32 bytes = Buffer.Length(in queue);
+    if (bytes < 12 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 2;
+    i32 head = Buffer.Read32(in queue, 0);
+    i32 count = Buffer.Read32(in queue, 4);
+    if (head < 0 || head >= capacity || count <= 0 || count > capacity) { return false; }
+    value = Buffer.Read32(in queue, 8 + head * 4);
     return true;
 }
 
 public bool Dequeue(ref buffer queue, ref i32 value) {
-    if (!Peek(in queue, ref value)) { return false; }
-    mut i32 head = Buffer.Read32(in queue, 0) + 1;
-    if (head == Capacity(in queue)) { head = 0; }
+    i32 bytes = Buffer.Length(in queue);
+    if (bytes < 12 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 2;
+    mut i32 head = Buffer.Read32(in queue, 0);
     i32 count = Buffer.Read32(in queue, 4);
+    if (head < 0 || head >= capacity || count <= 0 || count > capacity) { return false; }
+    value = Buffer.Read32(in queue, 8 + head * 4);
+    head += 1;
+    if (head == capacity) { head = 0; }
     Buffer.Write32(ref queue, 0, head);
     Buffer.Write32(ref queue, 4, count - 1);
     return true;

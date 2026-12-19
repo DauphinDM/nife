@@ -123,5 +123,17 @@ public i32 Main() {
         if (!IntList.Get(in bigList, i, ref value) || value != expected) { return 36; }
         i += 1;
     }
+    mut buffer shortQueue = Buffer.New(11);
+    if (Queue.Enqueue(ref shortQueue, 1) || Queue.Peek(in shortQueue, ref value) ||
+        Queue.Dequeue(ref shortQueue, ref value)) { return 37; }
+    mut buffer shortMap = Buffer.New(12);
+    if (IntMap.Put(ref shortMap, 0, 1) || IntMap.Get(in shortMap, 0, ref value) ||
+        IntMap.Remove(ref shortMap, 0)) { return 38; }
+    mut buffer shortHeap = Buffer.New(7);
+    if (Heap.Push(ref shortHeap, 1) || Heap.Peek(in shortHeap, ref value) ||
+        Heap.Pop(ref shortHeap, ref value)) { return 39; }
+    mut buffer shortList = Buffer.New(7);
+    if (IntList.Add(ref shortList, 1) || IntList.RemoveAt(ref shortList, 0) ||
+        IntList.Get(in shortList, 0, ref value) || IntList.Set(ref shortList, 0, 1)) { return 40; }
     return 0;
 }

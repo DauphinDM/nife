@@ -155,11 +155,11 @@ Collections use packed `i32` buffers. `Create` returns an empty buffer for an in
 
 | Module | Public operations and layout |
 | --- | --- |
-| `IntList` | Fixed-capacity indexed list: `Create(capacity)`, `Capacity`, `Count`, `Get`, `Set`, `Add`, `RemoveAt` (shifts the tail down with SSE2 `Buffer.Move`). The last `i32` slot stores the count. |
-| `IntMap` | Fixed-capacity integer-to-integer hash map with linear probing, tombstones and key reuse: `Create(capacity)`, `Capacity`, `Count`, `Put`, `Get`, `Remove`. Keys and values are `i32`; linear probes increment and wrap at capacity instead of taking a modulo per step. |
+| `IntList` | Fixed-capacity indexed list: `Create(capacity)`, `Capacity`, `Count`, `Get`, `Set`, `Add`, `RemoveAt` (shifts the tail down with SSE2 `Buffer.Move`). The last `i32` slot stores the count; `Add` and `RemoveAt` validate the header size and count inline. |
+| `IntMap` | Fixed-capacity integer-to-integer hash map with linear probing, tombstones and key reuse: `Create(capacity)`, `Capacity`, `Count`, `Put`, `Get`, `Remove`. Keys and values are `i32`; linear probes increment and wrap at capacity instead of taking a modulo per step, and `Put`/`Get`/`Remove` validate payload size and count inline. |
 | `BitSet` | Fixed number of bits: `Create(bits)`, `Capacity`, `Get`, `Set`, `Count` (number of set bits). |
-| `Queue` | Fixed-capacity FIFO: `Create(capacity)`, `Capacity`, `Count`, `Enqueue`, `Peek`, `Dequeue`. Enqueue and Dequeue use single-add wrap arithmetic for the head/tail indices instead of modulo division. |
-| `Heap` | Fixed-capacity min-heap: `Create(capacity)`, `Capacity`, `Count`, `Push`, `Peek`, `Pop`. Smaller integers are popped first; `Pop` sifting reads both children once and reuses the smaller value. |
+| `Queue` | Fixed-capacity FIFO: `Create(capacity)`, `Capacity`, `Count`, `Enqueue`, `Peek`, `Dequeue`. Enqueue and Dequeue use single-add wrap arithmetic for the head/tail indices instead of modulo division; all three operations validate header size, head, and count inline. |
+| `Heap` | Fixed-capacity min-heap: `Create(capacity)`, `Capacity`, `Count`, `Push`, `Peek`, `Pop`. Smaller integers are popped first; `Push`/`Peek`/`Pop` validate header size and count inline, and `Pop` sifting reads both children once and reuses the smaller value. |
 | `Sort` | `Ascending(ref buffer data, i32 count) -> bool` sorts the packed `i32` values in place with heapsort whose sink step loads both children once when two exist and reuses the larger value. `BinarySearch(in data, i32 count, value) -> i32` returns a matching index in a sorted range or `-1`; invalid counts return `false`/`-1`. |
 
 ### Data formats

@@ -19,8 +19,11 @@ public i32 Count(in buffer heap) {
 }
 
 public bool Push(ref buffer heap, i32 value) {
-    i32 count = Count(in heap);
-    if (count < 0 || count == Capacity(in heap)) { return false; }
+    i32 bytes = Buffer.Length(in heap);
+    if (bytes < 8 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 1;
+    i32 count = Buffer.Read32(in heap, 0);
+    if (count < 0 || count >= capacity) { return false; }
     mut i32 pos = count + 1;
     while (pos > 1) {
         i32 parent = Buffer.Read32(in heap, (pos >> 1) << 2);
@@ -34,14 +37,22 @@ public bool Push(ref buffer heap, i32 value) {
 }
 
 public bool Peek(in buffer heap, ref i32 value) {
-    if (Count(in heap) <= 0) { return false; }
+    i32 bytes = Buffer.Length(in heap);
+    if (bytes < 8 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 1;
+    i32 count = Buffer.Read32(in heap, 0);
+    if (count <= 0 || count > capacity) { return false; }
     value = Buffer.Read32(in heap, 4);
     return true;
 }
 
 public bool Pop(ref buffer heap, ref i32 value) {
-    if (!Peek(in heap, ref value)) { return false; }
+    i32 bytes = Buffer.Length(in heap);
+    if (bytes < 8 || (bytes & 3) != 0) { return false; }
+    i32 capacity = (bytes >> 2) - 1;
     i32 count = Buffer.Read32(in heap, 0);
+    if (count <= 0 || count > capacity) { return false; }
+    value = Buffer.Read32(in heap, 4);
     i32 last = Buffer.Read32(in heap, count << 2);
     mut i32 pos = 1;
     while ((pos << 1) < count) {
