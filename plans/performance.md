@@ -1545,3 +1545,14 @@ Land hardware Math and float codegen per `plans/pass66-float-math.md`: benchmark
 ## Next targets (pass 68)
 
 Continue with hotspot/compile-size scout findings (e.g., remaining loop/codegen/string/library targets and compile-speed/binary-size wins), then start language-completeness capability work (value structs/enums/generics/classes roadmap). Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 68 results (inline float bits, Endian bswap, CSV pair load)
+
+- `ad3fafc`: inline `$F64/$F32.Bits`/`FromBits` in codegen; rewrite `Math.Sqrt` as single pure ternary preserving exact nonfinite/sNaN/subnormal/negative bits, enabling wrapper inlining; `floatmath` 7.410 -> 4.261 ms (-42.5%, -208 B), `floatops` 9.691 -> 8.815 (-9.0%, -64 B).
+- `572329c`: `bswap` encoder + `U32.Bswap`/`U64.Bswap` builtins with inline/runtime paths and byte unit tests; `lib/Endian.nife` inlined exact bounds checks preserving order/no partial writes and switched big-endian swaps to hardware bswap; `endian` 9.471 -> 5.666 ms (-40.2%, -336 B); binary/math library suites passed Linux+Wine.
+- `dc2cb48`: `Buffer.CsvCount`/`CsvField` pair loop single 4-byte load reuse; `csv` 12.212 -> 11.492 ms (-5.9%, +0 B), oracle/guard tests passed.
+- Selected 7-case total 72.928 -> 64.479 ms (-11.6%), binaries -608 B; full 55-fixture suite 486.634 -> 480.259 ms (-1.3%), all outputs/artifact hashes matched. Rejected WP3 constant compound update (strlen runtime +0.1% despite fewer instructions; branch-throughput bound). Deferred landscape per-pixel idiv optimization. Integrated review found CSV pair loop clobbered nonvolatile Win64 RDI/RSI; fixed in `940c84e` with 16-byte Windows frame save/restore (Linux frameless) and recheck cleared. Full non-GPU CTest 10/10 passed (integration 211.3 s, applications 338.8 s, libraries 76.3 s, engine 25.2 s).
+
+## Next targets (pass 69)
+
+Execute Rust runtime-gap phase 1 per `plans/rust-gap.md`: exact constant/assignment bound propagation, `Buffer.New(var)` length aliases, register/spill peepholes, bitmask comparison `test` peepholes, div/mod quotient reuse, runtime copy/move/zero unroll; then branch relaxation/static linking and SSE2 loop/buffer vectorization. Also begin structs M1 per `plans/structs-m1.md` once the next perf batch lands. Record rejected experiments and keep publishing each accepted batch to both branches.
