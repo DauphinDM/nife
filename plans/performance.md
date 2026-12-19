@@ -904,3 +904,24 @@ Pass 33 changes:
 - Evaluate 32-byte Adler serial unroll (prototype ~1.5% gain, not merged yet) and `Audio`/`Wav` residual loops; weighted Adler formula was slower and rejected.
 - Investigate `Glob` matcher overhead, `Noise.Fbm2D` scale multiplication, and remaining example hot paths (`landscape`, `terrain`, `tone`).
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 34 results (i32 short path for sub-100% audio volume)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `audio` (Audio Square/Volume/Mix/GetSample rounds) | 41.306 ms | 9.368 ms | -77.3% |
+
+Pass 34 changes:
+
+- `lib/Audio.nife`: `Volume` handles `percent < 100` with a dedicated packed-word loop computing `out = (sample * percent) / 100` in i32, avoiding the i64 `whole` multiply and per-sample saturation clamp (the result is mathematically within `[-32768, 32767]` for `percent <= 99`); it still processes two samples per 32-bit read/write with a single-sample tail. `percent == 100` returns unchanged as before, and `percent > 100` keeps the split `whole`/`frac` i64 path with clamping.
+- `tests/libraries/media.nife`: added volume checks for 99% on min/max i16 samples (`-32768 → -32440`, `32767 → 32439`), 0% zeroing all 8 samples, 250% saturating ±20000 samples to `32767`/`-32768`, and 100% returning true with bytes unchanged.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the sub-100% i32 path and new tests.
+- Verified `media` and `formats` library tests on Linux and Windows under Wine; same-compiler before/after ~11.3 → ~9.3 ms; fresh benchmark 41.31 → 9.37 ms (-77.3%).
+
+## Next targets (pass 35)
+
+- Evaluate `Audio.Mix`/`Square` residual packed-loop costs and `Graphics.GetPixel`/`SetPixel` validation cost in `landscape` Lake loops.
+- Investigate `Noise.Fbm2D` multiply-by-scale instead of repeated division and other example hot paths.
+- Continue benchmark, full tests, package, review, publish.

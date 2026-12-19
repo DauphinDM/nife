@@ -167,5 +167,21 @@ public i32 Main() {
         value != 12000 || !Audio.GetSample(in oddAudio, 2, ref value) || value != -12000) { return 40; }
     if (!Audio.Mix(ref oddAudio, in oddTone) || !Audio.GetSample(in oddAudio, 8, ref value) ||
         value != 24000 || !Audio.GetSample(in oddAudio, 2, ref value) || value != -24000) { return 41; }
+    mut buffer volPcm = Audio.Square(8000, 2000, 8, 32767);
+    if (!Audio.SetSample(ref volPcm, 0, -32768) || !Audio.SetSample(ref volPcm, 1, 32767)) { return 42; }
+    if (!Audio.Volume(ref volPcm, 99) || !Audio.GetSample(in volPcm, 0, ref value) ||
+        value != -32440 || !Audio.GetSample(in volPcm, 1, ref value) || value != 32439) { return 43; }
+    if (!Audio.Volume(ref volPcm, 0)) { return 44; }
+    mut i32 vi = 0;
+    while (vi < 8) {
+        if (!Audio.GetSample(in volPcm, vi, ref value) || value != 0) { return 44; }
+        vi += 1;
+    }
+    mut buffer volWide = Audio.Square(8000, 2000, 4, 20000);
+    if (!Audio.Volume(ref volWide, 250) || !Audio.GetSample(in volWide, 0, ref value) ||
+        value != 32767 || !Audio.GetSample(in volWide, 2, ref value) || value != -32768) { return 45; }
+    mut buffer volSame = Audio.Square(8000, 2000, 4, 12000);
+    mut buffer volCopy = Audio.Square(8000, 2000, 4, 12000);
+    if (!Audio.Volume(ref volSame, 100) || Bytes.Compare(in volSame, in volCopy) != 0) { return 46; }
     return 0;
 }
