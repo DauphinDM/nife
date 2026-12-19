@@ -97,6 +97,7 @@ public:
     void notR(Reg dst, bool is64);
     void btcImm(Reg dst, std::uint8_t bit, bool is64);
     void btrImm(Reg dst, std::uint8_t bit, bool is64);
+    void bswap(Reg dst, bool is64);
     void shiftCl(ShiftOp op, Reg dst, bool is64);
     void shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64);
     void shrdImm(Reg dst, Reg src, std::uint8_t count);

@@ -705,6 +705,37 @@ public i32 Main() {
         Endian.Write64(ref bytes, 2, true, 1) || Endian.TryRead16(in bytes, 8, true, ref word) ||
         Endian.TryRead32(in bytes, 2147483647, true, ref word) || word != 0xefcdab89 ||
         Endian.TryRead64(in bytes, -1, true, ref wide) || wide != 0xcdab8967452301ff) { return 10; }
+    if (U32.Bswap(0x12345678) != 0x78563412 || U32.Bswap(0) != 0 ||
+        U32.Bswap(0xFFFFFFFF) != 0xFFFFFFFF) { return 72; }
+    if (U64.Bswap(0x0123456789abcdef) != 0xefcdab8967452301 || U64.Bswap(0) != 0 ||
+        U64.Bswap(0xFFFFFFFFFFFFFFFF) != 0xFFFFFFFFFFFFFFFF) { return 73; }
+    mut buffer edge = Buffer.New(9);
+    mut i32 edgeFill = 0;
+    while (edgeFill < 9) {
+        edge[edgeFill] = 0xA0 + edgeFill;
+        edgeFill += 1;
+    }
+    mut u32 edgeWord = 0x11223344;
+    mut u64 edgeWide = 0x1122334455667788;
+    if (Endian.Write32(ref edge, 6, false, 0x89abcdef) ||
+        Endian.Write16(ref edge, 8, true, 1) || Endian.Write16(ref edge, -1, true, 1) ||
+        Endian.Write64(ref edge, 2, true, 1) || Endian.Write64(ref edge, 9, true, 1) ||
+        Endian.TryRead16(in edge, 8, true, ref edgeWord) ||
+        Endian.TryRead16(in edge, -1, true, ref edgeWord) ||
+        Endian.TryRead32(in edge, 6, true, ref edgeWord) ||
+        Endian.TryRead32(in edge, 2147483647, true, ref edgeWord) ||
+        Endian.TryRead64(in edge, 2, true, ref edgeWide) ||
+        Endian.TryRead64(in edge, 9, true, ref edgeWide)) { return 74; }
+    if (edgeWord != 0x11223344 || edgeWide != 0x1122334455667788 ||
+        edge[0] != 0xA0 || edge[5] != 0xA5 || edge[8] != 0xA8) { return 75; }
+    if (!Endian.Write64(ref edge, 1, false, 0x0123456789abcdef) ||
+        edge[1] != 0x01 || edge[2] != 0x23 || edge[8] != 0xef ||
+        !Endian.TryRead64(in edge, 1, false, ref edgeWide) || edgeWide != 0x0123456789abcdef ||
+        !Endian.TryRead64(in edge, 1, true, ref edgeWide) || edgeWide != 0xefcdab8967452301) { return 76; }
+    if (!Endian.Write32(ref edge, 5, false, 0x89abcdef) ||
+        edge[5] != 0x89 || edge[6] != 0xab || edge[7] != 0xcd || edge[8] != 0xef ||
+        !Endian.TryRead32(in edge, 5, false, ref edgeWord) || edgeWord != 0x89abcdef ||
+        !Endian.TryRead32(in edge, 5, true, ref edgeWord) || edgeWord != 0xefcdab89) { return 77; }
 
     buffer hex = Hex.Encode(in bytes);
     if (!Matches(in hex, "00cdab8967452301ff")) { return 11; }

@@ -950,7 +950,8 @@ private:
             case Expr::Kind::Call:
                 if (e.builtin != "$F64.Abs" && e.builtin != "$F64.Bits" &&
                     e.builtin != "$F64.FromBits" && e.builtin != "$F64.Sqrt" &&
-                    e.builtin != "$F32.Bits" && e.builtin != "$F32.FromBits") {
+                    e.builtin != "$F32.Bits" && e.builtin != "$F32.FromBits" &&
+                    e.builtin != "$U32.Bswap" && e.builtin != "$U64.Bswap") {
                     return false;
                 }
                 for (const auto& arg : e.args) {
@@ -1861,6 +1862,18 @@ private:
                     e.args.size() == 1) {
                     genExpr(*e.args[0]);
                     asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                    break;
+                }
+                if (e.builtin == "$U32.Bswap" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::U32) {
+                    genExpr(*e.args[0]);
+                    asm_.bswap(x64::Reg::RAX, false);
+                    break;
+                }
+                if (e.builtin == "$U64.Bswap" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::U64) {
+                    genExpr(*e.args[0]);
+                    asm_.bswap(x64::Reg::RAX, true);
                     break;
                 }
                 if (e.builtin == "$F64.Abs" && e.args.size() == 1 &&

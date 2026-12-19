@@ -161,6 +161,36 @@ void testBitEncoders() {
         a.btcImm(R8, 31, false);
         checkBytes(a, {0x41, 0x0F, 0xBA, 0xF8, 0x1F}, "BTC r8d, 31");
     }
+    {
+        Assembler a;
+        a.bswap(RAX, false);
+        checkBytes(a, {0x0F, 0xC8}, "BSWAP eax");
+    }
+    {
+        Assembler a;
+        a.bswap(RCX, false);
+        checkBytes(a, {0x0F, 0xC9}, "BSWAP ecx");
+    }
+    {
+        Assembler a;
+        a.bswap(R8, false);
+        checkBytes(a, {0x41, 0x0F, 0xC8}, "BSWAP r8d");
+    }
+    {
+        Assembler a;
+        a.bswap(RAX, true);
+        checkBytes(a, {0x48, 0x0F, 0xC8}, "BSWAP rax");
+    }
+    {
+        Assembler a;
+        a.bswap(R8, true);
+        checkBytes(a, {0x49, 0x0F, 0xC8}, "BSWAP r8");
+    }
+    {
+        Assembler a;
+        a.bswap(R15, true);
+        checkBytes(a, {0x49, 0x0F, 0xCF}, "BSWAP r15");
+    }
 }
 
 void testIndexedEncoders() {

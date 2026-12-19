@@ -62,6 +62,8 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Console.Read", Type::I32, {{Type::Buffer, Mode::Ref}}},
         {"Console.WriteBytes", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Console.Error", Type::Void, {{Type::Str}}},
+        {"U32.Bswap", Type::U32, {{Type::U32}}},
+        {"U64.Bswap", Type::U64, {{Type::U64}}},
         {"F32.Bits", Type::U32, {{Type::F32}}},
         {"F32.FromBits", Type::F32, {{Type::U32}}},
         {"F64.Abs", Type::F64, {{Type::F64}}},

@@ -505,6 +505,12 @@ void Assembler::shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64) {
     u8(count);
 }
 
+void Assembler::bswap(Reg dst, bool is64) {
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    u8(0x0F);
+    u8(static_cast<std::uint8_t>(0xC8 + (regNum(dst) & 7)));
+}
+
 void Assembler::shrdImm(Reg dst, Reg src, std::uint8_t count) {
     rex(true, (regNum(src) & 8) != 0, false, (regNum(dst) & 8) != 0);
     u8(0x0F);
