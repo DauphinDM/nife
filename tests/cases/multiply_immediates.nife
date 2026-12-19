@@ -1,0 +1,183 @@
+// expect-exit: 0
+namespace Tests;
+
+private i32 MulEarly(i32 x) {
+    mut i32 v = x;
+    v *= -1;
+    if (v == 7) { return v * 3; }
+    return v * 8;
+}
+
+public i32 Main() {
+    mut i32 s = -7;
+    if (s * 0 != 0) { return 1; }
+    if (s * 1 != -7) { return 2; }
+    if (s * -1 != 7) { return 3; }
+    if (s * 2 != -14) { return 4; }
+    if (s * 4 != -28) { return 5; }
+    if (s * 8 != -56) { return 6; }
+    if (s * -2 != 14) { return 7; }
+    if (s * -4 != 28) { return 8; }
+    if (s * 3 != -21) { return 9; }
+    s = 2;
+    if (s * 2147483647 != -2) { return 10; }
+    s = 3;
+    if (s * 1000000007 != -1294967275) { return 11; }
+    s = 1;
+    if (s * -2147483648 != -2147483648) { return 12; }
+    s = 3;
+    if (s * -2147483648 != -2147483648) { return 13; }
+    s = 2;
+    if (s * -2147483648 != 0) { return 14; }
+    s = 3;
+    if (s * 1073741824 != -1073741824) { return 15; }
+    s = 4;
+    if (s * 1073741824 != 0) { return 16; }
+    s = -2147483648;
+    if (s * -1 != -2147483648) { return 17; }
+    if (s * 1 != -2147483648) { return 18; }
+    if (s * 0 != 0) { return 19; }
+    if (s * -2 != 0) { return 20; }
+    s = 2147483647;
+    if (s * 2 != -2) { return 21; }
+
+    mut u32 u = 0xFFFFFFFF;
+    if (u * 0 != 0) { return 22; }
+    if (u * 1 != 0xFFFFFFFF) { return 23; }
+    if (u * -1 != 1) { return 24; }
+    if (u * 2 != 4294967294) { return 25; }
+    if (u * 4 != 4294967292) { return 26; }
+    if (u * 8 != 4294967288) { return 27; }
+    if (u * -2 != 2) { return 28; }
+    if (u * -4 != 4) { return 29; }
+    if (u * 3 != 4294967293) { return 30; }
+    if (u * 1073741824 != 0xC0000000) { return 31; }
+    if (u * 0x80000000 != 0x80000000) { return 32; }
+    u = 1;
+    if (u * 0x80000000 != 0x80000000) { return 33; }
+    u = 3;
+    if (u * 0x80000000 != 0x80000000) { return 34; }
+    u = 0x80000000;
+    if (u * 0x80000000 != 0) { return 35; }
+
+    mut i64 w = -7;
+    if (w * 0 != 0) { return 40; }
+    if (w * 1 != -7) { return 41; }
+    if (w * -1 != 7) { return 42; }
+    if (w * 2 != -14) { return 43; }
+    if (w * 4 != -28) { return 44; }
+    if (w * 8 != -56) { return 45; }
+    if (w * -2 != 14) { return 46; }
+    if (w * -4 != 28) { return 47; }
+    if (w * 3 != -21) { return 48; }
+    if (w * 1073741824 != -7516192768) { return 49; }
+    w = 3;
+    if (w * 2147483647 != 6442450941) { return 50; }
+    if (w * -2147483648 != -6442450944) { return 51; }
+    if (w * 4294967296 != 12884901888) { return 52; }
+    if (w * -2147483649 != -6442450947) { return 53; }
+    w = -2147483648;
+    if (w * -1 != 2147483648) { return 54; }
+    w = -9223372036854775808;
+    if (w * 1 != -9223372036854775808) { return 55; }
+    if (w * -1 != -9223372036854775808) { return 56; }
+    if (w * 0 != 0) { return 57; }
+    if (w * -2 != 0) { return 58; }
+    w = 9223372036854775807;
+    if (w * 2 != -2) { return 59; }
+
+    mut u64 v = 18446744073709551615;
+    if (v * 0 != 0) { return 60; }
+    if (v * 1 != 18446744073709551615) { return 61; }
+    if (v * -1 != 1) { return 62; }
+    if (v * 2 != 18446744073709551614) { return 63; }
+    if (v * 4 != 18446744073709551612) { return 64; }
+    if (v * 8 != 18446744073709551608) { return 65; }
+    if (v * -2 != 2) { return 66; }
+    if (v * -4 != 4) { return 67; }
+    if (v * 3 != 18446744073709551613) { return 68; }
+    v = 3;
+    if (v * 1073741824 != 3221225472) { return 69; }
+    if (v * 2147483648 != 6442450944) { return 70; }
+    v = 9223372036854775808;
+    if (v * -1 != 9223372036854775808) { return 71; }
+    if (v * 2 != 0) { return 72; }
+
+    mut i32 c = 13;
+    c *= 0;
+    if (c != 0) { return 80; }
+    c = 13;
+    c *= 1;
+    if (c != 13) { return 81; }
+    c *= -1;
+    if (c != -13) { return 82; }
+    c *= 2;
+    if (c != -26) { return 83; }
+    c *= 4;
+    if (c != -104) { return 84; }
+    c *= -2;
+    if (c != 208) { return 85; }
+    c *= 3;
+    if (c != 624) { return 86; }
+    c *= 8;
+    if (c != 4992) { return 87; }
+    c = 3;
+    c *= -2147483648;
+    if (c != -2147483648) { return 88; }
+    c = 2;
+    c *= 1073741824;
+    if (c != -2147483648) { return 89; }
+    mut u32 uc = 3;
+    uc *= 0x80000000;
+    if (uc != 0x80000000) { return 90; }
+    mut i64 wc = -3;
+    wc *= -1;
+    if (wc != 3) { return 91; }
+    wc *= 4;
+    if (wc != 12) { return 92; }
+    wc *= -2147483648;
+    if (wc != -25769803776) { return 93; }
+    mut u64 vc = 18446744073709551615;
+    vc *= -1;
+    if (vc != 1) { return 94; }
+    vc *= 8;
+    if (vc != 8) { return 95; }
+
+    if (MulEarly(-7) != 21) { return 100; }
+    if (MulEarly(2) != -16) { return 101; }
+
+    mut i32 cur = -3;
+    mut i32 k = 0;
+    while (k < 10) {
+        if (cur * 1 != cur) { return 102; }
+        if (cur * 0 != 0) { return 103; }
+        i32 flipped = cur * -1;
+        if (flipped * -1 != cur) { return 104; }
+        i32 doubled = cur * 2;
+        if (doubled != cur + cur) { return 105; }
+        if (cur * 1073741824 != (cur << 30)) { return 106; }
+        if (cur * 3 != cur + cur + cur) { return 107; }
+        if (cur * -2 != -(cur * 2)) { return 108; }
+        cur = cur * 3 + 1;
+        k += 1;
+    }
+
+    mut u32 uloop = 3;
+    mut i32 j = 0;
+    while (j < 8) {
+        if (uloop * 0x80000000 != (uloop << 31)) { return 109; }
+        uloop = uloop * 3 + 1;
+        j += 1;
+    }
+
+    mut i64 wloop = -5;
+    mut i32 n = 0;
+    while (n < 8) {
+        if (wloop * -2147483648 != -(wloop << 31)) { return 110; }
+        if (wloop * 8 != (wloop << 3)) { return 111; }
+        if (wloop * -1 != -wloop) { return 112; }
+        wloop = wloop * 3 + 7;
+        n += 1;
+    }
+    return 0;
+}

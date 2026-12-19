@@ -142,6 +142,83 @@ void openWindows(Assembler& a, bool write, std::uint32_t failure) {
     a.jzLabel(failure);
 }
 
+void stdoutWrite(Assembler& a, Target target) {
+    const bool windows = target == Target::WindowsX64;
+    const auto data = argReg(target, 0);
+    const auto count = argReg(target, 1);
+    const auto success = a.newLabel();
+    if (!windows) {
+        const auto loop = a.newLabel();
+        const auto notFull = a.newLabel();
+        const auto failure = a.newLabel();
+        a.testRr(count, true);
+        a.jzLabel(success);
+        a.movRr(RDX, count, true);
+        a.movRr(RSI, data, true);
+        a.movRi(RDI, 1, false);
+        a.bind(loop);
+        a.movRi(RAX, 1, false);
+        a.syscall();
+        a.cmpRr(RAX, RDX, true);
+        a.jnzLabel(notFull);
+        a.bind(success);
+        a.movRi(RAX, 1, false);
+        a.ret();
+        a.bind(notFull);
+        a.testRr(RAX, true);
+        a.jccLabel(Cond::LE, failure);
+        a.subRr(RDX, RAX, true);
+        a.addRr(RSI, RAX, true);
+        a.jmpLabel(loop);
+        a.bind(failure);
+        a.cmpImm(RAX, -4, true);
+        a.jzLabel(loop);
+        a.xorRr(RAX, RAX, false);
+        a.ret();
+        return;
+    }
+    const auto loop = a.newLabel();
+    const auto failure = a.newLabel();
+    const auto done = a.newLabel();
+    enterFrame(a, 80);
+    a.movStore(data, RBP, -16, true);
+    a.movStore(count, RBP, -24, false);
+    a.testRr(count, false);
+    a.jzLabel(success);
+    a.movRi(RCX, 0xfffffff5u, false);
+    a.callIat("GetStdHandle");
+    a.movStore(RAX, RBP, -8, true);
+    a.bind(loop);
+    a.movLoad(R8, RBP, -24, false);
+    a.testRr(R8, false);
+    a.jzLabel(success);
+    a.movLoad(RCX, RBP, -8, true);
+    a.movLoad(RDX, RBP, -16, true);
+    a.lea(R9, RBP, -28);
+    a.xorRr(RAX, RAX, false);
+    a.movStore(RAX, RSP, 32, true);
+    a.callIat("WriteFile");
+    a.testRr(RAX, false);
+    a.jzLabel(failure);
+    a.movLoad(RAX, RBP, -28, false);
+    a.testRr(RAX, false);
+    a.jzLabel(failure);
+    a.movLoad(R10, RBP, -16, true);
+    a.addRr(R10, RAX, true);
+    a.movStore(R10, RBP, -16, true);
+    a.movLoad(R10, RBP, -24, false);
+    a.subRr(R10, RAX, false);
+    a.movStore(R10, RBP, -24, false);
+    a.jmpLabel(loop);
+    a.bind(success);
+    a.movRi(RAX, 1, false);
+    a.jmpLabel(done);
+    a.bind(failure);
+    a.movRi(RAX, 0, false);
+    a.bind(done);
+    leaveFrame(a);
+}
+
 enum class Stream { File, Stdin, Stdout, Stderr };
 
 void io(Assembler& a, Target target, Stream stream, bool write, bool buffer) {
@@ -170,52 +247,58 @@ void io(Assembler& a, Target target, Stream stream, bool write, bool buffer) {
         a.movRr(count, RAX, false);
     }
     a.movStore(count, RBP, -12, false);
-    if (file) {
-        if (windows) {
-            openWindows(a, write, failure);
-        } else {
-            const auto retry = a.newLabel();
-            constexpr unsigned writeCreateTruncate = 01 | 0100 | 01000;
-            a.movRi(RSI, write ? writeCreateTruncate : 0, false);
-            a.movRi(RDX, 0666, false);
-            a.bind(retry);
-            a.movRi(RAX, 2, false);
-            a.syscall();
-            a.movRi(R10, eintr, false);
-            a.cmpRr(RAX, R10, false);
-            a.jzLabel(retry);
-            a.testRr(RAX, true);
-            a.jccLabel(Cond::L, failure);
-            a.movStore(RAX, RBP, -24, true);
-        }
-        a.movRr(first, RAX, true);
+    if (!file && write && stream == Stream::Stdout) {
+        a.movLoad(first, RBP, -8, true);
+        a.movLoad(second, RBP, -12, false);
+        a.callSymbol("$Io.Stdout");
     } else {
-        const unsigned fd = stream == Stream::Stdin ? 0 : stream == Stream::Stdout ? 1 : 2;
-        if (windows) {
-            a.movRi(RCX, 0xfffffff6u - fd, false);
-            a.callIat("GetStdHandle");
-            a.movRr(RCX, RAX, true);
+        if (file) {
+            if (windows) {
+                openWindows(a, write, failure);
+            } else {
+                const auto retry = a.newLabel();
+                constexpr unsigned writeCreateTruncate = 01 | 0100 | 01000;
+                a.movRi(RSI, write ? writeCreateTruncate : 0, false);
+                a.movRi(RDX, 0666, false);
+                a.bind(retry);
+                a.movRi(RAX, 2, false);
+                a.syscall();
+                a.movRi(R10, eintr, false);
+                a.cmpRr(RAX, R10, false);
+                a.jzLabel(retry);
+                a.testRr(RAX, true);
+                a.jccLabel(Cond::L, failure);
+                a.movStore(RAX, RBP, -24, true);
+            }
+            a.movRr(first, RAX, true);
         } else {
-            a.movRi(RDI, fd, false);
+            const unsigned fd = stream == Stream::Stdin ? 0 : stream == Stream::Stdout ? 1 : 2;
+            if (windows) {
+                a.movRi(RCX, 0xfffffff6u - fd, false);
+                a.callIat("GetStdHandle");
+                a.movRr(RCX, RAX, true);
+            } else {
+                a.movRi(RDI, fd, false);
+            }
         }
-    }
-    a.movLoad(second, RBP, -8, true);
-    a.movLoad(third, RBP, -12, false);
-    a.callSymbol(write ? "$Io.WriteAll" : file ? "$Io.ReadAll" : "$Io.ReadOnce");
-    if (file) {
-        a.movStore(RAX, RBP, -12, false);
-        a.movLoad(first, RBP, -24, true);
-        if (windows) {
-            a.callIat("CloseHandle");
-            a.testRr(RAX, false);
-            a.jzLabel(failure);
-        } else {
-            a.movRi(RAX, 3, false);
-            a.syscall();
-            a.testRr(RAX, true);
-            a.jnzLabel(failure);
+        a.movLoad(second, RBP, -8, true);
+        a.movLoad(third, RBP, -12, false);
+        a.callSymbol(write ? "$Io.WriteAll" : file ? "$Io.ReadAll" : "$Io.ReadOnce");
+        if (file) {
+            a.movStore(RAX, RBP, -12, false);
+            a.movLoad(first, RBP, -24, true);
+            if (windows) {
+                a.callIat("CloseHandle");
+                a.testRr(RAX, false);
+                a.jzLabel(failure);
+            } else {
+                a.movRi(RAX, 3, false);
+                a.syscall();
+                a.testRr(RAX, true);
+                a.jnzLabel(failure);
+            }
+            a.movLoad(RAX, RBP, -12, false);
         }
-        a.movLoad(RAX, RBP, -12, false);
     }
     a.jmpLabel(done);
     a.bind(failure);
@@ -224,39 +307,68 @@ void io(Assembler& a, Target target, Stream stream, bool write, bool buffer) {
     leaveFrame(a);
 }
 
-void decimal(Assembler& a, Target target, std::string_view type, bool newline) {
+void decimal(Assembler& a, Target target, std::string_view type, bool newline, std::int32_t stack) {
     const auto first = argReg(target, 0);
     const auto second = argReg(target, 1);
     const bool isSigned = type.front() == 'i';
-    const auto digits = a.newLabel();
+    auto pair = [&a]() {
+        a.imulImm(RCX, R8, 205, false);
+        a.shiftImm(x64::ShiftOp::Shr, RCX, 11, false);
+        a.imulImm(RAX, RCX, 10, false);
+        a.subRr(R8, RAX, false);
+        a.addImm(RCX, '0', false);
+        a.addImm(R8, '0', false);
+        a.lea(R10, R10, -2);
+        a.movStore8(RCX, R10, 0);
+        a.movStore8(R8, R10, 1);
+    };
+    const auto check = a.newLabel();
+    const auto loop = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto skipZero = a.newLabel();
     const auto ready = a.newLabel();
     if (type == "i32") a.movsxd(RAX, first);
     else a.movRr(RAX, first, type != "u32");
-    a.movRr(R10, RBP, true);
     if (newline) {
         a.movRi(R8, 10, false);
-        a.movStore8(R8, RBP, -1);
-        a.lea(R10, RBP, -1);
+        a.movStore8(R8, RSP, stack - 1);
+        a.lea(R10, RSP, stack - 1);
+    } else {
+        a.lea(R10, RSP, stack);
     }
-    a.movRi(R9, 0xCCCCCCCCCCCCCCCDULL, true);
+    a.movRi(R9, 0x28F5C28F5C28F5C3ULL, true);
     if (isSigned) {
         a.movRr(R11, RAX, true);
         a.testRr(RAX, true);
-        a.jccLabel(Cond::GE, digits);
+        a.jccLabel(Cond::GE, check);
         a.negR(RAX, true);
     }
-    a.bind(digits);
+    a.bind(check);
+    a.cmpImm(RAX, 100, true);
+    a.jccLabel(Cond::B, tail);
+    a.bind(loop);
     a.movRr(R8, RAX, true);
+    a.shiftImm(x64::ShiftOp::Shr, RAX, 2, true);
     a.mulR(R9, true);
-    a.shiftImm(x64::ShiftOp::Shr, RDX, 3, true);
-    a.imulImm(RCX, RDX, 10, true);
-    a.subRr(R8, RCX, true);
-    a.addImm(R8, '0', true);
-    a.lea(R10, R10, -1);
-    a.movStore8(R8, R10, 0);
+    a.shiftImm(x64::ShiftOp::Shr, RDX, 2, true);
+    a.imulImm(RAX, RDX, 100, true);
+    a.subRr(R8, RAX, true);
+    pair();
     a.movRr(RAX, RDX, true);
-    a.testRr(RAX, true);
-    a.jnzLabel(digits);
+    a.cmpImm(RAX, 100, true);
+    a.jccLabel(Cond::AE, loop);
+    a.bind(tail);
+    const auto pairTail = a.newLabel();
+    a.cmpImm(RAX, 10, false);
+    a.jccLabel(Cond::AE, pairTail);
+    a.addImm(RAX, '0', false);
+    a.lea(R10, R10, -1);
+    a.movStore8(RAX, R10, 0);
+    a.jmpLabel(skipZero);
+    a.bind(pairTail);
+    a.movRr(R8, RAX, true);
+    pair();
+    a.bind(skipZero);
     if (isSigned) {
         a.testRr(R11, true);
         a.jccLabel(Cond::GE, ready);
@@ -266,7 +378,7 @@ void decimal(Assembler& a, Target target, std::string_view type, bool newline) {
     }
     a.bind(ready);
     a.movRr(first, R10, true);
-    a.movRr(second, RBP, true);
+    a.lea(second, RSP, stack);
     a.subRr(second, R10, true);
 }
 
@@ -281,7 +393,8 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
         && type != "i64" && type != "u64") return false;
     const auto first = argReg(target, 0);
     const auto second = argReg(target, 1);
-    enterFrame(a, target == Target::WindowsX64 ? 64 : 32);
+    const std::int32_t stack = target == Target::WindowsX64 ? 72 : 40;
+    a.subRspImm32(static_cast<std::uint32_t>(stack));
     if (line) {
         const auto done = a.newLabel();
         if (type == "str") {
@@ -300,7 +413,7 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
             a.bind(ready);
             a.callSymbol("$Io.Stdout");
         } else {
-            decimal(a, target, type, true);
+            decimal(a, target, type, true, stack);
             a.callSymbol("$Io.Stdout");
         }
         a.bind(done);
@@ -309,9 +422,9 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
             a.leaString(first, "\n");
             a.movRi(second, 1, false);
         } else if (type == "str") {
-            a.movStore(first, RBP, -8, true);
+            a.movStore(first, RSP, stack - 8, true);
             a.callSymbol("$Str.Length");
-            a.movLoad(first, RBP, -8, true);
+            a.movLoad(first, RSP, stack - 8, true);
             a.movRr(second, RAX, false);
         } else if (type == "bool") {
             const auto ready = a.newLabel();
@@ -323,11 +436,12 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
             a.movRi(second, 4, false);
             a.bind(ready);
         } else {
-            decimal(a, target, type, false);
+            decimal(a, target, type, false, stack);
         }
         a.callSymbol("$Io.Stdout");
     }
-    leaveFrame(a);
+    a.lea(RSP, RSP, stack);
+    a.ret();
     return true;
 }
 
@@ -337,7 +451,7 @@ bool emitIo(x64::Assembler& a, Target target, std::string_view symbol) {
     if (symbol == "$Io.WriteAll") transfer(a, target, true, false);
     else if (symbol == "$Io.ReadOnce") transfer(a, target, false, true);
     else if (symbol == "$Io.ReadAll") transfer(a, target, false, false);
-    else if (symbol == "$Io.Stdout") io(a, target, Stream::Stdout, true, false);
+    else if (symbol == "$Io.Stdout") stdoutWrite(a, target);
     else if (symbol == "$Console.Read") io(a, target, Stream::Stdin, false, true);
     else if (symbol == "$Console.WriteBytes") io(a, target, Stream::Stdout, true, true);
     else if (symbol == "$Console.Error") io(a, target, Stream::Stderr, true, false);

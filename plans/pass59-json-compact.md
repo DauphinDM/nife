@@ -43,3 +43,9 @@ In `Json.nife` `Value` container loop and `FindKey`:
 
 - Benchmark before/after on isolated staged compiler for `json,jsonlit,jsonlookup,jsonstr` (11 runs warmup2); keep only if repeatable wins, report regressions. Compile/run case tests on Linux + Windows/Wine if practical.
 - Conductor integrates docs/full CTest/bench/packaging/publish.
+
+## Results
+
+- Landed compact lookahead fast paths in `Json.Value`/`FindKey` with native `Buffer.SkipJsonSpace` fallback only on exact whitespace; unchanged whitespace set, depth, validation and lookup semantics.
+- Tests: `json_compact.nife`, `formats.nife` compact/spaced/whitespace/VT/FF/depth/malformed/UTF-8/lookup sentinels; Linux + Windows/Wine passed.
+- Benchmarks (paired 11-run staged): `json` -20.4%, `jsonlit` -36.0%, `jsonlookup` -9.8%, `jsonstr` -1.2% noise; repeat confirmed wins; binaries +624 to +1,424 B.

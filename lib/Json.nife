@@ -129,16 +129,35 @@ private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
     if (depth == 64) { return -1; }
     bool object = c == 123;
     i32 close = object ? 125 : 93;
-    mut i32 i = Buffer.SkipJsonSpace(in text, start + 1, n);
-    if (i < n && text[i] == close) { return i + 1; }
+    mut i32 i = start + 1;
+    if (i == n) { return -1; }
+    i32 open = text[i];
+    if (open == close) { return i + 1; }
+    if (open <= 32 && (open == 32 || open == 9 || open == 10 || open == 13)) {
+        i = Buffer.SkipJsonSpace(in text, i, n);
+        if (i == n) { return -1; }
+        if (text[i] == close) { return i + 1; }
+    }
     while (i < n) {
         if (object) {
             if (text[i] != 34) { return -1; }
             i = StringEnd(in text, i, n);
             if (i < 0) { return -1; }
-            i = Buffer.SkipJsonSpace(in text, i, n);
-            if (i == n || text[i] != 58) { return -1; }
-            i = Buffer.SkipJsonSpace(in text, i + 1, n);
+            if (i == n) { return -1; }
+            i32 colon = text[i];
+            if (colon != 58) {
+                if (colon > 32 || (colon != 32 && colon != 9 && colon != 10 && colon != 13)) {
+                    return -1;
+                }
+                i = Buffer.SkipJsonSpace(in text, i, n);
+                if (i == n || text[i] != 58) { return -1; }
+            }
+            i += 1;
+            if (i == n) { return -1; }
+            i32 valueStart = text[i];
+            if (valueStart <= 32 && (valueStart == 32 || valueStart == 9 || valueStart == 10 || valueStart == 13)) {
+                i = Buffer.SkipJsonSpace(in text, i, n);
+            }
         }
         if (i == n) { return -1; }
         i32 ec = text[i];
@@ -179,11 +198,22 @@ private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
             i = Value(in text, i, n, depth + 1);
         }
         if (i < 0) { return -1; }
-        i = Buffer.SkipJsonSpace(in text, i, n);
         if (i == n) { return -1; }
-        if (text[i] == close) { return i + 1; }
-        if (text[i] != 44) { return -1; }
-        i = Buffer.SkipJsonSpace(in text, i + 1, n);
+        i32 sep = text[i];
+        if (sep == close) { return i + 1; }
+        if (sep != 44) {
+            if (sep > 32 || (sep != 32 && sep != 9 && sep != 10 && sep != 13)) { return -1; }
+            i = Buffer.SkipJsonSpace(in text, i, n);
+            if (i == n) { return -1; }
+            if (text[i] == close) { return i + 1; }
+            if (text[i] != 44) { return -1; }
+        }
+        i += 1;
+        if (i == n) { return -1; }
+        i32 next = text[i];
+        if (next <= 32 && (next == 32 || next == 9 || next == 10 || next == 13)) {
+            i = Buffer.SkipJsonSpace(in text, i, n);
+        }
     }
     return -1;
 }
@@ -248,16 +278,46 @@ private bool KeyMatches(in buffer text, i32 start, i32 end, in buffer key) {
 
 private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
     i32 n = Buffer.Length(in source);
-    i32 root = Buffer.SkipJsonSpace(in source, 0, n);
+    mut i32 root = 0;
+    if (n > 0) {
+        i32 first = source[0];
+        if (first != 123) {
+            if (first > 32 || (first != 32 && first != 9 && first != 10 && first != 13)) {
+                return false;
+            }
+            root = Buffer.SkipJsonSpace(in source, 0, n);
+        }
+    }
     if (root >= n || source[root] != 123) { return false; }
-    mut i32 i = Buffer.SkipJsonSpace(in source, root + 1, n);
+    mut i32 i = root + 1;
+    if (i < n) {
+        i32 open = source[i];
+        if (open != 34 && open != 125) {
+            if (open > 32 || (open != 32 && open != 9 && open != 10 && open != 13)) {
+                return false;
+            }
+            i = Buffer.SkipJsonSpace(in source, i, n);
+        }
+    }
     while (i < n && source[i] != 125) {
         if (source[i] != 34) { return false; }
         i32 end = StringEnd(in source, i, n);
         if (end < 0) { return false; }
-        i32 colon = Buffer.SkipJsonSpace(in source, end, n);
-        if (colon >= n || source[colon] != 58) { return false; }
-        i32 start = Buffer.SkipJsonSpace(in source, colon + 1, n);
+        mut i32 colon = end;
+        if (colon >= n) { return false; }
+        if (source[colon] != 58) {
+            i32 c = source[colon];
+            if (c > 32 || (c != 32 && c != 9 && c != 10 && c != 13)) { return false; }
+            colon = Buffer.SkipJsonSpace(in source, colon, n);
+            if (colon >= n || source[colon] != 58) { return false; }
+        }
+        mut i32 start = colon + 1;
+        if (start < n) {
+            i32 c = source[start];
+            if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
+                start = Buffer.SkipJsonSpace(in source, start, n);
+            }
+        }
         if (start >= n) { return false; }
         i32 next = Value(in source, start, n, 1);
         if (next < 0) { return false; }
@@ -266,9 +326,27 @@ private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 le
             length = next - start;
             return true;
         }
-        i = Buffer.SkipJsonSpace(in source, next, n);
+        i = next;
+        if (i < n) {
+            i32 c = source[i];
+            if (c != 44 && c != 125) {
+                if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
+                    i = Buffer.SkipJsonSpace(in source, i, n);
+                }
+            }
+        }
         if (i >= n) { return false; }
-        if (source[i] == 44) { i = Buffer.SkipJsonSpace(in source, i + 1, n); }
+        if (source[i] == 44) {
+            i += 1;
+            if (i < n) {
+                i32 c = source[i];
+                if (c != 34 && c != 125) {
+                    if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
+                        i = Buffer.SkipJsonSpace(in source, i, n);
+                    }
+                }
+            }
+        }
     }
     return false;
 }

@@ -1,0 +1,226 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+using Numbers;
+
+private i64 Next(ref i64 state) {
+    state = state * 6364136223846793005 + 1442695040888963407;
+    return state;
+}
+
+private i32 RefFormat(i64 value, ref buffer output, i32 offset) {
+    mut i64 remaining = value > 0 ? -value : value;
+    mut i32 digits = 1;
+    mut i64 probe = remaining;
+    while (probe <= -10) {
+        probe = probe / 10;
+        digits += 1;
+    }
+    i32 size = digits + (value < 0 ? 1 : 0);
+    if (offset < 0 || size > Buffer.Length(in output) - offset) { return -1; }
+    if (value < 0) { output[offset] = 45; }
+    mut i32 pos = offset + size;
+    while (pos > offset) {
+        pos -= 1;
+        i64 q = remaining / 10;
+        output[pos] = 48 - ((remaining - q * 10) as i32);
+        remaining = q;
+        if (remaining == 0) { break; }
+    }
+    return size;
+}
+
+private void Fill(ref buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = value;
+        i += 1;
+    }
+}
+
+private bool Filled(in buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        if (data[i] != value) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool Sentinel(in buffer data, i32 start, i32 end, i32 value) {
+    mut i32 i = start;
+    while (i < end) {
+        if (data[i] != value) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool SameBytes(in buffer left, i32 leftStart, in buffer right, i32 rightStart, i32 length) {
+    mut i32 i = 0;
+    while (i < length) {
+        if (left[leftStart + i] != right[rightStart + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool CheckLiteral(i64 value, str expected) {
+    i32 length = Str.Length(expected);
+    mut buffer refOut = Buffer.New(length);
+    Fill(ref refOut, 165);
+    if (RefFormat(value, ref refOut, 0) != length) { return false; }
+    mut i32 i = 0;
+    while (i < length) {
+        if (refOut[i] != expected[i]) { return false; }
+        i += 1;
+    }
+    mut buffer out = Buffer.New(length);
+    Fill(ref out, 165);
+    if (Numbers.FormatI64(value, ref out, 0) != length) { return false; }
+    i = 0;
+    while (i < length) {
+        if (out[i] != expected[i]) { return false; }
+        i += 1;
+    }
+    i32 offset = 2 + length % 2;
+    mut buffer shifted = Buffer.New(offset + length + 2);
+    Fill(ref shifted, 165);
+    if (Numbers.FormatI64(value, ref shifted, offset) != length) { return false; }
+    if (!Sentinel(in shifted, 0, offset, 165)) { return false; }
+    if (!SameBytes(in shifted, offset, in out, 0, length)) { return false; }
+    if (!Sentinel(in shifted, offset + length, Buffer.Length(in shifted), 165)) { return false; }
+    return true;
+}
+
+private bool CheckAgainstRef(i64 value) {
+    mut buffer refOut = Buffer.New(40);
+    Fill(ref refOut, 165);
+    i32 expected = RefFormat(value, ref refOut, 0);
+    if (expected < 1 || expected > 20) { return false; }
+    if (!Sentinel(in refOut, expected, 40, 165)) { return false; }
+    mut i32 offset = 0;
+    while (offset <= 7) {
+        mut buffer actual = Buffer.New(40);
+        Fill(ref actual, 165);
+        i32 n = Numbers.FormatI64(value, ref actual, offset);
+        if (n != expected) { return false; }
+        if (!Sentinel(in actual, 0, offset, 165)) { return false; }
+        if (!SameBytes(in actual, offset, in refOut, 0, expected)) { return false; }
+        if (!Sentinel(in actual, offset + expected, 40, 165)) { return false; }
+        offset += 1;
+    }
+    mut buffer exact = Buffer.New(expected);
+    Fill(ref exact, 165);
+    if (Numbers.FormatI64(value, ref exact, 0) != expected) { return false; }
+    if (!SameBytes(in exact, 0, in refOut, 0, expected)) { return false; }
+    mut buffer shortCap = Buffer.New(expected - 1);
+    Fill(ref shortCap, 165);
+    if (Numbers.FormatI64(value, ref shortCap, 0) != -1) { return false; }
+    if (!Filled(in shortCap, 165)) { return false; }
+    i32 off = 3;
+    mut buffer tight = Buffer.New(off + expected);
+    Fill(ref tight, 165);
+    if (Numbers.FormatI64(value, ref tight, off) != expected) { return false; }
+    if (!Sentinel(in tight, 0, off, 165)) { return false; }
+    if (!SameBytes(in tight, off, in refOut, 0, expected)) { return false; }
+    mut buffer shortOff = Buffer.New(off + expected - 1);
+    Fill(ref shortOff, 165);
+    if (Numbers.FormatI64(value, ref shortOff, off) != -1) { return false; }
+    if (!Filled(in shortOff, 165)) { return false; }
+    mut buffer negOff = Buffer.New(expected + 1);
+    Fill(ref negOff, 165);
+    if (Numbers.FormatI64(value, ref negOff, -1) != -1) { return false; }
+    if (!Filled(in negOff, 165)) { return false; }
+    if (Numbers.FormatI64(value, ref negOff, -2147483648) != -1) { return false; }
+    if (!Filled(in negOff, 165)) { return false; }
+    mut buffer farOff = Buffer.New(expected);
+    Fill(ref farOff, 165);
+    if (Numbers.FormatI64(value, ref farOff, expected) != -1) { return false; }
+    if (!Filled(in farOff, 165)) { return false; }
+    if (Numbers.FormatI64(value, ref farOff, expected + 1) != -1) { return false; }
+    if (!Filled(in farOff, 165)) { return false; }
+    if (Numbers.FormatI64(value, ref farOff, 2147483647) != -1) { return false; }
+    if (!Filled(in farOff, 165)) { return false; }
+    return true;
+}
+
+private bool CheckValue(i64 value, str expected) {
+    return CheckLiteral(value, expected) && CheckAgainstRef(value);
+}
+
+public i32 Main() {
+    if (!CheckValue(0, "0")) { return 1; }
+    if (!CheckValue(1, "1")) { return 2; }
+    if (!CheckValue(-1, "-1")) { return 3; }
+    if (!CheckValue(9, "9")) { return 4; }
+    if (!CheckValue(-9, "-9")) { return 5; }
+    if (!CheckValue(10, "10")) { return 6; }
+    if (!CheckValue(-10, "-10")) { return 7; }
+    if (!CheckValue(99, "99")) { return 8; }
+    if (!CheckValue(-99, "-99")) { return 9; }
+    if (!CheckValue(100, "100")) { return 10; }
+    if (!CheckValue(-100, "-100")) { return 11; }
+    if (!CheckValue(999, "999")) { return 12; }
+    if (!CheckValue(-999, "-999")) { return 13; }
+    if (!CheckValue(1000, "1000")) { return 14; }
+    if (!CheckValue(-1000, "-1000")) { return 15; }
+    if (!CheckValue(9223372036854775807, "9223372036854775807")) { return 16; }
+    if (!CheckValue(-9223372036854775807 - 1, "-9223372036854775808")) { return 17; }
+    if (!CheckValue(9223372036854775806, "9223372036854775806")) { return 18; }
+    if (!CheckValue(-9223372036854775807, "-9223372036854775807")) { return 19; }
+    if (!CheckValue(1234567890123456789, "1234567890123456789")) { return 20; }
+    if (!CheckValue(-1234567890123456789, "-1234567890123456789")) { return 21; }
+    if (!CheckValue(1000000000000000001, "1000000000000000001")) { return 22; }
+    if (!CheckValue(-1000000000000000001, "-1000000000000000001")) { return 23; }
+
+    mut i64 power = 1;
+    mut i32 k = 0;
+    while (k < 19) {
+        if (!CheckAgainstRef(power)) { return 30; }
+        if (!CheckAgainstRef(0 - power)) { return 31; }
+        if (!CheckAgainstRef(power - 1)) { return 32; }
+        if (!CheckAgainstRef(0 - (power - 1))) { return 33; }
+        if (k < 18) {
+            if (!CheckAgainstRef(power + 1)) { return 34; }
+            if (!CheckAgainstRef(0 - (power + 1))) { return 35; }
+            power = power * 10;
+        }
+        k += 1;
+    }
+
+    mut i32 pair = 0;
+    while (pair < 100) {
+        i64 value = 100 + (pair as i64);
+        if (!CheckAgainstRef(value)) { return 43; }
+        if (!CheckAgainstRef(0 - value)) { return 44; }
+        pair += 1;
+    }
+    mut i32 finalPair = 10;
+    while (finalPair < 100) {
+        i64 value = finalPair as i64;
+        if (!CheckAgainstRef(value)) { return 45; }
+        if (!CheckAgainstRef(0 - value)) { return 46; }
+        finalPair += 1;
+    }
+
+    mut i64 state = 88172645463325252;
+    mut i32 iter = 0;
+    while (iter < 320) {
+        i64 raw = Next(ref state);
+        if (!CheckAgainstRef(raw)) { return 40; }
+        i32 shift = iter % 19;
+        mut i64 scale = 1;
+        mut i32 step = 0;
+        while (step < shift) {
+            scale = scale * 10;
+            step += 1;
+        }
+        if (!CheckAgainstRef(raw / scale)) { return 41; }
+        if (!CheckAgainstRef(raw % (scale + 10))) { return 42; }
+        iter += 1;
+    }
+    return 0;
+}

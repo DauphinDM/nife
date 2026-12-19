@@ -58,6 +58,10 @@ public:
     void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
     void movLoad8(Reg dst, Reg base, std::int32_t disp);
     void movLoadIndexed8(Reg dst, Reg base, std::int32_t disp, Reg index);
+    void movLoadIndexed(Reg dst, Reg base, Reg index, std::int32_t disp, bool is64);
+    void movStoreIndexed(Reg src, Reg base, Reg index, std::int32_t disp, bool is64);
+    void movLoad8Indexed(Reg dst, Reg base, Reg index, std::int32_t disp);
+    void movStore8Indexed(Reg src, Reg base, Reg index, std::int32_t disp);
     void movStore8(Reg src, Reg base, std::int32_t disp);
     void cmpAlMem(Reg base, std::int32_t disp);
     void cmpClMem(Reg base, std::int32_t disp);
@@ -132,9 +136,10 @@ private:
 
     void u8(std::uint8_t v);
     void u32(std::uint32_t v);
-    void rex(bool w, bool r, bool x, bool b);
+    void rex(bool w, bool r, bool x, bool b, bool force = false);
     void modrmReg(int regField, int rmField);
     void modrmMem(int regField, Reg base, std::int32_t disp);
+    void modrmSib(int regField, Reg base, Reg index, int scaleBits, std::int32_t disp);
     void patchU32(std::uint32_t offset, std::uint32_t v);
     void aluImm(Reg dst, int ext, std::int32_t imm, bool is64);
     void packedReg(std::uint8_t opcode, unsigned dst, unsigned src);

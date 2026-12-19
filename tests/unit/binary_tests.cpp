@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "binary/elf_emitter.h"
+#include "codegen/x64.h"
 #include "binary/pe_emitter.h"
 #include "machine/module.h"
 
@@ -119,6 +121,205 @@ std::size_t findImport(const nife::MachineModule& module, const std::string& sym
         }
     }
     return module.imports.size();
+}
+
+void checkBytes(const nife::x64::Assembler& a,
+                std::initializer_list<std::uint8_t> expected, const char* what) {
+    check(a.code == std::vector<std::uint8_t>(expected), what);
+}
+
+void testIndexedEncoders() {
+    using namespace nife::x64;
+    using enum nife::x64::Reg;
+    {
+        Assembler a;
+        a.movLoadIndexed8(RAX, R12, 0, R11);
+        checkBytes(a, {0x43, 0x0F, 0xB6, 0x04, 0x1C}, "SIB base R12 mod0");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed8(RAX, RBP, 0, R11);
+        checkBytes(a, {0x42, 0x0F, 0xB6, 0x44, 0x1D, 0x00}, "SIB base RBP disp0");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, R13, R11, 0, true);
+        checkBytes(a, {0x4B, 0x8B, 0x44, 0x1D, 0x00}, "SIB base R13 disp0 W");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RSP, R11, 0, false);
+        checkBytes(a, {0x42, 0x8B, 0x04, 0x1C}, "SIB base RSP mod0");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, R12, 0, false);
+        checkBytes(a, {0x42, 0x8B, 0x04, 0x23}, "SIB index R12 REX.X");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RAX, RBX, R12, 0);
+        checkBytes(a, {0x42, 0x0F, 0xB6, 0x04, 0x23}, "SIB byte index R12");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed8(RDX, RBP, -64, RDX);
+        Assembler b;
+        b.movLoad8Indexed(RDX, RBP, RDX, -64);
+        check(a.code == b.code, "movLoadIndexed8 wrapper matches movLoad8Indexed");
+        checkBytes(a, {0x0F, 0xB6, 0x54, 0x15, 0xC0}, "movLoadIndexed8 caller bytes");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, 0, false);
+        checkBytes(a, {0x8B, 0x04, 0x0B}, "SIB disp0");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, 1, false);
+        checkBytes(a, {0x8B, 0x44, 0x0B, 0x01}, "SIB disp1");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, -1, false);
+        checkBytes(a, {0x8B, 0x44, 0x0B, 0xFF}, "SIB disp-1");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, -128, false);
+        checkBytes(a, {0x8B, 0x44, 0x0B, 0x80}, "SIB disp-128");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, 127, false);
+        checkBytes(a, {0x8B, 0x44, 0x0B, 0x7F}, "SIB disp127");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, -129, false);
+        checkBytes(a, {0x8B, 0x84, 0x0B, 0x7F, 0xFF, 0xFF, 0xFF}, "SIB disp-129");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, RCX, 128, false);
+        checkBytes(a, {0x8B, 0x84, 0x0B, 0x80, 0x00, 0x00, 0x00}, "SIB disp128");
+    }
+    {
+        Assembler a;
+        a.movStoreIndexed(RDX, RBP, RBX, 0, true);
+        checkBytes(a, {0x48, 0x89, 0x54, 0x1D, 0x00}, "SIB store base RBP disp0 W");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(R15, R14, R13, 0, true);
+        checkBytes(a, {0x4F, 0x8B, 0x3C, 0x2E}, "SIB W/R/X/B load");
+    }
+    {
+        Assembler a;
+        a.movStoreIndexed(R9, R10, R11, 0, false);
+        checkBytes(a, {0x47, 0x89, 0x0C, 0x1A}, "SIB R/X/B store");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RSP, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x0F, 0xB6, 0x24, 0x0B}, "SIB byte load low RSP");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RBP, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x0F, 0xB6, 0x2C, 0x0B}, "SIB byte load low RBP");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RSI, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x0F, 0xB6, 0x34, 0x0B}, "SIB byte load low RSI");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RDI, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x0F, 0xB6, 0x3C, 0x0B}, "SIB byte load low RDI");
+    }
+    {
+        Assembler a;
+        a.movStore8Indexed(RSP, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x88, 0x24, 0x0B}, "SIB byte store low RSP");
+    }
+    {
+        Assembler a;
+        a.movStore8Indexed(RBP, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x88, 0x2C, 0x0B}, "SIB byte store low RBP");
+    }
+    {
+        Assembler a;
+        a.movStore8Indexed(RSI, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x88, 0x34, 0x0B}, "SIB byte store low RSI");
+    }
+    {
+        Assembler a;
+        a.movStore8Indexed(RDI, RBX, RCX, 0);
+        checkBytes(a, {0x40, 0x88, 0x3C, 0x0B}, "SIB byte store low RDI");
+    }
+    {
+        Assembler a;
+        a.movLoad8Indexed(RSP, R12, RCX, 0);
+        checkBytes(a, {0x41, 0x0F, 0xB6, 0x24, 0x0C}, "SIB byte load low RSP base R12");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed8(RSI, RBX, 0, RCX);
+        checkBytes(a, {0x40, 0x0F, 0xB6, 0x34, 0x0B}, "SIB byte wrapper low RSI");
+    }
+    {
+        Assembler a;
+        bool threw = false;
+        try {
+            a.movLoadIndexed8(RAX, RBX, 0, RSP);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "SIB rejects RSP index wrapper");
+        check(a.code.empty(), "SIB RSP index emits nothing");
+    }
+    {
+        Assembler a;
+        bool threw = false;
+        try {
+            a.movLoadIndexed(RAX, RBX, RSP, 0, false);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "SIB rejects RSP index load");
+    }
+    {
+        Assembler a;
+        bool threw = false;
+        try {
+            a.movStoreIndexed(RAX, RBX, RSP, 0, false);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "SIB rejects RSP index store");
+    }
+    {
+        Assembler a;
+        bool threw = false;
+        try {
+            a.movLoad8Indexed(RAX, RBX, RSP, 0);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "SIB rejects RSP index byte load");
+    }
+    {
+        Assembler a;
+        bool threw = false;
+        try {
+            a.movStore8Indexed(RAX, RBX, RSP, 0);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, "SIB rejects RSP index byte store");
+    }
 }
 
 void testElf() {
@@ -554,6 +755,7 @@ void testPeErrors() {
 }
 
 int main() {
+    testIndexedEncoders();
     testElf();
     testElfZeroData();
     testPeWithImports();

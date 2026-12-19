@@ -48,12 +48,26 @@ public i32 FormatI64(i64 value, ref buffer output, i32 offset) {
     if (offset < 0 || size > Buffer.Length(in output) - offset) { return -1; }
     if (value < 0) { output[offset] = 45; }
     mut i32 pos = offset + size;
-    while (pos > offset) {
-        pos -= 1;
-        i64 q = remaining / 10;
-        output[pos] = 48 - ((remaining - q * 10) as i32);
+    while (remaining <= -100) {
+        i64 q = remaining / 100;
+        i32 r = (q * 100 - remaining) as i32;
+        i32 tens = (r * 205) >> 11;
+        i32 ones = r - tens * 10;
+        pos -= 2;
+        output[pos] = 48 + tens;
+        output[pos + 1] = 48 + ones;
         remaining = q;
-        if (remaining == 0) { break; }
+    }
+    if (remaining <= -10) {
+        i64 q = remaining / 100;
+        i32 r = (q * 100 - remaining) as i32;
+        i32 tens = (r * 205) >> 11;
+        i32 ones = r - tens * 10;
+        pos -= 2;
+        output[pos] = 48 + tens;
+        output[pos + 1] = 48 + ones;
+    } else {
+        output[pos - 1] = 48 - (remaining as i32);
     }
     return size;
 }

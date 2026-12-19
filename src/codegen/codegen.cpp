@@ -595,7 +595,26 @@ private:
         switch (op) {
             case TokenKind::Plus: asm_.addImm(x64::Reg::RAX, imm, w); return;
             case TokenKind::Minus: asm_.subImm(x64::Reg::RAX, imm, w); return;
-            case TokenKind::Star: asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, imm, w); return;
+            case TokenKind::Star: {
+                if (bits == 0) {
+                    asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, w);
+                    return;
+                }
+                if (imm == 1) return;
+                if (imm == -1) {
+                    asm_.negR(x64::Reg::RAX, w);
+                    return;
+                }
+                const bool power = w ? (imm > 0 && (bits & (bits - 1)) == 0)
+                                     : ((bits & (bits - 1)) == 0);
+                if (power) {
+                    asm_.shiftImm(x64::ShiftOp::Shl, x64::Reg::RAX,
+                                  static_cast<std::uint8_t>(std::countr_zero(bits)), w);
+                    return;
+                }
+                asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, imm, w);
+                return;
+            }
             case TokenKind::Amp: asm_.andImm(x64::Reg::RAX, imm, w); return;
             case TokenKind::Pipe: asm_.orImm(x64::Reg::RAX, imm, w); return;
             case TokenKind::Caret: asm_.xorImm(x64::Reg::RAX, imm, w); return;
@@ -841,13 +860,12 @@ private:
                 recordChecked(base.symbol, indexKey, width);
             }
         }
-        asm_.addRr(x64::Reg::R11, buffer, true);
         if (write) {
-            if (word) asm_.movStore(x64::Reg::RDX, x64::Reg::R11, 0, false);
-            else asm_.movStore8(x64::Reg::RDX, x64::Reg::R11, 0);
+            if (word) asm_.movStoreIndexed(x64::Reg::RDX, buffer, x64::Reg::R11, 0, false);
+            else asm_.movStore8Indexed(x64::Reg::RDX, buffer, x64::Reg::R11, 0);
         } else {
-            if (word) asm_.movLoad(x64::Reg::RAX, x64::Reg::R11, 0, false);
-            else asm_.movLoad8(x64::Reg::RAX, x64::Reg::R11, 0);
+            if (word) asm_.movLoadIndexed(x64::Reg::RAX, buffer, x64::Reg::R11, 0, false);
+            else asm_.movLoad8Indexed(x64::Reg::RAX, buffer, x64::Reg::R11, 0);
         }
         maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
         return true;

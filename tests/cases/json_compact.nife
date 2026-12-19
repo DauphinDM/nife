@@ -1,0 +1,472 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+using Json;
+using Utf8;
+
+private bool IsSpace(i32 c) {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+private i32 RefSkip(in buffer text, i32 start, i32 n) {
+    mut i32 i = start;
+    while (i < n && IsSpace(text[i])) { i += 1; }
+    return i;
+}
+
+private i32 RefEscape(in buffer text, ref i32 pos, i32 n) {
+    if (pos == n) { return -1; }
+    i32 c = text[pos];
+    pos += 1;
+    if (c == 34 || c == 47 || c == 92) { return c; }
+    if (c == 98) { return 8; }
+    if (c == 102) { return 12; }
+    if (c == 110) { return 10; }
+    if (c == 114) { return 13; }
+    if (c == 116) { return 9; }
+    if (c != 117 || n - pos < 4) { return -1; }
+    mut i32 end = pos + 4;
+    while (pos < end) {
+        i32 h = text[pos];
+        if ((h < 48 || h > 57) && (h < 65 || h > 70) && (h < 97 || h > 102)) { return -1; }
+        pos += 1;
+    }
+    return 0;
+}
+
+private i32 RefString(in buffer text, i32 start, i32 n) {
+    mut i32 i = start + 1;
+    while (i < n) {
+        i32 c = text[i];
+        i += 1;
+        if (c == 34) { return i; }
+        if (c < 32) { return -1; }
+        if (c == 92) {
+            if (RefEscape(in text, ref i, n) < 0) { return -1; }
+        } else if (c >= 128) {
+            mut i32 scalar = 0;
+            i32 width = Utf8.Decode(in text, i - 1, ref scalar);
+            if (width < 0) { return -1; }
+            i += width - 1;
+        }
+    }
+    return -1;
+}
+
+private i32 RefNumber(in buffer text, i32 start, i32 n) {
+    mut i32 i = start;
+    if (i < n && text[i] == 45) { i += 1; }
+    if (i == n) { return -1; }
+    i32 first = text[i];
+    if (first == 48) {
+        i += 1;
+    } else {
+        if (first < 49 || first > 57) { return -1; }
+        i += 1;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+    }
+    if (i < n && text[i] == 46) {
+        i += 1;
+        i32 fraction = i;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        if (i == fraction) { return -1; }
+    }
+    if (i < n && (text[i] == 69 || text[i] == 101)) {
+        i += 1;
+        if (i < n && (text[i] == 43 || text[i] == 45)) { i += 1; }
+        i32 exponent = i;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        if (i == exponent) { return -1; }
+    }
+    return i;
+}
+
+private i32 RefValue(in buffer text, i32 start, i32 n, i32 depth) {
+    if (start == n) { return -1; }
+    i32 c = text[start];
+    if (c == 34) { return RefString(in text, start, n); }
+    if (c == 116) {
+        if (n - start >= 4 && Buffer.Read32(in text, start) == 0x65757274) { return start + 4; }
+        return -1;
+    }
+    if (c == 102) {
+        if (n - start >= 5 && Buffer.Read32(in text, start + 1) == 0x65736C61 && text[start + 4] == 101) {
+            return start + 5;
+        }
+        return -1;
+    }
+    if (c == 110) {
+        if (n - start >= 4 && Buffer.Read32(in text, start) == 0x6C6C756E) { return start + 4; }
+        return -1;
+    }
+    if (c == 91 || c == 123) {
+        if (depth == 64) { return -1; }
+        bool object = c == 123;
+        i32 close = object ? 125 : 93;
+        mut i32 i = RefSkip(in text, start + 1, n);
+        if (i < n && text[i] == close) { return i + 1; }
+        while (i < n) {
+            if (object) {
+                if (text[i] != 34) { return -1; }
+                i = RefString(in text, i, n);
+                if (i < 0) { return -1; }
+                i = RefSkip(in text, i, n);
+                if (i == n || text[i] != 58) { return -1; }
+                i = RefSkip(in text, i + 1, n);
+            }
+            if (i == n) { return -1; }
+            i = RefValue(in text, i, n, depth + 1);
+            if (i < 0) { return -1; }
+            i = RefSkip(in text, i, n);
+            if (i == n) { return -1; }
+            if (text[i] == close) { return i + 1; }
+            if (text[i] != 44) { return -1; }
+            i = RefSkip(in text, i + 1, n);
+        }
+        return -1;
+    }
+    return RefNumber(in text, start, n);
+}
+
+private bool RefValid(in buffer text) {
+    i32 n = Buffer.Length(in text);
+    i32 start = RefSkip(in text, 0, n);
+    i32 end = RefValue(in text, start, n, 0);
+    if (end < 0) { return false; }
+    return RefSkip(in text, end, n) == n;
+}
+
+private bool Agree(str text, bool expected) {
+    buffer bytes = Str.ToBuffer(text);
+    if (Json.IsValidBytes(in bytes) != expected) { return false; }
+    if (Json.IsValid(text) != expected) { return false; }
+    return RefValid(in bytes) == expected;
+}
+
+private bool AgreeByte(str text, i32 index, i32 value, bool expected) {
+    mut buffer bytes = Str.ToBuffer(text);
+    bytes[index] = value;
+    if (Json.IsValidBytes(in bytes) != expected) { return false; }
+    return RefValid(in bytes) == expected;
+}
+
+private u32 Next(ref u32 seed) {
+    seed = seed * 1664525 + 1013904223;
+    return seed;
+}
+
+private void Clear(ref buffer data) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = 32;
+        i += 1;
+    }
+}
+
+private i32 BuildVariant(ref buffer dest, str template, i32 gapIndex, i32 choice) {
+    Clear(ref dest);
+    mut i32 out = 0;
+    mut i32 gaps = 0;
+    i32 n = Str.Length(template);
+    mut i32 i = 0;
+    while (i < n) {
+        i32 c = template[i];
+        if (c == 35) {
+            if (gaps == gapIndex && choice != 0) {
+                dest[out] = choice;
+                out += 1;
+            }
+            gaps += 1;
+        } else {
+            dest[out] = c;
+            out += 1;
+        }
+        i += 1;
+    }
+    return gaps;
+}
+
+private i32 BuildRandom(ref buffer dest, str template, ref u32 seed) {
+    Clear(ref dest);
+    mut i32 out = 0;
+    mut i32 gaps = 0;
+    i32 n = Str.Length(template);
+    mut i32 i = 0;
+    while (i < n) {
+        i32 c = template[i];
+        if (c == 35) {
+            i32 pick = (Next(ref seed) & 15) as i32;
+            if (pick <= 1) {
+                dest[out] = 32;
+                out += 1;
+            } else if (pick == 2) {
+                dest[out] = 9;
+                out += 1;
+            } else if (pick == 3) {
+                dest[out] = 10;
+                out += 1;
+            } else if (pick == 4) {
+                dest[out] = 13;
+                out += 1;
+            }
+            gaps += 1;
+        } else {
+            dest[out] = c;
+            out += 1;
+        }
+        i += 1;
+    }
+    return gaps;
+}
+
+private bool CheckTemplate(str template) {
+    mut buffer variant = Buffer.New(256);
+    i32 gaps = BuildVariant(ref variant, template, 0, 0);
+    if (gaps <= 0) { return false; }
+    if (!Json.IsValidBytes(in variant) || !RefValid(in variant)) { return false; }
+    mut i32 gap = 0;
+    while (gap < gaps) {
+        mut i32 choice = 1;
+        while (choice <= 4) {
+            mut i32 space = 32;
+            if (choice == 2) { space = 9; }
+            else if (choice == 3) { space = 10; }
+            else if (choice == 4) { space = 13; }
+            BuildVariant(ref variant, template, gap, space);
+            if (!Json.IsValidBytes(in variant) || !RefValid(in variant)) { return false; }
+            BuildVariant(ref variant, template, gap, 11);
+            if (Json.IsValidBytes(in variant) || RefValid(in variant)) { return false; }
+            BuildVariant(ref variant, template, gap, 12);
+            if (Json.IsValidBytes(in variant) || RefValid(in variant)) { return false; }
+            choice += 1;
+        }
+        gap += 1;
+    }
+    return true;
+}
+
+private bool CheckRandom(str template, ref u32 seed) {
+    mut buffer variant = Buffer.New(256);
+    mut i32 round = 0;
+    while (round < 60) {
+        i32 gaps = BuildRandom(ref variant, template, ref seed);
+        if (gaps <= 0) { return false; }
+        if (!Json.IsValidBytes(in variant) || !RefValid(in variant)) { return false; }
+        round += 1;
+    }
+    return true;
+}
+
+private bool CheckDeep() {
+    mut buffer arrays64 = Buffer.New(129);
+    mut i32 i = 0;
+    while (i < 64) {
+        arrays64[i] = 91;
+        arrays64[128 - i] = 93;
+        i += 1;
+    }
+    arrays64[64] = 48;
+    if (!Json.IsValidBytes(in arrays64) || !RefValid(in arrays64)) { return false; }
+    mut buffer arrays65 = Buffer.New(131);
+    i = 0;
+    while (i < 65) {
+        arrays65[i] = 91;
+        arrays65[130 - i] = 93;
+        i += 1;
+    }
+    arrays65[65] = 48;
+    if (Json.IsValidBytes(in arrays65) || RefValid(in arrays65)) { return false; }
+
+    mut buffer objects64 = Buffer.New(385);
+    mut i32 pos = 0;
+    mut i32 layer = 0;
+    while (layer < 64) {
+        objects64[pos] = 123;
+        objects64[pos + 1] = 34;
+        objects64[pos + 2] = 97;
+        objects64[pos + 3] = 34;
+        objects64[pos + 4] = 58;
+        pos += 5;
+        layer += 1;
+    }
+    objects64[pos] = 48;
+    pos += 1;
+    layer = 0;
+    while (layer < 64) {
+        objects64[pos] = 125;
+        pos += 1;
+        layer += 1;
+    }
+    if (pos != 385 || !Json.IsValidBytes(in objects64) || !RefValid(in objects64)) { return false; }
+    mut buffer objects65 = Buffer.New(391);
+    pos = 0;
+    layer = 0;
+    while (layer < 65) {
+        objects65[pos] = 123;
+        objects65[pos + 1] = 34;
+        objects65[pos + 2] = 97;
+        objects65[pos + 3] = 34;
+        objects65[pos + 4] = 58;
+        pos += 5;
+        layer += 1;
+    }
+    objects65[pos] = 48;
+    pos += 1;
+    layer = 0;
+    while (layer < 65) {
+        objects65[pos] = 125;
+        pos += 1;
+        layer += 1;
+    }
+    if (pos != 391 || Json.IsValidBytes(in objects65) || RefValid(in objects65)) { return false; }
+    return true;
+}
+
+private bool ExpectGet(in buffer doc, str key, i32 wantOffset, i32 wantLength) {
+    mut i32 offset = -11;
+    mut i32 length = -22;
+    if (!Json.TryGet(in doc, key, ref offset, ref length) || offset != wantOffset || length != wantLength) {
+        return false;
+    }
+    buffer keyBytes = Str.ToBuffer(key);
+    offset = -11;
+    length = -22;
+    if (!Json.TryGetBytes(in doc, in keyBytes, ref offset, ref length) ||
+        offset != wantOffset || length != wantLength) { return false; }
+    offset = -11;
+    length = -22;
+    if (!Json.TryGetValidBytes(in doc, in keyBytes, ref offset, ref length) ||
+        offset != wantOffset || length != wantLength) { return false; }
+    return true;
+}
+
+private bool ExpectMiss(in buffer doc, str key) {
+    mut i32 offset = 321;
+    mut i32 length = 654;
+    if (Json.TryGet(in doc, key, ref offset, ref length) || offset != 321 || length != 654) {
+        return false;
+    }
+    buffer keyBytes = Str.ToBuffer(key);
+    if (Json.TryGetBytes(in doc, in keyBytes, ref offset, ref length) ||
+        offset != 321 || length != 654) { return false; }
+    if (Json.TryGetValidBytes(in doc, in keyBytes, ref offset, ref length) ||
+        offset != 321 || length != 654) { return false; }
+    return true;
+}
+
+public i32 Main() {
+    if (!Agree("[1,2,3]", true) || !Agree("[]", true) || !Agree("{}", true) ||
+        !Agree("[ ]", true) || !Agree("{ \t\r\n }", true) ||
+        !Agree("{\"a\":1,\"b\":2}", true) ||
+        !Agree("{ \"a\" : 1 , \"b\" : 2 }", true) ||
+        !Agree(" [ 1 , 2 , 3 ] \r\n", true) ||
+        !Agree(" [\t1\t,\t2\t,\t3\t] ", true) ||
+        !Agree(" [\r1\r,\r2\r,\r3\r] ", true) ||
+        !Agree(" [\n1\n,\n2\n,\n3\n] ", true) ||
+        !Agree("{\t\"a\"\t:\t1\t,\t\"b\"\t:\t2\t}", true) ||
+        !Agree("{\r\"a\"\r:\r1\r,\r\"b\"\r:\r2\r}", true) ||
+        !Agree("{\n\"a\"\n:\n1\n,\n\"b\"\n:\n2\n}", true) ||
+        !Agree("{\r\n\t\"arr\" \t: [ 1 ,\r\n{ \"x\" : [] } , { } ] ,\n\"e\" : [ ]\r}", true) ||
+        !Agree("[{},[],[[],{}],{ }]", true) ||
+        !Agree("true", true) || !Agree("false", true) || !Agree("null", true) ||
+        !Agree("0", true) || !Agree("-0", true) || !Agree("1.5", true) ||
+        !Agree("1e2", true) || !Agree("-1.5E+2", true) ||
+        !Agree("\"x\"", true) || !Agree("\"雪😀\"", true) ||
+        !Agree("\"\\uD83D\\uDE00\"", true) ||
+        !Agree("\"a\\\"b\\\\c\\/\\b\\f\\n\\r\\t\"", true) ||
+        !Agree("{\"\\u006b\\u0065y\":1,\"雪\":[true,false]}", true)) { return 1; }
+
+    if (!Agree("[1,]", false) || !Agree("[1, ]", false) ||
+        !Agree("[1,\t\r\n]", false) || !Agree("[1,,2]", false) ||
+        !Agree("[,,1]", false) || !Agree("[,]", false) ||
+        !Agree("{\"a\":1,}", false) || !Agree("{\"a\":1, \n}", false) ||
+        !Agree("{\"a\":1,, \"b\":2}", false) || !Agree("{,\"a\":1}", false) ||
+        !Agree("[", false) || !Agree("[1", false) || !Agree("{", false) ||
+        !Agree("{\"a\":", false) || !Agree("{\"a\":}", false) ||
+        !Agree("{\"a\":   }", false) || !Agree("{\"a\"", false) ||
+        !Agree("{\"a\"  :}", false) || !Agree("{\"a\"::1}", false) ||
+        !Agree("{\"a\" 1}", false) || !Agree("{\"a\":1 \"b\":2}", false) ||
+        !Agree("{\"a\":1,\"b\"}", false) || !Agree("[1 2]", false) ||
+        !Agree("[true,]", false) || !Agree("{\"a\":tru}", false) ||
+        !Agree("{\"a\":[1,]}", false) || !Agree("[1] x", false) ||
+        !Agree("{ } \t junk", false) || !Agree("true false", false) ||
+        !Agree("1x", false) || !Agree("\"x\" y", false) ||
+        !Agree("[] []", false) || !Agree("{}]", false) || !Agree("null,", false) ||
+        !Agree("", false) || !Agree("   ", false) ||
+        !Agree("nul", false) || !Agree("tru", false) || !Agree("fals", false) ||
+        !Agree("01", false) || !Agree("1.", false) || !Agree("1e", false) ||
+        !Agree("1e+", false) || !Agree("-", false) || !Agree("-.", false) ||
+        !Agree("\"\\q\"", false) || !Agree("\"a\nb\"", false) ||
+        !Agree("\"\\u12G4\"", false) || !Agree("\"unterminated]", false)) { return 2; }
+
+    if (!AgreeByte("[1 , 2]", 2, 32, true) || !AgreeByte("[1 , 2]", 2, 9, true) ||
+        !AgreeByte("[1 , 2]", 2, 10, true) || !AgreeByte("[1 , 2]", 2, 13, true) ||
+        !AgreeByte("{\"a\" : 1}", 4, 32, true) || !AgreeByte("{\"a\" : 1}", 4, 9, true) ||
+        !AgreeByte("{\"a\" : 1}", 4, 10, true) || !AgreeByte("{\"a\" : 1}", 4, 13, true) ||
+        !AgreeByte("[1 , 2]", 2, 11, false) || !AgreeByte("[1 , 2]", 2, 12, false) ||
+        !AgreeByte("{\"a\" : 1}", 4, 11, false) || !AgreeByte("{\"a\" : 1}", 4, 12, false) ||
+        !AgreeByte(" 1", 0, 11, false) || !AgreeByte(" 1", 0, 12, false) ||
+        !AgreeByte("1 ", 1, 11, false) || !AgreeByte("1 ", 1, 12, false) ||
+        !AgreeByte("[1 , 2]", 2, 0, false)) { return 3; }
+
+    if (!CheckTemplate("#[#1#,#2#,#\"x\"#,#[#3#,#4#]#,#{#\"a\"#:#true#,#\"b\"#:#null#}#,#false#,#-12.5e+2#]#")) {
+        return 4;
+    }
+    if (!CheckTemplate("{#\"雪😀\"#:#[#true#,#{#\"x\"#:#1#}#]#,#\"a\\u0062\"#:#2#}")) { return 5; }
+    mut u32 seed = 305419896;
+    if (!CheckRandom("#[#1#,#2#,#\"x\"#,#[#3#,#4#]#,#{#\"a\"#:#true#,#\"b\"#:#null#}#,#false#,#-12.5e+2#]#", ref seed)) {
+        return 6;
+    }
+    if (!CheckRandom("{#\"雪😀\"#:#[#true#,#{#\"x\"#:#1#}#]#,#\"a\\u0062\"#:#2#}", ref seed)) { return 7; }
+    if (!CheckDeep()) { return 8; }
+
+    buffer compact = Str.ToBuffer("{\"雪😀\":[true,false],\"a\\\"b\":{\"x\":1},\"\\u006b\\u0065y\":2,\"new\\nline\":\"ok\"}");
+    buffer spaced = Str.ToBuffer(" { \"雪😀\" : [ true , false ] , \"a\\\"b\" : { \"x\" : 1 } , \"\\u006b\\u0065y\" : 2 , \"new\\nline\" : \"ok\" }\r\n");
+    if (!Json.IsValidBytes(in compact) || !Json.IsValidBytes(in spaced) ||
+        !RefValid(in compact) || !RefValid(in spaced)) { return 9; }
+    if (!ExpectGet(in compact, "雪😀", 11, 12) ||
+        !ExpectGet(in compact, "a\"b", 31, 7) ||
+        !ExpectGet(in compact, "key", 55, 1) ||
+        !ExpectGet(in compact, "new\nline", 69, 4) ||
+        !ExpectGet(in spaced, "雪😀", 15, 16) ||
+        !ExpectGet(in spaced, "a\"b", 43, 11) ||
+        !ExpectGet(in spaced, "key", 75, 1) ||
+        !ExpectGet(in spaced, "new\nline", 93, 4)) { return 10; }
+    if (!ExpectMiss(in compact, "missing") || !ExpectMiss(in spaced, "雪") ||
+        !ExpectMiss(in compact, "new") || !ExpectMiss(in spaced, "a\"bc")) { return 11; }
+
+    buffer broken = Str.ToBuffer("{\"n\":1,\"b\":[2,]}");
+    buffer keyN = Str.ToBuffer("n");
+    buffer keyB = Str.ToBuffer("b");
+    buffer keyA = Str.ToBuffer("a");
+    mut i32 offset = 123;
+    mut i32 length = 456;
+    if (Json.TryGet(in broken, "n", ref offset, ref length) || offset != 123 || length != 456) { return 12; }
+    if (Json.TryGetBytes(in broken, in keyN, ref offset, ref length) || offset != 123 || length != 456) { return 13; }
+    if (Json.TryGetValidBytes(in broken, in keyB, ref offset, ref length) || offset != 123 || length != 456) {
+        return 14;
+    }
+    if (!Json.TryGetValidBytes(in broken, in keyN, ref offset, ref length) || offset != 5 || length != 1) {
+        return 15;
+    }
+    buffer junk = Str.ToBuffer("{\"a\":1} x");
+    offset = 77;
+    length = 88;
+    if (Json.TryGet(in junk, "a", ref offset, ref length) || offset != 77 || length != 88) { return 16; }
+    if (Json.TryGetBytes(in junk, in keyA, ref offset, ref length) || offset != 77 || length != 88) { return 17; }
+    if (!Json.TryGetValidBytes(in junk, in keyA, ref offset, ref length) || offset != 5 || length != 1) {
+        return 18;
+    }
+    mut buffer bad = Str.ToBuffer("{\"a\" : 1}");
+    bad[4] = 11;
+    offset = 44;
+    length = 55;
+    if (!AgreeByte("{\"a\" : 1}", 4, 11, false) || Json.TryGet(in bad, "a", ref offset, ref length) ||
+        offset != 44 || length != 55) { return 19; }
+    if (Json.TryGetBytes(in bad, in keyA, ref offset, ref length) || offset != 44 || length != 55) { return 20; }
+    if (Json.TryGetValidBytes(in bad, in keyA, ref offset, ref length) || offset != 44 || length != 55) {
+        return 21;
+    }
+    return 0;
+}

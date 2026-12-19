@@ -98,6 +98,11 @@ def check_io_failures(target, cwd, env):
                                     stderr=subprocess.PIPE, timeout=60, env=env)
         check(result.returncode == 1 and result.stderr == b"wc: write failed\n",
               f"wc to /dev/full: expected exit 1 and write diagnostic, got {result.returncode}: {result.stderr!r}")
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(cwd / "console"), "empty"], stdout=full,
+                                    stderr=subprocess.PIPE, timeout=60, env=env)
+        check(result.returncode == 0 and result.stderr == b"",
+              f"console empty to /dev/full: expected exit 0, got {result.returncode}: {result.stderr!r}")
 
 
 def check_bmp(path):
@@ -203,7 +208,10 @@ def suite(nifec, target, cwd, env, runner):
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"
-                          b"0truefalse\n\xe9\x9b\xaa\n", stderr="é!".encode())
+                          b"0truefalse\n\xe9\x9b\xaa\n2147483647\n9223372036854775807\n0\n0\n"
+                          b"0\n1\n9\n10\n99\n100\n999\n1000\n-1\n-9\n-10\n-99\n-100\n-999\n-1000\n"
+                          b"01910991009991000-1-9-10-99-100-999-1000\n", stderr="é!".encode())
+    app("console", "bulk", stdout=bytes(range(256)) * 8192)
     long_arg = "0123456789abcdef" * 16
     app("str_compare", "", "", "a", "b", stdout=b"str compare ok\n")
     app("str_compare", "a", "a", "b", "a ", stdout=b"str compare ok\n")
@@ -258,6 +266,8 @@ def main():
         root = Path(tmp).resolve()
         env = os.environ.copy()
         if wine:
+            for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+                env.pop(key, None)
             env["WINEDEBUG"] = "-all"
             env["LIBGL_ALWAYS_SOFTWARE"] = "1"
             env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml=")

@@ -1463,3 +1463,38 @@ Pass 56 changes:
 ## Next targets (pass 59)
 
 Evaluate compact JSON delimiter fast paths, two-digit `Numbers.FormatI64` formatting, codegen SIB indexed addressing/loop-induction bounds proofs and immediate multiply strength reduction/R15 register allocation, and allocator uninitialized/internal buffer reuse recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 59 results (compact JSON delimiter fast paths)
+
+Isolated staged-compiler benchmark (`tests/bench.py --filter json --runs 11 --warmup 2 --no-examples`, paired before/after): `json` 14.848 -> 11.823 ms (-20.4%; repeat 11.722), `jsonlit` 15.047 -> 9.629 ms (-36.0%; repeat 9.654), `jsonlookup` 9.222 -> 8.321 ms (-9.8%; repeat 8.298), `jsonstr` 4.030 -> 3.982 ms (-1.2%, noise). Outputs unchanged; binaries grew ~624-1,424 B due to compact fast-path code.
+
+Pass 59 changes:
+
+- `lib/Json.nife`: after parsing a value/container item, peek the next byte; accept compact close/comma directly, call native `Buffer.SkipJsonSpace` only for exact JSON whitespace (`0x20/0x09/0x0A/0x0D`), and reject unexpected bytes. Similar fast paths for object key/colon/value-start tokens and `FindKey` compact lookups; preserve depth 64, malformed rejection, UTF-8/escaped keys, lookup offsets and unchanged failure outputs.
+- `tests/cases/json_compact.nife`, `tests/libraries/formats.nife`: exhaustive whitespace-gap variants (including VT/FF rejection), compact/spaced containers, 64/65 nesting, malformed/trailing data, escaped/UTF-8 keys, all lookup APIs and sentinel failure checks. Linux + Windows/Wine tests passed.
+
+## Pass 60 results (two-digit FormatI64 emission)
+
+`lib/Numbers.nife` now emits two decimal digits per `/100` quotient using `tens = (r * 205) >> 11` and `ones = r - tens * 10`, preserving exact thresholds/sign/capacity/return semantics and `INT64_MIN`. Exhaustive 0..99 magic check had 0 mismatches; staged benchmark `i64fmt` 8.921 -> 6.540 ms (-26.7%), output `566513766` identical, binary 2,952 -> 3,288 B (+336 B). `tests/cases/number_format_oracle.nife` adds LCG/boundary/powers-of-ten/min-max naive reference checks and capacity/sentinel tests; Linux + Windows/Wine `text.nife` and oracle passed.
+
+## Next targets (pass 61)
+
+Evaluate SIB indexed buffer access, multiply strength reduction, console formatting/stdout fast path, allocator uninitialized reuse and R15 fifth loop register; record accepted/rejected measurements before publishing.
+
+## Pass 61 results (SIB indexed access and multiply strength)
+
+- `src/codegen/x64.{h,cpp}`: added shared ModRM+SIB helper and indexed load/store encoders (32/64-bit and byte widths, scale support prepared, REX W/R/X/B with forced REX for low-byte registers, RBP/R13 disp0 forced disp8, index RSP rejected while R12 index allowed); preserved pass-56 `movLoadIndexed8` wrapper.
+- `src/codegen/codegen.cpp`: `emitInlineBufferAccess` now uses indexed load/store directly (removes `add R11,buffer` per access); integer multiply by immediate strength-reduces 0→xor, 1→noop, -1→neg, positive power-of-two→shift, falling back to `imulImm`.
+- Tests: `tests/unit/binary_tests.cpp` exact encoder byte assertions (bases RSP/R12/RBP/R13, indexes, disp boundaries, low-byte registers), `sib_registers.nife`, `multiply_immediates.nife`; Linux/Windows/Wine focused cases passed; selected fixture checks showed buffer 8.477→7.961 ms, image 2.864→2.704 ms, endian 9.496→9.343 ms, binaries smaller 16–32 B on non-console fixtures (combined after pass62 offsets).
+- Deferred: canonical loop-induction bounds proofs and R15 fifth loop register (designs complete, later pass).
+
+## Pass 62 results (two-digit console formatting and stdout fast path)
+
+- `src/codegen/runtime_io.cpp`: decimal conversion now emits two digits per `/100` quotient using exact `(r * 205) >> 11` tens split with arithmetic ASCII pair generation (no 400-byte table); `print` uses an aligned frameless stack buffer (40 B Linux / 72 B Windows incl. shadow); `$Io.Stdout` is a dedicated lean write helper (Linux leaf syscall loop, Windows frame with shadow), preserving EINTR, partial-write, zero-length no-syscall, immediate error behavior and no cross-call buffering. `io` routes stdout buffer writes through the helper while File/Stderr stay generic.
+- Tests: `tests/apps/console.nife` + `tests/applications.py` exact 211-byte formatted parity, 2 MiB bulk stdout parity, empty writes, closed-pipe immediate false/exit 10, `/dev/full` error and empty-console success, `native_flush`; Linux + Wine applications suites passed.
+- Benchmarks: arithmetic variant `intfmt` 48.619→46.815 ms (-3.7% wall; user instructions -35.8%, user cycles -28.6%), binary 1,264→1,456 B (+192 B). The earlier 400-byte table variant gave 4.8% wall but +496 B to every numeric-console binary and was replaced for size efficiency. Accepted as near-threshold improvement on the largest fixture (48 ms, mostly fixed syscall floor).
+- Combined passes 59-62 final comparison vs pass 56-58 baseline (`p56-58-cand` -> `p59-62-final`, 7 runs after 2 warmups): all outputs matched; aggregate runtime 555.765 -> 550.086 ms (-1.0%); target gains `json` -12.7%, `jsonlit` -33.6%, `jsonlookup` -14.0%, `i64fmt` -27.9%, `intfmt` -3.2%; binary +6,784 B across suite from compact JSON code + console fast paths (offset partially by SIB/multiply shrink). Full non-GPU CTest 10/10 passed.
+
+## Next targets (pass 63)
+
+Evaluate allocator unsafe-gated uninitialized allocation + two medium/large cache slots, R15 fifth loop register, canonical loop-induction bounds elimination, and remaining media/example optimizations recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

@@ -31,3 +31,9 @@ Do not edit `tests/libraries/text.nife` (pass 58 owns it concurrently), runtime,
 ## Verification
 
 - Conductor integrates docs, full CTest, benchmark, packaging/publish.
+
+## Results
+
+- Landed two-digit pair emission in `Numbers.FormatI64` (`remaining / 100`, exact `(r*205)>>11` tens split), preserving exact boundaries/sign/capacity/sentinels/INT64_MIN.
+- Exhaustive pair formula check 0 mismatches; new `number_format_oracle.nife` covers LCG/boundaries/powers-of-ten/min-max/offset/capacity/sentinels; Linux + Windows/Wine text/oracle passed.
+- Benchmark `i64fmt` 8.921 -> 6.540 ms (-26.7%), stdout identical, binary +336 B.

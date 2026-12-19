@@ -30,13 +30,13 @@ void Assembler::u32(std::uint32_t v) {
     for (int i = 0; i < 4; ++i) u8(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
-void Assembler::rex(bool w, bool r, bool x, bool b) {
+void Assembler::rex(bool w, bool r, bool x, bool b, bool force) {
     std::uint8_t v = 0x40;
     if (w) v |= 0x08;
     if (r) v |= 0x04;
     if (x) v |= 0x02;
     if (b) v |= 0x01;
-    if (v != 0x40) u8(v);
+    if (v != 0x40 || force) u8(v);
 }
 
 void Assembler::modrmReg(int regField, int rmField) {
@@ -55,6 +55,19 @@ void Assembler::modrmMem(int regField, Reg base, std::int32_t disp) {
     } else if (mod == 2) {
         u32(static_cast<std::uint32_t>(disp));
     }
+}
+
+void Assembler::modrmSib(int regField, Reg base, Reg index, int scaleBits, std::int32_t disp) {
+    if (index == Reg::RSP) throw std::runtime_error("x64 SIB index cannot be RSP");
+    const int b = regNum(base);
+    const int i = regNum(index);
+    int mod = 2;
+    if (disp == 0 && (b & 7) != 5) mod = 0;
+    else if (disp >= -128 && disp <= 127) mod = 1;
+    u8(static_cast<std::uint8_t>((mod << 6) | ((regField & 7) << 3) | 4));
+    u8(static_cast<std::uint8_t>((scaleBits << 6) | ((i & 7) << 3) | (b & 7)));
+    if (mod == 1) u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
+    else if (mod == 2) u32(static_cast<std::uint32_t>(disp));
 }
 
 void Assembler::patchU32(std::uint32_t offset, std::uint32_t v) {
@@ -243,20 +256,48 @@ void Assembler::movLoad8(Reg dst, Reg base, std::int32_t disp) {
 }
 
 void Assembler::movLoadIndexed8(Reg dst, Reg base, std::int32_t disp, Reg index) {
+    movLoad8Indexed(dst, base, index, disp);
+}
+
+void Assembler::movLoadIndexed(Reg dst, Reg base, Reg index, std::int32_t disp, bool is64) {
     const int d = regNum(dst);
     const int b = regNum(base);
     const int i = regNum(index);
-    if ((i & 7) == 4) throw std::runtime_error("x64 SIB index cannot be RSP");
-    rex(false, (d & 8) != 0, (i & 8) != 0, (b & 8) != 0);
+    if (index == Reg::RSP) throw std::runtime_error("x64 SIB index cannot be RSP");
+    rex(is64, (d & 8) != 0, (i & 8) != 0, (b & 8) != 0);
+    u8(0x8B);
+    modrmSib(d, base, index, 0, disp);
+}
+
+void Assembler::movStoreIndexed(Reg src, Reg base, Reg index, std::int32_t disp, bool is64) {
+    const int s = regNum(src);
+    const int b = regNum(base);
+    const int i = regNum(index);
+    if (index == Reg::RSP) throw std::runtime_error("x64 SIB index cannot be RSP");
+    rex(is64, (s & 8) != 0, (i & 8) != 0, (b & 8) != 0);
+    u8(0x89);
+    modrmSib(s, base, index, 0, disp);
+}
+
+void Assembler::movLoad8Indexed(Reg dst, Reg base, Reg index, std::int32_t disp) {
+    const int d = regNum(dst);
+    const int b = regNum(base);
+    const int i = regNum(index);
+    if (index == Reg::RSP) throw std::runtime_error("x64 SIB index cannot be RSP");
+    rex(false, (d & 8) != 0, (i & 8) != 0, (b & 8) != 0, d >= 4 && d < 8);
     u8(0x0F);
     u8(0xB6);
-    int mod = 2;
-    if (disp == 0 && (b & 7) != 5) mod = 0;
-    else if (disp >= -128 && disp <= 127) mod = 1;
-    u8(static_cast<std::uint8_t>((mod << 6) | ((d & 7) << 3) | 4));
-    u8(static_cast<std::uint8_t>(((i & 7) << 3) | (b & 7)));
-    if (mod == 1) u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
-    else if (mod == 2) u32(static_cast<std::uint32_t>(disp));
+    modrmSib(d, base, index, 0, disp);
+}
+
+void Assembler::movStore8Indexed(Reg src, Reg base, Reg index, std::int32_t disp) {
+    const int s = regNum(src);
+    const int b = regNum(base);
+    const int i = regNum(index);
+    if (index == Reg::RSP) throw std::runtime_error("x64 SIB index cannot be RSP");
+    rex(false, (s & 8) != 0, (i & 8) != 0, (b & 8) != 0, s >= 4 && s < 8);
+    u8(0x88);
+    modrmSib(s, base, index, 0, disp);
 }
 
 void Assembler::movStore8(Reg src, Reg base, std::int32_t disp) {

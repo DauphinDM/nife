@@ -79,4 +79,8 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 - Pass 56 landed native Base64/Hex codec large-path helpers and SIB byte map loads; `base64` 26.20 -> 14.04 ms (-46.4%), `hex` 19.20 -> 10.96 ms (-42.9%), small paths preserved.
 - Pass 57 landed direct pixel/audio loops and literal-scale `Mix` in examples; landscape ~-27%, tone -43.2%, artifacts byte-identical.
 - Pass 58 landed Path `ExtensionStart` reverse scan and exact `2^-53` reciprocal in Noise/Random; `path` 18.15 -> 10.73 ms (-40.9%), terrain -2.9%, exact bits verified. Combined suite 585.4 -> 557.5 ms (-4.8%), bytes -5,264 B; CTest 10/10.
-- Remaining top items: compact JSON delimiters, two-digit I64 formatting, SIB indexed codegen/loop-induction bounds, immediate multiply strength reduction/R15 register, and allocator/media reuse recorded below.
+- Pass 59 landed compact JSON delimiter fast paths; `json` -12.7%, `jsonlit` -33.6%, `jsonlookup` -14.0%.
+- Pass 60 landed two-digit `Numbers.FormatI64` emission; `i64fmt` 9.08 -> 6.55 ms (-27.9%), exact boundary/oracle tests.
+- Pass 61 landed SIB indexed buffer accesses and multiply strength reductions (buffer/image/endian wins, smaller non-console code); unit encoder byte tests.
+- Pass 62 landed arithmetic two-digit Console formatting + lean `$Io.Stdout` fast path; `intfmt` ~-3.7% wall (user cycles -29%), exact console/bulk/pipe/error tests. Combined 59-62 aggregate 555.8 -> 550.1 ms, CTest 10/10.
+- Remaining top items: allocator uninitialized reuse + two slots, R15 fifth loop register, loop-induction bounds elimination, and media/example wins recorded below.

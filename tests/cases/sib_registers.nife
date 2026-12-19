@@ -1,0 +1,59 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 SibBases() {
+    mut buffer b0 = Buffer.New(8);
+    mut buffer b1 = Buffer.New(8);
+    mut buffer b2 = Buffer.New(8);
+    mut buffer b3 = Buffer.New(8);
+    mut buffer b4 = Buffer.New(8);
+    mut i32 i = 0;
+    while (i < 4) {
+        b0[0] = 11;
+        Buffer.Write32(ref b0, 4, 1111);
+        if (b0[0] != 11) { return 1; }
+        if (Buffer.Read32(in b0, 4) != 1111) { return 2; }
+        b1[0] = 22;
+        Buffer.Write32(ref b1, 4, 2222);
+        if (b1[0] != 22) { return 3; }
+        if (Buffer.Read32(in b1, 4) != 2222) { return 4; }
+        b2[0] = 33;
+        Buffer.Write32(ref b2, 4, 3333);
+        if (b2[0] != 33) { return 5; }
+        if (Buffer.Read32(in b2, 4) != 3333) { return 6; }
+        b3[0] = 44;
+        Buffer.Write32(ref b3, 4, 4444);
+        if (b3[0] != 44) { return 7; }
+        if (Buffer.Read32(in b3, 4) != 4444) { return 8; }
+        b4[0] = 55;
+        if (b4[0] != 55) { return 9; }
+        i += 1;
+    }
+    b0[0] = 61;
+    Buffer.Write32(ref b0, 4, 6161);
+    if (b0[0] != 61) { return 10; }
+    if (Buffer.Read32(in b0, 4) != 6161) { return 11; }
+    b1[0] = 62;
+    Buffer.Write32(ref b1, 4, 6262);
+    if (b1[0] != 62) { return 12; }
+    if (Buffer.Read32(in b1, 4) != 6262) { return 13; }
+    b2[0] = 63;
+    Buffer.Write32(ref b2, 4, 6363);
+    if (b2[0] != 63) { return 14; }
+    if (Buffer.Read32(in b2, 4) != 6363) { return 15; }
+    b3[0] = 64;
+    Buffer.Write32(ref b3, 4, 6464);
+    if (b3[0] != 64) { return 16; }
+    if (Buffer.Read32(in b3, 4) != 6464) { return 17; }
+    Buffer.Write32(ref b4, 4, 6565);
+    if (b4[0] != 55) { return 18; }
+    if (Buffer.Read32(in b4, 4) != 6565) { return 19; }
+    return 0;
+}
+
+public i32 Main() {
+    i32 result = SibBases();
+    if (result != 0) { return result; }
+    return 0;
+}

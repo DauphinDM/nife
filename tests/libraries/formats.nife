@@ -414,5 +414,45 @@ public i32 Main() {
         Csv.Count("\"a\"\r") != -1 || Csv.Count("\"a\"b") != -1) { return 150; }
     if (Buffer.CsvCount(in binRow) != 3 || Buffer.CsvField(in binRow, -1, ref data) != -1 ||
         Buffer.CsvField(in binRow, 2, ref data) != 2 || data[0] != 128 || data[1] != 255) { return 151; }
+    if (!Json.IsValid("{\"a\":[1,{\"b\":true},{}],\"雪\":[]}") ||
+        !Json.IsValid("{ \t\"a\" : [\r\n1 ,\t{ \"b\" : true } , { } ] , \"雪\" : [ ] \n}") ||
+        !Json.IsValid("[1,2,{\"a\":3},\"x\",[],{}]") ||
+        !Json.IsValid("[\t1 ,\r\n2\t,\n{\"a\"\t:\r3}]")) { return 159; }
+    if (Json.IsValid("[1, 2,]") || Json.IsValid("[1,,2]") || Json.IsValid("{\"a\":1,}") ||
+        Json.IsValid("{\"a\":}") || Json.IsValid("{\"a\": }") || Json.IsValid("[1] x") ||
+        Json.IsValid("{} \t junk")) { return 160; }
+    buffer compactDoc = Str.ToBuffer("{\"n\":1,\"雪\":2,\"b\":[3,4]}");
+    if (!Json.IsValidBytes(in compactDoc) ||
+        !Json.TryGet(in compactDoc, "n", ref offset, ref length) || offset != 5 || length != 1 ||
+        !Json.TryGet(in compactDoc, "雪", ref offset, ref length) || offset != 13 || length != 1 ||
+        !Json.TryGet(in compactDoc, "b", ref offset, ref length) || offset != 19 || length != 5) {
+        return 152;
+    }
+    buffer keyZ = Str.ToBuffer("z");
+    offset = 321;
+    length = 654;
+    if (Json.TryGet(in compactDoc, "z", ref offset, ref length) || offset != 321 || length != 654) {
+        return 153;
+    }
+    if (Json.TryGetBytes(in compactDoc, in keyZ, ref offset, ref length) || offset != 321 || length != 654) {
+        return 154;
+    }
+    if (Json.TryGetValidBytes(in compactDoc, in keyZ, ref offset, ref length) ||
+        offset != 321 || length != 654) { return 155; }
+    buffer spacedDoc = Str.ToBuffer(" {\n\t\"n\" \t: \r1 ,\n\"雪\" : [ 3 , 4 ] }");
+    if (!Json.IsValidBytes(in spacedDoc) ||
+        !Json.TryGetValidBytes(in spacedDoc, in keyN, ref offset, ref length) || offset != 12 || length != 1 ||
+        !Json.TryGet(in spacedDoc, "雪", ref offset, ref length) || offset != 24 || length != 9) {
+        return 156;
+    }
+    buffer compactBad = Str.ToBuffer("{\"n\":1,\"b\":[2,]}");
+    offset = 123;
+    length = 456;
+    if (Json.TryGet(in compactBad, "n", ref offset, ref length) || offset != 123 || length != 456) {
+        return 157;
+    }
+    if (Json.TryGetBytes(in compactBad, in keyN, ref offset, ref length) || offset != 123 || length != 456) {
+        return 158;
+    }
     return 0;
 }
