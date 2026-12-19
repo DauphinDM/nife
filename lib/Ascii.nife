@@ -14,15 +14,4 @@ public bool IsHexDigit(i32 c) => IsDigit(c) || (c >= 65 && c <= 70) || (c >= 97 
 public i32 ToLower(i32 c) => IsUpper(c) ? c + 32 : c;
 public i32 ToUpper(i32 c) => IsLower(c) ? c - 32 : c;
 
-public bool EqualsIgnoreCase(str left, str right) {
-    i32 size = Str.Length(left);
-    if (size != Str.Length(right)) { return false; }
-    buffer a = Str.ToBuffer(left);
-    buffer b = Str.ToBuffer(right);
-    mut i32 i = 0;
-    while (i < size) {
-        if (ToLower(a[i]) != ToLower(b[i])) { return false; }
-        i += 1;
-    }
-    return true;
-}
+public bool EqualsIgnoreCase(str left, str right) => Str.EqualIgnoreCase(left, right);

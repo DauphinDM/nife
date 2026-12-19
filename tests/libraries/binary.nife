@@ -143,5 +143,56 @@ public i32 Main() {
     if (Base64.TryDecode(in b64capacity, ref tiny) != -1 || tiny[0] != 81) { return 34; }
     buffer hexcapacity = Bytes.FromString("00112233");
     if (Hex.TryDecode(in hexcapacity, ref tiny) != -1 || tiny[0] != 81) { return 35; }
+    buffer cmpA = Bytes.FromString("abc");
+    buffer cmpB = Bytes.FromString("abd");
+    buffer cmpShort = Bytes.FromString("ab");
+    buffer cmpLong = Bytes.FromString("abcd");
+    mut buffer zeroA = Buffer.New(3);
+    mut buffer zeroB = Buffer.New(3);
+    zeroA[1] = 7;
+    zeroB[1] = 8;
+    if (Bytes.Compare(in cmpA, in cmpA) != 0 || Bytes.Compare(in cmpA, in cmpB) != -1 ||
+        Bytes.Compare(in cmpB, in cmpA) != 1 || Bytes.Compare(in cmpShort, in cmpA) != -1 ||
+        Bytes.Compare(in cmpA, in cmpShort) != 1 || Bytes.Compare(in cmpA, in cmpLong) != -1 ||
+        Bytes.Compare(in zeroA, in zeroB) != -1 || Bytes.Compare(in zeroB, in zeroA) != 1 ||
+        Bytes.Compare(in zeroA, in zeroA) != 0) { return 36; }
+    mut buffer wordA = Buffer.New(12);
+    mut buffer wordB = Buffer.New(12);
+    mut buffer wordC = Buffer.New(12);
+    mut buffer wordShort = Buffer.New(8);
+    mut buffer wordHighA = Buffer.New(12);
+    mut buffer wordHighB = Buffer.New(12);
+    mut i32 wi = 0;
+    while (wi < 12) {
+        wordA[wi] = 65;
+        wordB[wi] = 65;
+        wordC[wi] = 65;
+        wordHighA[wi] = 65;
+        wordHighB[wi] = 65;
+        if (wi < 8) { wordShort[wi] = 65; }
+        wi += 1;
+    }
+    wordA[3] = 1;
+    wordB[3] = 2;
+    wordC[3] = 2;
+    if (Bytes.Compare(in wordA, in wordB) != -1 || Bytes.Compare(in wordB, in wordA) != 1 ||
+        Bytes.Compare(in wordB, in wordC) != 0) { return 37; }
+    wordA[3] = 65;
+    wordB[3] = 65;
+    wordC[3] = 65;
+    wordA[10] = 1;
+    wordB[10] = 2;
+    if (Bytes.Compare(in wordA, in wordB) != -1 || Bytes.Compare(in wordShort, in wordB) != -1 ||
+        Bytes.Compare(in wordB, in wordShort) != 1) { return 38; }
+    wordHighA[0] = 127;
+    wordHighB[0] = 128;
+    if (Bytes.Compare(in wordHighA, in wordHighB) != -1 ||
+        Bytes.Compare(in wordHighB, in wordHighA) != 1) { return 39; }
+    wordHighA[0] = 65;
+    wordHighB[0] = 65;
+    wordHighA[9] = 127;
+    wordHighB[9] = 128;
+    if (Bytes.Compare(in wordHighA, in wordHighB) != -1 ||
+        Bytes.Compare(in wordHighB, in wordHighA) != 1) { return 40; }
     return 0;
 }

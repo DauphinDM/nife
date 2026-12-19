@@ -333,3 +333,28 @@ Pass 9 changes:
 - `Numbers.ParseI64`/`ParseI32` and `Ascii.EqualsIgnoreCase` copy avoidance / buffer overloads.
 - Base64 small-input table setup tradeoff, grouped Hex encode, and revisit `lib/Base64.nife` code size.
 - Continue measure, CTest, optional GPU, package, review, publish.
+
+## Pass 10 results (word buffer compare and zero-copy ASCII-fold compare)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries, current is pass 10. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `ascii` (100k 240-byte case-insensitive compares) | 1333.104 ms | 25.308 ms | -98% |
+| `bytescompare` (100 1MB compares) | 442.292 ms | 9.317 ms | -98% |
+
+Pass 10 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: added `Buffer.Compare` and `Str.EqualIgnoreCase` builtins. `Buffer.Compare` reads buffer length headers and compares 8-byte words with `cmp` against memory while both sides have at least eight bytes, then falls back to a byte loop for the tail or first differing word; byte ordering is unsigned and length ordering matches the old library. `Str.EqualIgnoreCase` copies both argument pointers before folding only `A`–`Z` to lowercase and comparing bytes until matching NUL; punctuation and non-ASCII bytes are untouched.
+- `lib/Bytes.nife`: `Compare` delegates directly to `Buffer.Compare`.
+- `lib/Ascii.nife`: `EqualsIgnoreCase` delegates to `Str.EqualIgnoreCase`, removing both `Str.ToBuffer` copies per call.
+- `lib/README.md`: documented both builtins and updated `Ascii`/`Bytes` rows; `src/README.md` and `tests/README.md` updated.
+- `tests/libraries/binary.nife`: `Bytes.Compare` short ordering/prefix/zero-byte cases plus >=8-byte word-loop cases for unequal first word, mismatch in a later word, unsigned high-bit ordering (127 vs 128), and 8-byte equal-prefix length mismatch; `tests/libraries/text.nife`: punctuation boundary cases (`[`/`{`, `_`/`?`, `@`/`` ` ``), case folding, and length mismatch checks.
+- `tests/bench/ascii.nife`, `tests/bench/bytescompare.nife`, `tests/bench.py`: reproducible fixtures added.
+
+## Next targets (pass 11)
+
+- Renderer scratch buffer reuse in `examples/vulkan_scene.nife` (`BuildPush`/matrix scratch) and `lib/Vulkan.nife` `Frame` transient buffers.
+- `Numbers.ParseI64`/`ParseI32` and `Path`/`Ini` copy avoidance or range helpers; consider `Str.Find` first-byte/word skip for long text.
+- Optional `Bytes.Copy`/`Move` word-copy builtins and `Base64` small-input table setup strategy; grouped Hex encode.
+- Continue measure, full tests, package, review, publish.

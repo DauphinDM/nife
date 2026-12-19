@@ -16,6 +16,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Str.ByteAt(s, index)` | Byte value at `index`; `s[index]` is shorthand. |
 | `Str.ToBuffer(s) -> buffer` | Copy all bytes of `s` into a new owned buffer without a NUL terminator. Linear time. |
 | `Str.StartsWith(s, prefix)`, `Str.EndsWith(s, suffix)` | Compare a byte prefix/suffix without copying either string. |
+| `Str.EqualIgnoreCase(a, b)` | Compare ASCII letters case-insensitively without copying either string; non-ASCII bytes must match exactly. |
 | `Str.Find(s, part, offset) -> i32` | First byte index of `part` in `s` at or after `offset`, or `-1` when missing or `offset` is negative/out of range. An empty `part` returns a valid `offset`. |
 | `s == t`, `s != t` | Compare string contents. |
 
@@ -29,6 +30,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Buffer.Length(in b)` | Length in bytes. |
 | `Buffer.Pointer(in b)` | Return the data address as `u64`, for storing in native structs or passing through raw pointers. Keep the buffer alive while native code uses the address. |
 | `Buffer.Find(in b, part, offset) -> i32` | First byte index of a `str` `part` in the buffer at or after `offset`, or `-1`; never copies the pattern. |
+| `Buffer.Compare(in a, in b) -> i32` | Lexicographic byte comparison returning `-1`, `0`, or `1`, using 8-byte word comparisons while both buffers have at least eight bytes left. |
 | `Buffer.ReadByte(in b, i)`, `Buffer.WriteByte(ref b, i, value)` | Read or write one byte. `b[i]` and `b[i] = value` are shorthand; writes keep the low 8 bits. |
 | `Buffer.Read32(in b, i)`, `Buffer.Write32(ref b, i, value)` | Read or write a 32-bit value at byte offset `i`. |
 
@@ -104,7 +106,7 @@ Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(t
 
 | Module | Public operations |
 | --- | --- |
-| `Ascii` | `IsAscii`, `IsControl`, `IsPrintable`, `IsSpace`, `IsDigit`, `IsLower`, `IsUpper`, `IsLetter`, `IsAlphaNumeric`, `IsHexDigit` classify an `i32` code unit. `ToLower`/`ToUpper` change ASCII letters; `EqualsIgnoreCase(str, str)` compares ASCII case-insensitively. |
+| `Ascii` | `IsAscii`, `IsControl`, `IsPrintable`, `IsSpace`, `IsDigit`, `IsLower`, `IsUpper`, `IsLetter`, `IsAlphaNumeric`, `IsHexDigit` classify an `i32` code unit. `ToLower`/`ToUpper` change ASCII letters; `EqualsIgnoreCase(str, str)` compares ASCII case-insensitively via zero-copy `Str.EqualIgnoreCase`. |
 | `Utf8` | `Width(scalar)` returns 1–4 code units or `-1` for invalid scalars. `Decode(in data, offset, ref scalar)` returns bytes consumed or `-1`; it rejects overlong forms, surrogates and values above U+10FFFF. `Encode(ref data, offset, scalar)` writes at the offset and returns bytes written or `-1`. `Count(in data)` returns code points or `-1`; `Validate(in data)` is its boolean form. |
 | `Text` | `StartsWith`/`EndsWith`, `Find(in buffer, part, offset) -> i32` (first byte index or `-1`, via zero-copy `Buffer.Find`), `IndexOf(str, str)` (via `Str.Find`), `Trim(in buffer) -> buffer` (trims spaces and tab/line-break whitespace), and `Replace(in buffer, part, replacement, ref output) -> i32` (non-overlapping replacements; bytes written or `-1` for an empty part or short output). |
 | `Numbers` | `ParseI64(str, ref i64)` and `ParseI32(str, ref i32)` accept an optional `+`/`-` and ASCII digits, check the destination range, and leave the output unchanged on failure. `FormatI64`/`FormatI32` write decimal digits at an offset without a terminator and return bytes written or `-1`. |
@@ -137,7 +139,7 @@ Vector and quaternion operations take and return scalar components rather than s
 
 | Module | Public operations |
 | --- | --- |
-| `Bytes` | `FromString(str) -> buffer` copies the exact UTF-8 bytes without a terminator. `Copy(in source, start, ref dest, offset, count)`, overlap-safe `Move(ref data, start, offset, count)`, `Slice(in source, start, count) -> buffer` (empty on invalid range), and `Compare(in left, in right) -> i32` (`-1`, `0`, or `1`). |
+| `Bytes` | `FromString(str) -> buffer` copies the exact UTF-8 bytes without a terminator. `Copy(in source, start, ref dest, offset, count)`, overlap-safe `Move(ref data, start, offset, count)`, `Slice(in source, start, count) -> buffer` (empty on invalid range), and `Compare(in left, in right) -> i32` (`-1`, `0`, or `1`, delegating to word-at-a-time `Buffer.Compare`). |
 | `Endian` | `TryRead16`/`TryRead32`/`TryRead64(in data, offset, bool littleEndian, ref value)` read unsigned integers with bounds checks; `Write16`/`Write32`/`Write64` write them. Invalid offsets or an out-of-range 16-bit value return `false` without writing. |
 | `Hex` | `Encode(in data) -> buffer` writes lowercase hexadecimal; `TryDecode(in text, ref dest) -> i32` accepts upper or lower case, requires an even number of digits, returns bytes decoded or `-1` (validation happens before writing). |
 | `Base64` | RFC 4648 standard alphabet with mandatory `=` padding, no whitespace or URL-safe variant. `Encode(in data) -> buffer`; `TryDecode(in text, ref dest) -> i32` returns bytes decoded or `-1` for invalid length, noncanonical padding bits, invalid characters or short output. Empty input decodes to 0 bytes. |

@@ -372,6 +372,102 @@ void endsWith(x64::Assembler& a, Target target) {
     leaveFrame(a);
 }
 
+void bufferCompare(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto wordLoop = a.newLabel();
+    const auto byteLoop = a.newLabel();
+    const auto doneTail = a.newLabel();
+    const auto zero = a.newLabel();
+    const auto less = a.newLabel();
+    const auto greater = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.movLoad(R8, R10, -8, true);
+    a.movLoad(R9, R11, -8, true);
+    a.bind(wordLoop);
+    a.cmpImm(R8, 8, true);
+    a.jccLabel(Cond::B, byteLoop);
+    a.cmpImm(R9, 8, true);
+    a.jccLabel(Cond::B, byteLoop);
+    a.movLoad(RAX, R10, 0, true);
+    a.cmpRrMem(RAX, R11, 0, true);
+    a.jccShortLabel(Cond::NE, byteLoop);
+    a.lea(R10, R10, 8);
+    a.lea(R11, R11, 8);
+    a.subImm(R8, 8, true);
+    a.subImm(R9, 8, true);
+    a.jmpShortLabel(wordLoop);
+    a.bind(byteLoop);
+    a.testRr(R8, true);
+    a.jzLabel(doneTail);
+    a.testRr(R9, true);
+    a.jzLabel(doneTail);
+    a.movLoad8(RAX, R10, 0);
+    a.movLoad8(RDX, R11, 0);
+    a.cmpRr(RAX, RDX, false);
+    a.jccShortLabel(Cond::B, less);
+    a.jccShortLabel(Cond::A, greater);
+    a.incR(R10, true);
+    a.incR(R11, true);
+    a.subImm(R8, 1, true);
+    a.subImm(R9, 1, true);
+    a.jmpShortLabel(byteLoop);
+    a.bind(doneTail);
+    a.cmpRr(R8, R9, true);
+    a.jccShortLabel(Cond::E, zero);
+    a.jccShortLabel(Cond::B, less);
+    a.bind(greater);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(less);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+    a.bind(zero);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void equalIgnoreCase(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto loop = a.newLabel();
+    const auto noFoldA = a.newLabel();
+    const auto noFoldB = a.newLabel();
+    const auto yes = a.newLabel();
+    const auto no = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.bind(loop);
+    a.movLoad8(RAX, R10, 0);
+    a.movLoad8(R8, R11, 0);
+    a.cmpImm(RAX, 65, false);
+    a.jccLabel(Cond::L, noFoldA);
+    a.cmpImm(RAX, 90, false);
+    a.jccLabel(Cond::G, noFoldA);
+    a.addImm(RAX, 32, false);
+    a.bind(noFoldA);
+    a.cmpImm(R8, 65, false);
+    a.jccLabel(Cond::L, noFoldB);
+    a.cmpImm(R8, 90, false);
+    a.jccLabel(Cond::G, noFoldB);
+    a.addImm(R8, 32, false);
+    a.bind(noFoldB);
+    a.cmpRr(RAX, R8, false);
+    a.jccLabel(Cond::NE, no);
+    a.testRr(RAX, false);
+    a.jzLabel(yes);
+    a.incR(R10, true);
+    a.incR(R11, true);
+    a.jmpShortLabel(loop);
+    a.bind(yes);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(no);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
 void findSearch(x64::Assembler& a) {
     const auto searchLoop = a.newLabel();
     const auto compareLoop = a.newLabel();
@@ -582,6 +678,10 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         stringFind(a, target);
     } else if (symbol == "$Buffer.Find") {
         bufferFind(a, target);
+    } else if (symbol == "$Buffer.Compare") {
+        bufferCompare(a, target);
+    } else if (symbol == "$Str.EqualIgnoreCase") {
+        equalIgnoreCase(a, target);
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {
         compareStrings(a, target, symbol == "$Str.Equal");
     } else {
