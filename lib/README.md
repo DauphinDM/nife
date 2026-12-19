@@ -12,8 +12,8 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | --- | --- |
 | `Args.Count()` | Number of arguments after the executable. |
 | `Args.Get(index)` | Argument at a zero-based index, or `""` when out of range. |
-| `Str.Length(s)` | Byte length of a string. |
-| `Str.ByteAt(s, index)` | Byte value at `index`; `s[index]` is shorthand. |
+| `Str.Length(s)` | Byte length of a string. Compile-time locals bound to string literals and immutable copies fold to an immediate; other values use page-safe SSE2 scanning. |
+| `Str.ByteAt(s, index)` | Byte value at `index`; `s[index]` is shorthand. Constant index on a tracked immutable literal local folds to an immediate; other values use runtime bounds checking. |
 | `Str.LastByte(s, start, end, byteA, byteB) -> i32`, `Str.LastNotByte(...) -> i32` | Last index in `[start, end)` equal to either low byte value (`LastByte`) or different from both (`LastNotByte`), else `-1`; invalid or reversed bounds return `-1` without reading. Validates bounds against `Str.Length` and scans backward in 16-byte SSE2 blocks with a scalar tail. |
 | `Str.ToBuffer(s) -> buffer` | Copy all bytes of `s` into a new owned buffer without a NUL terminator, using 16-byte SSE2 blocks, 8-byte words, and a byte tail. Linear time. |
 | `Str.StartsWith(s, prefix)`, `Str.EndsWith(s, suffix)` | Compare a byte prefix/suffix without copying either string. Uses page-safe SSE2 16-byte blocks with NUL-mask checks and a scalar byte fallback near page boundaries. |
@@ -58,6 +58,7 @@ Byte and 32-bit accesses are bounds-checked and exit with status `101` if the in
 | --- | --- |
 | `F32.Bits(value) -> u32`, `F32.FromBits(bits) -> f32` | Copy raw IEEE-754 single-precision bits between `f32` and `u32`. |
 | `F64.Bits(value) -> u64`, `F64.FromBits(bits) -> f64` | Copy raw IEEE-754 double-precision bits between `f64` and `u64`. |
+| `F64.Sqrt(value) -> f64`, `F64.Abs(value) -> f64` | Hardware double-precision square root (`sqrtsd`) and sign-bit clear; preserve IEEE edge/NaN behavior at the instruction level. `Math.Sqrt` adds legacy nonfinite handling and `Math.Abs` delegates to `F64.Abs`. |
 
 Unlike `as`, these functions do not convert the numeric value; they preserve the exact bit pattern. They are useful for writing float data into a `buffer` for native APIs.
 
@@ -80,7 +81,7 @@ On Linux, `SIGPIPE` is ignored at startup so writes to a closed pipe return fail
 
 - **Bindings and scope.** Locals are immutable unless declared `mut` (`mut i32 count = 0;`). Parameters are immutable; use a `ref` parameter to change a scalar through a call. A local is visible until the end of its `{ ... }` block or control-flow body. Shadowing an enclosing local is an error, though sibling blocks can reuse a name.
 - **Numbers.** `i32`, `i64`, `u32`, `u64`, `f32`, and `f64` are distinct types. There are no implicit conversions. Use `value as i64` or `angle as f32`. Integer casts truncate or extend according to the source type. Float-to-integer casts truncate toward zero, clamp to the destination range, and turn NaN into zero. Floating-point literals default to `f64` when there is no expected type; integers default to `i32`.
-- **Floating point.** Floats support decimal and exponent literals, unary `+` and `-`, `+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=`, and comparisons, including IEEE NaN behavior. Integer-only operators such as `%`, bitwise operators, and shifts are rejected on floats.
+- **Floating point.** Floats support decimal and exponent literals, unary `+` and `-`, `+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=`, and comparisons, including IEEE NaN behavior. Negative literals fold at compile time to sign-XOR immediates, dynamic negation uses a sign-bit toggle, and division by an exact normal power-of-two literal lowers to reciprocal multiplication with identical IEEE results; non-power divisors and edge cases remain exact. Integer-only operators such as `%`, bitwise operators, and shifts are rejected on floats.
 - **Buffers and ownership.** A `buffer` variable owns its allocation. Assigning it to another owner in the same scope, or returning it, moves ownership; using it after a move is a compile error. Buffers cannot be reassigned or discarded as expression statements. They are released at scope exit, including on `return`, `break`, and `continue`.
 - **Borrows.** Buffer parameters require `in` (read-only) or `ref` (mutable). Repeat the mode at the call site: `Buffer.Length(in data)` or `Update(ref data)`. A `ref` call needs a mutable local or a `ref` parameter. Borrows only last for the call, so a borrowed buffer cannot be returned or moved. Passing the same variable twice in one call is an error if either argument is `ref`.
 - **Functions and namespaces.** Each program has one `public i32 Main()` or `public void Main()` unless it is compiled with `--shared`. Functions may use block bodies or `=> expression;` bodies. Overloading is not supported. Each source file can declare one `namespace`; `private` functions are visible in the same namespace (even across files), while other namespaces need `public`. Add `export` to a function to expose it from a shared library.
@@ -133,7 +134,7 @@ Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(t
 
 | Module | Public operations |
 | --- | --- |
-| `Math` | `Pi`, `Abs(f64)`, `Clamp(x, low, high)`, `Lerp(a, b, t)`, `Sqrt(f64)`, `Sin(f64 radians)`, `Cos(f64 radians)`. Negative `Sqrt` and nonfinite trig arguments return NaN; nonfinite or inverted bounds return NaN where noted. `Lerp` avoids losing the midpoint for opposite large signs but does not clamp `t`. |
+| `Math` | `Pi`, `Abs(f64)`, `Clamp(x, low, high)`, `Lerp(a, b, t)`, `Sqrt(f64)`, `Sin(f64 radians)`, `Cos(f64 radians)`. `Abs` clears the sign bit via hardware `F64.Abs`. `Sqrt` returns NaN for negative operands, preserves ±0/+Inf and all NaN bit patterns (including signaling NaN) unchanged, and uses hardware `sqrtsd` for positive finite/subnormal inputs (edge bits tested). Nonfinite or inverted clamp bounds return NaN where noted; `Lerp` avoids losing the midpoint for opposite large signs but does not clamp `t`. |
 | `Random` | Deterministic SplitMix64: `Next(ref u64 state)` advances the state and returns the next raw `u64`; `Unit(ref state)` returns `[0, 1)`; `Range(ref state, low, high, ref i32 value)` returns a uniform integer in `[low, high)` and `false` when `low >= high` (state unchanged). Used for simulation, not cryptography. |
 | `Statistics` | Operate on a nonempty packed little-endian `i32` buffer whose length is a multiple of 4: `MinMax(in data, ref i32 min, ref i32 max)`, `Mean(in data, ref f64)`, and population `Variance(in data, ref f64)`. Return `false` and leave outputs unchanged for an empty or misaligned buffer; `MinMax`/`Mean`/`Variance` delegate to native SSE2 `Buffer.MinMax32`, `Buffer.Mean32`, and ordered compensated `Buffer.Variance32` preserving exact results and sum order. |
 | `Noise` | `Value2D(seed, x, y) -> f64` interpolates a seeded 2D lattice value in `[0, 1]`; `Fbm2D(seed, x, y, octaves) -> f64` combines 1–24 octaves, normalized. Nonfinite or out-of-range inputs return NaN. Both are deterministic and continuous across integer lattice cells. `Value2D` inlines floor/smooth interpolation and shares corner coordinate multiplications across the four lattice hashes. |

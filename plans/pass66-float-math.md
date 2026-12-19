@@ -18,3 +18,8 @@ Replace slow software `Math.Sqrt`/`Math.Abs` and clean float literal/division co
 - x86-64 SSE2 default MXCSR matches existing runtime assumptions.
 - Both Linux SysV and Windows x64 pass f64 args/results in XMM0.
 - Record all rejected/prototype results in plans/performance.md; publish after full CTest and benchmark.
+
+## Results
+
+- Added floatmath/floatops fixtures and exact float edge tests; implemented negative FloatLit sign-XOR folding, BTC/BTR sign-bit encoders with byte tests, `F64.Sqrt`/`F64.Abs` hardware builtins with inline fast paths and Math delegation (preserving legacy Math.Sqrt nonfinite/sNaN behavior), and normal power-of-two float division reciprocal multiplication for `/` and `/=`; deferred constant float folding and GPR<->XMM round-trip reduction.
+- Paired 11-run results: `floatmath` 47.287 -> 7.470 ms (-84.2%, -368 B), `floatops` 12.767 -> 9.469 (-25.8%, -96 B), `example-terrain` 16.936 -> 16.633 (-1.8%, -48 B); all outputs/artifact hashes matched; full run_tests 158 passed Windows/Wine, libraries 42 modules both targets.

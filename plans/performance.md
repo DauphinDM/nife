@@ -1528,3 +1528,20 @@ Land JSON scanner optimizations per `plans/pass65-json-scanners.md` (library num
 ## Next targets (pass 66)
 
 Land hardware Math and float codegen per `plans/pass66-float-math.md`: benchmark fixtures + exact oracles first, then negative FloatLit folding, `F64.Sqrt`/`F64.Abs` hardware builtins with Math delegation/inlining, exact power-of-two float division lowering, and safe constant folding. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 66 results (hardware Math and float codegen)
+
+- Fixtures/tests: added `tests/bench/floatmath.nife` (900k Math.Sqrt/Abs checksum), `tests/bench/floatops.nife` (300k f32/f64 recurrence with negative literals, dynamic negate, `/2.0` `/4.0` `/-2.0`, `/=`, nested expr), registered in `tests/bench.py`; new `tests/cases/float_math.nife` plus math library exact bit oracles cover Sqrt/Abs edges, qNaN/sNaN contract, signed zero/Inf/subnormals, negative literal bits, f32/f64 power-of-two and non-power division.
+- `src/codegen/codegen.cpp`, `x64.{h,cpp}`, `runtime_math.cpp`, `builtins.h`, `lib/Math.nife`: negative float literals fold to exact sign-XOR immediates; dynamic float negation uses `BTC rax/eax, signbit` (with `BTR` for Abs) instead of movabs+xor; added `F64.Sqrt` (hardware `sqrtsd`, inline XMM0 fast path) and `F64.Abs` (clear bit 63, inline fast path); `Math.Abs` delegates and is pure-inlinable, `Math.Sqrt` delegates for positive finite/subnormal values while preserving legacy ±0/+Inf/NaN/sNaN-unchanged and negative->indefinite-NaN behavior; exact power-of-two literal float division (f64 exp 1..2045, f32 1..253) lowers to reciprocal multiplication for `/` and `/=`. Nested inline-call state saved/restored and args spilled safely. Rejected/deferred constant float folding and GPR<->XMM round-trip reduction (no measured benefit/risks).
+- Paired benchmark vs pass64/65 baseline (`p64p65-cand` -> pass66, 11 runs): `floatmath` 47.287 -> 7.470 ms (-84.2%, -368 B), `floatops` 12.767 -> 9.469 (-25.8%, -96 B), `example-terrain` 16.936 -> 16.633 (-1.8%, -48 B), `example-landscape` -1.2%, `example-tone` -2.0%; selected regression suite within noise, all outputs/artifact hashes matched. Full `run_tests.py` 158 passed including Windows/Wine; libraries suite 42 modules both targets.
+
+## Pass 67 results (constant string lengths and bytes)
+
+- `src/codegen/codegen.cpp`: tracks string literal bytes for immutable direct non-take `str` locals initialized from `StringLit` or tracked immutable copies, including FlowState/selective loop save-restore and invalidation on calls/unsafe/indirect/assignment/take/drop. `Str.Length(v)` folds to immediate byte length and `Str.ByteAt(v, IntLit)` to immediate byte when in range; mutable/parameter/ref/runtime-index paths remain runtime.
+- Tests: new `tests/cases/str_constants.nife` covers ASCII/UTF-8/escaped byte lengths, copy propagation, ByteAt boundaries, mutable reassignment, params/ref helpers, runtime index and comparisons; passed Linux+Wine (16 passed with str filter).
+- Benchmarks: `strlen` 76.221 -> 10.359 ms (-86.4%, binary 1,096 -> 1,000 B) in isolated 11-run paired run; full-suite 7-run outputs all matched with aggregate 544.016 -> 474.547 ms (-12.7%) and binaries -96 B. Disassembly confirmed runtime `$Str.Length` call replaced by `mov eax, 72`.
+- Combined integrated pass 66+67 vs pass64/65 (`p64p65-cand` -> `p66p67-cand`, 7 runs, 55 fixtures incl. floatmath/floatops): `strlen` -86.5%, `floatmath` -84.0%, `floatops` -24.9%, `example-terrain` -2.0%, aggregate 599.365 -> 490.974 ms (-18.1%), binaries 233,720 -> 233,112 B (-608 B); all outputs matched. Full non-GPU CTest 10/10 passed (integration 211.4 s, applications 341.1 s within 480 s timeout, libraries 74.9 s, engine 26.3 s).
+
+## Next targets (pass 68)
+
+Continue with hotspot/compile-size scout findings (e.g., remaining loop/codegen/string/library targets and compile-speed/binary-size wins), then start language-completeness capability work (value structs/enums/generics/classes roadmap). Record rejected experiments and keep publishing each accepted batch to both branches.
