@@ -428,6 +428,154 @@ void bufferCompare(x64::Assembler& a, Target target) {
     a.ret();
 }
 
+void bufferCopy(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto arg2 = argReg(target, 2);
+    const auto arg3 = argReg(target, 3);
+    const auto wordLoop = a.newLabel();
+    const auto byteLoop = a.newLabel();
+    const auto success = a.newLabel();
+    const auto invalid = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg2, true);
+    if (target == Target::WindowsX64) a.movLoad(RAX, RSP, 40, true);
+    else a.movRr(RAX, argReg(target, 4), true);
+    a.movsxd(RAX, RAX);
+    a.movsxd(R8, arg1);
+    a.movsxd(R9, arg3);
+    a.testRr(R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(RAX, true);
+    a.jccLabel(Cond::L, invalid);
+    a.movLoad(RCX, R10, -8, true);
+    a.movLoad(RDX, R11, -8, true);
+    a.subRr(RCX, RAX, true);
+    a.cmpRr(R8, RCX, true);
+    a.jccLabel(Cond::G, invalid);
+    a.subRr(RDX, RAX, true);
+    a.cmpRr(R9, RDX, true);
+    a.jccLabel(Cond::G, invalid);
+    a.testRr(RAX, true);
+    a.jzLabel(success);
+    a.addRr(R10, R8, true);
+    a.addRr(R11, R9, true);
+    a.bind(wordLoop);
+    a.cmpImm(RAX, 8, true);
+    a.jccLabel(Cond::B, byteLoop);
+    a.movLoad(RCX, R10, 0, true);
+    a.movStore(RCX, R11, 0, true);
+    a.lea(R10, R10, 8);
+    a.lea(R11, R11, 8);
+    a.subImm(RAX, 8, true);
+    a.jmpLabel(wordLoop);
+    a.bind(byteLoop);
+    a.testRr(RAX, true);
+    a.jzLabel(success);
+    a.movLoad8(RCX, R10, 0);
+    a.movStore8(RCX, R11, 0);
+    a.incR(R10, true);
+    a.incR(R11, true);
+    a.subImm(RAX, 1, true);
+    a.jnzLabel(byteLoop);
+    a.bind(success);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(invalid);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void bufferMove(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto arg2 = argReg(target, 2);
+    const auto arg3 = argReg(target, 3);
+    const auto forwardWord = a.newLabel();
+    const auto forwardByte = a.newLabel();
+    const auto backward = a.newLabel();
+    const auto backwardWord = a.newLabel();
+    const auto backwardByte = a.newLabel();
+    const auto backwardLoop = a.newLabel();
+    const auto success = a.newLabel();
+    const auto invalid = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, R10, true);
+    a.movsxd(RAX, arg3);
+    a.movsxd(R9, arg2);
+    a.movsxd(R8, arg1);
+    a.testRr(R8, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.testRr(RAX, true);
+    a.jccLabel(Cond::L, invalid);
+    a.movLoad(RCX, R10, -8, true);
+    a.subRr(RCX, RAX, true);
+    a.cmpRr(R8, RCX, true);
+    a.jccLabel(Cond::G, invalid);
+    a.cmpRr(R9, RCX, true);
+    a.jccLabel(Cond::G, invalid);
+    a.testRr(RAX, true);
+    a.jzLabel(success);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::E, success);
+    a.jccLabel(Cond::G, backward);
+    a.addRr(R10, R8, true);
+    a.addRr(R11, R9, true);
+    a.bind(forwardWord);
+    a.cmpImm(RAX, 8, true);
+    a.jccLabel(Cond::B, forwardByte);
+    a.movLoad(RCX, R10, 0, true);
+    a.movStore(RCX, R11, 0, true);
+    a.lea(R10, R10, 8);
+    a.lea(R11, R11, 8);
+    a.subImm(RAX, 8, true);
+    a.jmpLabel(forwardWord);
+    a.bind(forwardByte);
+    a.testRr(RAX, true);
+    a.jzLabel(success);
+    a.movLoad8(RCX, R10, 0);
+    a.movStore8(RCX, R11, 0);
+    a.incR(R10, true);
+    a.incR(R11, true);
+    a.subImm(RAX, 1, true);
+    a.jnzLabel(forwardByte);
+    a.jmpLabel(success);
+    a.bind(backward);
+    a.addRr(R10, R8, true);
+    a.addRr(R10, RAX, true);
+    a.addRr(R11, R9, true);
+    a.addRr(R11, RAX, true);
+    a.bind(backwardWord);
+    a.cmpImm(RAX, 8, true);
+    a.jccLabel(Cond::B, backwardByte);
+    a.subImm(R10, 8, true);
+    a.subImm(R11, 8, true);
+    a.movLoad(RCX, R10, 0, true);
+    a.movStore(RCX, R11, 0, true);
+    a.subImm(RAX, 8, true);
+    a.jmpLabel(backwardWord);
+    a.bind(backwardByte);
+    a.testRr(RAX, true);
+    a.jzLabel(success);
+    a.bind(backwardLoop);
+    a.subImm(R10, 1, true);
+    a.subImm(R11, 1, true);
+    a.movLoad8(RCX, R10, 0);
+    a.movStore8(RCX, R11, 0);
+    a.subImm(RAX, 1, true);
+    a.jnzLabel(backwardLoop);
+    a.bind(success);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(invalid);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
 void equalIgnoreCase(x64::Assembler& a, Target target) {
     const auto arg0 = argReg(target, 0);
     const auto arg1 = argReg(target, 1);
@@ -680,6 +828,10 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         bufferFind(a, target);
     } else if (symbol == "$Buffer.Compare") {
         bufferCompare(a, target);
+    } else if (symbol == "$Buffer.Copy") {
+        bufferCopy(a, target);
+    } else if (symbol == "$Buffer.Move") {
+        bufferMove(a, target);
     } else if (symbol == "$Str.EqualIgnoreCase") {
         equalIgnoreCase(a, target);
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {

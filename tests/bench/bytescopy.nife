@@ -1,0 +1,22 @@
+using std;
+using Bytes;
+
+public i32 Main() {
+    i32 size = 1048576;
+    mut buffer source = Buffer.New(size);
+    mut buffer work = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        source[i] = (i * 7 + 3) & 255;
+        i += 1;
+    }
+    mut i32 ok = 0;
+    i = 0;
+    while (i < 30) {
+        if (Bytes.Copy(in source, 0, ref work, 0, size)) { ok += 1; }
+        if (Bytes.Move(ref work, 1, 0, size - 1)) { ok += 1; }
+        i += 1;
+    }
+    Console.WriteLine(ok);
+    return 0;
+}

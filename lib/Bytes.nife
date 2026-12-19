@@ -9,28 +9,11 @@ private bool Fits(i32 length, i32 offset, i32 count) {
     return offset >= 0 && count >= 0 && offset <= length - count;
 }
 
-public bool Copy(in buffer source, i32 start, ref buffer dest, i32 offset, i32 count) {
-    if (!Fits(Buffer.Length(in source), start, count) ||
-        !Fits(Buffer.Length(in dest), offset, count)) { return false; }
-    mut i32 i = 0;
-    while (i < count) {
-        dest[offset + i] = source[start + i];
-        i += 1;
-    }
-    return true;
-}
+public bool Copy(in buffer source, i32 start, ref buffer dest, i32 offset, i32 count) =>
+    Buffer.Copy(in source, start, ref dest, offset, count);
 
-public bool Move(ref buffer data, i32 start, i32 offset, i32 count) {
-    i32 length = Buffer.Length(in data);
-    if (!Fits(length, start, count) || !Fits(length, offset, count)) { return false; }
-    mut i32 i = 0;
-    while (i < count) {
-        i32 index = offset > start ? count - 1 - i : i;
-        data[offset + index] = data[start + index];
-        i += 1;
-    }
-    return true;
-}
+public bool Move(ref buffer data, i32 start, i32 offset, i32 count) =>
+    Buffer.Move(ref data, start, offset, count);
 
 public buffer Slice(in buffer source, i32 start, i32 count) {
     if (!Fits(Buffer.Length(in source), start, count)) { return Buffer.New(0); }

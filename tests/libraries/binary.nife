@@ -194,5 +194,88 @@ public i32 Main() {
     wordHighB[9] = 128;
     if (Bytes.Compare(in wordHighA, in wordHighB) != -1 ||
         Bytes.Compare(in wordHighB, in wordHighA) != 1) { return 40; }
+    mut buffer copySrc = Buffer.New(37);
+    mut buffer copyDst = Buffer.New(50);
+    mut i32 ci = 0;
+    while (ci < 37) {
+        copySrc[ci] = (ci * 11 + 7) & 255;
+        ci += 1;
+    }
+    ci = 0;
+    while (ci < 50) {
+        copyDst[ci] = 90;
+        ci += 1;
+    }
+    if (!Bytes.Copy(in copySrc, 3, ref copyDst, 5, 29)) { return 41; }
+    ci = 0;
+    while (ci < 50) {
+        mut i32 expected = 90;
+        if (ci >= 5 && ci < 34) { expected = copySrc[3 + ci - 5]; }
+        if (copyDst[ci] != expected) { return 42; }
+        ci += 1;
+    }
+    ci = 0;
+    while (ci <= 17) {
+        mut i32 fill = 0;
+        while (fill < 50) {
+            copyDst[fill] = 17;
+            fill += 1;
+        }
+        if (!Bytes.Copy(in copySrc, 2, ref copyDst, 9, ci)) { return 43; }
+        fill = 0;
+        while (fill < 50) {
+            mut i32 expected = 17;
+            if (fill >= 9 && fill < 9 + ci) { expected = copySrc[2 + fill - 9]; }
+            if (copyDst[fill] != expected) { return 44; }
+            fill += 1;
+        }
+        ci += 1;
+    }
+    if (Bytes.Copy(in copySrc, 20, ref copyDst, 40, 18) ||
+        Bytes.Copy(in copySrc, -1, ref copyDst, 0, 1) ||
+        Bytes.Copy(in copySrc, 0, ref copyDst, 50, 1) ||
+        Bytes.Copy(in copySrc, 0, ref copyDst, 0, -1) ||
+        copyDst[9] != copySrc[2] || copyDst[25] != copySrc[18] || copyDst[26] != 17) { return 45; }
+    mut buffer moveBuf = Buffer.New(32);
+    mut i32 mshift = 1;
+    while (mshift <= 3) {
+        mut i32 mcount = 0;
+        while (mcount <= 17) {
+            mut i32 mj = 0;
+            while (mj < 32) {
+                moveBuf[mj] = (mj * 5 + 1) & 255;
+                mj += 1;
+            }
+            if (!Bytes.Move(ref moveBuf, 4, 4 + mshift, mcount)) { return 46; }
+            mj = 0;
+            while (mj < 32) {
+                mut i32 expected = (mj * 5 + 1) & 255;
+                if (mj >= 4 + mshift && mj < 4 + mshift + mcount) {
+                    expected = ((4 + mj - 4 - mshift) * 5 + 1) & 255;
+                }
+                if (moveBuf[mj] != expected) { return 47; }
+                mj += 1;
+            }
+            mj = 0;
+            while (mj < 32) {
+                moveBuf[mj] = (mj * 5 + 1) & 255;
+                mj += 1;
+            }
+            if (!Bytes.Move(ref moveBuf, 4 + mshift, 4, mcount)) { return 48; }
+            mj = 0;
+            while (mj < 32) {
+                mut i32 expected = (mj * 5 + 1) & 255;
+                if (mj >= 4 && mj < 4 + mcount) {
+                    expected = ((4 + mshift + mj - 4) * 5 + 1) & 255;
+                }
+                if (moveBuf[mj] != expected) { return 49; }
+                mj += 1;
+            }
+            mcount += 1;
+        }
+        mshift += 1;
+    }
+    if (!Bytes.Move(ref moveBuf, 7, 7, 12) || Bytes.Move(ref moveBuf, -1, 0, 1) ||
+        Bytes.Move(ref moveBuf, 0, 32, 1) || Bytes.Move(ref moveBuf, 0, 0, -1)) { return 50; }
     return 0;
 }

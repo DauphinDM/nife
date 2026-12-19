@@ -35,6 +35,8 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Str.Find", Type::I32, {{Type::Str}, {Type::Str}, {Type::I32}}},
         {"Buffer.Find", Type::I32, {{Type::Buffer, Mode::In}, {Type::Str}, {Type::I32}}},
         {"Buffer.Compare", Type::I32, {{Type::Buffer, Mode::In}, {Type::Buffer, Mode::In}}},
+        {"Buffer.Copy", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
+        {"Buffer.Move", Type::Bool, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}, {Type::I32}}},
         {"Console.Read", Type::I32, {{Type::Buffer, Mode::Ref}}},
         {"Console.WriteBytes", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Console.Error", Type::Void, {{Type::Str}}},

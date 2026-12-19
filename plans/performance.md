@@ -374,3 +374,27 @@ Pass 11 changes:
 - Optional `Bytes.Copy`/`Move` word-copy builtins and `Base64` small-input table setup strategy; grouped Hex encode.
 - Investigate remaining library allocations in `Json` parsing/token building and `Url`/`Csv`/`Ini` hot paths.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 12 results (word-copy Buffer.Copy and Buffer.Move)
+
+`bytescopy` runs 30 rounds of a 1 MiB `Bytes.Copy` plus a 1 MiB overlapping `Bytes.Move`, median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `bytescopy` (30x 1 MiB copy + 1 MiB move) | 223.546 ms | 7.489 ms | -97% |
+
+Pass 12 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: added `Buffer.Copy(in source, start, ref dest, offset, count) -> bool` and `Buffer.Move(ref data, start, offset, count) -> bool`. Both sign-extend and validate all indices and both ranges before touching destination bytes, pack/unpack 8-byte words with byte tail loops, and return `false` unchanged on invalid input. `Buffer.Copy` reads its fifth argument from `[rsp+40]` on Windows x64 (caller stack slot after the 32-byte shadow space) and uses `R8` on System V. `Buffer.Move` chooses backward word/byte copy when `offset > start` so overlapping ranges behave like memmove, and skips copies when offset equals start.
+- `lib/Bytes.nife`: `Copy` and `Move` delegate directly to the new builtins; `Slice` benefits automatically.
+- `lib/README.md`, `src/README.md`, `README.md`, `tests/README.md`: documented the builtins, validation/overlap semantics, and fixture.
+- `tests/libraries/binary.nife`: added 29-byte unaligned copy with sentinels, exhaustive 0..17-byte copy boundaries with reset destination, invalid copy leaving destination unchanged, 0..17-byte overlapping moves in both directions for shifts 1..3, and invalid/no-op move cases.
+- `tests/bench/bytescopy.nife`, `tests/bench.py`: reproducible fixture.
+- Verified randomized parity for 3,000 start/offset/count cases against naive loop reference on Linux and Windows under Wine (including negative and out-of-range inputs); `tests/libraries/binary.nife` passed on both targets.
+
+## Next targets (pass 13)
+
+- `Numbers.ParseI64`/`ParseI32` zero-copy parse path; `Base64`/`Hex` small-input decode without per-call 256-byte map allocation; grouped Hex encode.
+- Investigate `Text.Replace` buffer copy reuse and `Path`/`Ini` string indexing costs; `Url` encode/decode table lookup or grouped writes.
+- Evaluate optional `Buffer.Zero`/fill word helper for allocation/clear hot paths and image/PPM clears.
+- Continue benchmark, full tests, package, review, publish.
