@@ -24,7 +24,8 @@ public bool Enqueue(ref buffer queue, i32 value) {
     i32 count = Count(in queue);
     i32 capacity = Capacity(in queue);
     if (count < 0 || count == capacity) { return false; }
-    i32 tail = (Buffer.Read32(in queue, 0) + count) % capacity;
+    mut i32 tail = Buffer.Read32(in queue, 0) + count;
+    if (tail >= capacity) { tail -= capacity; }
     Buffer.Write32(ref queue, 8 + tail * 4, value);
     Buffer.Write32(ref queue, 4, count + 1);
     return true;
@@ -38,7 +39,8 @@ public bool Peek(in buffer queue, ref i32 value) {
 
 public bool Dequeue(ref buffer queue, ref i32 value) {
     if (!Peek(in queue, ref value)) { return false; }
-    i32 head = (Buffer.Read32(in queue, 0) + 1) % Capacity(in queue);
+    mut i32 head = Buffer.Read32(in queue, 0) + 1;
+    if (head == Capacity(in queue)) { head = 0; }
     i32 count = Buffer.Read32(in queue, 4);
     Buffer.Write32(ref queue, 0, head);
     Buffer.Write32(ref queue, 4, count - 1);

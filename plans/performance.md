@@ -1075,3 +1075,27 @@ Pass 41 changes:
 
 - Evaluate collection/index loops (`IntMap`, `IntList`, `Heap`, `Queue`, `Sort.BinarySearch`) and `Wav`/`Ppm` residual paths; look for worthwhile fixtures and avoid micro-changes below ~5% unless they simplify code.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 42 results (collection wrap arithmetic, heap child reads and SSE2 list shifts)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `collections` (IntMap/Queue/Heap/IntList workload, 5 rounds) | 31.862 ms | 3.388 ms | -89.4% |
+
+Pass 42 changes:
+
+- `lib/IntMap.nife`: `Slot` increments the linear-probe index and wraps to zero when it reaches capacity instead of `% capacity` on every probe; the initial key modulo and all tombstone/key-reuse behavior are unchanged.
+- `lib/Queue.nife`: `Enqueue` computes `tail = head + count` and subtracts `capacity` once when at least capacity (sum is below `2 * capacity`); `Dequeue` increments head and wraps to zero at capacity instead of `% capacity`.
+- `lib/Heap.nife`: `Pop` sifting reads both child values once when two children exist, selecting the smaller and reusing it for comparison, and reads the lone child once.
+- `lib/IntList.nife`: `RemoveAt` shifts the remaining elements with one SSE2 `Buffer.Move` of `(count - index - 1) * 4` bytes instead of a per-element read/write loop.
+- `tests/libraries/collections.nife`: added a 20-element list removal at index 5 verifying the shifted tail contents.
+- `tests/bench/collections.nife`, `tests/bench.py`: added a `collections` fixture covering map put/get, queue enqueue/dequeue, heap push/pop, and list add/remove-at-front (expected `266356320`).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented wrap arithmetic, single-read heap children, SSE2 list shifts, fixture, and benchmark row.
+- Verified `collections` library tests on Linux and Windows under Wine; controlled pass-41→pass-42 ~15.2 → ~3.4 ms (~78%); fresh benchmark 31.86 → 3.39 ms (-89.4%). The concurrent docs commit `fa1dbe2` replaced the README lockup images with new logos (~3 MiB source tarball); its assets are preserved and reflected in the AUR checksum.
+
+## Next targets (pass 43)
+
+- Review remaining library loops (`Wav`, `Ppm`, `Ini`, `Url`, `Path`, `DateTime`, `VarInt`, `Endian`, `IntMap.Put/Get` header validation) and compiler codegen/runtime hot paths; prioritize changes with reproducible ~10%+ fixtures.
+- Continue benchmark, full tests, package, review, publish.

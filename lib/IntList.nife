@@ -42,11 +42,9 @@ public bool Add(ref buffer list, i32 value) {
 public bool RemoveAt(ref buffer list, i32 index) {
     i32 count = Count(in list);
     if (index < 0 || index >= count) { return false; }
-    mut i32 pos = index + 1;
-    while (pos < count) {
-        i32 value = Buffer.Read32(in list, pos << 2);
-        Buffer.Write32(ref list, (pos << 2) - 4, value);
-        pos += 1;
+    i32 tail = count - index - 1;
+    if (tail > 0) {
+        Buffer.Move(ref list, (index + 1) << 2, index << 2, tail << 2);
     }
     Buffer.Write32(ref list, Capacity(in list) << 2, count - 1);
     return true;

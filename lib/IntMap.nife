@@ -31,7 +31,8 @@ private i32 Slot(in buffer map, i32 key) {
         if (state == 1 && Buffer.Read32(in map, pos + 1) == key) { return pos; }
         if (state == 2 && vacant < 0) { vacant = pos; }
         if (state > 2) { return -1; }
-        index = (index + 1) % capacity;
+        index += 1;
+        if (index == capacity) { index = 0; }
         probes += 1;
     }
     return vacant;

@@ -1,0 +1,63 @@
+using std;
+using IntMap;
+using Queue;
+using Heap;
+using IntList;
+public i32 Main() {
+    mut i32 sum = 0;
+    mut i32 round = 0;
+    while (round < 5) {
+        mut buffer map = IntMap.Create(1024);
+        mut i32 i = 0;
+        while (i < 512) {
+            IntMap.Put(ref map, i, i * 17 + 3);
+            i += 1;
+        }
+        i = 0;
+        while (i < 512) {
+            mut i32 v = 0;
+            if (!IntMap.Get(in map, i, ref v)) { return 1; }
+            sum = (sum + v) & 0x7FFFFFFF;
+            i += 1;
+        }
+        mut buffer q = Queue.Create(256);
+        i = 0;
+        while (i < 10000) {
+            Queue.Enqueue(ref q, i);
+            mut i32 out = 0;
+            if (!Queue.Dequeue(ref q, ref out)) { return 2; }
+            sum = (sum + out) & 0x7FFFFFFF;
+            i += 1;
+        }
+        mut buffer h = Heap.Create(1024);
+        i = 0;
+        while (i < 512) {
+            Heap.Push(ref h, (i * 313 + 7) & 4095);
+            i += 1;
+        }
+        i = 0;
+        while (i < 512) {
+            mut i32 out = 0;
+            if (!Heap.Pop(ref h, ref out)) { return 3; }
+            sum = (sum + out) & 0x7FFFFFFF;
+            i += 1;
+        }
+        mut buffer list = IntList.Create(2048);
+        i = 0;
+        while (i < 2000) {
+            IntList.Add(ref list, i);
+            i += 1;
+        }
+        i = 0;
+        while (i < 1000) {
+            IntList.RemoveAt(ref list, 0);
+            i += 1;
+        }
+        mut i32 v = 0;
+        if (!IntList.Get(in list, 0, ref v)) { return 4; }
+        sum = (sum + v) & 0x7FFFFFFF;
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}
