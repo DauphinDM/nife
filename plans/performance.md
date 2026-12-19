@@ -735,3 +735,26 @@ Pass 26 changes:
 - Add SSE2 16-byte `Buffer.Compare` fast path (prototype measured `bytescompare` ~9.70 → ~8.07 ms) with page/bounds-safe tail handling.
 - Investigate `Json` validation/number loops, `Console` buffering/syscall tradeoffs, and `Str.Length` 32-byte block unrolling.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 27 results (SSE2 16-byte Buffer.Compare/Copy/Move)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `bytescompare` (100 1MB buffer comparisons) | 458.567 ms | 8.295 ms | -98.2% |
+| `bytescopy` (30x 1 MiB copy + 1 MiB overlapping move) | 237.329 ms | 5.055 ms | -97.9% |
+
+Pass 27 changes:
+
+- `src/codegen/x64.h`, `src/codegen/x64.cpp`: added `movdquXmmStore` (`F3 0F 7F /r` unaligned 16-byte XMM store).
+- `src/codegen/runtime_memory.cpp`: `bufferCompare` scans 16-byte blocks with `movdqu` loads, `pcmpeqb`, `pmovmskb`, and `cmp 0xFFFF` before the existing 8-byte word and byte tails. `bufferCopy`, `bufferMove` forward, and `bufferMove` backward copy add 16-byte `movdqu` load/store loops ahead of the existing 8-byte word and byte tails; validation, invalid-range no-write contracts, Windows fifth-argument stack read, and overlap direction selection are unchanged.
+- `tests/libraries/binary.nife`: added `ComparePattern`/`CompareLengths` (sizes 0–65, equal, last-byte and offset-16 differences in both directions with unsigned expected signs), `CompareLengthsPair`/`ComparePrefixes` (unequal lengths around the 16/32/64-byte boundaries in both orders), `CopyPattern`/`CopyLengths` (sizes 0–65 with unaligned source/destination offsets), `CopyExactSize`/`CopyExactBounds` (source/destination ranges ending exactly at buffer bounds), and `MovePattern`/`MoveLengths`/`MoveExactPattern`/`MoveExactBounds` (sizes 0–65 in forward-overlap, backward-overlap, disjoint, and exact-bound directions).
+- `README.md`, `src/README.md`, `lib/README.md`, `tests/README.md`: documented the 16-byte SSE2 buffer loops and updated the comparisons/copy benchmarks.
+- Verified `binary` library tests on Linux and Windows under Wine; `bytescompare` 458.57 → 8.30 ms, `bytescopy` 237.33 → 5.06 ms.
+
+## Next targets (pass 28)
+
+- Prototype grouped 32-bit `Hex.Encode` with a 16-entry nibble map and two `Buffer.Write32` stores per 4 input bytes (`hex` ~42.8 → ~35.6 ms, custom `hexencode` ~32.5 → ~20.7 ms; `formats` tests passed).
+- Prototype 16-space skipping in `Json.Space` with overflow-safe `n - i` bounds (`json` ~31.3 → ~29.4 ms; `formats` tests passed).
+- Review scout findings for remaining library/runtime hot loops; continue benchmark, full tests, package, review, publish.

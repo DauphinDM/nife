@@ -55,6 +55,209 @@ private bool HexRoundtrip(str plain) {
     return Bytes.Compare(in source, in dest) == 0;
 }
 
+private bool ComparePattern(i32 size) {
+    mut buffer a = Buffer.New(size);
+    mut buffer b = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        i32 value = (i * 29 + 11) & 255;
+        a[i] = value;
+        b[i] = value;
+        i += 1;
+    }
+    if (Bytes.Compare(in a, in b) != 0) { return false; }
+    if (size > 0) {
+        i32 last = size - 1;
+        mut i32 old = b[last];
+        mut i32 changed = (old + 1) & 255;
+        b[last] = changed;
+        mut i32 want = changed > old ? 0 - 1 : 1;
+        if (Bytes.Compare(in a, in b) != want || Bytes.Compare(in b, in a) != 0 - want) {
+            return false;
+        }
+        b[last] = old;
+        if (size > 16) {
+            old = b[16];
+            changed = (old + 1) & 255;
+            b[16] = changed;
+            want = changed > old ? 0 - 1 : 1;
+            if (Bytes.Compare(in a, in b) != want || Bytes.Compare(in b, in a) != 0 - want) {
+                return false;
+            }
+            b[16] = old;
+        }
+    }
+    return true;
+}
+
+private bool CompareLengths() {
+    mut i32 size = 0;
+    while (size <= 65) {
+        if (!ComparePattern(size)) { return false; }
+        size += 1;
+    }
+    return true;
+}
+private bool CompareLengthsPair(i32 firstSize, i32 secondSize) {
+    mut buffer first = Buffer.New(firstSize);
+    mut buffer second = Buffer.New(secondSize);
+    mut i32 i = 0;
+    while (i < firstSize) {
+        i32 value = (i * 19 + 7) & 255;
+        first[i] = value;
+        if (i < secondSize) { second[i] = value; }
+        i += 1;
+    }
+    while (i < secondSize) {
+        second[i] = (i * 19 + 7) & 255;
+        i += 1;
+    }
+    i32 want = firstSize < secondSize ? 0 - 1 : (firstSize > secondSize ? 1 : 0);
+    if (Bytes.Compare(in first, in second) != want) { return false; }
+    return Bytes.Compare(in second, in first) == 0 - want;
+}
+
+private bool ComparePrefixes() {
+    if (!CompareLengthsPair(16, 17) || !CompareLengthsPair(17, 16) ||
+        !CompareLengthsPair(16, 32) || !CompareLengthsPair(32, 16) ||
+        !CompareLengthsPair(31, 33) || !CompareLengthsPair(33, 31) ||
+        !CompareLengthsPair(32, 33) || !CompareLengthsPair(33, 32) ||
+        !CompareLengthsPair(64, 65) || !CompareLengthsPair(65, 64) ||
+        !CompareLengthsPair(0, 16) || !CompareLengthsPair(16, 0)) {
+        return false;
+    }
+    return true;
+}
+
+private bool CopyPattern(i32 size, i32 sourceStart, i32 destStart) {
+    mut buffer source = Buffer.New(128);
+    mut buffer dest = Buffer.New(160);
+    mut i32 i = 0;
+    while (i < 128) {
+        source[i] = (i * 37 + 9) & 255;
+        i += 1;
+    }
+    i = 0;
+    while (i < 160) {
+        dest[i] = 170;
+        i += 1;
+    }
+    if (!Bytes.Copy(in source, sourceStart, ref dest, destStart, size)) { return false; }
+    i = 0;
+    while (i < 160) {
+        mut i32 expected = 170;
+        if (i >= destStart && i < destStart + size) {
+            expected = source[sourceStart + i - destStart];
+        }
+        if (dest[i] != expected) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool CopyLengths() {
+    mut i32 size = 0;
+    while (size <= 65) {
+        if (!CopyPattern(size, size % 7, 5 + size % 11)) { return false; }
+        size += 1;
+    }
+    return true;
+}
+private bool CopyExactSize(i32 size, i32 sourceStart, i32 destStart) {
+    mut buffer source = Buffer.New(sourceStart + size);
+    mut buffer dest = Buffer.New(destStart + size);
+    mut i32 i = 0;
+    while (i < sourceStart + size) {
+        source[i] = (i * 23 + 5) & 255;
+        i += 1;
+    }
+    i = 0;
+    while (i < destStart + size) {
+        dest[i] = 199;
+        i += 1;
+    }
+    if (!Bytes.Copy(in source, sourceStart, ref dest, destStart, size)) { return false; }
+    i = 0;
+    while (i < destStart + size) {
+        mut i32 expected = 199;
+        if (i >= destStart) { expected = source[sourceStart + i - destStart]; }
+        if (dest[i] != expected) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool CopyExactBounds() {
+    mut i32 size = 0;
+    while (size <= 65) {
+        if (!CopyExactSize(size, 1 + size % 5, 2 + size % 7)) { return false; }
+        size += 1;
+    }
+    return true;
+}
+
+private bool MovePattern(i32 count, i32 start, i32 dest) {
+    mut buffer data = Buffer.New(192);
+    mut i32 i = 0;
+    while (i < 192) {
+        data[i] = (i * 41 + 3) & 255;
+        i += 1;
+    }
+    if (!Bytes.Move(ref data, start, dest, count)) { return false; }
+    i = 0;
+    while (i < 192) {
+        mut i32 expected = (i * 41 + 3) & 255;
+        if (i >= dest && i < dest + count) {
+            i32 sourceIndex = start + i - dest;
+            expected = (sourceIndex * 41 + 3) & 255;
+        }
+        if (data[i] != expected) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool MoveLengths() {
+    mut i32 count = 0;
+    while (count <= 65) {
+        if (!MovePattern(count, 100, 70) || !MovePattern(count, 70, 100) ||
+            !MovePattern(count, 3, 120)) { return false; }
+        count += 1;
+    }
+    return true;
+}
+private bool MoveExactPattern(i32 count, i32 start, i32 dest) {
+    i32 length = (start > dest ? start : dest) + count;
+    mut buffer data = Buffer.New(length);
+    mut i32 i = 0;
+    while (i < length) {
+        data[i] = (i * 43 + 11) & 255;
+        i += 1;
+    }
+    if (!Bytes.Move(ref data, start, dest, count)) { return false; }
+    i = 0;
+    while (i < length) {
+        mut i32 expected = (i * 43 + 11) & 255;
+        if (i >= dest && i < dest + count) {
+            expected = ((start + i - dest) * 43 + 11) & 255;
+        }
+        if (data[i] != expected) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool MoveExactBounds() {
+    mut i32 count = 0;
+    while (count <= 65) {
+        if (!MoveExactPattern(count, 3 + count % 5, 70 + count % 7) ||
+            !MoveExactPattern(count, 70 + count % 7, 3 + count % 5) ||
+            !MoveExactPattern(count, 2, 80 + count % 3)) { return false; }
+        count += 1;
+    }
+    return true;
+}
+
 public i32 Main() {
     buffer blank = Bytes.FromString("");
     if (Buffer.Length(in blank) != 0) { return 29; }
@@ -308,5 +511,8 @@ public i32 Main() {
         !AdlerMatches(4097, 0x1529F871) || !AdlerMatches(8191, 0xC14AEFFA) ||
         !AdlerMatches(8192, 0xB23BF0E2) || !AdlerMatches(8193, 0xA333F0E9) ||
         !AdlerMatches(16384, 0x4847E1D2)) { return 58; }
+    if (!CompareLengths() || !ComparePrefixes()) { return 59; }
+    if (!CopyLengths() || !CopyExactBounds()) { return 60; }
+    if (!MoveLengths() || !MoveExactBounds()) { return 61; }
     return 0;
 }

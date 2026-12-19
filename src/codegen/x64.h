@@ -97,6 +97,7 @@ public:
     void xorEaxImm32(std::uint32_t imm);
     void movdqaXmmLoad(unsigned xmm, Reg base);
     void movdquXmmLoad(unsigned xmm, Reg base);
+    void movdquXmmStore(unsigned xmm, Reg base);
     void movdqaXmm(unsigned dst, unsigned src);
     void movdXmm(Reg src, unsigned xmm);
     void pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm);
