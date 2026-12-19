@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import shutil
@@ -33,6 +34,13 @@ FIXTURES = [
     ("adler", BENCH / "adler.nife", [], "604180008"),
     ("alloc", BENCH / "alloc.nife", [], "13000000"),
     ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),
+    ("ppm", BENCH / "ppm.nife", [], "25720138"),
+    ("audio", BENCH / "audio.nife", [], "1499834588"),
+    ("jsonlit", BENCH / "jsonlit.nife", [], "true"),
+]
+
+SINK_FIXTURES = [
+    ("intfmt", BENCH / "intfmt.nife", []),
 ]
 
 EXAMPLE_CASES = [
@@ -41,6 +49,15 @@ EXAMPLE_CASES = [
     ("example-tone", EXAMPLES / "tone.nife", "wav"),
 ]
 
+EXAMPLE_ARTIFACTS = {
+    "bmp": ("landscape.bmp", 1440054,
+            "bed931cd259940d041f4e5fa7ec8fcacfa57d65266a174bf4ce3b46703d7a9bc"),
+    "ppm": ("terrain.ppm", 172815,
+            "e345a37930f6117179e0455cf4da9c979cb8c6d133857af7367f64c283b3aa62"),
+    "wav": ("tone.wav", 132344,
+            "078861f36ab809ab049fb0bb9a361c7d424a8cede4fff874fac67b4d98e16c82"),
+}
+
 
 def run(cmd: list[str], cwd: Path, timeout: int = 180) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout)
@@ -48,13 +65,19 @@ def run(cmd: list[str], cwd: Path, timeout: int = 180) -> subprocess.CompletedPr
 
 def build_cases(include_examples: bool) -> list[dict]:
     cases = [
-        {"name": name, "source": source, "args": args, "expected": expected, "example": False}
+        {"name": name, "source": source, "args": args, "expected": expected,
+         "example": False, "sink": False}
         for name, source, args, expected in FIXTURES
     ]
+    cases.extend(
+        {"name": name, "source": source, "args": args, "expected": None,
+         "example": False, "sink": True}
+        for name, source, args in SINK_FIXTURES
+    )
     if include_examples:
         cases.extend(
             {"name": name, "source": source, "args": [], "expected": None,
-             "example": True, "extension": extension}
+             "example": True, "extension": extension, "sink": False}
             for name, source, extension in EXAMPLE_CASES
         )
     return cases
@@ -90,10 +113,23 @@ def measure_case(
 
     args = list(case["args"])
     if case["example"]:
-        output = {"bmp": "landscape.bmp", "ppm": "terrain.ppm", "wav": "tone.wav"}
-        args.append(str(case_dir / output[case["extension"]]))
+        output = EXAMPLE_ARTIFACTS[case["extension"]][0]
+        args.append(str(case_dir / output))
+
+    def execute():
+        if case["example"]:
+            artifact_path = Path(args[-1])
+            if artifact_path.exists():
+                artifact_path.unlink()
+        if case["sink"]:
+            return subprocess.run(
+                [str(exe), *args], cwd=case_dir, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, timeout=180,
+            )
+        return run([str(exe), *args], case_dir)
+
     for _ in range(warmup):
-        result = run([str(exe), *args], case_dir)
+        result = execute()
         if result.returncode != 0:
             raise RuntimeError(
                 f"{case['name']}: warmup exited {result.returncode}: "
@@ -102,22 +138,40 @@ def measure_case(
 
     run_times = []
     outputs = []
+    artifact_hashes = []
+    artifact_sizes = []
     for _ in range(runs):
         start = time.perf_counter()
-        result = run([str(exe), *args], case_dir)
+        result = execute()
         run_times.append(time.perf_counter() - start)
         if result.returncode != 0:
             raise RuntimeError(
                 f"{case['name']}: run exited {result.returncode}: "
                 f"{result.stderr.decode('utf-8', 'replace')[:1000]}"
             )
-        outputs.append(result.stdout.decode("utf-8", "replace").strip())
+        if case["example"]:
+            artifact_path = Path(args[-1])
+            if not artifact_path.is_file():
+                raise RuntimeError(f"{case['name']}: missing output artifact {artifact_path}")
+            data = artifact_path.read_bytes()
+            _, expected_size, expected_hash = EXAMPLE_ARTIFACTS[case["extension"]]
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != expected_size or digest != expected_hash:
+                raise RuntimeError(
+                    f"{case['name']}: artifact mismatch: {len(data)} bytes sha256={digest}, "
+                    f"expected {expected_size} bytes sha256={expected_hash}"
+                )
+            artifact_hashes.append(digest)
+            artifact_sizes.append(len(data))
+        outputs.append("" if case["sink"] else result.stdout.decode("utf-8", "replace").strip())
     expected = case["expected"]
     if expected is not None and any(output != expected for output in outputs):
         raise RuntimeError(f"{case['name']}: expected stdout {expected!r}, got {outputs!r}")
     if len(set(outputs)) > 1:
         raise RuntimeError(f"{case['name']}: nondeterministic output: {outputs!r}")
-    return {
+    if len(set(artifact_hashes)) > 1 or len(set(artifact_sizes)) > 1:
+        raise RuntimeError(f"{case['name']}: nondeterministic output artifact")
+    result_row = {
         "name": case["name"],
         "source": str(case["source"].relative_to(ROOT)),
         "compile_ms_median": round(statistics.median(compile_times) * 1000, 3),
@@ -129,6 +183,10 @@ def measure_case(
         "stdout": outputs[0] if outputs else "",
         "binary_bytes": exe.stat().st_size,
     }
+    if case["example"]:
+        result_row["artifact_bytes"] = artifact_sizes[0]
+        result_row["artifact_sha256"] = artifact_hashes[0]
+    return result_row
 
 
 def main() -> int:

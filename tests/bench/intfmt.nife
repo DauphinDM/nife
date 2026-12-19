@@ -1,0 +1,15 @@
+using std;
+
+public i32 Main() {
+    mut i32 i = 0;
+    while (i < 45000) {
+        Console.WriteLine(i);
+        Console.WriteLine(0 - i * 12345);
+        Console.WriteLine((i as u32) + 3000000000);
+        Console.WriteLine((i as i64) * 1000000007);
+        i += 1;
+    }
+    Console.WriteLine(true);
+    Console.WriteLine(false);
+    return 0;
+}

@@ -6,8 +6,17 @@ private i32 Space(in buffer text, i32 start, i32 n) {
     mut i32 i = start;
     while (i < n) {
         i32 c = text[i];
-        if (c != 32 && c != 9 && c != 10 && c != 13) { break; }
-        i += 1;
+        if (c == 32) {
+            if (i + 4 <= n && text[i + 1] == 32 && Buffer.Read32(in text, i) == 0x20202020) {
+                i += 4;
+            } else {
+                i += 1;
+            }
+        } else if (c == 9 || c == 10 || c == 13) {
+            i += 1;
+        } else {
+            break;
+        }
     }
     return i;
 }
@@ -55,56 +64,63 @@ private i32 StringEnd(in buffer text, i32 start, i32 n) {
     return -1;
 }
 
-private i32 Digits(in buffer text, i32 start, i32 n) {
-    mut i32 i = start;
-    while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
-    return i;
-}
-
 private i32 NumberEnd(in buffer text, i32 start, i32 n) {
     mut i32 i = start;
     if (text[i] == 45) { i += 1; }
     if (i == n) { return -1; }
-    if (text[i] == 48) { i += 1; }
-    else {
-        i32 digits = Digits(in text, i, n);
-        if (digits == i) { return -1; }
-        i = digits;
+    i32 first = text[i];
+    if (first == 48) {
+        i += 1;
+    } else {
+        if (first < 49 || first > 57) { return -1; }
+        i += 1;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
     }
     if (i < n && text[i] == 46) {
         i += 1;
-        i32 fraction = Digits(in text, i, n);
-        if (fraction == i) { return -1; }
-        i = fraction;
+        i32 fractionStart = i;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        if (i == fractionStart) { return -1; }
     }
     if (i < n && (text[i] == 69 || text[i] == 101)) {
         i += 1;
         if (i < n && (text[i] == 43 || text[i] == 45)) { i += 1; }
-        i32 exponent = Digits(in text, i, n);
-        if (exponent == i) { return -1; }
-        i = exponent;
+        i32 exponentStart = i;
+        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        if (i == exponentStart) { return -1; }
     }
     return i;
-}
-
-private i32 Literal(in buffer text, i32 start, i32 n, str word) {
-    i32 size = Str.Length(word);
-    if (n - start < size) { return -1; }
-    mut i32 i = 0;
-    while (i < size) {
-        if (text[start + i] != word[i]) { return -1; }
-        i += 1;
-    }
-    return start + size;
 }
 
 private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
     if (start == n) { return -1; }
     i32 c = text[start];
     if (c == 34) { return StringEnd(in text, start, n); }
-    if (c == 116) { return Literal(in text, start, n, "true"); }
-    if (c == 102) { return Literal(in text, start, n, "false"); }
-    if (c == 110) { return Literal(in text, start, n, "null"); }
+    if (c == 116) {
+        if (n - start >= 4 && text[start + 1] == 114 && text[start + 2] == 117 && text[start + 3] == 101) {
+            return start + 4;
+        }
+        return -1;
+    }
+    if (c == 102) {
+        if (n - start >= 5 && text[start + 1] == 97 && text[start + 2] == 108 &&
+            text[start + 3] == 115 && text[start + 4] == 101) {
+            return start + 5;
+        }
+        return -1;
+    }
+    if (c == 110) {
+        if (n - start >= 4 && text[start + 1] == 117 && text[start + 2] == 108 && text[start + 3] == 108) {
+            return start + 4;
+        }
+        return -1;
+    }
+    if (c >= 48 && c <= 57) {
+        if (start + 1 >= n) { return start + 1; }
+        i32 next = text[start + 1];
+        if (next != 46 && next != 69 && next != 101 && (next < 48 || next > 57)) { return start + 1; }
+        return NumberEnd(in text, start, n);
+    }
     if (c != 91 && c != 123) { return NumberEnd(in text, start, n); }
     if (depth == 64) { return -1; }
     bool object = c == 123;
@@ -143,15 +159,23 @@ public bool IsValid(str text) {
 }
 
 private bool KeyMatches(in buffer text, i32 start, i32 end, in buffer key) {
+    i32 keyLength = Buffer.Length(in key);
     mut i32 i = start;
     mut i32 j = 0;
     mut i32 expected = 0;
     while (i < end) {
+        i32 byte = text[i];
+        if (byte < 128 && byte != 92) {
+            if (j >= keyLength || key[j] != byte) { return false; }
+            i += 1;
+            j += 1;
+            continue;
+        }
         i32 width = Utf8.Decode(in key, j, ref expected);
         if (width < 0) { return false; }
         j += width;
         mut i32 actual = 0;
-        if (text[i] == 92) {
+        if (byte == 92) {
             i += 1;
             actual = Escape(in text, ref i, end);
             if (actual >= 0xD800 && actual <= 0xDBFF) {
@@ -166,7 +190,7 @@ private bool KeyMatches(in buffer text, i32 start, i32 end, in buffer key) {
         }
         if (expected != actual) { return false; }
     }
-    return j == Buffer.Length(in key);
+    return j == keyLength;
 }
 
 public bool TryGet(in buffer source, str key, ref i32 offset, ref i32 length) {

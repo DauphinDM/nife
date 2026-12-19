@@ -222,7 +222,7 @@ void io(Assembler& a, Target target, Stream stream, bool write, bool buffer) {
     leaveFrame(a);
 }
 
-void decimal(Assembler& a, Target target, std::string_view type) {
+void decimal(Assembler& a, Target target, std::string_view type, bool newline) {
     const auto first = argReg(target, 0);
     const auto second = argReg(target, 1);
     const bool isSigned = type.front() == 'i';
@@ -230,8 +230,13 @@ void decimal(Assembler& a, Target target, std::string_view type) {
     const auto ready = a.newLabel();
     if (type == "i32") a.movsxd(RAX, first);
     else a.movRr(RAX, first, type != "u32");
-    a.movRi(R8, 10, false);
     a.movRr(R10, RBP, true);
+    if (newline) {
+        a.movRi(R8, 10, false);
+        a.movStore8(R8, RBP, -1);
+        a.lea(R10, RBP, -1);
+    }
+    a.movRi(R9, 0xCCCCCCCCCCCCCCCDULL, true);
     if (isSigned) {
         a.movRr(R11, RAX, true);
         a.testRr(RAX, true);
@@ -239,11 +244,15 @@ void decimal(Assembler& a, Target target, std::string_view type) {
         a.negR(RAX, true);
     }
     a.bind(digits);
-    a.xorRr(RDX, RDX, false);
-    a.divR(R8, true);
-    a.lea(RDX, RDX, '0');
+    a.movRr(R8, RAX, true);
+    a.mulR(R9, true);
+    a.shiftImm(x64::ShiftOp::Shr, RDX, 3, true);
+    a.imulImm(RCX, RDX, 10, true);
+    a.subRr(R8, RCX, true);
+    a.addImm(R8, '0', true);
     a.lea(R10, R10, -1);
-    a.movStore8(RDX, R10, 0);
+    a.movStore8(R8, R10, 0);
+    a.movRr(RAX, RDX, true);
     a.testRr(RAX, true);
     a.jnzLabel(digits);
     if (isSigned) {
@@ -272,11 +281,26 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
     const auto second = argReg(target, 1);
     enterFrame(a, target == Target::WindowsX64 ? 64 : 32);
     if (line) {
-        a.callSymbol("$Console.Write." + std::string(type));
-        a.testRr(RAX, false);
         const auto done = a.newLabel();
-        a.jzLabel(done);
-        a.callSymbol("$Console.WriteLine");
+        if (type == "str") {
+            a.callSymbol("$Console.Write.str");
+            a.testRr(RAX, false);
+            a.jzLabel(done);
+            a.callSymbol("$Console.WriteLine");
+        } else if (type == "bool") {
+            const auto ready = a.newLabel();
+            a.testRr(first, false);
+            a.leaString(first, "false\n");
+            a.movRi(second, 6, false);
+            a.jzLabel(ready);
+            a.leaString(first, "true\n");
+            a.movRi(second, 5, false);
+            a.bind(ready);
+            a.callSymbol("$Io.Stdout");
+        } else {
+            decimal(a, target, type, true);
+            a.callSymbol("$Io.Stdout");
+        }
         a.bind(done);
     } else {
         if (newline) {
@@ -297,7 +321,7 @@ bool print(Assembler& a, Target target, std::string_view symbol) {
             a.movRi(second, 4, false);
             a.bind(ready);
         } else {
-            decimal(a, target, type);
+            decimal(a, target, type, false);
         }
         a.callSymbol("$Io.Stdout");
     }

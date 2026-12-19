@@ -474,11 +474,14 @@ private:
             emitConditionJumpTrue(*e.a, label);
             return;
         }
+        const int base = nextSlot_;
         x64::Cond condition = x64::Cond::NE;
         if (emitIntComparison(e, condition)) {
+            nextSlot_ = base;
             asm_.jccLabel(inverseCond(condition), label);
             return;
         }
+        nextSlot_ = base;
         genExpr(e);
         asm_.testRr(x64::Reg::RAX, false);
         asm_.jzLabel(label);
@@ -501,11 +504,14 @@ private:
             emitConditionJumpFalse(*e.a, label);
             return;
         }
+        const int base = nextSlot_;
         x64::Cond condition = x64::Cond::NE;
         if (emitIntComparison(e, condition)) {
+            nextSlot_ = base;
             asm_.jccLabel(condition, label);
             return;
         }
+        nextSlot_ = base;
         genExpr(e);
         asm_.testRr(x64::Reg::RAX, false);
         asm_.jnzLabel(label);

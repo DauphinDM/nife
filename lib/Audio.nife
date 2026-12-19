@@ -50,11 +50,13 @@ public bool Volume(ref buffer pcm, i32 percent) {
     i32 bytes = Buffer.Length(in pcm);
     if (percent < 0 || bytes == 0 || (bytes & 1) != 0) { return false; }
     if (percent == 100) { return true; }
+    i32 whole = percent / 100;
+    i32 frac = percent - whole * 100;
     mut i32 pos = 0;
     while (pos < bytes) {
         i32 bits = pcm[pos] | (pcm[pos + 1] << 8);
         i32 value = bits >= 32768 ? bits - 65536 : bits;
-        i64 scaled = (value as i64) * (percent as i64) / 100;
+        i64 scaled = (value as i64) * (whole as i64) + (((value * frac) / 100) as i64);
         i32 sample = scaled < -32768 ? -32768 : (scaled > 32767 ? 32767 : scaled as i32);
         pcm[pos] = sample & 255;
         pcm[pos + 1] = (sample >> 8) & 255;

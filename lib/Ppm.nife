@@ -46,6 +46,13 @@ private buffer Raster(in buffer data, i32 size) {
     if (pos == 0 || size - pos != width * height * 3) { return Graphics.Create(0, 0); }
     mut buffer canvas = Graphics.Create(width, height);
     mut i32 offset = 0;
+    while (pos + 4 <= size) {
+        i32 word = Buffer.Read32(in data, pos);
+        i32 rgb = ((word & 255) << 16) | (word & 65280) | ((word >> 16) & 255);
+        Buffer.Write32(ref canvas, offset, rgb);
+        pos += 3;
+        offset += 4;
+    }
     while (pos < size) {
         i32 rgb = (data[pos] << 16) | (data[pos + 1] << 8) | data[pos + 2];
         Buffer.Write32(ref canvas, offset, rgb);
@@ -78,7 +85,15 @@ public buffer Encode(in buffer canvas) {
     data[pos - 5] = 10;
     Buffer.Write32(ref data, pos - 4, 0x0A353532);
     mut i32 offset = 0;
-    while (pos < Buffer.Length(in data)) {
+    i32 end = Buffer.Length(in data);
+    while (pos + 4 <= end) {
+        i32 word = Buffer.Read32(in canvas, offset);
+        i32 rgb = ((word & 255) << 16) | (word & 65280) | ((word >> 16) & 255);
+        Buffer.Write32(ref data, pos, rgb);
+        pos += 3;
+        offset += 4;
+    }
+    while (pos < end) {
         data[pos] = canvas[offset + 2];
         data[pos + 1] = canvas[offset + 1];
         data[pos + 2] = canvas[offset];

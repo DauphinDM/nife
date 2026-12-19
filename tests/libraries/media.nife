@@ -24,6 +24,19 @@ public i32 Main() {
     buffer badCrop = Image.Crop(in canvas, 2147483647, 0, 2, 1);
     buffer huge = Image.Resize(in canvas, 2147483647, 2);
     if (Graphics.Width(in badCrop) != 0 || Graphics.Width(in huge) != 0) { return 7; }
+    mut buffer downSource = Graphics.Create(12, 2);
+    Graphics.SetPixel(ref downSource, 0, 0, 0x101010);
+    Graphics.SetPixel(ref downSource, 2, 0, 0x202020);
+    Graphics.SetPixel(ref downSource, 4, 0, 0x303030);
+    Graphics.SetPixel(ref downSource, 7, 0, 0x404040);
+    Graphics.SetPixel(ref downSource, 9, 0, 0x505050);
+    buffer down = Image.Resize(in downSource, 5, 1);
+    if (Graphics.Width(in down) != 5 || Graphics.Height(in down) != 1 ||
+        Graphics.GetPixel(in down, 0, 0) != 0x101010 ||
+        Graphics.GetPixel(in down, 1, 0) != 0x202020 ||
+        Graphics.GetPixel(in down, 2, 0) != 0x303030 ||
+        Graphics.GetPixel(in down, 3, 0) != 0x404040 ||
+        Graphics.GetPixel(in down, 4, 0) != 0x505050) { return 30; }
 
     mut buffer ppm = Ppm.Encode(in canvas);
     if (Buffer.Length(in ppm) != 84 || ppm[12] != 10 || ppm[13] != 35 || ppm[14] != 255) { return 8; }
@@ -51,6 +64,22 @@ public i32 Main() {
     buffer badTone = Audio.Square(8000, 2000, 2147483647, 1);
     if (Audio.SampleCount(in badTone) != 0 || Audio.Volume(ref odd, 50) ||
         Audio.Volume(ref pcm, -1) || Audio.Mix(ref pcm, in odd)) { return 19; }
+    mut buffer boundary = Buffer.New(8);
+    mut buffer boundary2 = Buffer.New(8);
+    if (!Audio.SetSample(ref boundary, 0, -7) || !Audio.SetSample(ref boundary, 1, 7) ||
+        !Audio.SetSample(ref boundary, 2, -32768) || !Audio.SetSample(ref boundary, 3, 32767) ||
+        !Audio.SetSample(ref boundary2, 0, -7) || !Audio.SetSample(ref boundary2, 1, 7) ||
+        !Audio.SetSample(ref boundary2, 2, -32768) || !Audio.SetSample(ref boundary2, 3, 32767)) { return 31; }
+    if (!Audio.Volume(ref boundary, 33)) { return 32; }
+    if (!Audio.GetSample(in boundary, 0, ref value) || value != -2 ||
+        !Audio.GetSample(in boundary, 1, ref value) || value != 2 ||
+        !Audio.GetSample(in boundary, 2, ref value) || value != -10813 ||
+        !Audio.GetSample(in boundary, 3, ref value) || value != 10813) { return 33; }
+    if (!Audio.Volume(ref boundary2, 133)) { return 34; }
+    if (!Audio.GetSample(in boundary2, 0, ref value) || value != -9 ||
+        !Audio.GetSample(in boundary2, 1, ref value) || value != 9 ||
+        !Audio.GetSample(in boundary2, 2, ref value) || value != -32768 ||
+        !Audio.GetSample(in boundary2, 3, ref value) || value != 32767) { return 35; }
 
     mut buffer wav = Wav.Encode(in pcm, 8000);
     if (Buffer.Length(in wav) != 60 || wav[44] != 46 || wav[45] != 251 ||
@@ -98,5 +127,26 @@ public i32 Main() {
     if (Graphics.GetPixel(in decodedLong, 2, 1) != 0xABCDEF) { return 28; }
     buffer missingPpm = Ppm.Load("absent-picture.ppm");
     if (Graphics.Width(in missingPpm) != 0) { return 29; }
+
+    mut buffer singleCanvas = Graphics.Create(1, 1);
+    Graphics.SetPixel(ref singleCanvas, 0, 0, 0xA1B2C3);
+    buffer singlePpm = Ppm.Encode(in singleCanvas);
+    buffer singleDecoded = Ppm.Decode(in singlePpm);
+    if (Graphics.Width(in singleDecoded) != 1 || Graphics.Height(in singleDecoded) != 1 ||
+        Graphics.GetPixel(in singleDecoded, 0, 0) != 0xA1B2C3) { return 36; }
+    mut buffer oddCanvas = Graphics.Create(5, 1);
+    Graphics.SetPixel(ref oddCanvas, 0, 0, 0x010203);
+    Graphics.SetPixel(ref oddCanvas, 1, 0, 0x112233);
+    Graphics.SetPixel(ref oddCanvas, 2, 0, 0x445566);
+    Graphics.SetPixel(ref oddCanvas, 3, 0, 0x778899);
+    Graphics.SetPixel(ref oddCanvas, 4, 0, 0xAABBCC);
+    buffer oddPpm = Ppm.Encode(in oddCanvas);
+    buffer oddDecoded = Ppm.Decode(in oddPpm);
+    if (Graphics.Width(in oddDecoded) != 5 || Graphics.Height(in oddDecoded) != 1 ||
+        Graphics.GetPixel(in oddDecoded, 0, 0) != 0x010203 ||
+        Graphics.GetPixel(in oddDecoded, 1, 0) != 0x112233 ||
+        Graphics.GetPixel(in oddDecoded, 2, 0) != 0x445566 ||
+        Graphics.GetPixel(in oddDecoded, 3, 0) != 0x778899 ||
+        Graphics.GetPixel(in oddDecoded, 4, 0) != 0xAABBCC) { return 37; }
     return 0;
 }

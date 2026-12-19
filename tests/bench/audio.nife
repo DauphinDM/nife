@@ -1,0 +1,23 @@
+using std;
+using Audio;
+
+public i32 Main() {
+    mut buffer osc = Audio.Square(44100, 440, 200000, 24000);
+    buffer other = Audio.Square(44100, 880, 200000, 12000);
+    mut i32 round = 0;
+    while (round < 5) {
+        if (!Audio.Volume(ref osc, 73)) { return 1; }
+        if (!Audio.Mix(ref osc, in other)) { return 2; }
+        round += 1;
+    }
+    mut i32 sum = 0;
+    mut i32 value = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        if (!Audio.GetSample(in osc, i, ref value)) { return 3; }
+        sum = (sum * 31 + value) & 0x7FFFFFFF;
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

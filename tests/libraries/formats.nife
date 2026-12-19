@@ -91,6 +91,7 @@ public i32 Main() {
     }
     large[i] = 48;
     if (!Json.IsValidBytes(in large) || large[i] != 48) { return 48; }
+    if (Json.IsValid("tru") || Json.IsValid("fals") || Json.IsValid("nul") || Json.IsValid("truex")) { return 49; }
 
     mut i32 days = 0;
     mut i32 year = 0;

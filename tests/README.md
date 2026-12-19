@@ -51,7 +51,7 @@ python3 tests/bench.py --nifec build/nifec --no-examples --json build/bench/resu
 python3 tests/bench.py --list
 ```
 
-It is not part of the default CTest run. Each case verifies its deterministic output (and exit status for examples); process launch overhead is included in run medians. Fixtures cover loops, recursion, buffer access and allocation, JSON, Base64, glob, string scans, branches, power-of-two and magic-number constant div/mod, Adler-32, UTF-8, and the example programs. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
+It is not part of the default CTest run. Each case verifies its deterministic output (or exit status for stdout-sink formatting runs); example cases verify the generated BMP/PPM/WAV artifact size and SHA-256 across every run. Process launch overhead is included in run medians. Fixtures cover loops, recursion, buffer access and allocation, JSON syntax and literal validation, Base64, glob, string scans, branches, power-of-two and magic-number constant div/mod, Adler-32, UTF-8, PPM encode/decode, Audio volume/mix, integer console formatting, and the example programs. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
 
 ## Linux, Windows, and Wine
 

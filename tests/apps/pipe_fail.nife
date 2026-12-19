@@ -8,5 +8,9 @@ public i32 Main() {
     if (Console.WriteLine("x")) { return 4; }
     if (Console.WriteLine()) { return 5; }
     if (Console.Write(true)) { return 6; }
-    return 7;
+    if (Console.WriteLine(123)) { return 7; }
+    if (Console.WriteLine(true)) { return 8; }
+    mut i64 minWide = -9223372036854775808;
+    if (Console.WriteLine(minWide)) { return 9; }
+    return 10;
 }

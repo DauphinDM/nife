@@ -88,7 +88,7 @@ def check_io_failures(target, cwd, env):
     pipe_program = cwd / ("pipe_fail" + (".exe" if target == "windows-x64" else ""))
     prefix = ("wine",) if target == "windows-x64" else ()
     result = closed_stdout(pipe_program, prefix)
-    check(result.returncode == 7, f"{target} broken stdout: expected exit 7, got {result.returncode}")
+    check(result.returncode == 10, f"{target} broken stdout: expected exit 10, got {result.returncode}")
     if target == "linux-x64" and sys.platform == "linux":
         with open("/dev/full", "wb") as full:
             result = subprocess.run([str(cwd / "wc")], input=b"hello\n", stdout=full,

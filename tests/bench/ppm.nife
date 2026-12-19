@@ -1,0 +1,30 @@
+using std;
+using Graphics;
+using Ppm;
+
+public i32 Main() {
+    mut buffer canvas = Graphics.Create(640, 360);
+    mut i32 y = 0;
+    while (y < 360) {
+        mut i32 x = 0;
+        while (x < 640) {
+            i32 r = (x * 255) / 640;
+            i32 g = (y * 255) / 360;
+            i32 b = (x + y) & 255;
+            Graphics.SetPixel(ref canvas, x, y, (r << 16) | (g << 8) | b);
+            x += 1;
+        }
+        y += 1;
+    }
+    mut i32 sum = 0;
+    mut i32 round = 0;
+    while (round < 4) {
+        buffer encoded = Ppm.Encode(in canvas);
+        buffer decoded = Ppm.Decode(in encoded);
+        sum += Buffer.Length(in encoded) + Buffer.Length(in decoded);
+        sum += Buffer.Read32(in decoded, ((round * 977) & 131071) * 4);
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

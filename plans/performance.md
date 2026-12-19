@@ -150,3 +150,51 @@ Pass 3 changes:
 - Optimize integer formatting (`runtime_io.cpp`) and `Console.WriteLine` output paths; consider buffering small writes.
 - Further library hot paths: `Json` object key matching, `Csv`, `Url`, `Ppm` pixel loops, and renderer scratch allocations.
 - Continue benchmark, test, package, review, and publish batches.
+
+## Pass 4 results (JSON/PPM/Audio/integer formatting)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` (same machine), current is pass 4. New fixtures were compiled with the baseline compiler and its bundled libraries for baseline medians; existing fixture baselines are from the pass-1 baseline JSON. The `intfmt` sink runs discard stdout while formatting 180k numeric lines.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `loop` | 39.162 ms | 19.644 ms | -50% |
+| `fib` | 16.699 ms | 14.445 ms | -13% |
+| `buffer` | 19.565 ms | 11.298 ms | -42% |
+| `json` | 197.927 ms | 30.765 ms | -84% |
+| `base64` | 354.518 ms | 124.806 ms | -65% |
+| `glob` | 545.586 ms | 9.850 ms | -98% |
+| `strlen` | 416.188 ms | 169.707 ms | -59% |
+| `cond` | 39.233 ms | 14.212 ms | -64% |
+| `add` | 145.558 ms | 103.062 ms | -29% |
+| `utf8` | 181.512 ms | 25.009 ms | -86% |
+| `divpow` | 222.818 ms | 29.775 ms | -87% |
+| `adler` | 119.776 ms | 44.791 ms | -63% |
+| `alloc` | 937.109 ms | 2.026 ms | -99.8% |
+| `magicdiv` | 119.177 ms | 24.297 ms | -80% |
+| `ppm` | 27.437 ms | 11.502 ms | -58% |
+| `audio` | 40.421 ms | 16.445 ms | -59% |
+| `jsonlit` | 194.682 ms | 30.274 ms | -84% |
+| `intfmt` | 100.555 ms | 47.930 ms | -52% |
+| `example-landscape` | 28.711 ms | 13.104 ms | -54% |
+| `example-terrain` | 35.613 ms | 25.891 ms | -27% |
+| `example-tone` | 5.036 ms | 2.563 ms | -49% |
+
+Pass 4 changes:
+
+- `src/codegen/codegen.cpp`: `emitConditionJumpFalse`/`True` save and restore `nextSlot_` after `emitIntComparison`, so spilled comparisons reuse temporary slots instead of permanently growing function frames.
+- `src/codegen/runtime_io.cpp`: decimal formatting replaces 64-bit `div` per digit with reciprocal `mulhi(n, 0xCCCCCCCCCCCCCCCD) >> 3` and multiply-subtract remainder for all integer widths. Numeric and bool `Console.WriteLine` format the newline in the same stack buffer and issue one `$Io.Stdout` call; string `WriteLine` keeps its two-write path.
+- `lib/Json.nife`: `Space` scans runs of four spaces with `Buffer.Read32`; `true`/`false`/`null` compare bytes directly; `NumberEnd` inlines digit scans; `Value` fast-paths single-digit numbers followed by separators; `KeyMatches` compares ASCII source bytes directly before falling back to UTF-8/escape decoding. `json` fell from 49.467 ms in pass 3 to 30.765 ms.
+- `lib/Ppm.nife`: decoding reads overlapping 32-bit words while at least four bytes remain, and encoding writes overlapping 32-bit RGB words with a three-byte tail path; byte order and header output are unchanged.
+- `lib/Audio.nife`: `Volume` splits `percent` into `whole * 100 + frac` once, replacing per-sample 64-bit division with 64-bit multiply/add plus a 32-bit magic division by 100, preserving truncation and clamping.
+- `lib/Image.nife`: `Resize` computes quotient/remainder coordinate steps once per axis and advances with one carry check instead of repeated subtraction, preventing large downscales from executing `sourceWidth` subtraction steps per output pixel; added `sourceHeight <= 0` guard.
+- `tests/bench.py`: added `ppm`, `audio`, `jsonlit`, and stdout-sink `intfmt` fixtures; example runs now verify output artifact size and SHA-256 on every timed run.
+- `tests/libraries/formats.nife`: invalid literal prefix cases. `tests/libraries/media.nife`: downscale coordinate mapping, single/odd-pixel PPM tails, and Audio `Volume` truncation/clamping at 33%, 133%, and `2147483647`. `tests/apps/pipe_fail.nife` and `applications.py`: closed-pipe failure checks for numeric/bool `WriteLine`.
+- Verified old/new parity on 4,800 `Image.Resize` target sizes against a 64x48 gradient canvas, 16,008 formatted integer lines, `Audio.Volume` percents 0..300 plus `INT_MAX`, and 253 valid/invalid JSON documents.
+
+## Next targets (pass 5)
+
+- Page-safe word-at-a-time `Str.Equal`/`Str.NotEqual` with mismatch/length/empty tests and a `strcompare` fixture.
+- Avoid per-call string copies in `Text.StartsWith`/`EndsWith`/`Find`, `Glob.Matches`, `Ini.Get`, and `Json.TryGet` via buffer overloads or runtime range helpers; add a lookup/text fixture.
+- 64-bit magic division/modulo and reciprocal `Numbers.FormatI64` formatting.
+- Reuse per-frame push/scratch buffers in `vulkan_scene`/`Vulkan.Frame`; evaluate buffered console output without breaking pipe-failure semantics.
+- Continue benchmark, test, package, review, and publish batches.
