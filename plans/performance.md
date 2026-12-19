@@ -946,3 +946,25 @@ Pass 35 changes:
 - Evaluate `Json.Value` inline scalar fast paths inside array/object loops for `jsonlit`/`json`; rejected Ppm 8-pixel unroll (no gain) and Noise `Fbm2D` scale-multiply (~1% slower).
 - Investigate `Graphics.GetPixel`/`SetPixel`/`Span` validation and loop overhead in `landscape` Lake/Sky loops.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 36 results (inline JSON scalar fast paths inside containers)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `json` (5x JSON array validation) | 200.574 ms | 25.081 ms | -87.5% |
+| `jsonlit` (JSON literal validation) | 197.698 ms | 25.005 ms | -87.4% |
+
+Pass 36 changes:
+
+- `lib/Json.nife`: inside the container `Value` element loop, parse scalar values inline before recursing: `true`/`false`/`null` use the existing 32-bit word checks and advance 4/5/4 bytes, digits with a non-`.`/`e`/`E`/digit next byte advance by 1, numeric continuations call `NumberEnd` directly, `-` calls `NumberEnd` directly, and `"` calls `StringEnd` directly; nested `[`/`{` and unexpected bytes still fall through to `Value` with `depth + 1`. Invalid literal prefixes return `-1` without entering `Value`.
+- `lib/Json.nife`: added an `i == n` guard before reading the in-container scalar byte, so an object value missing after `:` (for example `{"a":` or trailing whitespace) returns invalid instead of reading past the buffer.
+- `tests/libraries/formats.nife`: added valid container cases covering all scalar kinds, escaped strings/Unicode, and objects, plus invalid in-container cases (`tru`, `truex`, `falsex`, `nul`, `1x`, `1.`, `1e`, `-`, unterminated/escaped-bad strings, malformed objects, missing object values after `:` with/without whitespace, trailing comma, leading zero).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented inline container scalar parsing and tests.
+- Verified `formats`, `binary`, and `text` library tests on Linux and Windows under Wine; same-compiler before/after ~26.9 → ~25.1 ms (`json`), ~28.9 → ~24.8 ms (`jsonlit`); fresh benchmark 200.57 → 25.08 ms and 197.70 → 25.01 ms.
+
+## Next targets (pass 37)
+
+- Investigate `Json.StringEnd`/`NumberEnd` byte loops and `FindKey`/`TryGet` scanning; evaluate `Graphics.GetPixel`/`SetPixel` validation cost and `Span` loops for `landscape`.
+- Continue benchmark, full tests, package, review, publish.

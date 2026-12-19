@@ -113,6 +113,15 @@ public i32 Main() {
     large[i] = 48;
     if (!Json.IsValidBytes(in large) || large[i] != 48) { return 48; }
     if (Json.IsValid("tru") || Json.IsValid("fals") || Json.IsValid("nul") || Json.IsValid("truex")) { return 49; }
+    if (!Json.IsValid("[true,false,null,1,0,10,-12,1.5,3.5e+2,\"x\",[1],{}]") ||
+        !Json.IsValid("[\"a\\\"b\",\"\\u0041\"]") ||
+        !Json.IsValid("{\"k\":true,\"n\":null,\"v\":1}")) { return 66; }
+    if (Json.IsValid("[tru]") || Json.IsValid("[truex]") || Json.IsValid("[falsex]") ||
+        Json.IsValid("[nul]") || Json.IsValid("[1x]") || Json.IsValid("[1.]") ||
+        Json.IsValid("[1e]") || Json.IsValid("[-]") || Json.IsValid("[\"unterminated]") ||
+        Json.IsValid("[\"\\q\"]") || Json.IsValid("{\"k\":tru}") || Json.IsValid("[1,]") ||
+        Json.IsValid("[01]") || Json.IsValid("{\"a\":") ||
+        Json.IsValid("{\"a\":   ") || Json.IsValid("{\"a\": }")) { return 68; }
 
     mut i32 days = 0;
     mut i32 year = 0;

@@ -142,7 +142,44 @@ private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
             if (i == n || text[i] != 58) { return -1; }
             i = Space(in text, i + 1, n);
         }
-        i = Value(in text, i, n, depth + 1);
+        if (i == n) { return -1; }
+        i32 ec = text[i];
+        if (ec == 116) {
+            if (n - i >= 4 && Buffer.Read32(in text, i) == 0x65757274) {
+                i += 4;
+            } else {
+                return -1;
+            }
+        } else if (ec == 102) {
+            if (n - i >= 5 && Buffer.Read32(in text, i + 1) == 0x65736C61 && text[i + 4] == 101) {
+                i += 5;
+            } else {
+                return -1;
+            }
+        } else if (ec == 110) {
+            if (n - i >= 4 && Buffer.Read32(in text, i) == 0x6C6C756E) {
+                i += 4;
+            } else {
+                return -1;
+            }
+        } else if (ec >= 48 && ec <= 57) {
+            if (n - i <= 1) {
+                i += 1;
+            } else {
+                i32 nx = text[i + 1];
+                if (nx != 46 && nx != 69 && nx != 101 && (nx < 48 || nx > 57)) {
+                    i += 1;
+                } else {
+                    i = NumberEnd(in text, i, n);
+                }
+            }
+        } else if (ec == 45) {
+            i = NumberEnd(in text, i, n);
+        } else if (ec == 34) {
+            i = StringEnd(in text, i, n);
+        } else {
+            i = Value(in text, i, n, depth + 1);
+        }
         if (i < 0) { return -1; }
         i = Space(in text, i, n);
         if (i == n) { return -1; }
