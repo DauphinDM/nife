@@ -646,3 +646,24 @@ Pass 22 changes:
 - Consider SSE2 `Buffer.Compare` and `Str.EqualIgnoreCase`; investigate remaining `Base64.Encode` large-path costs and `Console` integer formatting.
 - Explore `Ini`/`Url`/`Path` hot loops and more `Noise`/`Matrix` reductions in examples.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 23 results (split CSV quoted/unquoted scan loops)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `csv` (200k count + field calls on a 56-byte row) | 1130.065 ms | 66.746 ms | -94% |
+
+Pass 23 changes:
+
+- `lib/Csv.nife`: split `Parse` and `CountBytes` into dedicated quoted-field and unquoted-field inner loops instead of checking the `quoted` state on every byte; preserved doubled-quote unescaping, validation order/errors, field count overflow checks, destination capacity checks, and empty/trailing field behavior.
+- `lib/README.md`, `README.md`: documented the split scan loops and updated the CSV benchmark.
+- Verified `formats` and `binary` library tests on Linux and Windows under Wine.
+
+## Next targets (pass 24)
+
+- Investigate grouped 32-bit scanning for `Csv` quoted/unquoted loops and remaining `Buffer.Find`/`Json` scan hot paths.
+- Consider page-safe SSE2 `Str.EqualIgnoreCase` and `Buffer.Compare`; evaluate `Console` integer formatting throughput.
+- Explore `Text.Trim` whitespace scanning and `Url` encode/decode write loops.
+- Continue benchmark, full tests, package, review, publish.
