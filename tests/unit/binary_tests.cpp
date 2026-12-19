@@ -217,6 +217,60 @@ void testElf() {
     check(threw, "ELF rejects IAT fixups");
 }
 
+void testElfZeroData() {
+    nife::MachineModule module;
+    module.text = makeText(0x123);
+    module.data.assign(16, 0);
+    module.dataFixups = {{0x20, 0}};
+
+    const std::vector<std::uint8_t> elf = nife::emit_elf(module);
+    const std::size_t textOffset = 0xF0;
+    const std::size_t dataAddress = 0x401000ULL;
+    const std::size_t shstrtabOffset = textOffset + module.text.size();
+    const std::size_t shstrtabSize = 1 + 6 + 5 + 10;
+    const std::size_t shoff = (shstrtabOffset + shstrtabSize + 7) & ~std::size_t(7);
+    checkEq(readU16(elf, 56), 3, "ELF zero-data program header count");
+    checkEq(readU16(elf, 60), 4, "ELF zero-data section count");
+    check(elf.size() < 0x2000, "ELF zero-data file avoids page padding");
+    checkEq(readU64(elf, 40), shoff, "ELF zero-data section table offset");
+
+    const std::size_t ph0 = 64;
+    const std::size_t ph1 = 64 + 56;
+    const std::size_t ph2 = 64 + 112;
+    checkEq(readU32(elf, ph0 + 0), 1, "ELF zero-data text type");
+    checkEq(readU32(elf, ph1 + 0), 1, "ELF zero-data bss type");
+    checkEq(readU32(elf, ph1 + 4), 6, "ELF zero-data bss flags");
+    checkEq(readU64(elf, ph1 + 8), 0, "ELF zero-data bss offset");
+    checkEq(readU64(elf, ph1 + 16), dataAddress, "ELF zero-data bss vaddr");
+    checkEq(readU64(elf, ph1 + 32), 0, "ELF zero-data bss filesz");
+    checkEq(readU64(elf, ph1 + 40), 16, "ELF zero-data bss memsz");
+    checkEq(readU64(elf, ph1 + 48), 0x1000, "ELF zero-data bss align");
+    checkEq(readU32(elf, ph2 + 0), 0x6474E551u, "ELF zero-data stack type");
+
+    const std::uint32_t delta = static_cast<std::uint32_t>(
+        static_cast<std::int64_t>(dataAddress) -
+        static_cast<std::int64_t>(0x400000 + textOffset + 0x20 + 4));
+    checkEq(readU32(elf, textOffset + 0x20), delta, "ELF zero-data fixup");
+
+    const std::size_t sh1 = shoff + 64;
+    const std::size_t sh2 = shoff + 128;
+    checkEq(readU32(elf, sh1 + 4), 1, "ELF zero-data .text type");
+    checkEq(readU32(elf, sh2 + 0), 7, "ELF zero-data .bss name");
+    checkEq(readU32(elf, sh2 + 4), 8, "ELF zero-data .bss type");
+    checkEq(readU64(elf, sh2 + 8), 3, "ELF zero-data .bss flags");
+    checkEq(readU64(elf, sh2 + 16), dataAddress, "ELF zero-data .bss addr");
+    checkEq(readU64(elf, sh2 + 24), 0x1000, "ELF zero-data .bss offset");
+    checkEq(readU64(elf, sh2 + 32), 16, "ELF zero-data .bss size");
+    checkEq(readU64(elf, sh2 + 48), 8, "ELF zero-data .bss align");
+
+    nife::MachineModule nonzero = module;
+    nonzero.data[0] = 1;
+    const std::vector<std::uint8_t> dataElf = nife::emit_elf(nonzero);
+    check(dataElf.size() > elf.size(), "ELF nonzero data still uses file-backed .data");
+    checkEq(readU64(dataElf, ph1 + 32), 16, "ELF nonzero data filesz");
+    checkEq(readU64(dataElf, ph1 + 40), 16, "ELF nonzero data memsz");
+}
+
 void testPeWithImports() {
     nife::MachineModule module;
     module.text = makeText(0x1234);
@@ -506,6 +560,7 @@ void testPeErrors() {
 
 int main() {
     testElf();
+    testElfZeroData();
     testPeWithImports();
     testPeWithoutImports();
     testPeErrors();

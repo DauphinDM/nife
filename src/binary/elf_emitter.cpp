@@ -449,16 +449,24 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
     DynamicLayout layout;
     layout.readEnd = out.size();
     if (dynamic) layout = emitImports(module, out, sections, textOffset);
+    const bool zeroData = hasData && !dynamic &&
+        std::all_of(module.data.begin(), module.data.end(),
+                    [](std::uint8_t byte) { return byte == 0; });
     std::size_t dataOffset = 0;
     if (hasData) {
-        if (dynamic) {
-            out.zeroes(alignUp(out.size(), 8) - out.size());
+        if (zeroData) {
+            dataOffset = alignUp(out.size(), kPageSize);
+            sections.add(".bss", 8, 3, dataOffset, module.data.size(), 8);
         } else {
-            out.zeroes(alignUp(out.size(), kPageSize) - out.size());
+            if (dynamic) {
+                out.zeroes(alignUp(out.size(), 8) - out.size());
+            } else {
+                out.zeroes(alignUp(out.size(), kPageSize) - out.size());
+            }
+            dataOffset = out.size();
+            out.append(module.data);
+            sections.add(".data", 1, 3, dataOffset, module.data.size(), 8);
         }
-        dataOffset = out.size();
-        out.append(module.data);
-        sections.add(".data", 1, 3, dataOffset, module.data.size(), 8);
     }
     for (const auto& fixup : module.dataFixups) {
         if (fixup.dispOffset > module.text.size() || module.text.size() - fixup.dispOffset < 4) {
@@ -527,7 +535,19 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
         segment(1, 6, layout.writable, loadEnd - layout.writable, kPageSize);
         segment(2, 6, layout.dynamic, layout.dynamicSize, 8);
     } else if (hasData) {
-        segment(1, 6, dataOffset, module.data.size(), kPageSize);
+        if (zeroData) {
+            const auto address = kBaseAddress + dataOffset;
+            header.u32(1);
+            header.u32(6);
+            header.u64(0);
+            header.u64(address);
+            header.u64(address);
+            header.u64(0);
+            header.u64(module.data.size());
+            header.u64(kPageSize);
+        } else {
+            segment(1, 6, dataOffset, module.data.size(), kPageSize);
+        }
     }
     segment(0x6474E551u, 6, 0, 0, 16);
     std::copy(header.data().begin(), header.data().end(), out.data().begin());

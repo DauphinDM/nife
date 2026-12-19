@@ -286,3 +286,26 @@ Note: the larger Base64/Hex lookup loops push the `base64` executable text past 
 - Renderer per-frame scratch buffer reuse in `examples/vulkan_scene.nife` and evaluate `Vulkan.Frame` scratch layout.
 - Base64 small-input table setup tradeoff and optional grouped Hex encoding; `Numbers.ParseI64`/`Ascii.EqualsIgnoreCase` copy avoidance.
 - Continue measure, full tests, package, review, publish.
+
+## Pass 8 results (static ELF NOBITS BSS runtime data)
+
+Static ELF modules with zero-initialized runtime data (the allocator's free-list head and shared lock word) now emit a NOBITS `.bss` section in a separate RW LOAD segment (`p_offset = 0`, `p_filesz = 0`, `p_memsz = dataSize`) instead of padding the file to a page boundary and appending 16 zero bytes. Non-dynamic modules with any non-zero data byte retain the file-backed `.data` path, and dynamic/shared ELF and PE layouts are unchanged.
+
+| Executable | Pass 7 bytes | Pass 8 bytes | Change |
+| --- | ---: | ---: | ---: |
+| `base64` | 8488 | 6280 | -2208 (-26%) |
+| `hex` | 4392 | 3720 | -672 (-15%) |
+| `example-tone` | 4392 | 4368 | -24 |
+
+Pass 8 changes:
+
+- `src/binary/elf_emitter.cpp`: detect all-zero static `module.data`, emit `.bss` (`SHT_NOBITS`) at the next page-aligned virtual offset without extending the file, and encode the RW LOAD program header with `p_filesz = 0` / `p_memsz = size`; patch data fixups against the BSS virtual address as before. Non-zero static data keeps the previous page-aligned file-backed `.data` segment.
+- `tests/unit/binary_tests.cpp`: new `testElfZeroData` covers program/section counts, BSS LOAD fields, `.bss` section metadata, data-fixup displacement, and the non-zero `.data` fallback.
+- Verified generated executables (`base64`, `hex`, `example-tone`) still execute with allocator state in BSS and produce expected outputs; runtime/native ELF loader accepts the BSS-only segment.
+
+## Next targets (pass 9)
+
+- JSON lookup fast paths: add buffer-key/validated `TryGet` APIs without weakening old `TryGet` rejection behavior, plus a lookup fixture and tests.
+- Renderer per-frame scratch buffer reuse in `examples/vulkan_scene.nife`; evaluate `Vulkan.Frame` scratch layout.
+- Optional Base64 small-input map setup strategy and grouped Hex encode; `Numbers.ParseI64`/`Ascii.EqualsIgnoreCase` copy avoidance.
+- Continue benchmark, CTest, package, review, and publish each verified batch.

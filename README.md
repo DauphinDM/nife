@@ -92,7 +92,7 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | `terrain` example | 35.61 ms | 25.89 ms | -27% |
 | `tone` example | 5.04 ms | 2.56 ms | -49% |
 
-Compile times for small programs stay around 1-2 ms. Example benchmarks also verify generated artifact sizes and SHA-256 checksums across runs. The full table and follow-up targets are in [`plans/performance.md`](plans/performance.md).
+Compile times for small programs stay around 1-2 ms. Static ELF runtime state is emitted as NOBITS `.bss`, avoiding page padding when text crosses a 4 KiB boundary (for example the Base64 benchmark shrank from 8488 to 6280 bytes). Example benchmarks also verify generated artifact sizes and SHA-256 checksums across runs. The full table and follow-up targets are in [`plans/performance.md`](plans/performance.md).
 
 ## Install and packages
 
