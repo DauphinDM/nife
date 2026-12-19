@@ -838,3 +838,27 @@ Pass 30 changes:
 - Hoist non-space checks at `Json` whitespace call sites to avoid millions of tiny `Space` calls in `jsonlit`, then retest nested long-space skipping.
 - Investigate `Csv` unquoted field span scanning/copy and remaining `Noise`/`terrain`, `Graphics`, and `Wav` hot paths.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 31 results (division-free digit count and trailing JSON space chunks)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `json` (5x JSON array validation) | 199.877 ms | 27.454 ms | -86.3% |
+| `i64fmt` (200k `Numbers.FormatI64` calls) | 36.267 ms | 10.143 ms | -72.0% |
+
+Pass 31 changes:
+
+- `lib/Numbers.nife`: `FormatI64` counts magnitude digits with a nested power-of-ten threshold tree (1–19 digits) instead of dividing `scan /= 10` up to 18 times; `size` is `digits + sign`, then emission keeps the single `q = remaining / 10` division per digit. Verified all digit boundaries from 0/9/-9 through 10^18 and min/max i64.
+- `lib/Json.nife`: `IsValidBytes` now skips trailing 16-byte chunks of `0x20202020` words with `n - i >= 16` bounds before handing the remainder to `Space`; `Space` itself is unchanged so `jsonlit`'s repeated non-space calls do not regress. Rejected prototypes: nested 16-space `Json.Space` improved `json` ~2 ms but regressed `jsonlit` ~1.8 ms; guarding `Space` call sites with inline whitespace checks regressed both `json` and `jsonlit` by ~20%.
+- `tests/libraries/text.nife`: added `FormatMatches` and 1–19-digit boundary cases including sign flips and min/max `i64`.
+- `tests/libraries/formats.nife`: added an 80-byte buffer with a 79-space trailing run, trailing space-then-`x` rejection, mixed tab/newline acceptance, and invalid vertical-tab rejection.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the digit-count tree, trailing-space chunks, and boundary tests.
+- Verified `text`, `formats`, and `binary` library tests on Linux and Windows under Wine; `json` 199.88 → 27.45 ms, `i64fmt` 36.27 → 10.14 ms.
+
+## Next targets (pass 32)
+
+- Optimize the Adler-32 16-byte inner loop with independent accumulators or a weighted byte-sum formula to shorten the serial `a`/`b` dependency chain (`adler` ~18.4 ms).
+- Investigate `Csv` unquoted field span scanning/copy and SSE2 delimiter scanning helpers for `Csv`/`strlen` residual costs.
+- Continue benchmark, full tests, package, review, publish.

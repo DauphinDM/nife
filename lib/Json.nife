@@ -156,7 +156,16 @@ private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
 public bool IsValidBytes(in buffer text) {
     i32 n = Buffer.Length(in text);
     i32 end = Value(in text, Space(in text, 0, n), n, 0);
-    return end >= 0 && Space(in text, end, n) == n;
+    if (end < 0) { return false; }
+    mut i32 i = end;
+    while (n - i >= 16 &&
+        Buffer.Read32(in text, i) == 0x20202020 &&
+        Buffer.Read32(in text, i + 4) == 0x20202020 &&
+        Buffer.Read32(in text, i + 8) == 0x20202020 &&
+        Buffer.Read32(in text, i + 12) == 0x20202020) {
+        i += 16;
+    }
+    return Space(in text, i, n) == n;
 }
 
 public bool IsValid(str text) {

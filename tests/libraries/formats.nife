@@ -129,5 +129,17 @@ public i32 Main() {
         Json.IsValid("16               x") ||
         Json.IsValid("                x") ||
         Json.IsValid("0123456789abcdef0123456789abcde")) { return 57; }
+    mut buffer trail = Buffer.New(80);
+    mut i32 ti = 0;
+    while (ti < 80) { trail[ti] = 32; ti += 1; }
+    trail[0] = 49;
+    if (!Json.IsValidBytes(in trail)) { return 58; }
+    trail[79] = 120;
+    if (Json.IsValidBytes(in trail)) { return 59; }
+    trail[79] = 9;
+    trail[78] = 10;
+    if (!Json.IsValidBytes(in trail)) { return 60; }
+    trail[77] = 11;
+    if (Json.IsValidBytes(in trail)) { return 61; }
     return 0;
 }

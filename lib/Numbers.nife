@@ -12,12 +12,39 @@ public bool ParseI32(str text, ref i32 value) {
 
 public i32 FormatI64(i64 value, ref buffer output, i32 offset) {
     mut i64 remaining = value > 0 ? -value : value;
-    mut i64 scan = remaining;
-    mut i32 size = value < 0 ? 2 : 1;
-    while (scan <= -10) {
-        scan /= 10;
-        size += 1;
+    mut i32 digits = 1;
+    if (remaining <= -10000000000) {
+        if (remaining <= -1000000000000000) {
+            if (remaining <= -1000000000000000000) { digits = 19; }
+            else if (remaining <= -100000000000000000) { digits = 18; }
+            else if (remaining <= -10000000000000000) { digits = 17; }
+            else { digits = 16; }
+        } else {
+            if (remaining <= -100000000000000) { digits = 15; }
+            else if (remaining <= -10000000000000) { digits = 14; }
+            else if (remaining <= -1000000000000) { digits = 13; }
+            else if (remaining <= -100000000000) { digits = 12; }
+            else { digits = 11; }
+        }
+    } else {
+        if (remaining <= -1000) {
+            if (remaining <= -10000000) {
+                if (remaining <= -1000000000) { digits = 10; }
+                else if (remaining <= -100000000) { digits = 9; }
+                else { digits = 8; }
+            } else {
+                if (remaining <= -1000000) { digits = 7; }
+                else if (remaining <= -100000) { digits = 6; }
+                else if (remaining <= -10000) { digits = 5; }
+                else { digits = 4; }
+            }
+        } else {
+            if (remaining <= -100) { digits = 3; }
+            else if (remaining <= -10) { digits = 2; }
+            else { digits = 1; }
+        }
     }
+    mut i32 size = digits + (value < 0 ? 1 : 0);
     if (offset < 0 || size > Buffer.Length(in output) - offset) { return -1; }
     if (value < 0) { output[offset] = 45; }
     mut i32 pos = offset + size;

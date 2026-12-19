@@ -6,6 +6,18 @@ using Numbers;
 using Path;
 using Glob;
 
+private bool FormatMatches(i64 value, str expected) {
+    mut buffer out = Buffer.New(20);
+    i32 n = Numbers.FormatI64(value, ref out, 0);
+    if (n != Str.Length(expected)) { return false; }
+    mut i32 i = 0;
+    while (i < n) {
+        if (out[i] != expected[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
 public i32 Main() {
     if (!Ascii.IsAscii(127) || Ascii.IsAscii(-1) || Ascii.IsAscii(128)) { return 1; }
     if (!Ascii.IsControl(127) || !Ascii.IsPrintable(32) || Ascii.IsPrintable(127)) { return 2; }
@@ -134,5 +146,32 @@ public i32 Main() {
         !Text.EndsWith("abc雪", "雪") || Text.EndsWith(ewText, "X0123456789abcdef0123456789abcdef") ||
         Text.EndsWith("HEAD0123456789abcdefX123456789abcdef", ewSuffix) ||
         Text.EndsWith("abc", "abcabc") || Text.EndsWith("abc", "abcd")) { return 59; }
+    if (!FormatMatches(0, "0") || !FormatMatches(9, "9") || !FormatMatches(10, "10") ||
+        !FormatMatches(-9, "-9") || !FormatMatches(-10, "-10") ||
+        !FormatMatches(99, "99") || !FormatMatches(100, "100") ||
+        !FormatMatches(-99, "-99") || !FormatMatches(-100, "-100") ||
+        !FormatMatches(999, "999") || !FormatMatches(1000, "1000") ||
+        !FormatMatches(9999, "9999") || !FormatMatches(10000, "10000") ||
+        !FormatMatches(99999, "99999") || !FormatMatches(100000, "100000") ||
+        !FormatMatches(999999, "999999") || !FormatMatches(1000000, "1000000") ||
+        !FormatMatches(9999999, "9999999") || !FormatMatches(10000000, "10000000") ||
+        !FormatMatches(99999999, "99999999") || !FormatMatches(100000000, "100000000") ||
+        !FormatMatches(999999999, "999999999") || !FormatMatches(1000000000, "1000000000") ||
+        !FormatMatches(9999999999, "9999999999") || !FormatMatches(10000000000, "10000000000") ||
+        !FormatMatches(99999999999, "99999999999") || !FormatMatches(100000000000, "100000000000") ||
+        !FormatMatches(999999999999, "999999999999") || !FormatMatches(1000000000000, "1000000000000") ||
+        !FormatMatches(9999999999999, "9999999999999") || !FormatMatches(10000000000000, "10000000000000") ||
+        !FormatMatches(99999999999999, "99999999999999") || !FormatMatches(100000000000000, "100000000000000") ||
+        !FormatMatches(999999999999999, "999999999999999") ||
+        !FormatMatches(1000000000000000, "1000000000000000") ||
+        !FormatMatches(9999999999999999, "9999999999999999") ||
+        !FormatMatches(10000000000000000, "10000000000000000") ||
+        !FormatMatches(99999999999999999, "99999999999999999") ||
+        !FormatMatches(100000000000000000, "100000000000000000") ||
+        !FormatMatches(999999999999999999, "999999999999999999") ||
+        !FormatMatches(1000000000000000000, "1000000000000000000") ||
+        !FormatMatches(9223372036854775807, "9223372036854775807") ||
+        !FormatMatches(-9223372036854775808, "-9223372036854775808") ||
+        !FormatMatches(-1000000000000000000, "-1000000000000000000")) { return 60; }
     return 0;
 }
