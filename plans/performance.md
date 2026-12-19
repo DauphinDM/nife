@@ -398,3 +398,27 @@ Pass 12 changes:
 - Investigate `Text.Replace` buffer copy reuse and `Path`/`Ini` string indexing costs; `Url` encode/decode table lookup or grouped writes.
 - Evaluate optional `Buffer.Zero`/fill word helper for allocation/clear hot paths and image/PPM clears.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 13 results (allocation-free Str.ParseI64)
+
+`numberparse` calls `Numbers.ParseI64("-123456789012345", ref value)` 300,000 times; median of 5 runs after 1 warmup. Baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `numberparse` (300k decimal i64 parses) | 56.070 ms | 4.918 ms | -91% |
+
+Pass 13 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: added `Str.ParseI64(str, ref i64) -> bool` runtime builtin. It scans the NUL-terminated string once without allocating, handles optional `+`/`-`, validates ASCII digits, accumulates the magnitude in negative `i64` form with the same overflow boundary rules as the library parser, writes the result pointer only on success, and returns `0` leaving the output slot unchanged on invalid input or overflow.
+- `lib/Numbers.nife`: `ParseI64` now delegates to `Str.ParseI64(text, ref value)`; `ParseI32` keeps its range check over the shared parser.
+- `tests/libraries/text.nife`: added `+9223372036854775807`, long-leading-zero `-0`, invalid signs/spaces/trailing-char cases with output-unchanged assertions.
+- `lib/README.md`, `src/README.md`, `README.md`, `tests/README.md`: documented the new builtin and parse behavior.
+- `tests/bench/numberparse.nife`, `tests/bench.py`: reproducible fixture.
+- Verified 282 generated edge/random cases against a strict Python integer reference on Linux and Windows under Wine, including overflow boundaries, leading zeros, signs, whitespace, letters, UTF-8 bytes, and unchanged output on failure.
+
+## Next targets (pass 14)
+
+- `Base64`/`Hex` small-input decode without per-call 256-byte lookup-map allocation (hybrid arithmetic path), while keeping map fast path for large payloads.
+- Investigate `Csv` count/field scan costs, `Text.Replace` buffer copy reuse, `Path`/`Ini` repeated string scans, and `Url` encode/decode writes.
+- Evaluate SSE2/16-byte `Str.Length`/`Str.Equal` scanning (align-safe within pages) and optional `Buffer.Zero`/fill word helper.
+- Continue benchmark, full tests, package, review, publish.

@@ -616,6 +616,71 @@ void equalIgnoreCase(x64::Assembler& a, Target target) {
     a.ret();
 }
 
+void parseI64(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto loop = a.newLabel();
+    const auto notMinus = a.newLabel();
+    const auto signDone = a.newLabel();
+    const auto boundOk = a.newLabel();
+    const auto done = a.newLabel();
+    const auto store = a.newLabel();
+    const auto fail = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.xorRr(R8, R8, false);
+    a.movLoad8(RAX, R10, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(fail);
+    a.cmpImm(RAX, 45, false);
+    a.jccLabel(Cond::NE, notMinus);
+    a.movRi(R8, 1, false);
+    a.incR(R10, true);
+    a.jmpLabel(signDone);
+    a.bind(notMinus);
+    a.cmpImm(RAX, 43, false);
+    a.jccLabel(Cond::NE, signDone);
+    a.incR(R10, true);
+    a.bind(signDone);
+    a.movLoad8(RAX, R10, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(fail);
+    a.xorRr(R9, R9, true);
+    a.movRi(RCX, static_cast<std::uint64_t>(-922337203685477580LL), true);
+    a.bind(loop);
+    a.movLoad8(RAX, R10, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(done);
+    a.subImm(RAX, 48, false);
+    a.cmpImm(RAX, 9, false);
+    a.jccLabel(Cond::A, fail);
+    a.cmpRr(R9, RCX, true);
+    a.jccLabel(Cond::L, fail);
+    a.jccLabel(Cond::NE, boundOk);
+    a.cmpImm(RAX, 8, false);
+    a.jccLabel(Cond::G, fail);
+    a.testRr(R8, false);
+    a.jnzLabel(boundOk);
+    a.cmpImm(RAX, 8, false);
+    a.jccLabel(Cond::E, fail);
+    a.bind(boundOk);
+    a.imulImm(R9, R9, 10, true);
+    a.subRr(R9, RAX, true);
+    a.incR(R10, true);
+    a.jmpLabel(loop);
+    a.bind(done);
+    a.testRr(R8, false);
+    a.jnzLabel(store);
+    a.negR(R9, true);
+    a.bind(store);
+    a.movStore(R9, R11, 0, true);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(fail);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
 void findSearch(x64::Assembler& a) {
     const auto searchLoop = a.newLabel();
     const auto compareLoop = a.newLabel();
@@ -832,6 +897,8 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         bufferCopy(a, target);
     } else if (symbol == "$Buffer.Move") {
         bufferMove(a, target);
+    } else if (symbol == "$Str.ParseI64") {
+        parseI64(a, target);
     } else if (symbol == "$Str.EqualIgnoreCase") {
         equalIgnoreCase(a, target);
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {

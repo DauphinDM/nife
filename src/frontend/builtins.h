@@ -33,6 +33,7 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Str.EqualIgnoreCase", Type::Bool, {{Type::Str}, {Type::Str}}},
         {"Str.EndsWith", Type::Bool, {{Type::Str}, {Type::Str}}},
         {"Str.Find", Type::I32, {{Type::Str}, {Type::Str}, {Type::I32}}},
+        {"Str.ParseI64", Type::Bool, {{Type::Str}, {Type::I64, Mode::Ref}}},
         {"Buffer.Find", Type::I32, {{Type::Buffer, Mode::In}, {Type::Str}, {Type::I32}}},
         {"Buffer.Compare", Type::I32, {{Type::Buffer, Mode::In}, {Type::Buffer, Mode::In}}},
         {"Buffer.Copy", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},

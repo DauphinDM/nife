@@ -48,6 +48,7 @@ FIXTURES = [
     ("ascii", BENCH / "ascii.nife", [], "100000"),
     ("bytescompare", BENCH / "bytescompare.nife", [], "100"),
     ("bytescopy", BENCH / "bytescopy.nife", [], "60"),
+    ("numberparse", BENCH / "numberparse.nife", [], "300000"),
 ]
 
 SINK_FIXTURES = [

@@ -1,0 +1,14 @@
+using std;
+using Numbers;
+
+public i32 Main() {
+    mut i64 value = 0;
+    mut i32 ok = 0;
+    mut i32 i = 0;
+    while (i < 300000) {
+        if (Numbers.ParseI64("-123456789012345", ref value)) { ok += 1; }
+        i += 1;
+    }
+    Console.WriteLine(ok);
+    return 0;
+}

@@ -62,6 +62,10 @@ public i32 Main() {
     if (!Numbers.ParseI64("09223372036854775807", ref wide) || wide != 9223372036854775807) { return 30; }
     if (Numbers.ParseI64("9223372036854775808", ref wide) || Numbers.ParseI64("-9223372036854775809", ref wide) || Numbers.ParseI64("99999999999999999999", ref wide)) { return 31; }
     if (Numbers.FormatI64(wide, ref decimal, 1) != 19 || Text.Find(in decimal, "9223372036854775807", 1) != 1) { return 32; }
+    if (!Numbers.ParseI64("+9223372036854775807", ref wide) || wide != 9223372036854775807) { return 49; }
+    if (!Numbers.ParseI64("-000000000000000000000000", ref wide) || wide != 0) { return 50; }
+    if (Numbers.ParseI64("+", ref wide) || Numbers.ParseI64(" 1", ref wide) ||
+        Numbers.ParseI64("1x", ref wide) || wide != 0) { return 51; }
     if (Numbers.FormatI32(-123, ref decimal, 17) != -1 || decimal[17] != 56 || Numbers.FormatI32(0, ref decimal, -1) != -1) { return 33; }
     if (Numbers.FormatI32(0, ref decimal, 19) != 1 || decimal[19] != 48) { return 34; }
 
