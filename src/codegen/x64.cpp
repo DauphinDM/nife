@@ -173,6 +173,12 @@ void Assembler::movRr(Reg dst, Reg src, bool is64) {
     modrmReg(regNum(src), regNum(dst));
 }
 
+void Assembler::xchgStore(Reg src, Reg base, std::int32_t disp, bool is64) {
+    rex(is64, (regNum(src) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x87);
+    modrmMem(regNum(src), base, disp);
+}
+
 void Assembler::movRi(Reg dst, std::uint64_t imm, bool is64) {
     const bool high = (regNum(dst) & 8) != 0;
     if (!is64 || imm <= 0xFFFFFFFFULL) {
@@ -337,6 +343,12 @@ void Assembler::andImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 4, im
 void Assembler::subImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 5, imm, is64); }
 void Assembler::xorImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 6, imm, is64); }
 void Assembler::cmpImm(Reg dst, std::int32_t imm, bool is64) { aluImm(dst, 7, imm, is64); }
+
+void Assembler::mulR(Reg src, bool is64) {
+    rex(is64, false, false, (regNum(src) & 8) != 0);
+    u8(0xF7);
+    modrmReg(4, regNum(src));
+}
 
 void Assembler::imulImm(Reg dst, Reg src, std::int32_t imm, bool is64) {
     rex(is64, (regNum(dst) & 8) != 0, false, (regNum(src) & 8) != 0);

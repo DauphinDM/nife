@@ -337,6 +337,55 @@ private:
         }
     }
 
+    static bool magic32Divisor(std::uint64_t value, Type t, std::uint32_t& magic,
+                               int& shift) {
+        if (t != Type::I32 && t != Type::U32) return false;
+        if (value < 2 || value > 0x7FFFFFFFULL) return false;
+        const auto divisor = static_cast<std::uint32_t>(value);
+        if ((divisor & (divisor - 1)) == 0) return false;
+        shift = std::bit_width(divisor - 1);
+        const std::uint64_t m = (std::uint64_t{1} << (32 + shift)) / divisor + 1;
+        const std::uint64_t reduced = m - (std::uint64_t{1} << 32);
+        if (reduced > 0xFFFFFFFFULL) return false;
+        magic = static_cast<std::uint32_t>(reduced);
+        return true;
+    }
+
+    void emitDivModMagic(TokenKind op, Type t, std::uint32_t magic, int shift,
+                         std::uint32_t divisor) {
+        if (t == Type::U32) {
+            asm_.movRr(x64::Reg::R10, x64::Reg::RAX, false);
+            asm_.movRi(x64::Reg::R11, magic, false);
+            asm_.mulR(x64::Reg::R11, false);
+            asm_.movRr(x64::Reg::RAX, x64::Reg::RDX, true);
+            asm_.addRr(x64::Reg::RAX, x64::Reg::R10, true);
+            asm_.shiftImm(x64::ShiftOp::Shr, x64::Reg::RAX, static_cast<std::uint8_t>(shift), true);
+            if (op == TokenKind::Percent) {
+                asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, static_cast<std::int32_t>(divisor), false);
+                asm_.subRr(x64::Reg::R10, x64::Reg::RAX, false);
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R10, false);
+            }
+            return;
+        }
+        asm_.movRr(x64::Reg::R9, x64::Reg::RAX, false);
+        asm_.shiftImm(x64::ShiftOp::Sar, x64::Reg::R9, 31, false);
+        asm_.xorRr(x64::Reg::RAX, x64::Reg::R9, false);
+        asm_.subRr(x64::Reg::RAX, x64::Reg::R9, false);
+        asm_.movRr(x64::Reg::R8, x64::Reg::RAX, false);
+        asm_.movRi(x64::Reg::R11, magic, false);
+        asm_.mulR(x64::Reg::R11, false);
+        asm_.movRr(x64::Reg::RAX, x64::Reg::RDX, true);
+        asm_.addRr(x64::Reg::RAX, x64::Reg::R8, true);
+        asm_.shiftImm(x64::ShiftOp::Shr, x64::Reg::RAX, static_cast<std::uint8_t>(shift), true);
+        if (op == TokenKind::Percent) {
+            asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, static_cast<std::int32_t>(divisor), false);
+            asm_.subRr(x64::Reg::R8, x64::Reg::RAX, false);
+            asm_.movRr(x64::Reg::RAX, x64::Reg::R8, false);
+        }
+        asm_.xorRr(x64::Reg::RAX, x64::Reg::R9, false);
+        asm_.subRr(x64::Reg::RAX, x64::Reg::R9, false);
+    }
+
     bool emitInlineBufferAccess(Expr& e, bool write, bool word) {
         if (e.args.size() != (write ? 3u : 2u)) return false;
         const Expr& base = *e.args[0];
@@ -593,10 +642,19 @@ private:
                 std::uint32_t bits = 0;
                 bool emittedImmediate = false;
                 int shift = 0;
+                std::uint32_t magic = 0;
+                int magicShift = 0;
                 if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
                     e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, operandType, shift)) {
                     genExpr(*e.a);
                     emitDivModPowerOfTwo(e.op, operandType, shift);
+                    emittedImmediate = true;
+                } else if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
+                           e.b->kind == Expr::Kind::IntLit &&
+                           magic32Divisor(e.b->intValue, operandType, magic, magicShift)) {
+                    genExpr(*e.a);
+                    emitDivModMagic(e.op, operandType, magic, magicShift,
+                                    static_cast<std::uint32_t>(e.b->intValue));
                     emittedImmediate = true;
                 } else if (isInteger(operandType) && isImmediateBinary(e.op) &&
                     immediate32(*e.b, operandType, bits)) {
@@ -630,10 +688,19 @@ private:
                     const TokenKind op = compoundOp(e.op);
                     bool emittedImmediate = false;
                     int shift = 0;
+                    std::uint32_t magic = 0;
+                    int magicShift = 0;
                     if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
                         e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, t, shift)) {
                         genExpr(*e.a);
                         emitDivModPowerOfTwo(op, t, shift);
+                        emittedImmediate = true;
+                    } else if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
+                               e.b->kind == Expr::Kind::IntLit &&
+                               magic32Divisor(e.b->intValue, t, magic, magicShift)) {
+                        genExpr(*e.a);
+                        emitDivModMagic(op, t, magic, magicShift,
+                                        static_cast<std::uint32_t>(e.b->intValue));
                         emittedImmediate = true;
                     } else if (isInteger(t) && (op == TokenKind::Plus || op == TokenKind::Minus ||
                                          op == TokenKind::Star) &&
@@ -911,7 +978,7 @@ MachineModule Codegen::generate() {
         if (const auto it = functions.find(name); it != functions.end()) {
             a = FunctionEmitter(program_, *it->second, target_).emit();
         } else {
-            if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMath(a, target_, name) && !emitMemory(a, target_, name)) {
+            if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMath(a, target_, name) && !emitMemory(a, target_, name, shared_)) {
                 diags_.error(SourceLoc{}, "E9001", "internal error: unresolved call target '" + name + "'");
                 return module;
             }

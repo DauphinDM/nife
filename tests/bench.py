@@ -32,6 +32,7 @@ FIXTURES = [
     ("divpow", BENCH / "divpow.nife", [], "-1250000\n250000000\n-878906250"),
     ("adler", BENCH / "adler.nife", [], "604180008"),
     ("alloc", BENCH / "alloc.nife", [], "13000000"),
+    ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),
 ]
 
 EXAMPLE_CASES = [

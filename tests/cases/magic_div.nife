@@ -1,0 +1,69 @@
+// expect-exit: 0
+namespace Tests;
+
+public i32 Main() {
+    i32 low = -2147483647 - 1;
+    i32 high = 2147483647;
+
+    if (low / 3 != -715827882 || low % 3 != -2) { return 1; }
+    if (high / 3 != 715827882 || high % 3 != 1) { return 2; }
+    if (low / 7 != -306783378 || low % 7 != -2) { return 3; }
+    if (-1000000003 / 7 != -142857143 || -1000000003 % 7 != -2) { return 4; }
+    if (123456789 / 10 != 12345678 || 123456789 % 10 != 9) { return 5; }
+    if (-123456789 / 10 != -12345678 || -123456789 % 10 != -9) { return 6; }
+    if (low / 97 != -22139006 || low % 97 != -66) { return 7; }
+    if (high / 1000 != 2147483 || high % 1000 != 647) { return 8; }
+    if (high / 2147483647 != 1 || high % 2147483647 != 0) { return 9; }
+    if (low / 2147483647 != -1 || low % 2147483647 != -1) { return 10; }
+
+    u32 utop = 0xFFFFFFFF;
+    if (utop / 3 != 1431655765 || utop % 3 != 0) { return 11; }
+    if (utop / 7 != 613566756 || utop % 7 != 3) { return 12; }
+    if (utop / 10 != 429496729 || utop % 10 != 5) { return 13; }
+    if (utop / 97 != 44278013 || utop % 97 != 34) { return 14; }
+    if (utop / 0x80000001 != 1 || utop % 0x80000001 != 2147483646) { return 15; }
+    if (0 / 7 != 0 || 0 % 7 != 0) { return 16; }
+
+    mut i32 x = low;
+    mut i32 i = 0;
+    while (i < 40000) {
+        i64 refq = (x as i64) / 7;
+        if ((x / 7) != (refq as i32)) { return 17; }
+        i64 refr = (x as i64) % 7;
+        if ((x % 7) != (refr as i32)) { return 18; }
+        i64 refu = (x as i64) / 97;
+        if ((x / 97) != (refu as i32)) { return 19; }
+        x = x * 48271 + 11;
+        i += 1;
+    }
+
+    mut u32 u = utop;
+    i = 0;
+    while (i < 40000) {
+        u64 refq = (u as u64) / 3;
+        if ((u / 3) != (refq as u32)) { return 20; }
+        u64 refr = (u as u64) % 3;
+        if ((u % 3) != (refr as u32)) { return 21; }
+        u64 ref97 = (u as u64) / 97;
+        if ((u / 97) != (ref97 as u32)) { return 22; }
+        u = u * 2654435761 + 12345;
+        i += 1;
+    }
+
+    mut i32 z = -2147483647 - 1;
+    z /= 7;
+    if (z != -306783378) { return 23; }
+    z = 2147483647;
+    z %= 1000;
+    if (z != 647) { return 24; }
+    mut u32 uz = 0xFFFFFFFF;
+    uz /= 97;
+    if (uz != 44278013) { return 25; }
+    uz = 0xFFFFFFFF;
+    uz %= 97;
+    if (uz != 34) { return 26; }
+
+    i64 wide = 1234567890123;
+    if (wide / 7 != 176366841446 || wide % 7 != 1) { return 27; }
+    return 0;
+}

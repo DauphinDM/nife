@@ -50,6 +50,7 @@ public:
     void subRspImm32(std::uint32_t imm);
 
     void movRr(Reg dst, Reg src, bool is64);
+    void xchgStore(Reg src, Reg base, std::int32_t disp, bool is64);
     void movRi(Reg dst, std::uint64_t imm, bool is64);
     void movLoad(Reg dst, Reg base, std::int32_t disp, bool is64);
     void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
@@ -73,6 +74,7 @@ public:
     void testRr(Reg r, bool is64);
     void imulRr(Reg dst, Reg src, bool is64);
     void imulImm(Reg dst, Reg src, std::int32_t imm, bool is64);
+    void mulR(Reg src, bool is64);
     void cqo();
     void cdq();
     void idivR(Reg src, bool is64);

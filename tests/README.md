@@ -51,7 +51,7 @@ python3 tests/bench.py --nifec build/nifec --no-examples --json build/bench/resu
 python3 tests/bench.py --list
 ```
 
-It is not part of the default CTest run. Each case verifies its deterministic output (and exit status for examples); process launch overhead is included in run medians. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
+It is not part of the default CTest run. Each case verifies its deterministic output (and exit status for examples); process launch overhead is included in run medians. Fixtures cover loops, recursion, buffer access and allocation, JSON, Base64, glob, string scans, branches, power-of-two and magic-number constant div/mod, Adler-32, UTF-8, and the example programs. Use the same machine and `--runs`/`--warmup` settings when comparing compiler revisions.
 
 ## Linux, Windows, and Wine
 
@@ -84,7 +84,7 @@ Linux execution and Wine checks have been run in development. Native Windows exe
 NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames
 ```
 
-The host is published with `dotnet publish --artifacts-path` into the temporary directory, so no `engine/obj` or `engine/bin` files are created. The test also checks source-level shared-library diagnostics (`E0390`-`E0394`, `E0396`, `E0397`), the host's default plugin lookup beside the executable, and its missing-plugin/bad-argument exit codes.
+The host is published with `dotnet publish --artifacts-path` into the temporary directory, so no `engine/obj` or `engine/bin` files are created. The test also checks source-level shared-library diagnostics (`E0390`-`E0394`, `E0396`, `E0397`), the host's default plugin lookup beside the executable, and its missing-plugin/bad-argument exit codes. It compiles and loads a small shared allocator probe for both targets that exercises interleaved-size non-head free-list reuse and concurrent `Buffer.New`/`Buffer.Drop` calls.
 
 Requirements: `nifec`, Python 3, and the .NET 10 SDK for the host check. To also execute the Windows DLL, the script needs x86_64 MinGW (`x86_64-w64-mingw32-gcc`) to compile a tiny native loader and Wine to run it; it checks that all eight exports are callable. If the .NET SDK is missing, the script exits with skip code `77`. If MinGW or Wine is missing, the Windows loader check is skipped unless `--require-windows` is passed:
 

@@ -100,7 +100,7 @@ Pass 2 changes:
 - `tests/cases/buffer_alloc.nife`: allocator reuse, zero-fill, live-buffer isolation, and large-block release regression on Linux and Windows targets.
 - `tests/bench/alloc.nife`: 200k small-buffer allocation benchmark.
 
-Allocator design note: cached blocks are bounded per allocation size to the 64 KiB threshold, but a single-threaded process retains some freed small blocks until exit. Runtime buffer allocation follows Nife's single-threaded execution model; do not call buffer-allocating exported functions concurrently from native threads.
+Allocator design note: cached blocks are bounded per allocation size to the 64 KiB threshold, but a process retains some freed small blocks until exit. Shared-library builds guard the free list with a spinlock; executables use the unlockless path. Callers still must not share one Nife buffer across threads without external synchronization.
 
 ## Next targets (pass 3)
 
@@ -108,3 +108,45 @@ Allocator design note: cached blocks are bounded per allocation size to the 64 K
 - Optimize UTF-8/Text/JSON helper calls and avoid per-call pattern copies via buffer overloads (`Glob.MatchesBytes`, `Text.FindBytes`, etc.).
 - Word-at-a-time `Str.Equal` and faster formatted integer output; more inline builtins (`Console`, `Bytes` loops) where measurement justifies.
 - Review inline code size and ELF data-segment padding; improve binary size while preserving writable data isolation.
+
+## Pass 3 results (magic-number division and allocator hardening)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6`, current is pass 3. The new `magicdiv` fixture uses 5M iterations of signed `/ 97`, `% 97`, `/ 1000`, and `% 1000`; its baseline median was 119.177 ms with a 1352-byte binary.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `magicdiv` | 119.177 ms | 24.342 ms | -80% (binary 1352 -> 1160 bytes) |
+| `loop` | 39.162 ms | 19.937 ms | -49% |
+| `fib` | 16.699 ms | 14.421 ms | -14% |
+| `buffer` | 19.565 ms | 11.212 ms | -43% |
+| `json` | 197.927 ms | 49.467 ms | -75% |
+| `base64` | 354.518 ms | 124.962 ms | -65% |
+| `glob` | 545.586 ms | 11.064 ms | -98% |
+| `strlen` | 416.188 ms | 170.389 ms | -59% |
+| `cond` | 39.233 ms | 13.624 ms | -65% |
+| `add` | 145.558 ms | 103.802 ms | -29% |
+| `utf8` | 181.512 ms | 25.261 ms | -86% |
+| `divpow` | 222.818 ms | 29.571 ms | -87% |
+| `adler` | 119.776 ms | 48.166 ms | -60% |
+| `alloc` | 937.109 ms | 2.028 ms | -99.8% |
+| `example-landscape` | 28.711 ms | 13.004 ms | -55% |
+| `example-terrain` | 35.613 ms | 26.213 ms | -26% |
+| `example-tone` | 5.036 ms | 2.558 ms | -49% |
+
+Pass 3 changes:
+
+- `src/codegen/x64.{h,cpp}`: `mulR` and `xchgStore` encodings (32/64-bit multiply high, implicitly locked exchange).
+- `src/codegen/codegen.cpp`: magic-number multiply/shift lowering for `i32`/`u32` constant division and modulo when the divisor is not a power of two; computes `((abs(n) * magic_hi) + abs(n)) >> shift` with sign restoration, plus remainder via multiply-subtract. Falls back to `idiv`/`div` for larger divisors or `i64`/`u64`.
+- `src/codegen/runtime_memory.cpp`: fix free-list unlink to splice from the predecessor link instead of overwriting the head, so blocks before a matched non-head block stay cached; add a spinlock in runtime data (offset 8, alongside free-list head at offset 0) used only for `--shared` modules so concurrent native callers cannot corrupt the list. `emitMemory` receives the `shared` flag.
+- `tests/cases/buffer_alloc.nife`: interleaved-size reuse regression (matches a non-head block, then checks the preceding cached block is still reusable).
+- `tests/cases/magic_div.nife`: edge cases (`INT_MIN`, negative operands, unsigned top values, fallback divisor, compound `/=`/`%=`), plus 40k-iteration comparisons against 64-bit reference division for signed and unsigned 32-bit values.
+- `tests/bench/magicdiv.nife` and `tests/bench.py`: reproducible magic-number division benchmark.
+- `tests/engine.py`: added a shared allocator probe compiled for both targets and loaded via ctypes (Linux) or a native MinGW loader under Wine (Windows). It checks interleaved-size non-head reuse (which catches unlocking the wrong address after a free-list scan) and runs four concurrent callers of a `Buffer.New`/`Buffer.Drop`-heavy export.
+
+## Next targets (pass 4)
+
+- Word-at-a-time `Str.Equal`/`Str.NotEqual` while preserving page-boundary safety.
+- Avoid full-string copies in `Text.StartsWith`/`EndsWith`/`Find` and library pattern matching by adding buffer/string slice helpers or runtime range compares.
+- Optimize integer formatting (`runtime_io.cpp`) and `Console.WriteLine` output paths; consider buffering small writes.
+- Further library hot paths: `Json` object key matching, `Csv`, `Url`, `Ppm` pixel loops, and renderer scratch allocations.
+- Continue benchmark, test, package, review, and publish batches.

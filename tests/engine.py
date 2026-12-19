@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -413,6 +414,171 @@ def check_shared_main_helpers(work, compiler):
     print("shared libraries: non-entry Main helpers in multiple namespaces accepted")
 
 
+def check_shared_allocator(work, compiler, require_windows):
+    source = work / "shared_alloc.nife"
+    source.write_text(
+        "namespace SharedAlloc;\n"
+        "using std;\n"
+        "export i32 NonHead(i32 seed) {\n"
+        "    mut u64 smallPtr = 0;\n"
+        "    mut u64 largePtr = 0;\n"
+        "    {\n"
+        "        mut buffer small = Buffer.New(100);\n"
+        "        mut buffer large = Buffer.New(5000);\n"
+        "        smallPtr = Buffer.Pointer(in small);\n"
+        "        largePtr = Buffer.Pointer(in large);\n"
+        "    }\n"
+        "    mut buffer matched = Buffer.New(6000);\n"
+        "    if (Buffer.Pointer(in matched) != largePtr) { return -1; }\n"
+        "    mut buffer preceding = Buffer.New(2000);\n"
+        "    if (Buffer.Pointer(in preceding) != smallPtr) { return -2; }\n"
+        "    if (matched[0] != 0 || preceding[0] != 0) { return -3; }\n"
+        "    matched[0] = 11;\n"
+        "    preceding[0] = 22;\n"
+        "    if (matched[0] != 11 || preceding[0] != 22) { return -4; }\n"
+        "    return 33 + seed;\n"
+        "}\n"
+        "export i32 Concurrent(i32 seed) {\n"
+        "    mut i32 total = 0;\n"
+        "    mut i32 i = 0;\n"
+        "    while (i < 1000) {\n"
+        "        mut buffer a = Buffer.New(64);\n"
+        "        mut buffer b = Buffer.New(128);\n"
+        "        if (a[0] != 0 || b[0] != 0) { return -1; }\n"
+        "        a[0] = 11;\n"
+        "        b[0] = 22;\n"
+        "        if (a[0] != 11 || b[0] != 22) { return -2; }\n"
+        "        total += 1 + (seed & 0);\n"
+        "        i += 1;\n"
+        "    }\n"
+        "    return total;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    linux_so = compile_shared(work, compiler, "shared_alloc", source.read_text(encoding="utf-8"), "linux-x64")
+    windows_dll = compile_shared(work, compiler, "shared_alloc", source.read_text(encoding="utf-8"), "windows-x64")
+    host_windows = platform.system() == "Windows"
+    if not host_windows:
+        lib = ctypes.CDLL(str(linux_so))
+        for name in ("NonHead", "Concurrent"):
+            fn = getattr(lib, name)
+            fn.argtypes = [ctypes.c_int32]
+            fn.restype = ctypes.c_int32
+
+        def call_with_timeout(fn, arg, timeout):
+            box = []
+            def target():
+                try:
+                    box.append(fn(arg))
+                except Exception as exc:
+                    box.append(exc)
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            thread.join(timeout)
+            check(not thread.is_alive(),
+                  f"linux-x64: shared allocator call hung (possible free-list lock deadlock)")
+            check(box and not isinstance(box[0], Exception),
+                  f"linux-x64: shared allocator call raised {box[:1]!r}")
+            return box[0]
+
+        check(call_with_timeout(lib.NonHead, 7, 20) == 40,
+              "linux-x64: shared allocator non-head reuse returned wrong result")
+        check(call_with_timeout(lib.Concurrent, 3, 20) == 1000,
+              "linux-x64: shared allocator concurrency probe returned wrong result")
+        errors = []
+        def worker(seed):
+            value = call_with_timeout(lib.Concurrent, seed, 20)
+            if value != 1000:
+                errors.append((seed, value))
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        check(not errors and not any(t.is_alive() for t in threads),
+              f"linux-x64: shared allocator concurrent calls failed: {errors!r}")
+        print("linux-x64: shared-library allocator non-head reuse and concurrent calls passed")
+
+    if host_windows:
+        dll = ctypes.WinDLL(str(windows_dll))
+        for name in ("NonHead", "Concurrent"):
+            fn = getattr(dll, name)
+            fn.argtypes = [ctypes.c_int32]
+            fn.restype = ctypes.c_int32
+        check(dll.NonHead(7) == 40, "windows-x64: shared allocator non-head reuse failed")
+        check(dll.Concurrent(3) == 1000, "windows-x64: shared allocator concurrency probe failed")
+        print("windows-x64: shared-library allocator non-head reuse and concurrent calls passed")
+        return
+    gcc = shutil.which("x86_64-w64-mingw32-gcc")
+    wine = shutil.which("wine")
+    if gcc is None or wine is None:
+        message = "windows-x64: shared allocator runtime check skipped (needs x86_64-w64-mingw32-gcc and wine)"
+        if require_windows:
+            raise TestFailure(message)
+        print(message)
+        return
+    loader_src = work / "shared_alloc_loader.c"
+    loader_src.write_text(
+        r"""#include <windows.h>
+#include <stdio.h>
+typedef int (__cdecl *Fn)(int);
+static Fn concurrent_fn;
+static volatile LONG failures;
+static DWORD WINAPI worker(LPVOID arg) {
+    int seed = (int)(INT_PTR)arg;
+    for (int i = 0; i < 10; ++i) {
+        if (concurrent_fn(seed + i) != 1000) {
+            InterlockedIncrement(&failures);
+            return 1;
+        }
+    }
+    return 0;
+}
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    HMODULE mod = LoadLibraryA(argv[1]);
+    if (!mod) { printf("LoadLibrary failed %lu\n", (unsigned long)GetLastError()); return 3; }
+    Fn non_head = (Fn)GetProcAddress(mod, "NonHead");
+    concurrent_fn = (Fn)GetProcAddress(mod, "Concurrent");
+    if (!non_head || !concurrent_fn) { printf("missing export\n"); return 4; }
+    int value = non_head(7);
+    if (value != 40) { printf("NonHead returned %d\n", value); return 5; }
+    HANDLE threads[4];
+    for (int i = 0; i < 4; ++i) threads[i] = CreateThread(0, 0, worker, (LPVOID)(INT_PTR)(i * 100), 0, 0);
+    WaitForMultipleObjects(4, threads, TRUE, INFINITE);
+    for (int i = 0; i < 4; ++i) CloseHandle(threads[i]);
+    FreeLibrary(mod);
+    if (failures) { printf("Concurrent failed\n"); return 6; }
+    printf("shared allocator ok\n");
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    loader = work / "shared_alloc_loader.exe"
+    compiled = run([gcc, "-O2", "-o", str(loader), str(loader_src)], work, timeout=120)
+    check(compiled.returncode == 0,
+          f"windows-x64: shared allocator loader compile failed: {compiled.stderr.decode(errors='replace')[:1000]}")
+    env = os.environ.copy()
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+        env.pop(key, None)
+    env.update(WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
+    env["WINEPREFIX"] = str(work / "wineprefix-alloc")
+    try:
+        loaded = run([wine, str(loader), str(windows_dll)], work, env=env, timeout=30)
+    finally:
+        wineserver = shutil.which("wineserver")
+        if wineserver is not None:
+            try:
+                subprocess.run([wineserver, "-k"], env=env, capture_output=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    check(loaded.returncode == 0 and b"shared allocator ok" in loaded.stdout,
+          f"windows-x64: shared allocator probe failed (exit {loaded.returncode}): "
+          f"stdout={loaded.stdout!r} stderr={loaded.stderr[:1000]!r}")
+    print("windows-x64: Wine native loader shared allocator non-head reuse and concurrent calls passed")
+
+
 def check_dotnet_host(work, compiler, plugin, target):
     dotnet = shutil.which("dotnet")
     if dotnet is None:
@@ -549,6 +715,7 @@ def main():
         work = Path(directory)
         check_shared_rejections(work, compiler)
         check_shared_main_helpers(work, compiler)
+        check_shared_allocator(work, compiler, args.require_windows)
         import_dll = check_shared_imports(work, compiler)
         linux_so = work / "libgameplay.so"
         windows_dll = work / "gameplay.dll"

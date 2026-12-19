@@ -20,7 +20,21 @@ void fail(x64::Assembler& a, Target target, const char* message) {
     a.ud2();
 }
 
-void allocate(x64::Assembler& a, Target target) {
+void lockList(x64::Assembler& a, x64::Reg base, x64::Reg scratch) {
+    const auto spin = a.newLabel();
+    a.movRi(scratch, 1, false);
+    a.bind(spin);
+    a.xchgStore(scratch, base, 8, false);
+    a.testRr(scratch, false);
+    a.jnzLabel(spin);
+}
+
+void unlockList(x64::Assembler& a, x64::Reg base, x64::Reg scratch) {
+    a.xorRr(scratch, scratch, false);
+    a.movStore(scratch, base, 8, false);
+}
+
+void allocate(x64::Assembler& a, Target target, bool shared) {
     const auto invalid = a.newLabel();
     const auto failed = a.newLabel();
     const auto scan = a.newLabel();
@@ -37,6 +51,7 @@ void allocate(x64::Assembler& a, Target target) {
     a.jccLabel(Cond::L, invalid);
     a.movStore(RAX, RBP, -8, true);
     a.leaData(R10, 0);
+    if (shared) lockList(a, R10, R9);
     a.movLoad(R11, R10, 0, true);
     a.bind(scan);
     a.testRr(R11, true);
@@ -67,8 +82,13 @@ void allocate(x64::Assembler& a, Target target) {
     a.jmpLabel(zeroTail);
     a.bind(cachedDone);
     a.movRr(RAX, R11, true);
+    if (shared) {
+        a.leaData(R10, 0);
+        unlockList(a, R10, R9);
+    }
     a.jmpLabel(returned);
     a.bind(next);
+    a.movRr(R10, R11, true);
     a.movLoad(R11, R11, 0, true);
     a.jmpLabel(scan);
 
@@ -103,6 +123,10 @@ void allocate(x64::Assembler& a, Target target) {
     a.movLoad(R11, RBP, -8, true);
     a.movStore(R11, RAX, 8, true);
     a.lea(RAX, RAX, 16);
+    if (shared) {
+        a.leaData(R10, 0);
+        unlockList(a, R10, R9);
+    }
     a.bind(returned);
     leaveFrame(a);
     a.bind(invalid);
@@ -111,19 +135,21 @@ void allocate(x64::Assembler& a, Target target) {
     fail(a, target, "buffer allocation failed\n");
 }
 
-void release(x64::Assembler& a, Target target) {
+void release(x64::Assembler& a, Target target, bool shared) {
     const auto done = a.newLabel();
     const auto destroy = a.newLabel();
     const auto ptr = argReg(target, 0);
     a.testRr(ptr, true);
     a.jzLabel(done);
-    a.leaData(R10, 0);
     a.movLoad(R11, ptr, -16, true);
     a.cmpImm(R11, 65536, true);
     a.jccLabel(Cond::A, destroy);
+    a.leaData(R10, 0);
+    if (shared) lockList(a, R10, R9);
     a.movLoad(R8, R10, 0, true);
     a.movStore(R8, ptr, 0, true);
     a.movStore(ptr, R10, 0, true);
+    if (shared) unlockList(a, R10, R9);
     a.jmpLabel(done);
     a.bind(destroy);
     if (target == Target::WindowsX64) {
@@ -295,13 +321,13 @@ void boundsFail(x64::Assembler& a, Target target) {
     fail(a, target, "buffer index out of bounds\n");
 }
 
-bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol) {
+bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool shared) {
     if (symbol == "$Buffer.BoundsFail") {
         boundsFail(a, target);
     } else if (symbol == "$Buffer.New") {
-        allocate(a, target);
+        allocate(a, target, shared);
     } else if (symbol == "$Buffer.Drop") {
-        release(a, target);
+        release(a, target, shared);
     } else if (symbol == "$Buffer.Length") {
         a.movLoad(RAX, argReg(target, 0), -8, false);
         a.ret();

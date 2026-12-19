@@ -47,5 +47,19 @@ public i32 Main() {
     freshLarge[0] = 55;
     large[1] = 1;
     if (large[0] != 77 || freshLarge[0] != 55 || zeroes[0] != 0 || zeroes[79] != 0) { return 9; }
+
+    mut u64 smallPtr = 0;
+    mut u64 largePtr = 0;
+    {
+        mut buffer smallCached = Buffer.New(100);
+        mut buffer largeCached = Buffer.New(5000);
+        smallPtr = Buffer.Pointer(in smallCached);
+        largePtr = Buffer.Pointer(in largeCached);
+    }
+    mut buffer matched = Buffer.New(6000);
+    if (Buffer.Pointer(in matched) != largePtr) { return 10; }
+    mut buffer preceding = Buffer.New(2000);
+    if (Buffer.Pointer(in preceding) != smallPtr) { return 11; }
+    if (matched[0] != 0 || preceding[0] != 0) { return 12; }
     return 0;
 }
