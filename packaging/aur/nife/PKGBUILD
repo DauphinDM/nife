@@ -9,7 +9,7 @@ license=('LicenseRef-Nife')
 depends=('gcc-libs')
 makedepends=('cmake')
 source=("nife-${pkgver}.tar.gz::https://github.com/DauphinDM/nife/releases/download/v${pkgver}/nife-${pkgver}.tar.gz")
-sha256sums=('36348101c14c72bd18cb0ac67819263e0e781f9a7201a2f68c8b48187e67db54')
+sha256sums=('598e43a8fab29ed3ecaa9464d9a8444be8260535173116e857acda769295b727')
 
 build() {
   cd "${srcdir}/nife-${pkgver}"

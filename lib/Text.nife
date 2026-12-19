@@ -38,23 +38,22 @@ public buffer Trim(in buffer text) {
 }
 
 public i32 Replace(in buffer text, str part, str replacement, ref buffer output) {
-    buffer pattern = Str.ToBuffer(part);
-    i32 length = Buffer.Length(in pattern);
+    i32 length = Str.Length(part);
     if (length == 0) { return -1; }
     i32 size = Buffer.Length(in text);
     i32 added = Str.Length(replacement);
     mut i64 needed = size as i64;
-    mut i32 found = FindBytes(in text, in pattern, 0);
+    mut i32 found = Buffer.Find(in text, part, 0);
     while (found >= 0) {
         needed += (added - length) as i64;
-        found = FindBytes(in text, in pattern, found + length);
+        found = Buffer.Find(in text, part, found + length);
     }
     if (needed > (Buffer.Length(in output) as i64)) { return -1; }
     buffer insert = Str.ToBuffer(replacement);
     mut i32 pos = 0;
     mut i32 written = 0;
     while (pos < size) {
-        found = FindBytes(in text, in pattern, pos);
+        found = Buffer.Find(in text, part, pos);
         i32 end = found < 0 ? size : found;
         if (end > pos) {
             Buffer.Copy(in text, pos, ref output, written, end - pos);

@@ -1,0 +1,14 @@
+using std;
+using Base64;
+public i32 Main() {
+    buffer text = Str.ToBuffer("abcd");
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        buffer encoded = Base64.Encode(in text);
+        total += Buffer.Length(in encoded);
+        i += 1;
+    }
+    Console.WriteLine(total);
+    return 0;
+}

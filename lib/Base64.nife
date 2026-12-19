@@ -8,10 +8,36 @@ private i32 Char(i32 value) {
     return value == 62 ? 43 : 47;
 }
 
+private void EncodeSmall(in buffer data, i32 length, ref buffer result) {
+    mut i32 i = 0;
+    mut i32 j = 0;
+    while (i + 3 <= length) {
+        i32 a = data[i];
+        i32 b = data[i + 1];
+        i32 c = data[i + 2];
+        result[j] = Char(a >> 2);
+        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
+        result[j + 2] = Char(((b & 15) << 2) | (c >> 6));
+        result[j + 3] = Char(c & 63);
+        i += 3;
+        j += 4;
+    }
+    if (i < length) {
+        i32 a = data[i];
+        i32 b = i + 1 < length ? data[i + 1] : 0;
+        i32 c = i + 2 < length ? data[i + 2] : 0;
+        result[j] = Char(a >> 2);
+        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
+        result[j + 2] = i + 1 < length ? Char(((b & 15) << 2) | (c >> 6)) : 61;
+        result[j + 3] = i + 2 < length ? Char(c & 63) : 61;
+    }
+}
+
 public buffer Encode(in buffer data) {
     i32 length = Buffer.Length(in data);
     if (length > 2147483647 / 4 * 3) { return Buffer.New(0); }
     mut buffer result = Buffer.New((length + 2) / 3 * 4);
+    if (length <= 45) { EncodeSmall(in data, length, ref result); return result; }
     mut buffer map = Buffer.New(64);
     mut i32 k = 0;
     while (k < 64) {

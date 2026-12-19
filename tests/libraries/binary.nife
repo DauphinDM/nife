@@ -289,5 +289,6 @@ public i32 Main() {
     mut buffer longBase64Dest = Buffer.New(49);
     longBase64Dest[0] = 81;
     if (Base64.TryDecode(in longBase64Invalid, ref longBase64Dest) != -1 || longBase64Dest[0] != 81) { return 55; }
+    if (!Base64Roundtrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS") || !Base64Roundtrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST")) { return 56; }
     return 0;
 }

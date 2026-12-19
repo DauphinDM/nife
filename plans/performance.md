@@ -474,3 +474,29 @@ Pass 15 changes:
 - Optimize `Csv` count/field scans (reduce repeated bounds checks/scanning, maybe runtime helper or grouped checks).
 - Evaluate SSE2 16-byte `Str.Length`/`Str.Equal` scanning with page-safe alignment and guard-page tests; compare against current 8-byte word loop.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 16 results (small Base64 encode and Buffer.Find-based Text.Replace)
+
+`smallencode` calls `Base64.Encode` 200,000 times on a 4-byte buffer; `textreplace` runs 20 replacements over a 64 KiB buffer with 16-byte matches every 1024 bytes. Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `smallencode` (200k 4-byte Base64 encodes) | 1017.930 ms | 6.949 ms | -99% |
+| `textreplace` (20x 64 KiB replacement) | 15.568 ms | 1.987 ms | -87% |
+| `base64` large fixture (3-run check) | 354.52 ms (`0328cf6`) | 57.023 ms | -84% |
+
+Pass 16 changes:
+
+- `lib/Base64.nife`: added `EncodeSmall` for payloads up to 45 bytes. It fills 4-character groups directly with `Char` calls and handles 1/2-byte tails with `=` padding, avoiding allocating and filling the 64-byte encode map; larger payloads keep the lookup-map path. The large `base64` fixture improved slightly and did not regress.
+- `lib/Text.nife`: `Replace` now locates matches with the zero-copy `Buffer.Find(in text, part, offset)` builtin instead of copying `part` into a buffer and scanning byte loops, while retaining the two-pass capacity check, empty-part rejection, unchanged-on-short-output behavior, and `Buffer.Copy` segment/insert copies.
+- `lib/README.md`, `README.md`, `tests/README.md`: documented the small-encode path and `Text.Replace` scan change; fixture list updated.
+- `tests/libraries/binary.nife`: added 45-byte and 46-byte Base64 roundtrips straddling the 45-byte encode threshold.
+- `tests/bench/smallencode.nife`, `tests/bench.py`: reproducible fixture; `textreplace` fixture now measures the `Buffer.Find` path.
+- Verified `binary` and `text` library tests on Linux and Windows under Wine.
+
+## Next targets (pass 17)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scan loops; evaluate a zero-copy `Buffer.Find`-style byte-class or delimiter scan helper.
+- Evaluate SSE2 16-byte `Str.Length` and page-safe `Str.Equal` scanning, updating guard-page coverage.
+- Investigate `Base64.Encode`/`TryDecode` medium-input overhead, `Url` encode/decode loops, and `Graphics.SetPixel` per-pixel validation in examples.
+- Continue benchmark, full tests, package, review, publish.
