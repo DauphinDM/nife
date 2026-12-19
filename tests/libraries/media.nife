@@ -222,5 +222,20 @@ public i32 Main() {
         !Audio.GetSample(in edgeRate, 1, ref value) || value != 1000 ||
         !Audio.GetSample(in edgeRate, 2, ref value) || value != 1000 ||
         !Audio.GetSample(in edgeRate, 3, ref value) || value != -1000) { return 48; }
+    mut buffer lineCanvas = Graphics.Create(32, 24);
+    Graphics.Line(ref lineCanvas, 31, 2, 3, 23, 0xABCDEF);
+    Graphics.Line(ref lineCanvas, 0, 23, 31, 0, 0x102030);
+    Graphics.Line(ref lineCanvas, 12, -10, 20, 34, 0x405060);
+    Graphics.Line(ref lineCanvas, 40, 5, -8, 18, 0x708090);
+    Graphics.Line(ref lineCanvas, 5, -20, 27, 30, 0xA0B0C0);
+    Graphics.Line(ref lineCanvas, 4, 0, 10, -4, 0x112233);
+    Graphics.Line(ref lineCanvas, 20, -5, 26, 0, 0x445566);
+    mut u32 lineSum = 0;
+    mut i32 li = 0;
+    while (li < 32 * 24) {
+        lineSum = lineSum * 16777619 ^ (Buffer.Read32(in lineCanvas, li << 2) as u32);
+        li += 1;
+    }
+    if (lineSum != 4277978432) { return 49; }
     return 0;
 }

@@ -55,6 +55,18 @@ private i32 Escape(in buffer text, ref i32 pos, i32 n) {
 private i32 StringEnd(in buffer text, i32 start, i32 n) {
     mut i32 i = start + 1;
     while (i < n) {
+        if (n - i >= 4) {
+            u32 w = Buffer.Read32(in text, i) as u32;
+            u32 zq = w ^ 0x22222222;
+            u32 zb = w ^ 0x5C5C5C5C;
+            if ((w & 0x80808080) == 0 &&
+                ((w + 0x60606060) & 0x80808080) == 0x80808080 &&
+                ((zq - 0x01010101) & (zq ^ 0x80808080) & 0x80808080) == 0 &&
+                ((zb - 0x01010101) & (zb ^ 0x80808080) & 0x80808080) == 0) {
+                i += 4;
+                continue;
+            }
+        }
         i32 c = text[i];
         i += 1;
         if (c == 34) { return i; }
@@ -81,20 +93,38 @@ private i32 NumberEnd(in buffer text, i32 start, i32 n) {
     } else {
         if (first < 49 || first > 57) { return -1; }
         i += 1;
-        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        while (i < n) {
+            i32 c = text[i];
+            if (c < 48 || c > 57) { break; }
+            i += 1;
+        }
     }
     if (i < n && text[i] == 46) {
         i += 1;
         i32 fractionStart = i;
-        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
+        while (i < n) {
+            i32 c = text[i];
+            if (c < 48 || c > 57) { break; }
+            i += 1;
+        }
         if (i == fractionStart) { return -1; }
     }
-    if (i < n && (text[i] == 69 || text[i] == 101)) {
-        i += 1;
-        if (i < n && (text[i] == 43 || text[i] == 45)) { i += 1; }
-        i32 exponentStart = i;
-        while (i < n && text[i] >= 48 && text[i] <= 57) { i += 1; }
-        if (i == exponentStart) { return -1; }
+    if (i < n) {
+        i32 exponent = text[i];
+        if (exponent == 69 || exponent == 101) {
+            i += 1;
+            if (i < n) {
+                i32 sign = text[i];
+                if (sign == 43 || sign == 45) { i += 1; }
+            }
+            i32 exponentStart = i;
+            while (i < n) {
+                i32 c = text[i];
+                if (c < 48 || c > 57) { break; }
+                i += 1;
+            }
+            if (i == exponentStart) { return -1; }
+        }
     }
     return i;
 }

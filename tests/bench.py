@@ -61,6 +61,10 @@ FIXTURES = [
     ("sort", BENCH / "sort.nife", [], "41260"),
     ("stats", BENCH / "stats.nife", [], "2147483647"),
     ("collections", BENCH / "collections.nife", [], "266356320"),
+    ("endian", BENCH / "endian.nife", [], "1765636213"),
+    ("path", BENCH / "path.nife", [], "24100000"),
+    ("jsonstr", BENCH / "jsonstr.nife", [], "true"),
+    ("line", BENCH / "line.nife", [], "1348146815"),
 ]
 
 SINK_FIXTURES = [

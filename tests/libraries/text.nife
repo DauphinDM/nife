@@ -187,5 +187,9 @@ public i32 Main() {
         if (Utf8.Validate(in asc) || Utf8.Count(in asc) != -1) { return 62; }
         u += 1;
     }
+    str longPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.alpha.bin";
+    if (!Path.IsAbsolute(longPath) || !Path.HasDrive(longPath) ||
+        Path.FileNameStart(longPath) != 73 || Path.DirectoryLength(longPath) != 72 ||
+        Path.ExtensionStart(longPath) != 93) { return 63; }
     return 0;
 }

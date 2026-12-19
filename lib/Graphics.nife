@@ -133,9 +133,37 @@ private void Stroke(ref buffer canvas, i64 a, i64 b, i64 c, i64 d, bool steep, i
     i64 length = c - a;
     mut i32 pos = Clip(a, limit);
     i32 end = Clip(c + 1, limit);
+    if (pos >= end) { return; }
+    i64 delta = d - b;
+    mut i64 t = (pos as i64) - a;
+    mut i64 sum = (length - t) * b + t * d;
+    if ((b >= 0 && d >= 0) || (b <= 0 && d <= 0)) {
+        i64 half = length / 2;
+        i64 numerator = sum + ((b > 0 || d > 0) ? half : -half);
+        mut i64 q = numerator / length;
+        mut i64 r = numerator - q * length;
+        if (r < 0) { r += length; q -= 1; }
+        mut i64 dq = delta / length;
+        mut i64 dr = delta - dq * length;
+        if (dr < 0) { dr += length; dq -= 1; }
+        while (pos < end) {
+            mut i64 other = q;
+            if (r > 0 && q < 0) { other += 1; }
+            if (other >= 0 && other < (cross as i64)) {
+                i32 x = steep ? (other as i32) : pos;
+                i32 y = steep ? pos : (other as i32);
+                Buffer.Write32(ref canvas, (y * width + x) * 4, rgb);
+            }
+            pos += 1;
+            r += dr;
+            q += dq;
+            if (r >= length) { r -= length; q += 1; }
+        }
+        return;
+    }
     while (pos < end) {
-        i64 t = (pos as i64) - a;
-        i64 sum = (length - t) * b + t * d;
+        t = (pos as i64) - a;
+        sum = (length - t) * b + t * d;
         i64 other = (sum + (sum < 0 ? -(length / 2) : length / 2)) / length;
         if (other >= 0 && other < (cross as i64)) {
             i32 x = steep ? (other as i32) : pos;

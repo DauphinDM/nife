@@ -1,56 +1,76 @@
 namespace Endian;
 using std;
 
-private bool Read(in buffer data, i32 offset, i32 width, bool littleEndian, ref u64 value) {
-    if (offset < 0 || offset > Buffer.Length(in data) - width) { return false; }
-    mut u64 result = 0;
-    mut i32 i = 0;
-    while (i < width) {
-        i32 index = littleEndian ? width - 1 - i : i;
-        result = (result << 8) | (data[offset + index] as u64);
-        i += 1;
-    }
-    value = result;
-    return true;
-}
-
-private bool Write(ref buffer data, i32 offset, i32 width, bool littleEndian, u64 value) {
-    if (offset < 0 || offset > Buffer.Length(in data) - width) { return false; }
-    mut i32 i = 0;
-    while (i < width) {
-        i32 index = littleEndian ? i : width - 1 - i;
-        data[offset + index] = ((value >> ((i * 8) as u64)) & 255) as i32;
-        i += 1;
-    }
-    return true;
+private bool Range(in buffer data, i32 offset, i32 width) {
+    return offset >= 0 && offset <= Buffer.Length(in data) - width;
 }
 
 public bool TryRead16(in buffer data, i32 offset, bool littleEndian, ref u32 value) {
-    mut u64 result = 0;
-    if (!Read(in data, offset, 2, littleEndian, ref result)) { return false; }
-    value = result as u32;
+    if (!Range(in data, offset, 2)) { return false; }
+    u32 b0 = data[offset] as u32;
+    u32 b1 = data[offset + 1] as u32;
+    value = littleEndian ? b0 | (b1 << 8) : (b0 << 8) | b1;
     return true;
 }
 
 public bool TryRead32(in buffer data, i32 offset, bool littleEndian, ref u32 value) {
-    mut u64 result = 0;
-    if (!Read(in data, offset, 4, littleEndian, ref result)) { return false; }
-    value = result as u32;
+    if (!Range(in data, offset, 4)) { return false; }
+    mut u32 word = Buffer.Read32(in data, offset) as u32;
+    if (!littleEndian) {
+        word = ((word & 255) << 24) | ((word & 65280) << 8) | ((word >> 8) & 65280) | (word >> 24);
+    }
+    value = word;
     return true;
 }
 
 public bool TryRead64(in buffer data, i32 offset, bool littleEndian, ref u64 value) {
-    return Read(in data, offset, 8, littleEndian, ref value);
+    if (!Range(in data, offset, 8)) { return false; }
+    mut u32 lo = Buffer.Read32(in data, offset) as u32;
+    mut u32 hi = Buffer.Read32(in data, offset + 4) as u32;
+    if (littleEndian) {
+        value = (lo as u64) | ((hi as u64) << 32);
+    } else {
+        lo = ((lo & 255) << 24) | ((lo & 65280) << 8) | ((lo >> 8) & 65280) | (lo >> 24);
+        hi = ((hi & 255) << 24) | ((hi & 65280) << 8) | ((hi >> 8) & 65280) | (hi >> 24);
+        value = ((lo as u64) << 32) | (hi as u64);
+    }
+    return true;
 }
 
 public bool Write16(ref buffer data, i32 offset, bool littleEndian, u32 value) {
-    return value <= 65535 && Write(ref data, offset, 2, littleEndian, value as u64);
+    if (value > 65535 || !Range(in data, offset, 2)) { return false; }
+    if (littleEndian) {
+        data[offset] = (value & 255) as i32;
+        data[offset + 1] = ((value >> 8) & 255) as i32;
+    } else {
+        data[offset] = ((value >> 8) & 255) as i32;
+        data[offset + 1] = (value & 255) as i32;
+    }
+    return true;
 }
 
 public bool Write32(ref buffer data, i32 offset, bool littleEndian, u32 value) {
-    return Write(ref data, offset, 4, littleEndian, value as u64);
+    if (!Range(in data, offset, 4)) { return false; }
+    mut u32 word = value;
+    if (!littleEndian) {
+        word = ((word & 255) << 24) | ((word & 65280) << 8) | ((word >> 8) & 65280) | (word >> 24);
+    }
+    Buffer.Write32(ref data, offset, word as i32);
+    return true;
 }
 
 public bool Write64(ref buffer data, i32 offset, bool littleEndian, u64 value) {
-    return Write(ref data, offset, 8, littleEndian, value);
+    if (!Range(in data, offset, 8)) { return false; }
+    mut u32 lo = value as u32;
+    mut u32 hi = (value >> 32) as u32;
+    if (!littleEndian) {
+        u32 first = ((hi & 255) << 24) | ((hi & 65280) << 8) | ((hi >> 8) & 65280) | (hi >> 24);
+        u32 second = ((lo & 255) << 24) | ((lo & 65280) << 8) | ((lo >> 8) & 65280) | (lo >> 24);
+        Buffer.Write32(ref data, offset, first as i32);
+        Buffer.Write32(ref data, offset + 4, second as i32);
+    } else {
+        Buffer.Write32(ref data, offset, lo as i32);
+        Buffer.Write32(ref data, offset + 4, hi as i32);
+    }
+    return true;
 }

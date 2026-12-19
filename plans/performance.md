@@ -1162,3 +1162,33 @@ Pass 44 changes:
 
 - Evaluate scout candidates with fixtures and measurements: `Graphics.Stroke` incremental DDA (remove per-pixel i64 division), specialized `Endian` 16/32/64-bit buffer reads/writes, `Json.NumberEnd` single-read digits and word-wise `StringEnd`/`KeyMatches`, `Path` buffer-based helpers avoiding repeated `Str.ByteAt` rescans, and `IntMap` inlined probing with power-of-two capacity masking (correctness prototype already passes `collections`).
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 45 results (specialized Endian/Path/JSON scanning and incremental diagonal lines)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `endian` (200k mixed 16/32/64-bit read/write ops) | 30.694 ms | 9.926 ms | -67.7% |
+| `path` (100k long path component scans) | 729.522 ms | 34.927 ms | -95.2% |
+| `jsonstr` (10x string/number JSON validation) | 63.674 ms | 5.789 ms | -90.9% |
+| `line` (20x 50 diagonal lines + sample checksum) | 5.669 ms | 3.048 ms | -46.2% |
+| `json` (5x JSON array validation, regression check) | 200.888 ms | 23.236 ms | -88.4% |
+| `jsonlit` (JSON literal validation, regression check) | 196.812 ms | 23.119 ms | -88.3% |
+| `example-landscape` (regression check) | 29.534 ms | 10.398 ms | -64.8% |
+
+Pass 45 changes:
+
+- `lib/Endian.nife`: `TryRead16`/`TryRead32`/`TryRead64` and `Write16`/`Write32`/`Write64` now perform one range check and use packed 32-bit reads/writes with byte-swap arithmetic for big-endian order; 16-bit accesses read/write the two bytes directly with endian branch. Invalid offsets and out-of-range 16-bit values remain non-mutating. Controlled pass-44→pass-45 `endian` 18.13 → 9.98 ms (-45%).
+- `lib/Path.nife`: private buffer/length helpers (`HasDriveBytes`, `IsAbsoluteBytes`, `FileNameStartBytes`) let `FileNameStart`, `DirectoryLength`, and `ExtensionStart` convert the string once via `Str.ToBuffer` and scan buffer indices, removing repeated `Str.ByteAt` rescans and duplicate `Str.Length` calls; `HasDrive`/`IsAbsolute` keep direct string checks. Controlled `path` 497.55 → 34.79 ms (-93%).
+- `lib/Json.nife`: `StringEnd` skips 4-byte blocks when all bytes are plain printable ASCII without quote/backslash using SWAR high-bit, control-range (`+0x60606060`), and zero-byte XOR checks, falling back to scalar handling at the first special byte for escapes/UTF-8/control errors; `NumberEnd` reads each digit once in break loops and hoists the exponent check byte. Existing `json`/`jsonlit` stayed unchanged; controlled `jsonstr` 7.84 → 5.66 ms (-27.8%).
+- `lib/Graphics.nife`: `Stroke` computes the first numerator and uses a floor-quotient/remainder recurrence (`dq = delta / length`, `dr = delta % length` adjusted to nonnegative remainder) for shared-sign endpoint pairs, eliminating per-pixel i64 division and interpolation multiplies while converting floor back to trunc; the rounding bias uses `(b > 0 || d > 0) ? half : -half` so zero/negative endpoint pairs use `-half`, and straddling-sign endpoints keep the original formula. Pixel checksum matched on 2000 random offscreen lines and zero/negative endpoint regressions; controlled `line` 4.13 → 3.01 ms (-25%).
+- Tests/fixtures: added `tests/bench/endian.nife` (`1765636213`), `tests/bench/path.nife` (`24100000`), `tests/bench/jsonstr.nife` (`true`), and `tests/bench/line.nife` (`1348146815`) to `tests/bench.py`; extended `tests/libraries/formats.nife` with 4-byte JSON string-boundary/escape/UTF-8 and long-number validity checks (return 69), `tests/libraries/media.nife` with a clipped diagonal-line pixel checksum including zero/negative endpoint pairs (`(4,0)→(10,-4)`, `(20,-5)→(26,0)`) (return 49), and `tests/libraries/text.nife` with long-path component expectations (return 63).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented specialized Endian/Path/JSON paths, incremental line strokes, fixtures, tests, and benchmark rows.
+- Verified `binary`, `text`, `formats`, `media`, and `collections` library tests on Linux and Windows under Wine; landscape BMP SHA-256 matched; full benchmark rows above.
+- Rejected/deferred: IntMap full inlined probing changed map-only 0.82 → 0.72 ms (~12%) but left the `collections` fixture unchanged at 2.30 ms; power-of-two mask inside `Slot` was ~4-6% map-only. Kept out to avoid probe-loop duplication for no shared-fixture win.
+
+## Next targets (pass 46)
+
+- Evaluate remaining scout/library targets with measurable fixtures: JSON key lookup (`FindKey`/`KeyMatches` word compares) and `Json.TryGetValidBytes` fixture, CSV 4-byte scan skipping, `Ini`/`Url` hot loops, `VarInt`/`Wav`/`Ppm` residual costs, and further `Graphics.Stroke` optimization (initial division removal / unrolled pixel writes).
+- Continue benchmark, full tests, package, review, publish.

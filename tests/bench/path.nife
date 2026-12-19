@@ -1,0 +1,18 @@
+using std;
+using Path;
+
+public i32 Main() {
+    str path = "C:\\Users\\developer\\projects\\nife\\build\\assets\\regions\\northern\\highlands\\terrain_detail.alpha.bin";
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < 100000) {
+        if (Path.IsAbsolute(path)) { sum += 1; }
+        if (Path.HasDrive(path)) { sum += 2; }
+        sum += Path.FileNameStart(path);
+        sum += Path.DirectoryLength(path);
+        sum += Path.ExtensionStart(path);
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

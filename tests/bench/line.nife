@@ -1,0 +1,24 @@
+using std;
+using Graphics;
+
+public i32 Main() {
+    mut buffer canvas = Graphics.Create(800, 600);
+    mut i32 round = 0;
+    while (round < 20) {
+        mut i32 i = 0;
+        while (i < 50) {
+            i32 off = i * 7;
+            Graphics.Line(ref canvas, 10 + off, 5 + i * 3, 780 - off, 590 - i * 5, (i * 1234567 + round * 76543) & 0xFFFFFF);
+            i += 1;
+        }
+        round += 1;
+    }
+    mut i32 sum = 0;
+    mut i32 j = 0;
+    while (j < 64) {
+        sum = (sum * 31 + Graphics.GetPixel(in canvas, (j * 37) & 799, (j * 53) % 600)) & 0x7FFFFFFF;
+        j += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

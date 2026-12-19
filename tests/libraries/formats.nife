@@ -155,5 +155,11 @@ public i32 Main() {
     if (!Json.IsValidBytes(in trail)) { return 60; }
     trail[77] = 11;
     if (Json.IsValidBytes(in trail)) { return 61; }
+    if (!Json.IsValid("[\"abcd\",\"abc\",\"abcde\",\"abcd\\n\",\"abcd雪\",\"12345678901234567890.123456789e-123\"]") ||
+        !Json.IsValid("{\"key\":\"abcdefgh\",\"value\":\"123456789012345678901234567890.5e+10\"}") ||
+        Json.IsValid("[\"abc\\q\"]") || Json.IsValid("[\"abcd\\u12G4\"]") ||
+        Json.IsValid("[12345678901234567890.]") || Json.IsValid("[12345678901234567890e+]") ||
+        Json.IsValid("[12345678901234567890e]") || Json.IsValid("[12345678901234567890.e1]") ||
+        Json.IsValid("[12345678901234567890.1e2x]")) { return 69; }
     return 0;
 }
