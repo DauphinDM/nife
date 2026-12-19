@@ -3,6 +3,8 @@ namespace Tests;
 using std;
 
 private bool CheckSlot(i32 minimum, i32 capacity) {
+    mut buffer drain0 = Buffer.New(minimum);
+    mut buffer drain1 = Buffer.New(minimum);
     mut buffer live = Buffer.New(minimum);
     live[0] = 77;
     mut u64 ptr = 0;
@@ -41,7 +43,139 @@ private bool CheckSlot(i32 minimum, i32 capacity) {
     return live[0] == 77;
 }
 
+private bool CheckBoundary() {
+    mut buffer drainMedium0 = Buffer.New(65521);
+    mut buffer drainMedium1 = Buffer.New(65521);
+    mut u64 smallPtr = 0;
+    {
+        mut buffer small = Buffer.New(65520);
+        if (Buffer.Length(in small) != 65520 || small[0] != 0 || small[65519] != 0) { return false; }
+        smallPtr = Buffer.Pointer(in small);
+        small[0] = 9;
+    }
+    mut u64 mediumPtr = 0;
+    {
+        mut buffer medium = Buffer.New(65521);
+        mediumPtr = Buffer.Pointer(in medium);
+        if (mediumPtr == smallPtr || Buffer.Length(in medium) != 65521) { return false; }
+        if (medium[0] != 0) { return false; }
+        medium[0] = 21;
+    }
+    {
+        mut buffer reusedMedium = Buffer.New(65521);
+        if (Buffer.Pointer(in reusedMedium) != mediumPtr || reusedMedium[0] != 0) { return false; }
+    }
+    {
+        mut buffer smallReuse = Buffer.New(65520);
+        if (Buffer.Pointer(in smallReuse) != smallPtr || smallReuse[0] != 0) { return false; }
+    }
+    return true;
+}
+
+private bool CheckMediumPair() {
+    mut buffer drain0 = Buffer.New(65521);
+    mut buffer drain1 = Buffer.New(65521);
+    mut u64 ptrA = 0;
+    mut u64 ptrB = 0;
+    {
+        mut buffer a = Buffer.New(65521);
+        ptrA = Buffer.Pointer(in a);
+        if (Buffer.Length(in a) != 65521) { return false; }
+        a[0] = 17;
+        a[65520] = 18;
+    }
+    {
+        mut buffer b = Buffer.New(100000);
+        ptrB = Buffer.Pointer(in b);
+        if (ptrB == ptrA || Buffer.Length(in b) != 100000) { return false; }
+        b[0] = 29;
+        b[99999] = 30;
+    }
+    {
+        mut buffer third = Buffer.New(200000);
+        if (Buffer.Length(in third) != 200000 || third[0] != 0 || third[199999] != 0) { return false; }
+        third[0] = 41;
+    }
+    {
+        mut buffer small = Buffer.New(65521);
+        if (Buffer.Pointer(in small) != ptrA || small[0] != 0 || small[65520] != 0) { return false; }
+        small[0] = 55;
+        small[65520] = 56;
+        {
+            mut buffer second = Buffer.New(70000);
+            if (Buffer.Pointer(in second) != ptrB || second[0] != 0 || second[69999] != 0) { return false; }
+            second[0] = 71;
+            second[69999] = 72;
+        }
+    }
+    {
+        mut buffer pickSmall = Buffer.New(65521);
+        if (Buffer.Pointer(in pickSmall) != ptrA) { return false; }
+        if (pickSmall[0] != 0 || pickSmall[65520] != 0) { return false; }
+        pickSmall[0] = 81;
+        {
+            mut buffer pickLarge = Buffer.New(70000);
+            if (Buffer.Pointer(in pickLarge) != ptrB) { return false; }
+            if (pickLarge[0] != 0 || pickLarge[69999] != 0) { return false; }
+        }
+    }
+    return true;
+}
+
+private bool CheckLargePair() {
+    mut buffer drain0 = Buffer.New(528369);
+    mut buffer drain1 = Buffer.New(528369);
+    mut u64 ptrA = 0;
+    mut u64 ptrB = 0;
+    {
+        mut buffer a = Buffer.New(528369);
+        ptrA = Buffer.Pointer(in a);
+        if (Buffer.Length(in a) != 528369) { return false; }
+        a[0] = 17;
+        a[528368] = 18;
+    }
+    {
+        mut buffer b = Buffer.New(1000000);
+        ptrB = Buffer.Pointer(in b);
+        if (ptrB == ptrA || Buffer.Length(in b) != 1000000) { return false; }
+        b[0] = 29;
+        b[999999] = 30;
+    }
+    {
+        mut buffer third = Buffer.New(1500000);
+        if (Buffer.Length(in third) != 1500000 || third[0] != 0 || third[1499999] != 0) { return false; }
+        third[0] = 41;
+    }
+    {
+        mut buffer small = Buffer.New(528369);
+        if (Buffer.Pointer(in small) != ptrA || small[0] != 0 || small[528368] != 0) { return false; }
+        small[0] = 55;
+        small[528368] = 56;
+        {
+            mut buffer second = Buffer.New(600000);
+            if (Buffer.Pointer(in second) != ptrB || second[0] != 0 || second[599999] != 0) { return false; }
+            second[0] = 71;
+            second[599999] = 72;
+        }
+    }
+    {
+        mut buffer pickSmall = Buffer.New(528369);
+        if (Buffer.Pointer(in pickSmall) != ptrA) { return false; }
+        if (pickSmall[0] != 0 || pickSmall[528368] != 0) { return false; }
+        pickSmall[0] = 81;
+        {
+            mut buffer pickLarge = Buffer.New(600000);
+            if (Buffer.Pointer(in pickLarge) != ptrB) { return false; }
+            if (pickLarge[0] != 0 || pickLarge[599999] != 0) { return false; }
+        }
+    }
+    return true;
+}
+
 public i32 Main() {
+    if (!CheckBoundary()) { return 16; }
+    if (!CheckMediumPair()) { return 17; }
+    if (!CheckLargePair()) { return 18; }
     mut i32 round = 0;
     while (round < 2000) {
         mut buffer block = Buffer.New(256);

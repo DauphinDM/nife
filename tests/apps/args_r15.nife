@@ -1,0 +1,55 @@
+namespace Tests;
+using std;
+
+private i32 Callee(i32 seed) {
+    mut i32 a = seed;
+    mut i32 b = 1;
+    mut i32 c = 2;
+    mut i32 d = 3;
+    mut i32 e = 4;
+    mut i32 j = 0;
+    mut i64 wide = 4294967296;
+    while (j < 4) {
+        a += j;
+        b += a;
+        c += b;
+        d += c;
+        e += d;
+        wide += e as i64;
+        if (j == 2) {
+            return a + b + c + d + e + (wide - 4294967296) as i32;
+        }
+        j += 1;
+    }
+    return -1;
+}
+
+private i32 Caller(i32 seed) {
+    mut i32 a = seed;
+    mut i32 b = seed + 1;
+    mut i32 c = seed + 2;
+    mut i32 d = seed + 3;
+    mut i32 e = seed + 4;
+    mut i32 i = 0;
+    while (i < 4) {
+        a += i;
+        b += a;
+        c += b;
+        d += c;
+        e += d;
+        e += Callee(i);
+        if (a + b + c + d + e < 0) { return -1; }
+        i += 1;
+    }
+    return a + b + c + d + e;
+}
+
+public i32 Main() {
+    if (Args.Count() != 2) { return 10; }
+    if (Args.Get(0) != "alpha") { return 11; }
+    if (Args.Get(1) != "beta") { return 12; }
+    if (Args.Get(2) != "" || Args.Get(-1) != "") { return 13; }
+    if (Caller(1) != 1242) { return 14; }
+    if (Args.Count() != 2 || Args.Get(0) != "alpha" || Args.Get(1) != "beta") { return 15; }
+    return 0;
+}

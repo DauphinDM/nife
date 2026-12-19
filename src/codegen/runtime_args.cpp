@@ -97,7 +97,12 @@ bool emitArgs(x64::Assembler& a, Target target, std::string_view symbol) {
     const bool isCount = symbol == "$Args.Count";
     if (!isCount && symbol != "$Args.Get") return false;
     const auto empty = a.newLabel();
-    a.movLoad(RAX, R15, 0, false);
+    a.xorRr(RAX, RAX, false);
+    a.leaData(R10, kArgsDataOffset);
+    a.movLoad(R10, R10, 0, true);
+    a.testRr(R10, true);
+    a.jzLabel(empty);
+    a.movLoad(RAX, R10, 0, false);
     a.testRr(RAX, false);
     a.jzLabel(empty);
     a.lea(RAX, RAX, -1);
@@ -109,7 +114,7 @@ bool emitArgs(x64::Assembler& a, Target target, std::string_view symbol) {
         a.jccLabel(x64::Cond::AE, empty);
         a.movRi(RAX, 8, false);
         a.imulRr(RAX, RDX, true);
-        a.addRr(RAX, R15, true);
+        a.addRr(RAX, R10, true);
         a.movLoad(RAX, RAX, 16, true);
         a.ret();
         a.bind(empty);

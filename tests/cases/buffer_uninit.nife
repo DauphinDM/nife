@@ -1,0 +1,77 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private buffer MakeUninitialized(i32 count, i32 seed) {
+    unsafe {
+        mut buffer data = Buffer.NewUninitialized(count);
+        mut i32 i = 0;
+        while (i < count) {
+            data[i] = (seed + i * 3) & 255;
+            i += 1;
+        }
+        return data;
+    }
+}
+
+public i32 Main() {
+    {
+        unsafe {
+            mut buffer data = Buffer.NewUninitialized(37);
+            if (Buffer.Length(in data) != 37) { return 1; }
+            mut i32 i = 0;
+            while (i < 37) {
+                data[i] = (i * 7 + 11) & 255;
+                i += 1;
+            }
+            i = 0;
+            while (i < 37) {
+                if (data[i] != ((i * 7 + 11) & 255)) { return 2; }
+                i += 1;
+            }
+            buffer moved = data;
+            if (moved[0] != 11 || moved[36] != ((36 * 7 + 11) & 255)) { return 3; }
+        }
+    }
+    {
+        buffer owned = MakeUninitialized(256, 5);
+        if (Buffer.Length(in owned) != 256) { return 4; }
+        mut i32 i = 0;
+        while (i < 256) {
+            if (owned[i] != ((5 + i * 3) & 255)) { return 5; }
+            i += 1;
+        }
+    }
+    {
+        mut u64 mediumPtr = 0;
+        {
+            unsafe {
+                mut buffer dirty = Buffer.NewUninitialized(100000);
+                mediumPtr = Buffer.Pointer(in dirty);
+                mut i32 i = 0;
+                while (i < 100000) {
+                    dirty[i] = 255;
+                    i += 1;
+                }
+            }
+        }
+        mut buffer zeroed = Buffer.New(100000);
+        if (Buffer.Pointer(in zeroed) != mediumPtr) { return 6; }
+        mut i32 j = 0;
+        while (j < 100000) {
+            if (zeroed[j] != 0) { return 7; }
+            j += 1;
+        }
+    }
+    {
+        unsafe {
+            mut buffer fresh = Buffer.NewUninitialized(3000000);
+            if (Buffer.Length(in fresh) != 3000000) { return 8; }
+            if (fresh[0] != 0 || fresh[2999999] != 0) { return 9; }
+            fresh[0] = 99;
+            fresh[2999999] = 88;
+            if (fresh[0] != 99 || fresh[2999999] != 88) { return 10; }
+        }
+    }
+    return 0;
+}

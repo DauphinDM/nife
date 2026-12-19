@@ -1,0 +1,87 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 Callee(i32 seed) {
+    mut i32 a = seed;
+    mut i32 b = 1;
+    mut i32 c = 2;
+    mut i32 d = 3;
+    mut i32 e = 4;
+    mut i32 j = 0;
+    mut i64 wide = 4294967296;
+    while (j < 4) {
+        a += j;
+        b += a;
+        c += b;
+        d += c;
+        e += d;
+        wide += e as i64;
+        if (j == 2) {
+            return a + b + c + d + e + (wide - 4294967296) as i32;
+        }
+        j += 1;
+    }
+    return -1;
+}
+
+private i32 Caller() {
+    mut i32 a = 0;
+    mut i32 b = 0;
+    mut i32 c = 0;
+    mut i32 d = 0;
+    mut i32 e = 0;
+    mut i32 i = 0;
+    while (i < 4) {
+        a += i;
+        b += a;
+        c += b;
+        d += c;
+        e += d;
+        e += Callee(i);
+        if (a + b + c + d + e < 0) { return -1; }
+        i += 1;
+    }
+    return a + b + c + d + e;
+}
+
+private i32 Buffers() {
+    mut buffer b0 = Buffer.New(8);
+    mut buffer b1 = Buffer.New(8);
+    mut buffer b2 = Buffer.New(8);
+    mut buffer b3 = Buffer.New(8);
+    mut buffer b4 = Buffer.New(8);
+    mut i32 i = 0;
+    while (i < 4) {
+        b0[0] = 10;
+        Buffer.Write32(ref b0, 4, 1010);
+        if (b0[0] != 10 || Buffer.Read32(in b0, 4) != 1010) { return 1; }
+        b1[0] = 20;
+        Buffer.Write32(ref b1, 4, 2020);
+        if (b1[0] != 20 || Buffer.Read32(in b1, 4) != 2020) { return 2; }
+        b2[0] = 30;
+        Buffer.Write32(ref b2, 4, 3030);
+        if (b2[0] != 30 || Buffer.Read32(in b2, 4) != 3030) { return 3; }
+        b3[0] = 40;
+        Buffer.Write32(ref b3, 4, 4040);
+        if (b3[0] != 40 || Buffer.Read32(in b3, 4) != 4040) { return 4; }
+        b4[0] = 50;
+        Buffer.Write32(ref b4, 4, 5050);
+        if (b4[0] != 50 || Buffer.Read32(in b4, 4) != 5050) { return 5; }
+        i += 1;
+    }
+    b4[0] = 55;
+    Buffer.Write32(ref b4, 4, 5555);
+    if (b4[0] != 55 || Buffer.Read32(in b4, 4) != 5555) { return 6; }
+    b4[1] = 66;
+    if (b4[1] != 66) { return 7; }
+    return 0;
+}
+
+public i32 Main() {
+    if (Callee(0) != 154) { return 10; }
+    if (Callee(3) != 322) { return 11; }
+    if (Caller() != 1032) { return 12; }
+    if (Buffers() != 0) { return 13; }
+    return 0;
+}

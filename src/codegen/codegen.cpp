@@ -119,7 +119,7 @@ private:
         if (!fn_.localCount) return;
         std::vector<int> uses(fn_.localCount);
         countLoopUses(*fn_.body, false, uses);
-        for (auto reg : {x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14}) {
+        for (auto reg : {x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14, x64::Reg::R15}) {
             const auto hottest = std::max_element(uses.begin(), uses.end());
             if (*hottest <= 0) break;
             registers_.emplace_back(static_cast<int>(hottest - uses.begin()), reg);
@@ -1672,6 +1672,8 @@ MachineModule Codegen::generate() {
                 crtMain.lea(x64::Reg::RCX, x64::Reg::RCX, 1);
                 crtMain.jmpLabel(copyLoop);
                 crtMain.bind(copyDone);
+                crtMain.leaData(x64::Reg::R10, kArgsDataOffset);
+                crtMain.movStore(x64::Reg::R15, x64::Reg::R10, 0, true);
                 crtMain.callSymbol(mainFn->linkName());
                 if (mainRet == Type::Void) crtMain.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
                 crtMain.lea(x64::Reg::RSP, x64::Reg::RBP, -8);
@@ -1693,7 +1695,10 @@ MachineModule Codegen::generate() {
 
         x64::Assembler stub;
         if (target_ == Target::LinuxX64) {
-            if (usesArgs) stub.movRr(x64::Reg::R15, x64::Reg::RSP, true);
+            if (usesArgs && !linuxDynamic) {
+                stub.leaData(x64::Reg::R10, kArgsDataOffset);
+                stub.movStore(x64::Reg::RSP, x64::Reg::R10, 0, true);
+            }
             if (linuxDynamic) stub.movRr(x64::Reg::R9, x64::Reg::RDX, true);
             stub.subRspImm8(32);
             stub.movRi(x64::Reg::RAX, 1, false);
@@ -1732,7 +1737,8 @@ MachineModule Codegen::generate() {
             stub.subRspImm8(0x28);
             if (usesArgs) {
                 stub.callSymbol("$Args.Init");
-                stub.movRr(x64::Reg::R15, x64::Reg::RAX, true);
+                stub.leaData(x64::Reg::R10, kArgsDataOffset);
+                stub.movStore(x64::Reg::RAX, x64::Reg::R10, 0, true);
             }
             stub.callSymbol(mainFn->linkName());
             if (mainRet == Type::Void) stub.xorRr(x64::Reg::RCX, x64::Reg::RCX, false);
@@ -1744,6 +1750,7 @@ MachineModule Codegen::generate() {
         module.text = std::move(stub.code);
         module.calls = std::move(stub.calls);
         module.iatFixups = std::move(stub.iatFixups);
+        module.dataFixups = std::move(stub.dataFixups);
     }
     for (const auto& [name, a] : emitted) {
         while ((module.text.size() % 16u) != 0) module.text.push_back(0x90);

@@ -13,3 +13,9 @@ Publish Nife 0.6.1 covering passes 53-62 (native CSV/codecs/trim, codegen bounds
 5. Run packaging builders with `--update-aur-checksum`; Nix build; Windows installer/portable + Wine tests; verify source tar checksum matches PKGBUILD/.SRCINFO and package/smoke checks.
 6. Update RELEASE_GUIDE protection line for prior tags `v0.5.0`, `v0.6.0`; ensure README/package docs accurate (published release after verification; AUR hold unchanged/no secret).
 7. Commit release prep, push both branches, verify tag `v0.6.1` absent, create annotated tag `v0.6.1` (`Nife 0.6.1`), push tag, watch Release workflow all jobs, verify 9 assets and AUR skip; optionally curated release notes matching actual commits.
+
+## Result
+
+- Prepared `8464a5c`, pushed to both branches, annotated tag `v0.6.1` -> `443abe827437ccc4ebe206c0d7881b5f97016746` (commit `8464a5c`).
+- Local checks: full non-GPU CTest 10/10; Linux/Nix packaging; Windows installer with 4 versions (0.6.1 granular latest, 0.6.0 granular legacy, 0.5.0/0.4.0 bundles), portable ZIP, Wine CLI/GUI tests passed; AUR checksum `0ef78dd4...` matched rebuilt source tar.
+- Release workflow `50528085107` succeeded all 6 jobs (linux, rpm, arch, windows, release, aur-publish skip); 9 assets published at https://github.com/DauphinDM/nife/releases/tag/v0.6.1; `v0.5.0`/`v0.6.0` untouched.

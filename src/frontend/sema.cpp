@@ -271,6 +271,9 @@ Type Sema::checkCall(Expr& e) {
         return Type::Bool;
     }
     const auto& builtin = *findBuiltin(name);
+    if (builtin.requiresUnsafe && !unsafeDepth_ && !caller.isUnsafe) {
+        diags_.error(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+    }
     checkArgs(builtin.params);
     return builtin.result;
 }

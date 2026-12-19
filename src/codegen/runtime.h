@@ -3,9 +3,12 @@
 #include "codegen/target.h"
 #include "codegen/x64.h"
 
+#include <cstdint>
 #include <string_view>
 
 namespace nife {
+
+inline constexpr std::uint32_t kArgsDataOffset = 48;
 
 inline x64::Reg argReg(Target target, unsigned index) {
     using enum x64::Reg;

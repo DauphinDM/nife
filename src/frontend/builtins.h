@@ -15,11 +15,13 @@ struct Builtin {
     std::string_view name;
     Type result;
     std::vector<BuiltinParam> params;
+    bool requiresUnsafe = false;
 };
 
 inline const Builtin* findBuiltin(std::string_view name) {
     static const Builtin functions[] = {
         {"Buffer.New", Type::Buffer, {{Type::I32}}},
+        {"Buffer.NewUninitialized", Type::Buffer, {{Type::I32}}, true},
         {"Buffer.Length", Type::I32, {{Type::Buffer, Mode::In}}},
         {"Buffer.Adler32", Type::U32, {{Type::Buffer, Mode::In}}},
         {"Buffer.Variance32", Type::Bool, {{Type::Buffer, Mode::In}, {Type::F64, Mode::Ref}}},

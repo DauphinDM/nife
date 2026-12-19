@@ -216,6 +216,26 @@ void testIndexedEncoders() {
     }
     {
         Assembler a;
+        a.movLoadIndexed(RAX, R15, R13, 0, true);
+        checkBytes(a, {0x4B, 0x8B, 0x04, 0x2F}, "SIB base R15 load W");
+    }
+    {
+        Assembler a;
+        a.movLoadIndexed(RAX, RBX, R15, 0, true);
+        checkBytes(a, {0x4A, 0x8B, 0x04, 0x3B}, "SIB index R15 load W");
+    }
+    {
+        Assembler a;
+        a.movStoreIndexed(RAX, R15, R13, 0, true);
+        checkBytes(a, {0x4B, 0x89, 0x04, 0x2F}, "SIB base R15 store W");
+    }
+    {
+        Assembler a;
+        a.movStoreIndexed(RAX, RBX, R15, 0, true);
+        checkBytes(a, {0x4A, 0x89, 0x04, 0x3B}, "SIB index R15 store W");
+    }
+    {
+        Assembler a;
         a.movStoreIndexed(R9, R10, R11, 0, false);
         checkBytes(a, {0x47, 0x89, 0x0C, 0x1A}, "SIB R/X/B store");
     }

@@ -77,6 +77,16 @@ def check_rejections(compiler, cwd, env):
     check(b"error[E0380]" in result.stderr and unsafe_source.name.encode() in result.stderr,
           f"E0380: unsafe handle wrapper call was accepted: {result.stderr!r}")
 
+    uninit_source = cwd / "unsafe_uninit.nife"
+    uninit_source.write_text(
+        header +
+        "public i32 Main() {\n"
+        "    buffer b = Buffer.NewUninitialized(1);\n"
+        "    return Buffer.Length(in b);\n}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", uninit_source], cwd, env, status=1)
+    check(b"error[E0380]" in result.stderr and uninit_source.name.encode() in result.stderr,
+          f"E0380: Buffer.NewUninitialized outside unsafe was accepted: {result.stderr!r}")
+
 
 def check_io_failures(target, cwd, env):
     def closed_stdout(exe, prefix=()):
@@ -182,6 +192,7 @@ def suite(nifec, target, cwd, env, runner):
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
         "bounds": [APPS / "bounds.nife"],
+        "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
         "bmp": [EXAMPLES / "bmp.nife", GRAPHICS],
         "cleanup": [APPS / "cleanup.nife"],
@@ -212,6 +223,8 @@ def suite(nifec, target, cwd, env, runner):
                           b"0\n1\n9\n10\n99\n100\n999\n1000\n-1\n-9\n-10\n-99\n-100\n-999\n-1000\n"
                           b"01910991009991000-1-9-10-99-100-999-1000\n", stderr="é!".encode())
     app("console", "bulk", stdout=bytes(range(256)) * 8192)
+    app("args_r15", "alpha", "beta")
+    app("args_r15", status=10)
     long_arg = "0123456789abcdef" * 16
     app("str_compare", "", "", "a", "b", stdout=b"str compare ok\n")
     app("str_compare", "a", "a", "b", "a ", stdout=b"str compare ok\n")

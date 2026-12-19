@@ -83,4 +83,5 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 - Pass 60 landed two-digit `Numbers.FormatI64` emission; `i64fmt` 9.08 -> 6.55 ms (-27.9%), exact boundary/oracle tests.
 - Pass 61 landed SIB indexed buffer accesses and multiply strength reductions (buffer/image/endian wins, smaller non-console code); unit encoder byte tests.
 - Pass 62 landed arithmetic two-digit Console formatting + lean `$Io.Stdout` fast path; `intfmt` ~-3.7% wall (user cycles -29%), exact console/bulk/pipe/error tests. Combined 59-62 aggregate 555.8 -> 550.1 ms, CTest 10/10.
-- Remaining top items: allocator uninitialized reuse + two slots, R15 fifth loop register, loop-induction bounds elimination, and media/example wins recorded below.
+- Pass 63 landed bounds-proof epoch fix (`f63927f`), two-slot medium/large allocator cache + unsafe-gated `Buffer.NewUninitialized` (used by `$Str.ToBuffer` and `Wav`), and R15 fifth loop register with `$Args` data-slot migration; aggregate 549.5 -> 540.8 ms (-1.6%), `wav` -49.9%, `alloc` -13.8%, `ppm` -8.4%, `image` -9.9%, `bytescompare` -20.8%, full CTest 10/10.
+- Remaining top items: canonical loop-induction bounds proofs (pass 64), JSON scanner/key wins (pass 65), hardware Math/float codegen (pass 66), then media/example and language roadmap items.

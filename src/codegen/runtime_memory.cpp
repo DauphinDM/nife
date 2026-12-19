@@ -39,22 +39,26 @@ constexpr int smallCapacity = 64 * 1024 - 16;
 constexpr int mediumCapacity = 512 * 1024 + 4096 - 16;
 constexpr int largeCapacity = 2 * 1024 * 1024 + 4096 - 16;
 
-void cacheSlot(x64::Assembler& a, x64::Reg size) {
+void cachePair(x64::Assembler& a, x64::Reg size) {
     const auto selected = a.newLabel();
-    a.leaData(R10, 16);
+    a.leaData(R10, 24);
     a.cmpImm(size, mediumCapacity, true);
     a.jccShortLabel(Cond::BE, selected);
-    a.leaData(R10, 24);
+    a.leaData(R10, 40);
     a.bind(selected);
 }
 
-void allocate(x64::Assembler& a, Target target, bool shared) {
+void allocate(x64::Assembler& a, Target target, bool shared, bool zero) {
     const auto invalid = a.newLabel();
     const auto failed = a.newLabel();
     const auto scan = a.newLabel();
     const auto next = a.newLabel();
-    const auto large = a.newLabel();
-    const auto reuse = a.newLabel();
+    const auto pair = a.newLabel();
+    const auto skipFirst = a.newLabel();
+    const auto choose = a.newLabel();
+    const auto clearFirst = a.newLabel();
+    const auto slotCleared = a.newLabel();
+    const auto unlockReuse = a.newLabel();
     const auto miss = a.newLabel();
     const auto fresh = a.newLabel();
     const auto zeroChunks = a.newLabel();
@@ -74,7 +78,7 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
         lockList(a, RDX, R9);
     }
     a.cmpImm(RAX, smallCapacity, true);
-    a.jccLabel(Cond::A, large);
+    a.jccLabel(Cond::A, pair);
     a.movLoad(R11, R10, 0, true);
     a.bind(scan);
     a.testRr(R11, true);
@@ -83,35 +87,64 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
     a.cmpRr(R8, RAX, true);
     a.jccLabel(Cond::B, next);
     a.movLoad(R9, R11, 0, true);
-    a.jmpLabel(reuse);
-    a.bind(large);
-    cacheSlot(a, RAX);
-    a.movLoad(R11, R10, 0, true);
-    a.testRr(R11, true);
-    a.jzLabel(miss);
-    a.cmpRrMem(RAX, R11, -16, true);
-    a.jccLabel(Cond::A, miss);
-    a.xorRr(R9, R9, false);
-    a.bind(reuse);
     a.movStore(R9, R10, 0, true);
-    if (shared) unlockList(a, RDX, R9);
-    a.movStore(RAX, R11, -8, true);
-    a.testRr(RAX, true);
-    a.jzLabel(cachedDone);
-    a.movRr(R9, R11, true);
-    a.pxorXmm(0, 0);
-    a.bind(zeroChunks);
-    a.movdquXmmStore(0, R9);
-    a.lea(R9, R9, 16);
-    a.subImm(RAX, 16, true);
-    a.jccShortLabel(Cond::G, zeroChunks);
-    a.bind(cachedDone);
-    a.movRr(RAX, R11, true);
-    a.jmpLabel(returned);
+    a.jmpLabel(unlockReuse);
     a.bind(next);
     a.movRr(R10, R11, true);
     a.movLoad(R11, R11, 0, true);
     a.jmpLabel(scan);
+    a.bind(pair);
+    cachePair(a, RAX);
+    a.xorRr(R8, R8, false);
+    a.movRi(R9, largeCapacity + 1, false);
+    a.movLoad(R11, R10, -8, true);
+    a.testRr(R11, true);
+    a.jzLabel(skipFirst);
+    a.movLoad(RCX, R11, -16, true);
+    a.cmpRr(RCX, RAX, true);
+    a.jccLabel(Cond::B, skipFirst);
+    a.movRr(R8, R11, true);
+    a.movRr(R9, RCX, true);
+    a.bind(skipFirst);
+    a.movLoad(R11, R10, 0, true);
+    a.testRr(R11, true);
+    a.jzLabel(choose);
+    a.movLoad(RCX, R11, -16, true);
+    a.cmpRr(RCX, RAX, true);
+    a.jccLabel(Cond::B, choose);
+    a.cmpRr(RCX, R9, true);
+    a.jccLabel(Cond::AE, choose);
+    a.movRr(R8, R11, true);
+    a.movRr(R9, RCX, true);
+    a.bind(choose);
+    a.testRr(R8, true);
+    a.jzLabel(miss);
+    a.xorRr(R9, R9, false);
+    a.cmpRr(R8, R11, true);
+    a.jccLabel(Cond::NE, clearFirst);
+    a.movStore(R9, R10, 0, true);
+    a.jmpLabel(slotCleared);
+    a.bind(clearFirst);
+    a.movStore(R9, R10, -8, true);
+    a.bind(slotCleared);
+    a.movRr(R11, R8, true);
+    a.bind(unlockReuse);
+    if (shared) unlockList(a, RDX, R9);
+    a.movStore(RAX, R11, -8, true);
+    if (zero) {
+        a.testRr(RAX, true);
+        a.jzLabel(cachedDone);
+        a.movRr(R9, R11, true);
+        a.pxorXmm(0, 0);
+        a.bind(zeroChunks);
+        a.movdquXmmStore(0, R9);
+        a.lea(R9, R9, 16);
+        a.subImm(RAX, 16, true);
+        a.jccShortLabel(Cond::G, zeroChunks);
+        a.bind(cachedDone);
+    }
+    a.movRr(RAX, R11, true);
+    a.jmpLabel(returned);
 
     a.bind(miss);
     if (shared) unlockList(a, RDX, R9);
@@ -157,7 +190,7 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
 void release(x64::Assembler& a, Target target, bool shared) {
     const auto done = a.newLabel();
     const auto large = a.newLabel();
-    const auto store = a.newLabel();
+    const auto firstEmpty = a.newLabel();
     const auto full = a.newLabel();
     const auto destroy = a.newLabel();
     const auto ptr = argReg(target, 0);
@@ -175,14 +208,22 @@ void release(x64::Assembler& a, Target target, bool shared) {
     a.jccLabel(Cond::A, large);
     a.movLoad(R8, R10, 0, true);
     a.movStore(R8, ptr, 0, true);
-    a.jmpLabel(store);
+    a.movStore(ptr, R10, 0, true);
+    if (shared) unlockList(a, RDX, R9);
+    a.jmpLabel(done);
     a.bind(large);
-    cacheSlot(a, R11);
+    cachePair(a, R11);
+    a.movLoad(R8, R10, -8, true);
+    a.testRr(R8, true);
+    a.jzLabel(firstEmpty);
     a.movLoad(R8, R10, 0, true);
     a.testRr(R8, true);
     a.jnzLabel(full);
-    a.bind(store);
     a.movStore(ptr, R10, 0, true);
+    if (shared) unlockList(a, RDX, R9);
+    a.jmpLabel(done);
+    a.bind(firstEmpty);
+    a.movStore(ptr, R10, -8, true);
     if (shared) unlockList(a, RDX, R9);
     a.jmpLabel(done);
     a.bind(full);
@@ -395,7 +436,7 @@ void stringToBuffer(x64::Assembler& a, Target target) {
     a.cmpRr(RAX, R10, true);
     a.jccLabel(Cond::A, invalid);
     a.movRr(arg, RAX, false);
-    a.callSymbol("$Buffer.New");
+    a.callSymbol("$Buffer.NewUninitialized");
     a.movLoad(RCX, RAX, -8, true);
     a.testRr(RCX, true);
     a.jzLabel(done);
@@ -2588,7 +2629,9 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
     if (symbol == "$Buffer.BoundsFail") {
         boundsFail(a, target);
     } else if (symbol == "$Buffer.New") {
-        allocate(a, target, shared);
+        allocate(a, target, shared, true);
+    } else if (symbol == "$Buffer.NewUninitialized") {
+        allocate(a, target, shared, false);
     } else if (symbol == "$Buffer.Drop") {
         release(a, target, shared);
     } else if (symbol == "$Buffer.Length") {
