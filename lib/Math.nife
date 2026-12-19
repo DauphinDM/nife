@@ -17,11 +17,7 @@ public f64 Lerp(f64 a, f64 b, f64 t) {
     return a + t * (b - a);
 }
 
-public f64 Sqrt(f64 x) {
-    if (x < 0.0) { return 0.0 / 0.0; }
-    if (x == 0.0 || ((F64.Bits(x) >> 52) & 0x7FF) == 2047) { return x; }
-    return F64.Sqrt(x);
-}
+public f64 Sqrt(f64 x) => x != x ? x : F64.Sqrt(x);
 
 private u64 TwoOverPiWord(i32 index) {
     if (index == 0) { return 0xA2F9836E4E441529; }

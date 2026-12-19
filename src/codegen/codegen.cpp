@@ -1847,6 +1847,22 @@ private:
                 if (e.builtin == "$Buffer.WriteByte" && emitInlineBufferAccess(e, true, false)) break;
                 if (e.builtin == "$Buffer.Read32" && emitInlineBufferAccess(e, false, true)) break;
                 if (e.builtin == "$Buffer.Write32" && emitInlineBufferAccess(e, true, true)) break;
+                if (e.builtin == "$F64.Bits" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::F64) {
+                    genExpr(*e.args[0]);
+                    break;
+                }
+                if (e.builtin == "$F64.FromBits" && e.args.size() == 1 &&
+                    e.args[0]->type == Type::U64) {
+                    genExpr(*e.args[0]);
+                    break;
+                }
+                if ((e.builtin == "$F32.Bits" || e.builtin == "$F32.FromBits") &&
+                    e.args.size() == 1) {
+                    genExpr(*e.args[0]);
+                    asm_.movRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                    break;
+                }
                 if (e.builtin == "$F64.Abs" && e.args.size() == 1 &&
                     e.args[0]->type == Type::F64) {
                     genExpr(*e.args[0]);
