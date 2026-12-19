@@ -512,6 +512,30 @@ void Assembler::pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm) {
     u8(imm);
 }
 
+void Assembler::pandXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F); u8(0xDB);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
+void Assembler::paddbXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F); u8(0xFC);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
+void Assembler::pcmpgtbXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F); u8(0x64);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
 void Assembler::pxorXmm(unsigned dst, unsigned src) {
     u8(0x66);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));

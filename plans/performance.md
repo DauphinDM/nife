@@ -689,3 +689,26 @@ Pass 24 changes:
 - Add guard-page/oracle tests for SSE2 case-fold comparison.
 - Consider grouped 32-bit CSV scanning and remaining `Console`/`Json` hot paths.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 25 results (SSE2 ASCII case-fold comparison)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `ascii` (100k 240-byte `Ascii.EqualsIgnoreCase` compares) | 1364.441 ms | 3.908 ms | -99.7% |
+
+Pass 25 changes:
+
+- `src/codegen/x64.h`, `src/codegen/x64.cpp`: added SSE2 helpers `pandXmm`, `paddbXmm`, and `pcmpgtbXmm`.
+- `src/codegen/runtime_memory.cpp`: rewrote `equalIgnoreCase` (`Str.EqualIgnoreCase`, used by `Ascii.EqualsIgnoreCase`). While both string pointers are at page offsets <= 4080, it loads 16 bytes from each with `movdqu` and folds only bytes in signed range 65..90 using two `pcmpgtb` masks, `pand`, and `paddb` with `0x20202020`; it then compares with `pcmpeqb`/`pmovmskb` and checks NUL via a zero-mask `pcmpeqb`. Any differing block or near-page pointer falls back to the scalar ASCII fold/byte loop, preserving exact non-ASCII and punctuation byte comparisons.
+- `tests/run_tests.py`: added `check_casefold_page_guard`, extracting the emitted `Str.EqualIgnoreCase` helper and calling it from an executable mmap. It tests page offsets 4080..4095 against a `PROT_NONE` next page, multi-block full-alphabet mixed-case/non-ASCII strings, NUL-before-garbage tails, all 255 byte values paired with `value ^ 0x20` (verifying only ASCII letters fold), and a deterministic 1000-iteration LCG oracle against Python ASCII-folding semantics with random case flips across all letters.
+- `README.md`, `src/README.md`, `tests/README.md`, `lib/README.md`: documented SSE2 case-fold scanning, guard-page/oracle coverage, and updated the benchmark.
+- Verified `text` library tests on Linux and Windows/Wine; `run_tests.py --no-windows`: 88 passed, 0 failed; `ascii` 1364.44 → 3.91 ms.
+
+## Next targets (pass 26)
+
+- Investigate grouped 32-bit CSV scanning and remaining `Json` parsing/validation hot paths.
+- Consider page-safe SSE2 `Buffer.Compare` and `Str.ToBuffer`/`Buffer.Copy` or library copy-loop audits.
+- Evaluate `Console` integer formatting throughput and remaining `Noise`/`Matrix` example overhead.
+- Continue benchmark, full tests, package, review, publish.

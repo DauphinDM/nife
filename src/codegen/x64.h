@@ -100,6 +100,9 @@ public:
     void movdqaXmm(unsigned dst, unsigned src);
     void movdXmm(Reg src, unsigned xmm);
     void pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm);
+    void pandXmm(unsigned dst, unsigned src);
+    void paddbXmm(unsigned dst, unsigned src);
+    void pcmpgtbXmm(unsigned dst, unsigned src);
     void pxorXmm(unsigned dst, unsigned src);
     void pcmpeqbXmm(unsigned dst, unsigned src);
     void pmovmskb(Reg dst, unsigned xmm);

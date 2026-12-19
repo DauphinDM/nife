@@ -382,6 +382,149 @@ def check_find_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_casefold_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_casefold.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str a = Args.Count() > 0 ? Args.Get(0) : \"abc\";\n"
+        "    str b = Args.Count() > 1 ? Args.Get(1) : \"aBc\";\n"
+        "    return Str.EqualIgnoreCase(a, b) ? 0 : 1;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_casefold"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"casefold guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    signature = bytes.fromhex("4989fa4989f3b840404040660f6ee0")
+    end_marker = bytes.fromhex("0f94c00fb6c0c3")
+    start = data.find(signature)
+    end = data.find(end_marker, start) if start >= 0 else -1
+    if start < 0 or end < 0 or end + len(end_marker) - start > 400:
+        return 0, "casefold guard page test: emitted EqualIgnoreCase helper not found"
+    code = data[start:end + len(end_marker)]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        code_addr = allocate(page, 1 | 2 | 4)
+        ctypes.memmove(code_addr, code, len(code))
+        if libc.mprotect(code_addr, page, 1 | 4) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect code failed")
+        equal_fold = ctypes.CFUNCTYPE(ctypes.c_int, void_p, void_p)(code_addr)
+        guard = allocate(page * 2, 1 | 2)
+        if libc.mprotect(guard + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+        scratch = allocate(page, 1 | 2)
+
+        def fold(raw):
+            return bytes((x + 32 if 65 <= x <= 90 else x) for x in raw)
+
+        for off in range(4080, page):
+            n = page - off - 1
+            raw = (b"aBcDeFgHiJkLmNoPqRsTuVwXyZ" * 10)[:n]
+            alt = fold(raw)
+            ctypes.memmove(guard + off, raw + b"\0", n + 1)
+            ctypes.memmove(scratch, alt + b"\0", n + 1)
+            if equal_fold(guard + off, scratch) != 1:
+                return 0, f"casefold guard page test: page offset {off} equal failed"
+            if equal_fold(guard + off, guard + off) != 1:
+                return 0, f"casefold guard page test: self compare failed at {off}"
+            if n > 0:
+                bad = bytearray(alt)
+                bad[n - 1] ^= 1
+                ctypes.memmove(scratch, bytes(bad) + b"\0", n + 1)
+                if equal_fold(guard + off, scratch) != 0:
+                    return 0, f"casefold guard page test: mismatch failed at {off}"
+        raw = bytearray((b"AbCdEfGhIjKlMnOpQrStUvWxYz" * 4)[:96])
+        raw[10] = 0xC3
+        raw[11] = 0xA9
+        alt = fold(raw)
+        ctypes.memmove(guard + 3999, bytes(raw) + b"\0", len(raw) + 1)
+        ctypes.memmove(scratch, alt + b"\0", len(raw) + 1)
+        if equal_fold(guard + 3999, scratch) != 1:
+            return 0, "casefold guard page test: multi-block equal failed"
+        bad = bytearray(alt)
+        bad[94] ^= 1
+        ctypes.memmove(scratch, bytes(bad) + b"\0", len(raw) + 1)
+        if equal_fold(guard + 3999, scratch) != 0:
+            return 0, "casefold guard page test: multi-block mismatch failed"
+        ctypes.memmove(guard + 3999, b"abc\0XYZ\0", 8)
+        ctypes.memmove(scratch, b"ABC\0xyz\0", 8)
+        if equal_fold(guard + 3999, scratch) != 1:
+            return 0, "casefold guard page test: bytes after NUL affected compare"
+        ctypes.memmove(scratch, b"ABC\0xyq\0", 8)
+        if equal_fold(guard + 3999, scratch) != 1:
+            return 0, "casefold guard page test: suffix after NUL affected compare"
+
+        for value in range(1, 256):
+            ctypes.memmove(scratch, bytes([value, 0]), 2)
+            ctypes.memmove(scratch + 8, bytes([value ^ 0x20, 0]), 2)
+            expected = 1 if (65 <= value <= 90 or 97 <= value <= 122) else 0
+            if equal_fold(scratch, scratch + 8) != expected:
+                return 0, f"casefold guard page test: byte pair mask failed for {value}"
+
+        state = 0x13579BDF
+        for iteration in range(1000):
+            state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+            n = (state >> 16) % 65
+            raw = bytearray()
+            for _ in range(n):
+                state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+                raw.append(1 + ((state >> 16) % 255))
+            state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+            other = bytearray(raw)
+            if (state & 1) == 0:
+                for j in range(len(other)):
+                    state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+                    if 65 <= other[j] <= 90 and (state & 1) == 0:
+                        other[j] += 32
+                    elif 97 <= other[j] <= 122 and (state & 1) == 0:
+                        other[j] -= 32
+            elif other:
+                pos = (state >> 8) % len(other)
+                other[pos] = other[pos] ^ 1
+            if ((state >> 4) & 1) == 0:
+                other.append(((state >> 20) & 63) + 1)
+            tail_a = bytes([89, 65, 120, 200])
+            tail_b = bytes([90, 97, 88, 100])
+            off_a = (state >> 8) % 64
+            off_b = (state >> 12) % 64
+            ctypes.memmove(scratch + off_a, bytes(raw) + b"\0" + tail_a, len(raw) + 1 + len(tail_a))
+            second = allocate(page, 1 | 2) if iteration == 0 else second
+            ctypes.memmove(second + off_b, bytes(other) + b"\0" + tail_b, len(other) + 1 + len(tail_b))
+            expected = 1 if fold(bytes(raw)) == fold(bytes(other)) else 0
+            if equal_fold(scratch + off_a, second + off_b) != expected:
+                return 0, f"casefold guard page test: oracle mismatch iteration {iteration}"
+        return 1, None
+    except OSError as exc:
+        return 0, f"casefold guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -511,6 +654,12 @@ def main() -> int:
         failures.append(find_guard_failure)
     else:
         passed += find_guard_passed
+
+    casefold_passed, casefold_failure = check_casefold_page_guard(nifec, temp_root)
+    if casefold_failure is not None:
+        failures.append(casefold_failure)
+    else:
+        passed += casefold_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 
