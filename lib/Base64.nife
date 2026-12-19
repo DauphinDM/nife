@@ -12,16 +12,35 @@ public buffer Encode(in buffer data) {
     i32 length = Buffer.Length(in data);
     if (length > 2147483647 / 4 * 3) { return Buffer.New(0); }
     mut buffer result = Buffer.New((length + 2) / 3 * 4);
+    mut buffer map = Buffer.New(64);
+    mut i32 k = 0;
+    while (k < 64) {
+        map[k] = Char(k);
+        k += 1;
+    }
     mut i32 i = 0;
     mut i32 j = 0;
+    while (i + 4 <= length) {
+        i32 word = Buffer.Read32(in data, i);
+        i32 a = word & 255;
+        i32 b = (word >> 8) & 255;
+        i32 c = (word >> 16) & 255;
+        i32 c0 = map[a >> 2];
+        i32 c1 = map[((a & 3) << 4) | (b >> 4)];
+        i32 c2 = map[((b & 15) << 2) | (c >> 6)];
+        i32 c3 = map[c & 63];
+        Buffer.Write32(ref result, j, c0 | (c1 << 8) | (c2 << 16) | (c3 << 24));
+        i += 3;
+        j += 4;
+    }
     while (i < length) {
         i32 a = data[i];
         i32 b = i + 1 < length ? data[i + 1] : 0;
         i32 c = i + 2 < length ? data[i + 2] : 0;
-        result[j] = Char(a >> 2);
-        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
-        result[j + 2] = i + 1 < length ? Char(((b & 15) << 2) | (c >> 6)) : 61;
-        result[j + 3] = i + 2 < length ? Char(c & 63) : 61;
+        result[j] = map[a >> 2];
+        result[j + 1] = map[((a & 3) << 4) | (b >> 4)];
+        result[j + 2] = i + 1 < length ? map[((b & 15) << 2) | (c >> 6)] : 61;
+        result[j + 3] = i + 2 < length ? map[c & 63] : 61;
         i += 3;
         j += 4;
     }
@@ -48,18 +67,46 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     i32 padding = length - end;
     if (length / 4 * 3 - padding > Buffer.Length(in dest)) { return -1; }
-    if ((Digit(text[end - 1]) & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
+    mut buffer map = Buffer.New(256);
+    mut i32 k = 0;
+    while (k < 26) {
+        map[65 + k] = k + 1;
+        map[97 + k] = k + 27;
+        k += 1;
+    }
+    k = 0;
+    while (k < 10) {
+        map[48 + k] = k + 53;
+        k += 1;
+    }
+    map[43] = 63;
+    map[47] = 64;
+    if (padding > 0) {
+        i32 last = map[text[end - 1]] - 1;
+        if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
+    }
     mut i32 i = 0;
     while (i < end) {
-        if (Digit(text[i]) < 0) { return -1; }
+        if (map[text[i]] == 0) { return -1; }
         i += 1;
     }
     i = 0;
     mut i32 j = 0;
+    while (i + 4 <= end) {
+        i32 d0 = map[text[i]] - 1;
+        i32 d1 = map[text[i + 1]] - 1;
+        i32 d2 = map[text[i + 2]] - 1;
+        i32 d3 = map[text[i + 3]] - 1;
+        dest[j] = (d0 << 2) | (d1 >> 4);
+        dest[j + 1] = (d1 << 4) | (d2 >> 2);
+        dest[j + 2] = (d2 << 6) | d3;
+        i += 4;
+        j += 3;
+    }
     mut i32 bits = 0;
     mut i32 pending = 0;
     while (i < end) {
-        pending = (pending << 6) | Digit(text[i]);
+        pending = (pending << 6) | (map[text[i]] - 1);
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

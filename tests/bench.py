@@ -44,6 +44,7 @@ FIXTURES = [
      "600000"),
     ("text", BENCH / "text.nife", [], "400000"),
     ("csv", BENCH / "csv.nife", [], "25200000"),
+    ("hex", BENCH / "hex.nife", [], "0"),
 ]
 
 SINK_FIXTURES = [

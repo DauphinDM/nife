@@ -259,3 +259,30 @@ Pass 6 changes:
 - Renderer scratch buffers: reuse per-frame push/matrix scratch in `examples/vulkan_scene.nife` and evaluate `Vulkan.Frame` scratch layout.
 - Numbers.ParseI64/Ascii.EqualsIgnoreCase copy avoidance; investigate `Str.Find` word-skip acceleration for long texts.
 - Continue measure, full tests, package, review, and publish batches.
+
+## Pass 7 results (Base64 and Hex decoding)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries; outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `base64` | 354.518 ms | 62.479 ms | -82% (pass 6: 125.821 ms) |
+| `hex` | 221.150 ms | 59.646 ms | -73% |
+
+Pass 7 changes:
+
+- `lib/Base64.nife`: build a 64-byte encode table once per call and encode 3-byte groups using one `Buffer.Read32` plus one `Buffer.Write32` while at least four input bytes remain, keeping the byte-path tail for final groups/padding. `TryDecode` builds a 256-byte value+1 map once per call (zero means invalid, avoiding a clear pass), validates characters in one branch-light loop, and decodes complete 4-character groups directly into 3 bytes, with the original bit-accumulator loop only for the final padding partial group. Padding bit checks and destination-unchanged-on-invalid behavior are preserved.
+- `lib/Hex.nife`: `TryDecode` uses the same zero-sentinel value+1 map for validation and decodes two mapped nibbles per output byte; uppercase/lowercase behavior and invalid-input/capacity checks are unchanged.
+- `tests/bench/hex.nife` and `tests/bench.py`: Hex encode + 3 decodes fixture added; Base64 fixture timing improved from the same implementation.
+- `tests/libraries/binary.nife`: roundtrip vectors for every length 0..12 on both codecs (covering grouped fast paths and remainder/padding tails), plus capacity-failure checks confirming the destination remains unchanged.
+- Verified parity with randomized Base64/Hex valid and malformed inputs against the pass-6 library (destination bytes, return values, and checksums matched), plus both-target `tests/libraries/binary.nife`.
+
+Note: the larger Base64/Hex lookup loops push the `base64` executable text past the 4 KiB static ELF page boundary, so its file size moves from 4392 to 8488 bytes due to the emitter's page-aligned writable-data segment. Improving static ELF data placement is a pass-8 target.
+
+## Next targets (pass 8)
+
+- Reduce static ELF binary padding: emit zero-initialized runtime data as a BSS/NOBITS tail instead of a separate page-padded file segment, or otherwise avoid doubling binaries when `.text` crosses 4 KiB; update emitter unit tests and docs.
+- JSON lookup fast paths: add validated/buffer-key `TryGet` entry points and keep old `TryGet` rejection semantics; add a lookup fixture.
+- Renderer per-frame scratch buffer reuse in `examples/vulkan_scene.nife` and evaluate `Vulkan.Frame` scratch layout.
+- Base64 small-input table setup tradeoff and optional grouped Hex encoding; `Numbers.ParseI64`/`Ascii.EqualsIgnoreCase` copy avoidance.
+- Continue measure, full tests, package, review, publish.

@@ -27,6 +27,24 @@ private bool RejectBase64(str encoded) {
     return Base64.TryDecode(in text, ref dest) == -1 && Matches(in dest, "unchanged");
 }
 
+private bool Base64Roundtrip(str plain) {
+    buffer source = Bytes.FromString(plain);
+    buffer text = Base64.Encode(in source);
+    if (Buffer.Length(in text) != (Str.Length(plain) + 2) / 3 * 4) { return false; }
+    mut buffer dest = Buffer.New(Str.Length(plain));
+    if (Base64.TryDecode(in text, ref dest) != Str.Length(plain)) { return false; }
+    return Bytes.Compare(in source, in dest) == 0;
+}
+
+private bool HexRoundtrip(str plain) {
+    buffer source = Bytes.FromString(plain);
+    buffer text = Hex.Encode(in source);
+    if (Buffer.Length(in text) != Str.Length(plain) * 2) { return false; }
+    mut buffer dest = Buffer.New(Str.Length(plain));
+    if (Hex.TryDecode(in text, ref dest) != Str.Length(plain)) { return false; }
+    return Bytes.Compare(in source, in dest) == 0;
+}
+
 public i32 Main() {
     buffer blank = Bytes.FromString("");
     if (Buffer.Length(in blank) != 0) { return 29; }
@@ -109,5 +127,21 @@ public i32 Main() {
     if (VarInt.TryRead(in varints, 0, ref wide) != -1 || VarInt.TryRead(in varints, 9, ref wide) != -1) { return 27; }
     varints[9] = 0;
     if (VarInt.TryRead(in varints, 8, ref wide) != -1) { return 28; }
+
+    if (!Base64Roundtrip("") || !Base64Roundtrip("a") || !Base64Roundtrip("ab") ||
+        !Base64Roundtrip("abc") || !Base64Roundtrip("abcd") || !Base64Roundtrip("abcde") ||
+        !Base64Roundtrip("abcdef") || !Base64Roundtrip("abcdefg") || !Base64Roundtrip("abcdefgh") ||
+        !Base64Roundtrip("abcdefghi") || !Base64Roundtrip("abcdefghij") ||
+        !Base64Roundtrip("abcdefghijk") || !Base64Roundtrip("abcdefghijkl")) { return 32; }
+    if (!HexRoundtrip("") || !HexRoundtrip("a") || !HexRoundtrip("ab") || !HexRoundtrip("abc") ||
+        !HexRoundtrip("abcd") || !HexRoundtrip("abcde") || !HexRoundtrip("abcdef") ||
+        !HexRoundtrip("abcdefg") || !HexRoundtrip("abcdefgh") || !HexRoundtrip("abcdefghi") ||
+        !HexRoundtrip("abcdefghij") || !HexRoundtrip("abcdefghijk") ||
+        !HexRoundtrip("abcdefghijkl")) { return 33; }
+    mut buffer tiny = Bytes.FromString("Q");
+    buffer b64capacity = Bytes.FromString("Zm9v");
+    if (Base64.TryDecode(in b64capacity, ref tiny) != -1 || tiny[0] != 81) { return 34; }
+    buffer hexcapacity = Bytes.FromString("00112233");
+    if (Hex.TryDecode(in hexcapacity, ref tiny) != -1 || tiny[0] != 81) { return 35; }
     return 0;
 }

@@ -1,0 +1,17 @@
+using std;
+using Hex;
+using Bytes;
+
+public i32 Main() {
+    i32 size = 2000000;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) { Buffer.WriteByte(ref data, i, (i * 17 + 5) & 255); i += 1; }
+    buffer encoded = Hex.Encode(in data);
+    mut buffer decoded = Buffer.New(size);
+    mut i32 total = 0;
+    mut i32 runs = 0;
+    while (runs < 3) { total += Hex.TryDecode(in encoded, ref decoded); runs += 1; }
+    Console.WriteLine(Bytes.Compare(in data, in decoded));
+    return 0;
+}
