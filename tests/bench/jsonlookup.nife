@@ -1,0 +1,57 @@
+using std;
+using Json;
+
+public i32 Main() {
+    mut buffer text = Buffer.New(865);
+    mut i32 pos = 0;
+    text[pos] = 123;
+    pos += 1;
+    mut i32 k = 0;
+    while (k < 32) {
+        text[pos] = 34;
+        pos += 1;
+        text[pos] = 107; pos += 1;
+        text[pos] = 101; pos += 1;
+        text[pos] = 121; pos += 1;
+        text[pos] = 95; pos += 1;
+        mut i32 z = 0;
+        while (z < 13) {
+            text[pos] = 48;
+            pos += 1;
+            z += 1;
+        }
+        text[pos] = 48 + k / 10;
+        pos += 1;
+        text[pos] = 48 + k % 10;
+        pos += 1;
+        text[pos] = 34;
+        pos += 1;
+        text[pos] = 58;
+        pos += 1;
+        text[pos] = 116; pos += 1;
+        text[pos] = 114; pos += 1;
+        text[pos] = 117; pos += 1;
+        text[pos] = 101; pos += 1;
+        if (k < 31) {
+            text[pos] = 44;
+            pos += 1;
+        }
+        k += 1;
+    }
+    text[pos] = 125;
+    pos += 1;
+    if (pos != 865 || !Json.IsValidBytes(in text)) { return 1; }
+    buffer key = Str.ToBuffer("key_000000000000031");
+    mut i32 offset = 0;
+    mut i32 length = 0;
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < 5000) {
+        if (!Json.TryGetValidBytes(in text, in key, ref offset, ref length) ||
+            offset != 860 || length != 4) { return 2; }
+        sum += length;
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

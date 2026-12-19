@@ -161,5 +161,18 @@ public i32 Main() {
         Json.IsValid("[12345678901234567890.]") || Json.IsValid("[12345678901234567890e+]") ||
         Json.IsValid("[12345678901234567890e]") || Json.IsValid("[12345678901234567890.e1]") ||
         Json.IsValid("[12345678901234567890.1e2x]")) { return 69; }
+    buffer longKeys = Str.ToBuffer("{\"abcd\":1,\"abcdefgh\":2,\"abcd\\u0065f\":3,\"abcde\":4}");
+    buffer k3 = Str.ToBuffer("abc");
+    buffer k4 = Str.ToBuffer("abcd");
+    buffer k5 = Str.ToBuffer("abcde");
+    buffer k6 = Str.ToBuffer("abcdef");
+    buffer k7 = Str.ToBuffer("abcdefg");
+    buffer k8 = Str.ToBuffer("abcdefgh");
+    if (!Json.TryGetValidBytes(in longKeys, in k4, ref offset, ref length) || offset != 8 || length != 1 ||
+        !Json.TryGetValidBytes(in longKeys, in k8, ref offset, ref length) || offset != 21 || length != 1 ||
+        !Json.TryGetValidBytes(in longKeys, in k6, ref offset, ref length) || offset != 37 || length != 1 ||
+        !Json.TryGetValidBytes(in longKeys, in k5, ref offset, ref length) || offset != 47 || length != 1 ||
+        Json.TryGetValidBytes(in longKeys, in k3, ref offset, ref length) ||
+        Json.TryGetValidBytes(in longKeys, in k7, ref offset, ref length)) { return 70; }
     return 0;
 }

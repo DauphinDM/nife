@@ -246,6 +246,17 @@ private bool KeyMatches(in buffer text, i32 start, i32 end, in buffer key) {
     mut i32 j = 0;
     mut i32 expected = 0;
     while (i < end) {
+        if (end - i >= 4) {
+            u32 w = Buffer.Read32(in text, i) as u32;
+            u32 zb = w ^ 0x5C5C5C5C;
+            if ((w & 0x80808080) == 0 &&
+                ((zb - 0x01010101) & (zb ^ 0x80808080) & 0x80808080) == 0) {
+                if (keyLength - j < 4 || w != (Buffer.Read32(in key, j) as u32)) { return false; }
+                i += 4;
+                j += 4;
+                continue;
+            }
+        }
         i32 byte = text[i];
         if (byte < 128 && byte != 92) {
             if (j >= keyLength || key[j] != byte) { return false; }

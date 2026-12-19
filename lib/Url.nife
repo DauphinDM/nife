@@ -1,17 +1,6 @@
 namespace Url;
 using std;
 
-private i32 Hex(i32 digit) {
-    return digit < 10 ? digit + 48 : digit + 55;
-}
-
-private i32 Digit(i32 c) {
-    if (c >= 48 && c <= 57) { return c - 48; }
-    if (c >= 65 && c <= 70) { return c - 55; }
-    if (c >= 97 && c <= 102) { return c - 87; }
-    return -1;
-}
-
 public i32 EncodeBytes(in buffer text, ref buffer dest) {
     i32 n = Buffer.Length(in text);
     i32 capacity = Buffer.Length(in dest);
@@ -26,9 +15,11 @@ public i32 EncodeBytes(in buffer text, ref buffer dest) {
             pos += 1;
         } else {
             if (capacity - pos < 3) { return -1; }
+            i32 high = c >> 4;
+            i32 low = c & 15;
             Buffer.WriteByte(ref dest, pos, 37);
-            Buffer.WriteByte(ref dest, pos + 1, Hex(c / 16));
-            Buffer.WriteByte(ref dest, pos + 2, Hex(c % 16));
+            Buffer.WriteByte(ref dest, pos + 1, high < 10 ? high + 48 : high + 55);
+            Buffer.WriteByte(ref dest, pos + 2, low < 10 ? low + 48 : low + 55);
             pos += 3;
         }
         i += 1;
@@ -47,10 +38,12 @@ public i32 DecodeBytes(in buffer text, ref buffer dest) {
         i += 1;
         if (c == 37) {
             if (n - i < 2) { return -1; }
-            i32 high = Digit(text[i]);
-            i32 low = Digit(text[i + 1]);
+            i32 h = text[i];
+            i32 l = text[i + 1];
+            i32 high = h >= 48 && h <= 57 ? h - 48 : (h >= 65 && h <= 70 ? h - 55 : (h >= 97 && h <= 102 ? h - 87 : -1));
+            i32 low = l >= 48 && l <= 57 ? l - 48 : (l >= 65 && l <= 70 ? l - 55 : (l >= 97 && l <= 102 ? l - 87 : -1));
             if (high < 0 || low < 0) { return -1; }
-            c = high * 16 + low;
+            c = (high << 4) | low;
             i += 2;
         }
         Buffer.WriteByte(ref dest, pos, c);

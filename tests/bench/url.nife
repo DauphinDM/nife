@@ -1,0 +1,27 @@
+using std;
+using Url;
+using Bytes;
+
+public i32 Main() {
+    mut buffer src = Buffer.New(2048);
+    mut i32 i = 0;
+    while (i < 2048) {
+        src[i] = (i * 73 + 19) & 255;
+        i += 1;
+    }
+    mut buffer encoded = Buffer.New(8192);
+    mut buffer decoded = Buffer.New(2048);
+    mut i32 sum = 0;
+    mut i32 round = 0;
+    while (round < 200) {
+        i32 elen = Url.EncodeBytes(in src, ref encoded);
+        if (elen < 0) { return 1; }
+        buffer encodedText = Bytes.Slice(in encoded, 0, elen);
+        i32 dlen = Url.DecodeBytes(in encodedText, ref decoded);
+        if (dlen != 2048) { return 2; }
+        sum += elen + dlen;
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

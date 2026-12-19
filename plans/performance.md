@@ -1192,3 +1192,31 @@ Pass 45 changes:
 
 - Evaluate remaining scout/library targets with measurable fixtures: JSON key lookup (`FindKey`/`KeyMatches` word compares) and `Json.TryGetValidBytes` fixture, CSV 4-byte scan skipping, `Ini`/`Url` hot loops, `VarInt`/`Wav`/`Ppm` residual costs, and further `Graphics.Stroke` optimization (initial division removal / unrolled pixel writes).
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 46 results (word-wise JSON key matching and inlined URL codecs)
+
+Controlled comparison after pass 45 (same pass-45 compiler, old vs new library, 7 runs) and fresh baseline results (`0328cf6` where available):
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `jsonlookup` (5000 lookups of last key in 32-key object; pass-45 baseline) | 14.971 ms | 11.340 ms controlled / 11.457 ms fresh | -24.3% controlled |
+| `url` (200x encode+decode of 2 KiB random bytes; `0328cf6` baseline) | 19.374 ms | 4.782 ms | -75.3% |
+| `json` (5x JSON array validation) | 199.864 ms | 23.619 ms | -88.2% |
+| `jsonlit` (JSON literal validation) | 197.576 ms | 23.385 ms | -88.2% |
+| `jsonstr` (10x string/number JSON validation) | 65.312 ms | 5.768 ms | -91.2% |
+
+Pass 46 changes:
+
+- `lib/Json.nife`: `KeyMatches` now checks 4 plain-ASCII source bytes by word when the remaining source slice is at least 4 bytes, all bytes are below 128 and none is backslash; if the cached key has fewer than 4 bytes remaining or the words differ, it returns `false` immediately, otherwise advances both cursors by 4. Escaped or multibyte source bytes still use existing scalar/escape/UTF-8 decoding, so mixed keys such as `"abcd\u0065f"` work unchanged.
+- `lib/Url.nife`: removed private `Hex`/`Digit` helper calls from `EncodeBytes`/`DecodeBytes`; hex emission uses inline `c >> 4`/`c & 15` branches, and percent decoding validates both hex digits inline before combining with `(high << 4) | low`. Public string wrappers and output bounds are unchanged.
+- `tests/bench/jsonlookup.nife`, `tests/bench.py`: added a deterministic 32-key object lookup fixture (expected `20000`, offsets/values checked in the fixture program). Fresh baseline `0328cf6` cannot compile this fixture because `TryGetValidBytes` was added after that baseline, so its pass-45 controlled numbers are reported.
+- `tests/bench/url.nife`, `tests/bench.py`: added a 200-round URL encode/decode fixture over 2 KiB of pattern bytes (expected `1427200`).
+- `tests/libraries/formats.nife`: added long-key lookup checks for 4/8/6/5-character keys including a mixed `\u0065` escape, verifying exact value offsets and 3/7-character misses (return code 70).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented word-wise key compares, inline URL hex codecs, fixtures, tests, and benchmark rows.
+- Verified `formats`, `text`, and `binary` library tests on Linux and Windows under Wine; regression runs for `json`/`jsonlit`/`jsonstr` stayed within noise.
+- Rejected: Statistics 8x unrolling with four independent integer mean accumulators changed `stats` only ~0.8% (65.71 → 65.19 ms) and was kept out.
+
+## Next targets (pass 47)
+
+- Evaluate and optimize remaining measurable library loops: CSV 4-byte/word field scanning, `Ini.GetBytes` helper/line scans, `Statistics.Variance` independent ILP without changing results (or confirm no safe gain), `Audio`/`Ppm`/`Wav` residual costs, `Glob` string-overload allocation/copy costs, and `Base64`/`Hex` validation/decode two-pass costs.
+- Continue benchmark, full tests, package, review, publish.
