@@ -492,6 +492,26 @@ void Assembler::movdqaXmm(unsigned dst, unsigned src) {
     u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
 }
 
+void Assembler::movdXmm(Reg src, unsigned xmm) {
+    u8(0x66);
+    const auto srcNum = static_cast<unsigned>(src);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | ((xmm >> 3) << 2) | ((srcNum >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x6E);
+    u8(static_cast<std::uint8_t>(0xC0 | ((xmm & 7) << 3) | (srcNum & 7)));
+}
+
+void Assembler::pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x70);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+    u8(imm);
+}
+
 void Assembler::pxorXmm(unsigned dst, unsigned src) {
     u8(0x66);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));

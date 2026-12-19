@@ -1,0 +1,91 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 Next(ref u32 seed) {
+    seed = seed * 1664525 + 1013904223;
+    return ((seed >> 16) & 65535) as i32;
+}
+
+private i32 RefStrFind(str text, str part, i32 offset) {
+    i32 n = Str.Length(text);
+    i32 m = Str.Length(part);
+    if (offset < 0 || offset > n) { return -1; }
+    if (m == 0) { return offset; }
+    if (offset > n - m) { return -1; }
+    mut i32 pos = offset;
+    while (pos <= n - m) {
+        mut i32 j = 0;
+        while (j < m && text[pos + j] == part[j]) { j += 1; }
+        if (j == m) { return pos; }
+        pos += 1;
+    }
+    return -1;
+}
+
+private i32 RefBufferFind(in buffer data, str part, i32 offset) {
+    i32 n = Buffer.Length(in data);
+    i32 m = Str.Length(part);
+    if (offset < 0 || offset > n) { return -1; }
+    if (m == 0) { return offset; }
+    if (offset > n - m) { return -1; }
+    mut i32 pos = offset;
+    while (pos <= n - m) {
+        mut i32 j = 0;
+        while (j < m && data[pos + j] == part[j]) { j += 1; }
+        if (j == m) { return pos; }
+        pos += 1;
+    }
+    return -1;
+}
+
+private i32 CheckStr(str text, str part) {
+    i32 n = Str.Length(text);
+    mut i32 off = -2;
+    while (off <= n + 2) {
+        if (Str.Find(text, part, off) != RefStrFind(text, part, off)) { return 1; }
+        off += 1;
+    }
+    return 0;
+}
+
+private i32 CheckBuffer(in buffer data, str part) {
+    i32 n = Buffer.Length(in data);
+    mut i32 off = -2;
+    while (off <= n + 2) {
+        if (Buffer.Find(in data, part, off) != RefBufferFind(in data, part, off)) { return 1; }
+        off += 1;
+    }
+    return 0;
+}
+
+public i32 Main() {
+    str longText = "0123456789abcdef0123456789abcdefNEEDLE0123456789abcdef0123456789abcdef";
+    if (CheckStr("", "") != 0 || CheckStr("", "a") != 0 || CheckStr("abcabc", "abc") != 0 ||
+        CheckStr("abcabc", "") != 0 || CheckStr("雪abc雪", "abc") != 0 ||
+        CheckStr("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaab") != 0 ||
+        CheckStr(longText, "NEEDLE") != 0 || CheckStr(longText, "DLE0") != 0 ||
+        CheckStr(longText, "missing") != 0) { return 1; }
+    mut u32 seed = 2463534242;
+    mut i32 iter = 0;
+    while (iter < 400) {
+        mut i32 size = Next(ref seed) % 97;
+        mut buffer data = Buffer.New(size);
+        mut i32 i = 0;
+        while (i < size) {
+            data[i] = Next(ref seed) & 255;
+            i += 1;
+        }
+        if (size > 4) {
+            data[1] = 97;
+            data[2] = 97;
+            data[3] = 98;
+            data[size - 2] = 97;
+        }
+        if (CheckBuffer(in data, "") != 0 || CheckBuffer(in data, "a") != 0 ||
+            CheckBuffer(in data, "ab") != 0 || CheckBuffer(in data, "z") != 0 ||
+            CheckBuffer(in data, "0123456789abcdefX") != 0) { return 2; }
+        iter += 1;
+    }
+    return 0;
+}

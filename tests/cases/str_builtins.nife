@@ -38,5 +38,13 @@ public i32 Main() {
     mut buffer empty = Buffer.New(0);
     if (Buffer.Find(in empty, "", 0) != 0 || Buffer.Find(in empty, "x", 0) != -1 ||
         Buffer.Find(in empty, "", 1) != -1) { return 22; }
+    str blocks = "0123456789abcdef0123456789abcdefNEEDLE0123456789abcdef0123456789abcdef";
+    if (Str.Find(blocks, "NEEDLE", 0) != 32 || Str.Find(blocks, "NEEDLE", 1) != 32 ||
+        Str.Find(blocks, "", 64) != 64) { return 23; }
+    if (Str.Find(blocks, "NEEDLE", 33) != -1 || Str.Find(blocks, "NEEDLX", 0) != -1) { return 24; }
+    mut buffer blk = Str.ToBuffer(blocks);
+    if (Buffer.Find(in blk, "NEEDLE", 0) != 32 || Buffer.Find(in blk, "NEEDLE", 33) != -1 ||
+        Buffer.Find(in blk, "blocks", 0) != -1 || Buffer.Find(in blk, "N", 0) != 32 ||
+        Buffer.Find(in blk, "DLE0", 0) != 35) { return 25; }
     return 0;
 }

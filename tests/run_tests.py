@@ -228,6 +228,160 @@ def check_str_length_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_find_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_find.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str a = Args.Count() > 0 ? Args.Get(0) : \"abc\";\n"
+        "    str b = Args.Count() > 1 ? Args.Get(1) : \"b\";\n"
+        "    mut buffer buf = Str.ToBuffer(\"abc\");\n"
+        "    return Str.Find(a, b, 0) + Buffer.Find(in buf, b, 0);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_find"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"find guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    prologue = bytes.fromhex("4989fa4989f34c63ca4d85c90f8c")
+    end_marker = bytes.fromhex("4489c8c3b8ffffffffc3")
+    starts = []
+    idx = 0
+    while True:
+        i = data.find(prologue, idx)
+        if i < 0:
+            break
+        starts.append(i)
+        idx = i + 1
+    str_start = buf_start = None
+    for i in starts:
+        if data[i + 18:i + 21] == bytes.fromhex("4c89d0"):
+            str_start = i
+        elif data[i + 18:i + 22] == bytes.fromhex("4d8b42f8"):
+            buf_start = i
+    if str_start is None or buf_start is None:
+        return 0, "find guard page test: emitted Find helper signatures not found"
+    str_end = data.find(end_marker, str_start)
+    buf_end = -1
+    pos = buf_start
+    while True:
+        j = data.find(end_marker, pos)
+        if j < 0:
+            break
+        buf_end = j
+        pos = j + 1
+    if str_end < 0 or buf_end < 0 or str_end + len(end_marker) > buf_start or buf_end + len(end_marker) > buf_start + 400:
+        return 0, "find guard page test: emitted Find helper terminators not found"
+    str_code = data[str_start:str_end + len(end_marker)]
+    buf_code = data[buf_start:buf_end + len(end_marker)]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        def load_fn(code, args):
+            addr = allocate(page, 1 | 2 | 4)
+            ctypes.memmove(addr, code, len(code))
+            if libc.mprotect(addr, page, 1 | 4) != 0:
+                raise OSError(ctypes.get_errno(), "mprotect code failed")
+            return ctypes.CFUNCTYPE(ctypes.c_int, *args)(addr)
+
+        str_find = load_fn(str_code, [void_p, void_p, ctypes.c_int])
+        buf_find = load_fn(buf_code, [void_p, void_p, ctypes.c_int])
+        pat = allocate(page, 1 | 2)
+
+        def put_pat(offset, raw):
+            ctypes.memmove(pat + offset, raw, len(raw))
+
+        put_pat(0, b"a\0")
+        put_pat(8, b"b\0")
+        put_pat(16, b"aa\0")
+        put_pat(32, b"a" * 95 + b"\0")
+        put_pat(160, b"a" * 96 + b"\0")
+        put_pat(320, b"\0")
+        put_pat(328, b"z\0")
+        guard = allocate(page * 2, 1 | 2)
+        if libc.mprotect(guard + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+        for off in range(4080, page):
+            n = page - off - 1
+            raw = b"a" * n + b"\0"
+            ctypes.memmove(guard + off, raw, len(raw))
+            base = guard + off
+            if str_find(base, pat, 0) != (0 if n > 0 else -1):
+                return 0, f"find guard page test: Str.Find match failed at {off}"
+            if str_find(base, pat + 16, 0) != (0 if n >= 2 else -1):
+                return 0, f"find guard page test: Str.Find pair failed at {off}"
+            if str_find(base, pat + 8, 0) != -1 or str_find(base, pat + 320, 0) != 0:
+                return 0, f"find guard page test: Str.Find missing/empty failed at {off}"
+            if str_find(base, pat, -1) != -1 or str_find(base, pat, n + 1) != -1:
+                return 0, f"find guard page test: Str.Find invalid offset failed at {off}"
+            if n > 0 and str_find(base, pat, n - 1) != n - 1:
+                return 0, f"find guard page test: Str.Find last byte failed at {off}"
+            if str_find(base, pat, n) != -1:
+                return 0, f"find guard page test: Str.Find NUL start failed at {off}"
+        ctypes.memmove(guard + 4000, b"a" * 95 + b"\0", 96)
+        if str_find(guard + 4000, pat + 32, 0) != 0 or str_find(guard + 4000, pat + 160, 0) != -1:
+            return 0, "find guard page test: multi-block Str.Find failed"
+        ctypes.memmove(guard + 4000, b"abc\0zzzaaa\0", 12)
+        if str_find(guard + 4000, pat + 328, 0) != -1 or str_find(guard + 4000, pat + 16, 0) != -1:
+            return 0, "find guard page test: bytes after NUL affected Str.Find"
+        sizes = [1, 2, 15, 16, 17, 31, 32, 63, 64]
+        plens = [1, 2, 3, 16, 17]
+        for size in sizes:
+            dp = guard + page - size
+            ctypes.memmove(dp - 8, size.to_bytes(8, "little"), 8)
+            data_bytes = bytearray(b"b" * size)
+            for plen in plens:
+                if plen <= size:
+                    data_bytes[size - plen:] = b"a" * plen
+                    expected = size - plen
+                else:
+                    expected = -1
+                ctypes.memmove(dp, bytes(data_bytes), size)
+                p_off = 400 + plen * 8
+                put_pat(p_off, b"a" * plen + b"\0")
+                pptr = pat + p_off
+                if buf_find(dp, pptr, 0) != expected:
+                    return 0, f"find guard page test: Buffer.Find failed size={size} pattern={plen}"
+                if expected >= 0 and (buf_find(dp, pptr, expected) != expected or
+                                      buf_find(dp, pptr, expected + 1) != -1):
+                    return 0, f"find guard page test: Buffer.Find boundary failed size={size} pattern={plen}"
+                if buf_find(dp, pptr, size) != -1 or buf_find(dp, pptr, size + 1) != -1 or buf_find(dp, pptr, -1) != -1:
+                    return 0, f"find guard page test: Buffer.Find invalid offset failed size={size} pattern={plen}"
+                put_pat(p_off + 40, b"z" * plen + b"\0")
+                if buf_find(dp, pat + p_off + 40, 0) != -1:
+                    return 0, f"find guard page test: Buffer.Find missing pattern failed size={size} pattern={plen}"
+            if buf_find(dp, pat + 320, 0) != 0 or buf_find(dp, pat + 320, size) != size or buf_find(dp, pat + 320, size + 1) != -1:
+                return 0, f"find guard page test: Buffer.Find empty pattern failed size={size}"
+        return 1, None
+    except OSError as exc:
+        return 0, f"find guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -351,6 +505,12 @@ def main() -> int:
         failures.append(len_guard_failure)
     else:
         passed += len_guard_passed
+
+    find_guard_passed, find_guard_failure = check_find_page_guard(nifec, temp_root)
+    if find_guard_failure is not None:
+        failures.append(find_guard_failure)
+    else:
+        passed += find_guard_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 

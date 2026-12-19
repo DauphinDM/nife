@@ -17,7 +17,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Str.ToBuffer(s) -> buffer` | Copy all bytes of `s` into a new owned buffer without a NUL terminator. Linear time. |
 | `Str.StartsWith(s, prefix)`, `Str.EndsWith(s, suffix)` | Compare a byte prefix/suffix without copying either string. |
 | `Str.EqualIgnoreCase(a, b)` | Compare ASCII letters case-insensitively without copying either string; non-ASCII bytes must match exactly. |
-| `Str.Find(s, part, offset) -> i32` | First byte index of `part` in `s` at or after `offset`, or `-1` when missing or `offset` is negative/out of range. An empty `part` returns a valid `offset`. |
+| `Str.Find(s, part, offset) -> i32` | First byte index of `part` in `s` at or after `offset`, or `-1` when missing or `offset` is negative/out of range. An empty `part` returns a valid `offset`. Scans for the first pattern byte 16 bytes at a time with page-safe aligned SSE2 blocks before verifying the full pattern. |
 | `Str.ParseI64(s, ref value) -> bool` | Parse an optional `+`/`-` followed by one or more ASCII decimal digits into `i64` without copying the string. Returns `false` and leaves `value` unchanged on empty/sign-only input, non-digits, or overflow outside `-2^63..2^63-1`. |
 | `s == t`, `s != t` | Compare string contents. |
 
@@ -30,7 +30,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Buffer.New(size)` | Allocate an owned zero-filled buffer, or exit with status `101` on a negative size or allocation failure. |
 | `Buffer.Length(in b)` | Length in bytes. |
 | `Buffer.Pointer(in b)` | Return the data address as `u64`, for storing in native structs or passing through raw pointers. Keep the buffer alive while native code uses the address. |
-| `Buffer.Find(in b, part, offset) -> i32` | First byte index of a `str` `part` in the buffer at or after `offset`, or `-1`; never copies the pattern. |
+| `Buffer.Find(in b, part, offset) -> i32` | First byte index of a `str` `part` in the buffer at or after `offset`, or `-1`; never copies the pattern. Uses 16-byte SSE2 first-byte scans within bounds with a scalar tail. |
 | `Buffer.Compare(in a, in b) -> i32` | Lexicographic byte comparison returning `-1`, `0`, or `1`, using 8-byte word comparisons while both buffers have at least eight bytes left. |
 | `Buffer.Copy(in source, start, ref dest, offset, count) -> bool` | Copy a byte range with an 8-byte word loop and byte tail. Returns `false` and leaves `dest` unchanged when either range is invalid; source and destination must not overlap. |
 | `Buffer.Move(ref data, start, offset, count) -> bool` | Overlap-safe copy within one buffer, copying backward when `offset > start` with the same word loop. Returns `false` and leaves `data` unchanged when either range is invalid. |

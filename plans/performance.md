@@ -598,3 +598,29 @@ Pass 20 changes:
 - Investigate SSE2 `Str.Find`/first-byte scanning and `Buffer.Compare` for large buffers; consider faster `Console` integer formatting.
 - Investigate `Text.Trim` word skip, `Path` string index rescans, and `Color`/`Ppm` hot loops.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 21 results (SSE2 first-byte scanning for Str.Find and Buffer.Find)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `text` (400k prefix/suffix/find ops) | 3728.319 ms | 8.394 ms | -99.8% |
+| `textreplace` (20x 64 KiB replacement) | 15.606 ms | 0.717 ms | -95% |
+
+Pass 21 changes:
+
+- `src/codegen/x64.h`, `src/codegen/x64.cpp`: added `movdXmm` (`movd xmm, r32`) and `pshufdXmm` helpers for broadcasting a byte into an XMM register.
+- `src/codegen/runtime_memory.cpp`: rewrote `findSearch` (used by `Buffer.Find`) to broadcast the first pattern byte into `xmm2` and scan 16 bytes at a time with `movdqu`/`pcmpeqb`/`pmovmskb`/`bsf`, only when 16 candidate positions fit inside the buffer bound (`last - pos >= 15`), with a scalar tail and full-pattern verification. Rewrote `stringFind` (`Str.Find`) to validate the offset with its existing NUL-aware advance loop, handle empty patterns, then align the cursor down to a 16-byte block and compare both first-byte and NUL masks with `pcmpeqb`/`pmovmskb`, masking pre-offset bytes with `shr cl`; matches before the first NUL go to full-pattern verification, while a NUL before any match returns `-1`. All SSE loads are aligned to 16 bytes in `Str.Find` and strictly within buffer length in `Buffer.Find`.
+- `tests/cases/str_builtins.nife`: added 16-byte-block-boundary `Str.Find`/`Buffer.Find` cases (match at 32, offset 33, pattern `"DLE0"` crossing into the following bytes, empty pattern at end, long unmatched pattern).
+- `tests/run_tests.py`: added `check_find_page_guard`, extracting the emitted `Str.Find` and `Buffer.Find` helpers (prologue signature, distinct length/string load opcodes, terminator marker) and calling them from executable mmaps. It checks `Str.Find` on page offsets 4080..4095 ending at a `PROT_NONE` page, 95-byte multi-block strings, bytes after NUL containing the pattern byte, invalid/negative offsets and empty patterns; and checks `Buffer.Find` with fake length headers and data ending at the page boundary for sizes 1..64 and pattern lengths 1..17, including last-valid-start, missing-pattern, empty-pattern, negative and overlength offsets.
+- `tests/cases/find_oracle.nife`: committed deterministic 400-iteration randomized oracle comparing `Buffer.Find` against a naive byte search across lengths 0..96, negative/overlength offsets, and pattern lengths 0..17 (including buffer NUL bytes), plus direct `Str.Find` literal comparisons against the same reference.
+- `lib/README.md`, `README.md`, `src/README.md`, `tests/README.md`: documented SSE2 first-byte scanning and page/bounds safety.
+- Verified the committed Find oracle, `str_builtins`, and the Linux guard-page suite (`run_tests.py --no-windows`: 86 passed, 0 failed) on Linux and Windows/Wine; `text` measured 8.39 ms and `textreplace` 0.72 ms.
+
+## Next targets (pass 22)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scanning; examine word-wise field skipping or a reusable delimiter scan helper.
+- Consider SSE2 `Buffer.Compare` for large buffers and `Str.EqualIgnoreCase` case-folding scans.
+- Investigate `Console` integer formatting throughput and `Noise`/`Matrix` helper call overhead in examples.
+- Continue benchmark, full tests, package, review, publish.
