@@ -1,6 +1,6 @@
 # Maintainer: DauphinDM
 pkgname=nife
-pkgver=0.6.0
+pkgver=0.6.1
 pkgrel=1
 pkgdesc="Compiler for the Nife programming language"
 arch=('x86_64')
@@ -9,7 +9,7 @@ license=('LicenseRef-Nife')
 depends=('gcc-libs')
 makedepends=('cmake')
 source=("nife-${pkgver}.tar.gz::https://github.com/DauphinDM/nife/releases/download/v${pkgver}/nife-${pkgver}.tar.gz")
-sha256sums=('12c42d41ad32a9d93e95e8a838f74ae2edcca2c185c219c858f4c8f0e49c8feb')
+sha256sums=('0ef78dd4ea479e2cae17605b3ab3965a9154a756d356fc0d6bccc456bef9077e')
 
 build() {
   cd "${srcdir}/nife-${pkgver}"

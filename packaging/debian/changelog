@@ -1,3 +1,9 @@
+nife (0.6.1-1) unstable; urgency=medium
+
+  * Add compact JSON paths, SIB indexed buffer access, multiply strength reduction, native codec and trim helpers, two-digit formatting, and console stdout fast paths.
+
+ -- Nife Maintainers <noreply@users.noreply.github.com>  Sat, 19 Dec 2026 12:00:00 +0000
+
 nife (0.6.0-1) unstable; urgency=medium
 
   * Include the expanded library catalog and automatic library discovery.

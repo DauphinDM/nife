@@ -1,18 +1,19 @@
 # Nife Windows installer
 
 `NifeInstaller.exe` is an offline Windows x64 component manager. It embeds
-the catalog and all payloads. **0.6.0 is the current version.**
+the catalog and all payloads. **0.6.1 is the current version.**
 “Latest” refers to the newest version in the locally built installer.
 
 | Version | Source | Components in `--list` order |
 | --- | --- | --- |
-| `0.6.0` (Latest) | Current worktree | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
+| `0.6.1` (Latest) | Current worktree | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
+| `0.6.0` | Commit `3308ec1` | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
 | `0.5.0` | Commit `569af62` | `compiler`, `libraries`, `examples`, `engine`, `docs` |
 | `0.4.0` | Commit `8f69ed1` | `compiler`, `libraries`, `examples`, `docs` |
 
 ## Choose libraries in the installer
 
-1. Run `NifeInstaller.exe` without arguments. Select `0.6.0` and check the
+1. Run `NifeInstaller.exe` without arguments. Select `0.6.1` and check the
    install location (default `%LOCALAPPDATA%\Nife`). A new install starts
    with all components checked. An installed version starts with its current
    selection.
@@ -30,21 +31,21 @@ the catalog and all payloads. **0.6.0 is the current version.**
 
 Use `Tab` or `Shift+Tab` to move focus, `Right` on the library row to open the
 picker, `Up`/`Down` to navigate, `Right` to enter a group, `Left` to return
-to the groups and `Space` to toggle a selection. The two older versions
-offer a single **Standard libraries** bundle.
+to the groups and `Space` to toggle a selection. `0.5.0` and `0.4.0` offer a
+single **Standard libraries** bundle.
 
 ## Command line
 
 Run `NifeInstaller.exe --list` to see the actual IDs for each version.
 The builder reads `lib/catalog.json` and generates `lib-<lowercase-name>`
-IDs. For 0.6.0, `libraries` is shorthand for every library, not a separate
-payload. `all` selects every component of the requested version.
+IDs. For 0.6.1 and 0.6.0, `libraries` is shorthand for every library, not a
+separate payload. `all` selects every component of the requested version.
 
 ```text
 NifeInstaller.exe --list
 NifeInstaller.exe --status <root>
 NifeInstaller.exe --install <root> <version> <components>
-NifeInstaller.exe --install <root> 0.6.0 compiler,lib-json,lib-ppm
+NifeInstaller.exe --install <root> 0.6.1 compiler,lib-json,lib-ppm
 NifeInstaller.exe --repair <root> <version>
 NifeInstaller.exe --default <root> <version>
 NifeInstaller.exe --uninstall <root> <version>
@@ -53,9 +54,9 @@ NifeInstaller.exe --uninstall <root> <version>
 Replace `<root>` with a Windows directory. For example, in `cmd.exe`:
 
 ```bat
-NifeInstaller.exe --install "%LOCALAPPDATA%\Nife" 0.6.0 compiler,lib-json,lib-ppm
+NifeInstaller.exe --install "%LOCALAPPDATA%\Nife" 0.6.1 compiler,lib-json,lib-ppm
 NifeInstaller.exe --status "%LOCALAPPDATA%\Nife"
-"%LOCALAPPDATA%\Nife\0.6.0\bin\nifec.exe" --list-libs
+"%LOCALAPPDATA%\Nife\0.6.1\bin\nifec.exe" --list-libs
 ```
 
 The compiler lists `Graphics`, `Json`, `Ppm` and `Utf8` for this selection.
@@ -77,7 +78,7 @@ Each version has its own `<root>\<version>\` tree:
 | `compiler` | `bin\nifec.exe` |
 | `lib-*` or legacy `libraries` | `share\nife\lib\*.nife` |
 | `examples` | `share\nife\examples\` and `share\nife\shaders\` |
-| `engine` (0.6.0 and 0.5.0) | `engine\NifeEngine.exe`, `gameplay.dll` and host files |
+| `engine` (0.6.1, 0.6.0 and 0.5.0) | `engine\NifeEngine.exe`, `gameplay.dll` and host files |
 | `docs` | `share\doc\nife\` |
 
 The installer tracks components in `<root>\<version>\.installed\`. The first
@@ -89,7 +90,7 @@ clears the marker and copy; select another installed compiler explicitly.
 
 ## Build and test from Linux
 
-Use a checkout containing both legacy commits. Requirements: Python 3,
+Use a checkout containing the legacy commits. Requirements: Python 3,
 CMake, Git, `tar`, MinGW-w64 (`x86_64-w64-mingw32-g++`, `windres` and
 `strip` with the same prefix), the .NET 10 SDK and Wine.
 
@@ -100,8 +101,8 @@ python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --
 ```
 
 Rebuild `dist/windows/NifeInstaller.exe` after changing the catalog or payload
-sources. The portable builder installs `0.6.0 all` into a temporary Wine root
-and writes `dist/windows/nife-0.6.0-windows-x64.zip` and its checksum. Extract
+sources. The portable builder installs `0.6.1 all` into a temporary Wine root
+and writes `dist/windows/nife-0.6.1-windows-x64.zip` and its checksum. Extract
 the entire ZIP so the compiler can find its libraries.
 
 Use a disposable Wine prefix for CLI tests. The GUI checks use a private Xvfb

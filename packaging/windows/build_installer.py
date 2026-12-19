@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
-PREVIOUS_RELEASES = {"0.5.0": "569af62", "0.4.0": "8f69ed1"}
+PREVIOUS_RELEASES = {"0.6.0": "3308ec1", "0.5.0": "569af62", "0.4.0": "8f69ed1"}
 PAYLOAD_MAGIC = b"NIFEPAY1"
 
 REQUIRED_TOOLS = (
@@ -513,7 +513,8 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
     for version in (latest, *PREVIOUS_RELEASES):
         current = version == latest
         tree = REPO if current else archive_previous_tree(temp_root, version)
-        libraries = library_components(tree) if current else [
+        granular = (tree / "lib" / "catalog.json").is_file()
+        libraries = library_components(tree) if granular else [
             {"id": "libraries", "name": "Standard libraries",
              "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
              "files": component_libraries(tree)}]
