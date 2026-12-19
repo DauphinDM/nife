@@ -1,0 +1,201 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 ByteLoop() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    if (i != 16 || b[15] != 15) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < 16) {
+        sum += b[i];
+        i += 1;
+    }
+    return sum == 120 ? 0 : 2;
+}
+
+private i32 PlusGuard() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    mut i32 sum = 0;
+    i = 0;
+    while (i + 1 < 16) {
+        sum += b[i] + b[i + 1];
+        i += 1;
+    }
+    return i == 15 && sum == 225 ? 0 : 3;
+}
+
+private i32 PlusWord() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i + 3 < 16) {
+        Buffer.Write32(ref b, i, i + 7);
+        i += 1;
+    }
+    return i == 13 && b[0] == 7 && b[1] == 8 && b[12] == 19 &&
+           Buffer.Read32(in b, 12) == 19 ? 0 : 4;
+}
+
+private i32 MinusGuard() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (16 - i >= 4) {
+        Buffer.Write32(ref b, i, 0x01020304);
+        i += 1;
+    }
+    return i == 13 && Buffer.Read32(in b, 12) == 0x01020304 &&
+           b[0] == 4 && b[15] == 1 ? 0 : 5;
+}
+
+private i32 BoundedLocal() {
+    mut buffer b = Buffer.New(16);
+    i32 limit = 12;
+    mut i32 i = 4;
+    while (i < limit) {
+        b[i] = i;
+        i = i + 1;
+    }
+    return i == 12 && b[4] == 4 && b[11] == 11 &&
+           b[3] == 0 && b[12] == 0 ? 0 : 6;
+}
+
+private i32 LeGuard() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i <= 15) {
+        b[i] = i;
+        i += 1;
+    }
+    return i == 16 && b[15] == 15 ? 0 : 7;
+}
+
+private i32 MultiGuard() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16 && i < 8) {
+        b[i] = 7;
+        i += 1;
+    }
+    return i == 8 && b[7] == 7 && b[8] == 0 ? 0 : 8;
+}
+
+private i32 TableLoop() {
+    mut buffer table = Buffer.New(1024);
+    mut i32 n = 0;
+    while (n < 256) {
+        Buffer.Write32(ref table, n << 2, n);
+        n += 1;
+    }
+    return n == 256 && Buffer.Read32(in table, 0) == 0 &&
+           Buffer.Read32(in table, 1020) == 255 ? 0 : 9;
+}
+
+private i32 BoundWord() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    i32 limit = 16;
+    mut i32 sum = 0;
+    mut i32 j = 0;
+    while (limit - j >= 4) {
+        sum += Buffer.Read32(in b, j);
+        j += 1;
+    }
+    return j == 13 && sum == 1969773390 ? 0 : 10;
+}
+
+private i32 NestedIf() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        if ((i & 1) == 0) {
+            b[i] = i + 1;
+        } else {
+            b[i] = b[i];
+        }
+        i += 1;
+    }
+    return i == 16 && b[0] == 1 && b[14] == 15 &&
+           b[1] == 0 && b[15] == 0 ? 0 : 11;
+}
+
+private i32 RelativeWord() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    i32 length = Buffer.Length(in b);
+    mut i32 pos = 0;
+    mut i32 sum = 0;
+    while (length - pos >= 4) {
+        sum += Buffer.Read32(in b, pos);
+        pos += 4;
+    }
+    return pos == 16 && sum == 606084120 ? 0 : 12;
+}
+
+private i32 RelativeOffset() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    i32 length = Buffer.Length(in b);
+    mut i32 pos = 0;
+    mut i32 sum = 0;
+    while (length - pos >= 8) {
+        sum += Buffer.Read32(in b, pos) + Buffer.Read32(in b, pos + 4);
+        pos += 8;
+    }
+    return pos == 16 && sum == 606084120 ? 0 : 13;
+}
+
+private i32 RelativeByte() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    i32 length = Buffer.Length(in b);
+    mut i32 pos = 0;
+    mut i32 sum = 0;
+    while (pos < length) {
+        sum += b[pos];
+        pos += 1;
+    }
+    return pos == 16 && sum == 120 ? 0 : 14;
+}
+
+public i32 Main() {
+    if (ByteLoop() != 0) { return 2; }
+    if (PlusGuard() != 0) { return 3; }
+    if (PlusWord() != 0) { return 4; }
+    if (MinusGuard() != 0) { return 5; }
+    if (BoundedLocal() != 0) { return 6; }
+    if (LeGuard() != 0) { return 7; }
+    if (MultiGuard() != 0) { return 8; }
+    if (TableLoop() != 0) { return 9; }
+    if (BoundWord() != 0) { return 10; }
+    if (NestedIf() != 0) { return 11; }
+    if (RelativeWord() != 0) { return 12; }
+    if (RelativeOffset() != 0) { return 13; }
+    if (RelativeByte() != 0) { return 14; }
+    return 0;
+}

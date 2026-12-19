@@ -293,20 +293,407 @@ private:
         return false;
     }
 
+    struct LoopBoundFact {
+        int slot = -1;
+        std::int64_t upper = -1;
+        int relativeBuffer = -1;
+        std::int64_t relativeSlack = 0;
+        std::int64_t step = 1;
+    };
+
+    struct LoopMutationScan {
+        std::unordered_set<int> assigned;
+        bool invalid = false;
+    };
+
+    static void scanExprMutations(const Expr& e, LoopMutationScan& scan, bool inCondition) {
+        if (scan.invalid) return;
+        if (e.kind == Expr::Kind::Var) {
+            if (e.take) scan.invalid = true;
+            return;
+        }
+        if (e.kind == Expr::Kind::Assign) {
+            if (inCondition || !e.a || e.a->kind != Expr::Kind::Var || e.a->indirect ||
+                e.a->take || e.a->symbol < 0) {
+                scan.invalid = true;
+                return;
+            }
+            scan.assigned.insert(e.a->symbol);
+            if (e.b) scanExprMutations(*e.b, scan, false);
+            return;
+        }
+        if (e.a) scanExprMutations(*e.a, scan, inCondition);
+        if (e.b) scanExprMutations(*e.b, scan, inCondition);
+        if (e.c) scanExprMutations(*e.c, scan, inCondition);
+        for (const auto& arg : e.args) {
+            if (arg) scanExprMutations(*arg, scan, inCondition);
+        }
+    }
+
+    static void scanStmtMutations(const Stmt& s, LoopMutationScan& scan) {
+        if (scan.invalid) return;
+        if (s.unsafeBlock) {
+            scan.invalid = true;
+            return;
+        }
+        if (s.expr) scanExprMutations(*s.expr, scan, false);
+        if (s.thenBranch) scanStmtMutations(*s.thenBranch, scan);
+        if (s.elseBranch) scanStmtMutations(*s.elseBranch, scan);
+        for (const auto& child : s.stmts) {
+            if (child) scanStmtMutations(*child, scan);
+        }
+    }
+
+    static bool directI32Var(const Expr& e, int& slot) {
+        if (e.kind != Expr::Kind::Var || e.indirect || e.take || e.type != Type::I32 ||
+            e.symbol < 0) {
+            return false;
+        }
+        slot = e.symbol;
+        return true;
+    }
+
+    static bool literalBound(const Expr& e, std::int64_t& value) {
+        if (e.kind != Expr::Kind::IntLit || e.intOverflow || !isInteger(e.type) ||
+            e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) {
+            return false;
+        }
+        value = static_cast<std::int64_t>(e.intValue);
+        return true;
+    }
+
+    static bool upperOfInvariant(const Expr& e,
+                                 const std::unordered_map<int, std::int64_t>& bounds,
+                                 const std::unordered_set<int>& mutated,
+                                 std::int64_t& upper) {
+        if (literalBound(e, upper)) return true;
+        int slot = -1;
+        if (!directI32Var(e, slot) || mutated.contains(slot)) return false;
+        const auto it = bounds.find(slot);
+        if (it == bounds.end() || it->second < 0 || it->second > maxTrackedBound) return false;
+        upper = it->second;
+        return true;
+    }
+
+    static bool extractGuardFact(const Expr& e,
+                                 const std::unordered_map<int, std::int64_t>& bounds,
+                                 const std::unordered_set<int>& mutated,
+                                 LoopBoundFact& fact) {
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) return false;
+        const auto apply = [&](int slot, std::int64_t upper) {
+            if (slot < 0 || upper < 0 || upper > maxTrackedBound) return false;
+            fact.slot = slot;
+            fact.upper = upper;
+            return true;
+        };
+        int lhsSlot = -1, rhsSlot = -1;
+        const bool lhsVar = directI32Var(*e.a, lhsSlot);
+        const bool rhsVar = directI32Var(*e.b, rhsSlot);
+        std::int64_t upper = 0;
+        if (e.op == TokenKind::Lt && lhsVar &&
+            upperOfInvariant(*e.b, bounds, mutated, upper) && upper >= 1) {
+            return apply(lhsSlot, upper - 1);
+        }
+        if (e.op == TokenKind::Le && lhsVar &&
+            upperOfInvariant(*e.b, bounds, mutated, upper)) {
+            return apply(lhsSlot, upper);
+        }
+        if (e.op == TokenKind::Gt && rhsVar &&
+            upperOfInvariant(*e.a, bounds, mutated, upper) && upper >= 1) {
+            return apply(rhsSlot, upper - 1);
+        }
+        if (e.op == TokenKind::Ge && rhsVar &&
+            upperOfInvariant(*e.a, bounds, mutated, upper)) {
+            return apply(rhsSlot, upper);
+        }
+        const auto plusGuard = [&](const Expr& lhs, const Expr& rhs, bool strict) {
+            if (lhs.kind != Expr::Kind::Binary || lhs.op != TokenKind::Plus || !lhs.a || !lhs.b) {
+                return false;
+            }
+            int slot = -1;
+            std::int64_t offset = 0;
+            if (directI32Var(*lhs.a, slot) && literalBound(*lhs.b, offset)) {
+                // matched below
+            } else if (directI32Var(*lhs.b, slot) && literalBound(*lhs.a, offset)) {
+                // matched below
+            } else {
+                return false;
+            }
+            std::int64_t limit = 0;
+            if (!upperOfInvariant(rhs, bounds, mutated, limit)) return false;
+            if (strict) {
+                if (limit < offset + 1) return false;
+                return apply(slot, limit - offset - 1);
+            }
+            if (limit < offset || limit >= maxTrackedBound) return false;
+            return apply(slot, limit - offset);
+        };
+        if (e.op == TokenKind::Lt && plusGuard(*e.a, *e.b, true)) return true;
+        if (e.op == TokenKind::Le && plusGuard(*e.a, *e.b, false)) return true;
+        if (e.op == TokenKind::Gt && plusGuard(*e.b, *e.a, true)) return true;
+        if (e.op == TokenKind::Ge && plusGuard(*e.b, *e.a, false)) return true;
+        if (e.op == TokenKind::Ge || e.op == TokenKind::Le) {
+            const Expr* minus = nullptr;
+            std::int64_t offset = 0;
+            if (e.op == TokenKind::Ge && e.a->kind == Expr::Kind::Binary &&
+                e.a->op == TokenKind::Minus && e.a->a && e.a->b && literalBound(*e.b, offset)) {
+                minus = e.a.get();
+            } else if (e.op == TokenKind::Le && e.b->kind == Expr::Kind::Binary &&
+                       e.b->op == TokenKind::Minus && e.b->a && e.b->b &&
+                       literalBound(*e.a, offset)) {
+                minus = e.b.get();
+            }
+            if (minus) {
+                int slot = -1;
+                std::int64_t limit = 0;
+                if (directI32Var(*minus->b, slot) &&
+                    upperOfInvariant(*minus->a, bounds, mutated, limit) && limit >= offset) {
+                    return apply(slot, limit - offset);
+                }
+            }
+        }
+        return false;
+    }
+
+    static void collectConjuncts(const Expr& e, std::vector<const Expr*>& out) {
+        if (e.kind == Expr::Kind::Binary && e.op == TokenKind::AmpAmp && e.a && e.b) {
+            collectConjuncts(*e.a, out);
+            collectConjuncts(*e.b, out);
+        } else {
+            out.push_back(&e);
+        }
+    }
+
+    static bool canonicalIncrement(const Expr& e, int& slot, std::int64_t& step) {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b || e.a->indirect || e.a->take) {
+            return false;
+        }
+        int target = -1;
+        if (!directI32Var(*e.a, target)) return false;
+        std::int64_t amount = 0;
+        if (e.op == TokenKind::PlusEq) {
+            if (!literalBound(*e.b, amount) || amount < 1) return false;
+            slot = target;
+            step = amount;
+            return true;
+        }
+        if (e.op != TokenKind::Eq || e.b->kind != Expr::Kind::Binary ||
+            e.b->op != TokenKind::Plus || !e.b->a || !e.b->b) {
+            return false;
+        }
+        int lhsSlot = -1, rhsSlot = -1;
+        if (directI32Var(*e.b->a, lhsSlot) && lhsSlot == target &&
+            literalBound(*e.b->b, amount) && amount >= 1) {
+            slot = target;
+            step = amount;
+            return true;
+        }
+        if (directI32Var(*e.b->b, rhsSlot) && rhsSlot == target &&
+            literalBound(*e.b->a, amount) && amount >= 1) {
+            slot = target;
+            step = amount;
+            return true;
+        }
+        return false;
+    }
+
+    static bool extractRelativeGuardFact(const Expr& e,
+                                         const std::unordered_map<int, int>& aliases,
+                                         const std::unordered_set<int>& mutated,
+                                         int inductionSlot,
+                                         int& bufferSlot,
+                                         std::int64_t& slack) {
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) return false;
+        const auto lengthAlias = [&](const Expr& x, int& buffer) {
+            int slot = -1;
+            if (!directI32Var(x, slot) || mutated.contains(slot)) return false;
+            const auto it = aliases.find(slot);
+            if (it == aliases.end() || mutated.contains(it->second)) return false;
+            buffer = it->second;
+            return true;
+        };
+        int lhsSlot = -1, rhsSlot = -1;
+        const bool lhsVar = directI32Var(*e.a, lhsSlot);
+        const bool rhsVar = directI32Var(*e.b, rhsSlot);
+        if (e.op == TokenKind::Lt && lhsVar && lhsSlot == inductionSlot) {
+            int buffer = -1;
+            if (lengthAlias(*e.b, buffer)) {
+                bufferSlot = buffer;
+                slack = 1;
+                return true;
+            }
+        }
+        if (e.op == TokenKind::Gt && rhsVar && rhsSlot == inductionSlot) {
+            int buffer = -1;
+            if (lengthAlias(*e.a, buffer)) {
+                bufferSlot = buffer;
+                slack = 1;
+                return true;
+            }
+        }
+        if (e.op == TokenKind::Ge || e.op == TokenKind::Le) {
+            const Expr* minus = nullptr;
+            std::int64_t offset = 0;
+            if (e.op == TokenKind::Ge && e.a->kind == Expr::Kind::Binary &&
+                e.a->op == TokenKind::Minus && e.a->a && e.a->b && literalBound(*e.b, offset)) {
+                minus = e.a.get();
+            } else if (e.op == TokenKind::Le && e.b->kind == Expr::Kind::Binary &&
+                       e.b->op == TokenKind::Minus && e.b->a && e.b->b &&
+                       literalBound(*e.a, offset)) {
+                minus = e.b.get();
+            }
+            if (minus && offset >= 1 && offset <= maxTrackedBound) {
+                int varSlot = -1;
+                int buffer = -1;
+                if (directI32Var(*minus->b, varSlot) && varSlot == inductionSlot &&
+                    lengthAlias(*minus->a, buffer)) {
+                    bufferSlot = buffer;
+                    slack = offset;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    std::optional<LoopBoundFact> analyzeLoopProof(const Stmt& s) const {
+        if (!s.expr || !s.thenBranch || s.thenBranch->kind != Stmt::Kind::Block ||
+            s.thenBranch->stmts.empty()) {
+            return std::nullopt;
+        }
+        LoopMutationScan condScan;
+        scanExprMutations(*s.expr, condScan, true);
+        if (condScan.invalid) return std::nullopt;
+        LoopMutationScan bodyScan;
+        const auto& stmts = s.thenBranch->stmts;
+        for (std::size_t i = 0; i + 1 < stmts.size(); ++i) {
+            if (!stmts[i]) return std::nullopt;
+            scanStmtMutations(*stmts[i], bodyScan);
+            if (bodyScan.invalid) return std::nullopt;
+        }
+        if (!stmts.back()) return std::nullopt;
+        const Stmt& last = *stmts.back();
+        if (last.kind != Stmt::Kind::ExprStmt || !last.expr) return std::nullopt;
+        int updateSlot = -1;
+        std::int64_t step = 0;
+        if (!canonicalIncrement(*last.expr, updateSlot, step) ||
+            bodyScan.assigned.contains(updateSlot)) {
+            return std::nullopt;
+        }
+        const auto start = valueBounds_.find(updateSlot);
+        if (start == valueBounds_.end() || start->second < 0) return std::nullopt;
+        auto mutated = bodyScan.assigned;
+        mutated.insert(updateSlot);
+        std::vector<const Expr*> conjuncts;
+        collectConjuncts(*s.expr, conjuncts);
+        LoopBoundFact result;
+        result.slot = updateSlot;
+        result.step = step;
+        bool any = false;
+        int absoluteSlot = -1;
+        std::int64_t absoluteUpper = -1;
+        for (const Expr* conjunct : conjuncts) {
+            if (!conjunct) continue;
+            LoopBoundFact fact;
+            if (!extractGuardFact(*conjunct, valueBounds_, mutated, fact)) continue;
+            if (fact.slot != updateSlot) continue;
+            if (absoluteSlot < 0) {
+                absoluteSlot = fact.slot;
+                absoluteUpper = fact.upper;
+            } else if (fact.upper < absoluteUpper) {
+                absoluteUpper = fact.upper;
+            }
+        }
+        if (absoluteSlot >= 0 && absoluteUpper >= 0 &&
+            step <= maxTrackedBound && absoluteUpper <= maxTrackedBound - step &&
+            start->second <= absoluteUpper) {
+            result.upper = absoluteUpper;
+            any = true;
+        }
+        int relativeBuffer = -1;
+        std::int64_t relativeSlack = 0;
+        for (const Expr* conjunct : conjuncts) {
+            if (!conjunct) continue;
+            int buffer = -1;
+            std::int64_t slack = 0;
+            if (!extractRelativeGuardFact(*conjunct, lengthAliases_, mutated, updateSlot,
+                                          buffer, slack)) {
+                continue;
+            }
+            if (slack < step) continue;
+            if (relativeBuffer < 0) {
+                relativeBuffer = buffer;
+                relativeSlack = slack;
+            } else if (relativeBuffer == buffer && slack > relativeSlack) {
+                relativeSlack = slack;
+            }
+        }
+        if (relativeBuffer >= 0) {
+            result.relativeBuffer = relativeBuffer;
+            result.relativeSlack = relativeSlack;
+            any = true;
+        }
+        if (!any) return std::nullopt;
+        return result;
+    }
+
+    static bool inductionOffset(const Expr& e, int& slot, std::int64_t& offset) {
+        if (e.kind == Expr::Kind::Var) {
+            if (!directI32Var(e, slot)) return false;
+            offset = 0;
+            return true;
+        }
+        if (e.kind == Expr::Kind::Binary && e.op == TokenKind::Plus && e.a && e.b) {
+            int candidate = -1;
+            std::int64_t constant = 0;
+            if (directI32Var(*e.a, candidate) && literalBound(*e.b, constant)) {
+                slot = candidate;
+                offset = constant;
+                return true;
+            }
+            if (directI32Var(*e.b, candidate) && literalBound(*e.a, constant)) {
+                slot = candidate;
+                offset = constant;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool relativeAccessSafe(const Expr& index, int baseSlot, int width) const {
+        int slot = -1;
+        std::int64_t offset = 0;
+        if (!inductionOffset(index, slot, offset)) return false;
+        const auto it = relativeBounds_.find(slot);
+        if (it == relativeBounds_.end() || it->second.bufferSlot != baseSlot) return false;
+        return offset + width <= it->second.slack;
+    }
+
     bool stateEnabled() const {
         return !fn_.isUnsafe && unsafeDepth_ == 0 && inlineCall_ == nullptr && proofSuspend_ == 0;
     }
 
+    struct RelativeBound {
+        int bufferSlot = -1;
+        std::int64_t slack = 0;
+    };
+
     struct FlowState {
         std::unordered_map<int, std::int64_t> known;
         std::unordered_map<int, std::int64_t> bounds;
+        std::unordered_map<int, int> aliases;
+        std::unordered_map<int, RelativeBound> relative;
     };
 
-    FlowState saveFlow() const { return {knownLength_, valueBounds_}; }
+    FlowState saveFlow() const {
+        return {knownLength_, valueBounds_, lengthAliases_, relativeBounds_};
+    }
 
     void restoreFlow(FlowState state) {
         knownLength_ = std::move(state.known);
         valueBounds_ = std::move(state.bounds);
+        lengthAliases_ = std::move(state.aliases);
+        relativeBounds_ = std::move(state.relative);
     }
 
     void joinFlow(const FlowState& left, const FlowState& right) {
@@ -320,9 +707,29 @@ private:
             const auto it = right.bounds.find(slot);
             if (it != right.bounds.end()) valueBounds_.emplace(slot, std::max(bound, it->second));
         }
+        lengthAliases_.clear();
+        for (const auto& [slot, buffer] : left.aliases) {
+            const auto it = right.aliases.find(slot);
+            if (it != right.aliases.end() && it->second == buffer) {
+                lengthAliases_.emplace(slot, buffer);
+            }
+        }
+        relativeBounds_.clear();
+        for (const auto& [slot, rel] : left.relative) {
+            const auto it = right.relative.find(slot);
+            if (it != right.relative.end() && it->second.bufferSlot == rel.bufferSlot) {
+                relativeBounds_.emplace(slot, RelativeBound{rel.bufferSlot,
+                                                            std::min(rel.slack, it->second.slack)});
+            }
+        }
     }
 
     void clearValueBounds() { valueBounds_.clear(); }
+
+    void clearAuxBounds() {
+        lengthAliases_.clear();
+        relativeBounds_.clear();
+    }
 
     void clearChecks() {
         checked_.clear();
@@ -332,7 +739,22 @@ private:
     void clearCodegenState() {
         knownLength_.clear();
         valueBounds_.clear();
+        lengthAliases_.clear();
+        relativeBounds_.clear();
         clearChecks();
+    }
+
+    void invalidateAuxSlot(int slot) {
+        lengthAliases_.erase(slot);
+        for (auto it = lengthAliases_.begin(); it != lengthAliases_.end();) {
+            if (it->second == slot) it = lengthAliases_.erase(it);
+            else ++it;
+        }
+        relativeBounds_.erase(slot);
+        for (auto it = relativeBounds_.begin(); it != relativeBounds_.end();) {
+            if (it->second.bufferSlot == slot) it = relativeBounds_.erase(it);
+            else ++it;
+        }
     }
 
     struct CheckedEntry {
@@ -359,6 +781,7 @@ private:
     void invalidateSlot(int slot) {
         knownLength_.erase(slot);
         valueBounds_.erase(slot);
+        invalidateAuxSlot(slot);
         checked_.erase(std::remove_if(checked_.begin(), checked_.end(),
                                       [slot](const CheckedEntry& entry) {
                                           return entry.baseSlot == slot || entry.indexSlot == slot;
@@ -369,6 +792,7 @@ private:
 
     void invalidateIndirectAssignment() {
         clearValueBounds();
+        clearAuxBounds();
         clearChecks();
     }
 
@@ -847,6 +1271,9 @@ private:
         if (proofValid && knownLen && *knownLen >= width && indexMax && *indexMax <= *knownLen - width) {
             skipCheck = true;
         }
+        if (proofValid && relativeAccessSafe(index, base.symbol, width)) {
+            skipCheck = true;
+        }
         if (!skipCheck) {
             if (proofValid && knownLen && *knownLen >= width) {
                 const auto limit = static_cast<std::int32_t>(*knownLen - width);
@@ -1091,6 +1518,7 @@ private:
                     storeSlotTyped(x64::Reg::RCX, e.symbol, e.type);
                     knownLength_.erase(e.symbol);
                     valueBounds_.erase(e.symbol);
+                    invalidateAuxSlot(e.symbol);
                     clearChecks();
                 }
                 break;
@@ -1360,7 +1788,9 @@ private:
                     }
                 }
                 if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
-                invalidateForCall();
+                if (e.builtin != "$Buffer.New" && e.builtin != "$Buffer.NewUninitialized") {
+                    invalidateForCall();
+                }
                 break;
             }
             case Expr::Kind::Ternary: {
@@ -1393,6 +1823,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            invalidateAuxSlot(owners_[i - 1]);
             maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
             loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
             asm_.callSymbol("$Buffer.Drop");
@@ -1422,6 +1853,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            invalidateAuxSlot(owners_[i - 1]);
         }
         owners_.resize(keep);
         clearChecks();
@@ -1435,6 +1867,7 @@ private:
             case Stmt::Kind::VarDecl: {
                 std::optional<std::int64_t> valueBound;
                 std::optional<std::int64_t> bufferLength;
+                std::optional<int> lengthAlias;
                 if (stateEnabled()) {
                     if (s.declaredType == Type::Buffer) {
                         bufferLength = constantBufferLength(s);
@@ -1442,15 +1875,26 @@ private:
                                s.expr && isInteger(s.expr->type)) {
                         valueBound = boundOf(*s.expr);
                     }
+                    if (s.declaredType == Type::I32 && s.localSlot >= 0 && s.expr &&
+                        s.expr->kind == Expr::Kind::Call && s.expr->builtin == "$Buffer.Length" &&
+                        s.expr->args.size() == 1) {
+                        const Expr& arg = *s.expr->args[0];
+                        if (arg.kind == Expr::Kind::Var && arg.type == Type::Buffer &&
+                            !arg.indirect && !arg.take && arg.symbol >= 0) {
+                            lengthAlias = arg.symbol;
+                        }
+                    }
                 }
                 genExpr(*s.expr);
                 storeSlotTyped(x64::Reg::RAX, s.localSlot, s.declaredType != Type::Error ? s.declaredType : s.expr->type);
                 if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
                 knownLength_.erase(s.localSlot);
                 valueBounds_.erase(s.localSlot);
+                invalidateAuxSlot(s.localSlot);
                 if (stateEnabled()) {
                     if (bufferLength) knownLength_[s.localSlot] = *bufferLength;
                     if (valueBound) valueBounds_[s.localSlot] = *valueBound;
+                    if (lengthAlias) lengthAliases_[s.localSlot] = *lengthAlias;
                 }
                 break;
             }
@@ -1510,26 +1954,104 @@ private:
                 const std::uint32_t endLabel = asm_.newLabel();
                 const bool disableProofs = (s.expr && exprHasLoopEffect(*s.expr)) ||
                                            (s.thenBranch && stmtHasLoopEffect(*s.thenBranch));
+                std::optional<LoopBoundFact> loopProof;
+                bool selectiveBounds = false;
+                LoopMutationScan loopScan;
+                if (!disableProofs && stateEnabled()) {
+                    if (s.expr) scanExprMutations(*s.expr, loopScan, true);
+                    if (!loopScan.invalid && s.thenBranch) scanStmtMutations(*s.thenBranch, loopScan);
+                    selectiveBounds = !loopScan.invalid;
+                    loopProof = analyzeLoopProof(s);
+                }
+                std::unordered_map<int, std::int64_t> savedBounds;
+                std::unordered_map<int, int> savedAliases;
+                std::unordered_map<int, RelativeBound> savedRelative;
+                if (selectiveBounds) {
+                    savedBounds = valueBounds_;
+                    savedAliases = lengthAliases_;
+                    savedRelative = relativeBounds_;
+                }
+                const auto eraseAssignedBounds = [&]() {
+                    for (int slot : loopScan.assigned) {
+                        valueBounds_.erase(slot);
+                        lengthAliases_.erase(slot);
+                        relativeBounds_.erase(slot);
+                    }
+                    for (auto it = lengthAliases_.begin(); it != lengthAliases_.end();) {
+                        if (loopScan.assigned.contains(it->second)) it = lengthAliases_.erase(it);
+                        else ++it;
+                    }
+                    for (auto it = relativeBounds_.begin(); it != relativeBounds_.end();) {
+                        if (loopScan.assigned.contains(it->second.bufferSlot)) {
+                            it = relativeBounds_.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                };
+                const auto restoreUnassignedBounds = [&]() {
+                    valueBounds_.clear();
+                    lengthAliases_.clear();
+                    relativeBounds_.clear();
+                    for (const auto& [slot, bound] : savedBounds) {
+                        if (!loopScan.assigned.contains(slot)) valueBounds_[slot] = bound;
+                    }
+                    for (const auto& [slot, buffer] : savedAliases) {
+                        if (!loopScan.assigned.contains(slot) &&
+                            !loopScan.assigned.contains(buffer)) {
+                            lengthAliases_[slot] = buffer;
+                        }
+                    }
+                    for (const auto& [slot, rel] : savedRelative) {
+                        if (!loopScan.assigned.contains(slot) &&
+                            !loopScan.assigned.contains(rel.bufferSlot)) {
+                            relativeBounds_[slot] = rel;
+                        }
+                    }
+                };
                 if (disableProofs) {
                     ++proofSuspend_;
                     clearCodegenState();
+                } else if (selectiveBounds) {
+                    clearChecks();
+                    eraseAssignedBounds();
                 } else {
                     clearChecks();
                     clearValueBounds();
+                    clearAuxBounds();
                 }
                 asm_.bind(condLabel);
                 emitConditionJumpFalse(*s.expr, endLabel);
                 clearChecks();
-                clearValueBounds();
+                if (selectiveBounds) eraseAssignedBounds();
+                else {
+                    clearValueBounds();
+                    clearAuxBounds();
+                }
+                if (loopProof) {
+                    if (loopProof->upper >= 0) valueBounds_[loopProof->slot] = loopProof->upper;
+                    if (loopProof->relativeBuffer >= 0) {
+                        relativeBounds_[loopProof->slot] = RelativeBound{
+                            loopProof->relativeBuffer, loopProof->relativeSlack};
+                    }
+                }
                 loops_.push_back({endLabel, condLabel, owners_.size()});
                 genScope(*s.thenBranch);
                 loops_.pop_back();
                 clearChecks();
-                clearValueBounds();
+                if (selectiveBounds) eraseAssignedBounds();
+                else {
+                    clearValueBounds();
+                    clearAuxBounds();
+                }
                 asm_.jmpLabel(condLabel);
                 asm_.bind(endLabel);
                 clearChecks();
-                clearValueBounds();
+                if (selectiveBounds) restoreUnassignedBounds();
+                else {
+                    clearValueBounds();
+                    clearAuxBounds();
+                }
                 if (disableProofs) {
                     clearCodegenState();
                     --proofSuspend_;
@@ -1562,6 +2084,8 @@ private:
     std::vector<LoopLabels> loops_;
     std::unordered_map<int, std::int64_t> knownLength_;
     std::unordered_map<int, std::int64_t> valueBounds_;
+    std::unordered_map<int, int> lengthAliases_;
+    std::unordered_map<int, RelativeBound> relativeBounds_;
     std::vector<CheckedEntry> checked_;
     std::uint64_t checkEpoch_ = 0;
     int unsafeDepth_ = 0;

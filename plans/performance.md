@@ -1507,3 +1507,13 @@ Evaluate SIB indexed buffer access, multiply strength reduction, console formatt
 ## Next targets (pass 64)
 
 Implement canonical loop-induction bounds proofs per `plans/pass64-loop-bounds.md` with negative runtime cases and disassembly verification; then JSON scanning (pass 65) and hardware Math/float codegen (pass 66). Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 64 results (canonical loop-induction and relative buffer-length bounds)
+
+- `src/codegen/codegen.cpp`: added conservative loop proof analysis for effect-free `while` loops: one nonnegative local `i32` induction with tail update step `S >= 1`, whole-loop mutation scan rejecting condition assignments/indirect/take/unsafe, absolute guard facts (`i < X`, `i <= X`, reversed forms, `X - i >= K`, `K <= X - i`, `i + K < X`/`<=` with overflow limits), and relative facts from `i32 len = Buffer.Length(in b)` aliases (`i < len`, `len - i >= K`). Relative accesses with index `i` or `i + C` skip the dynamic header check when `C + width <= slack`; buffer/length alias facts are tracked in FlowState (join/restore), invalidated on writes/take/drop/calls/unsafe/indirect writes, and preserved selectively across unmutated outer facts of nested effect-free loops. `$Buffer.New`/`$Buffer.NewUninitialized` no longer act as proof barriers for existing scalar/header facts.
+- Tests: new `tests/cases/loop_bounds.nife` (absolute byte/word guards, bounded locals, joins, table loop, relative word/offset/byte loops) passed Linux+Wine; new negative bounds ops in `tests/apps/bounds.nife` + `tests/applications.py` cover mutable guard limits, weak byte/word guards, negative start, mid-body update, wrong alias buffer, alias slack too small, mutated alias, and alias negative start, all exiting `101` with exact diagnostic.
+- Disassembly probes verified both immediate and dynamic bounds checks removed in absolute/relative loops. Benchmarks vs pass63: targeted 11-run medians `audio` 5.845 -> 5.715 ms (-2.2%), `crc32` 6.178 -> 6.047 (-2.1%), `buffer` 8.389 -> 8.017 (-4.4%), `sort` 9.681 -> 9.459 (-2.3%); full 53-fixture aggregate within noise, binaries -112 B. Accepted as measured small library wins plus broad bounds-proof capability; focused loop/bounds suites passed Linux+Wine.
+
+## Next targets (pass 65)
+
+Land JSON scanner optimizations per `plans/pass65-json-scanners.md` (library number/key scans and native SSE2 `Buffer.JsonStringEnd`), then hardware Math/float codegen (pass 66). Record rejected experiments and keep publishing each accepted batch to both branches.
