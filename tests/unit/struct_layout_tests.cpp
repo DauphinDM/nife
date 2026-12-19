@@ -4,6 +4,7 @@
 #include "support/diagnostics.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -34,6 +35,26 @@ Program analyze(const std::string& source, Diagnostics& diags) {
     auto tokens = lexer.lex();
     Parser parser(std::move(tokens), diags);
     Program program = parser.parse();
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+    return program;
+}
+
+Program analyzeFiles(std::initializer_list<std::string_view> sources, Diagnostics& diags) {
+    Program program;
+    for (const std::string_view source : sources) {
+        const std::string text(source);
+        Lexer lexer(text, diags);
+        auto tokens = lexer.lex();
+        if (diags.hasErrors()) break;
+        Parser parser(std::move(tokens), diags);
+        Program part = parser.parse();
+        if (diags.hasErrors()) break;
+        for (auto& def : part.structs) program.structs.push_back(std::move(def));
+        for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
+    }
     if (!diags.hasErrors()) {
         Sema sema(program, diags, false);
         sema.analyze();
@@ -173,6 +194,60 @@ public struct Empty { }
 )",
             emptyDiags);
     check(hasCode(emptyDiags, "E0326"), "empty struct should report E0326");
+
+    Diagnostics shadowDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; }",
+        "namespace B; using A; public i32 P() => 7; public i32 Main() => P();",
+    }, shadowDiags);
+    check(!shadowDiags.hasErrors(), "current namespace function should shadow used struct constructor");
+
+    Diagnostics usedFunctionDiags;
+    analyzeFiles({
+        "namespace A; public i32 F() => 1;",
+        "namespace B; using A; private i32 F() => 2; public i32 Main() => F();",
+    }, usedFunctionDiags);
+    check(!usedFunctionDiags.hasErrors(), "inaccessible private function should not hide used public function");
+
+    Diagnostics ambiguousStructDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; }",
+        "namespace C; public struct P { public i32 X; }",
+        "namespace B; using A; using C; public i32 Main() { P p = P(1); return p.X; }",
+    }, ambiguousStructDiags);
+    check(hasCode(ambiguousStructDiags, "E0332"), "two used struct constructors should report E0332");
+
+    Diagnostics ambiguousKindDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; }",
+        "namespace C; public i32 P(i32 x) => x;",
+        "namespace B; using A; using C; public i32 Main() => P(1);",
+    }, ambiguousKindDiags);
+    check(hasCode(ambiguousKindDiags, "E0332"), "used struct constructor and function should report E0332");
+
+    Diagnostics privateIgnoredDiags;
+    analyzeFiles({
+        "namespace A; private struct P { public i32 X; }",
+        "namespace C; public struct P { public i32 X; }",
+        "namespace B; using A; using C; public i32 Main() { P p = P(4); return p.X; }",
+    }, privateIgnoredDiags);
+    check(!privateIgnoredDiags.hasErrors(), "private foreign struct should not create type ambiguity");
+
+    Diagnostics privateOnlyDiags;
+    analyzeFiles({
+        "namespace A; private struct P { public i32 X; }",
+        "namespace B; using A; public i32 Main() { P p = P(1); return p.X; }",
+    }, privateOnlyDiags);
+    check(hasCode(privateOnlyDiags, "E0318"), "private foreign struct alone should report E0318");
+
+    Diagnostics builtinConflictDiags;
+    analyze(R"(
+namespace std.Buffer;
+public struct New { public i32 X; }
+public i32 Main() => 0;
+)",
+            builtinConflictDiags);
+    check(hasCode(builtinConflictDiags, "E0316"), "struct conflicting with builtin should report E0316");
 
     return failures == 0 ? 0 : 1;
 }

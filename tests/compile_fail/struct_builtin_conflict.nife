@@ -1,0 +1,4 @@
+// expect-error: E0316
+namespace std.Buffer;
+public struct New { public i32 X; }
+public i32 Main() { return 0; }

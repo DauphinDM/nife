@@ -101,9 +101,15 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     const std::string& name = type.name;
     int foundId = -1;
     bool ambiguous = false;
+    bool privateFound = false;
     const auto consider = [&](const std::string& key) {
         const auto it = structs_.find(key);
         if (it == structs_.end()) return;
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != namespaceName) {
+            privateFound = true;
+            return;
+        }
         if (foundId < 0) foundId = it->second;
         else if (foundId != it->second) ambiguous = true;
     };
@@ -120,13 +126,14 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         return Type::Error;
     }
     if (foundId < 0) {
-        diags_.error(loc, "E0205", "unknown type '" + name + "'");
+        if (privateFound) {
+            diags_.error(loc, "E0318", "struct '" + name + "' is private");
+        } else {
+            diags_.error(loc, "E0205", "unknown type '" + name + "'");
+        }
         return Type::Error;
     }
     const StructDef& def = *program_.structs[static_cast<std::size_t>(foundId)];
-    if (!def.isPublic && def.namespaceName != namespaceName) {
-        diags_.error(loc, "E0318", "struct '" + def.name + "' is private");
-    }
     return Type::structType(foundId, def.name);
 }
 
@@ -349,37 +356,24 @@ Type Sema::checkIndex(Expr& e) {
 Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
     int ctorId = -1;
-    bool ctorPrivate = false;
-    const auto considerCtor = [&](const std::string& key) {
-        const auto it = structs_.find(key);
-        if (it == structs_.end()) return;
-        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
-        if (!def.isPublic && def.namespaceName != caller.namespaceName) {
-            ctorPrivate = true;
-            return;
-        }
-        if (ctorId < 0) ctorId = it->second;
-    };
-    if (e.name.find('.') != std::string::npos) {
-        considerCtor(e.name);
-    } else {
-        considerCtor(qualifyName(caller.namespaceName, e.name));
-        if (ctorId < 0) {
-            for (const auto& ns : caller.usings) considerCtor(qualifyName(ns, e.name));
-        }
-    }
-    if (ctorId >= 0) {
-        e.kind = Expr::Kind::Construct;
-        e.symbol = ctorId;
-        return checkConstruct(e);
-    }
     std::string target;
     bool inaccessible = false;
     bool ambiguous = false;
-    auto consider = [&](const std::string& key) {
-        auto it = functions_.find(key);
-        if (it != functions_.end()) {
-            const auto& fn = *program_.functions[static_cast<std::size_t>(it->second)];
+    bool ctorPrivate = false;
+    const auto consider = [&](const std::string& key) {
+        const auto sit = structs_.find(key);
+        if (sit != structs_.end()) {
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(sit->second)];
+            if (!def.isPublic && def.namespaceName != caller.namespaceName) {
+                ctorPrivate = true;
+            } else {
+                if ((ctorId >= 0 && ctorId != sit->second) || !target.empty()) ambiguous = true;
+                ctorId = sit->second;
+            }
+        }
+        const auto fit = functions_.find(key);
+        if (fit != functions_.end()) {
+            const auto& fn = *program_.functions[static_cast<std::size_t>(fit->second)];
             if (!fn.isPublic && fn.namespaceName != caller.namespaceName) {
                 inaccessible = true;
                 return;
@@ -387,20 +381,29 @@ Type Sema::checkCall(Expr& e) {
         } else if (!isBuiltin(key)) {
             return;
         }
-        if (!target.empty() && target != key) ambiguous = true;
+        if ((!target.empty() && target != key) || ctorId >= 0) ambiguous = true;
         target = key;
     };
     if (e.name.find('.') != std::string::npos) {
         consider(e.name);
     } else {
-        consider(caller.namespaceName.empty() ? e.name : caller.namespaceName + "." + e.name);
+        consider(qualifyName(caller.namespaceName, e.name));
+    }
+    if (ctorId < 0 && target.empty()) {
+        for (const auto& ns : caller.usings) consider(qualifyName(ns, e.name));
+    }
+    if (ambiguous) {
+        diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
+        for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+        return Type::Error;
+    }
+    if (ctorId >= 0) {
+        e.kind = Expr::Kind::Construct;
+        e.symbol = ctorId;
+        return checkConstruct(e);
     }
     if (target.empty()) {
-        for (const auto& ns : caller.usings) consider(ns + "." + e.name);
-    }
-    if (ambiguous || target.empty()) {
-        if (!target.empty() && ambiguous) diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
-        else if (ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
+        if (ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
         else if (inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
         else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
@@ -966,8 +969,8 @@ bool Sema::analyze() {
     for (const auto& up : program_.structs) {
         const StructDef& def = *up;
         const std::string key = qualifyName(def.namespaceName, def.name);
-        if (functions_.contains(key)) {
-            diags_.error(def.loc, "E0316", "struct '" + def.name + "' conflicts with function '" + key + "'");
+        if (isBuiltin(key) || functions_.contains(key)) {
+            diags_.error(def.loc, "E0316", "struct '" + def.name + "' conflicts with function or builtin '" + key + "'");
         }
     }
 
