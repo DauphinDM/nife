@@ -2606,6 +2606,12 @@ void bufferAsciiEnd(x64::Assembler& a, Target target) {
 }
 
 void bufferCsv(x64::Assembler& a, Target target, bool field) {
+    const bool windows = target == Target::WindowsX64;
+    if (windows) {
+        enterFrame(a, 16);
+        a.movStore(RDI, RBP, -8, true);
+        a.movStore(RSI, RBP, -16, true);
+    }
     const auto pairLoop = a.newLabel();
     const auto pairDone = a.newLabel();
     const auto endRow = a.newLabel();
@@ -2763,14 +2769,32 @@ void bufferCsv(x64::Assembler& a, Target target, bool field) {
         a.jccLabel(Cond::GE, fail);
         a.movRr(RAX, R9, true);
         a.subRr(RAX, RDX, true);
-        a.ret();
+        if (windows) {
+            a.movLoad(RDI, RBP, -8, true);
+            a.movLoad(RSI, RBP, -16, true);
+            leaveFrame(a);
+        } else {
+            a.ret();
+        }
     } else {
         a.movRr(RAX, R8, false);
-        a.ret();
+        if (windows) {
+            a.movLoad(RDI, RBP, -8, true);
+            a.movLoad(RSI, RBP, -16, true);
+            leaveFrame(a);
+        } else {
+            a.ret();
+        }
     }
     a.bind(fail);
     a.movRi(RAX, 0xFFFFFFFFULL, false);
-    a.ret();
+    if (windows) {
+        a.movLoad(RDI, RBP, -8, true);
+        a.movLoad(RSI, RBP, -16, true);
+        leaveFrame(a);
+    } else {
+        a.ret();
+    }
 }
 
 void compareStrings(x64::Assembler& a, Target target, bool equal) {
