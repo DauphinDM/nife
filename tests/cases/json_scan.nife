@@ -1,0 +1,538 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+using Json;
+
+private bool StringCheck(in buffer data, i32 expected) {
+    i32 n = Buffer.Length(in data);
+    if (Buffer.JsonStringEnd(in data, 0, n) != expected) { return false; }
+    if (expected >= 0) { return Json.IsValidBytes(in data); }
+    return !Json.IsValidBytes(in data);
+}
+
+private bool MatchKey(in buffer src, in buffer key, i32 expectedOffset, i32 expectedLength) {
+    mut i32 offset = 321;
+    mut i32 length = 654;
+    if (!Json.TryGetValidBytes(in src, in key, ref offset, ref length)) { return false; }
+    return offset == expectedOffset && length == expectedLength;
+}
+
+private bool RejectKey(in buffer src, in buffer key) {
+    mut i32 offset = 321;
+    mut i32 length = 654;
+    if (Json.TryGetValidBytes(in src, in key, ref offset, ref length)) { return false; }
+    return offset == 321 && length == 654;
+}
+
+private void FillString(ref buffer data, i32 length) {
+    data[0] = 34;
+    mut i32 i = 1;
+    while (i <= length) {
+        data[i] = 97;
+        i += 1;
+    }
+    data[length + 1] = 34;
+}
+
+private void FillDigits(ref buffer data, i32 start, i32 count) {
+    data[start] = 49;
+    mut i32 i = 1;
+    while (i < count) {
+        data[start + i] = 48 + i % 10;
+        i += 1;
+    }
+}
+
+private i32 CheckStrings() {
+    mut i32 len = 0;
+    while (len <= 40) {
+        mut buffer data = Buffer.New(len + 2);
+        FillString(ref data, len);
+        if (Buffer.JsonStringEnd(in data, 0, len + 2) != len + 2) { return 1; }
+        if (Buffer.JsonStringEnd(in data, 0, len + 1) != -1) { return 2; }
+        if (Buffer.JsonStringEnd(in data, 0, len + 3) != -1) { return 3; }
+        if (Buffer.JsonStringEnd(in data, -1, len + 2) != -1) { return 4; }
+        if (Buffer.JsonStringEnd(in data, len + 2, len + 2) != -1) { return 5; }
+        if (Buffer.JsonStringEnd(in data, len + 1, len + 2) != -1) { return 6; }
+        if (Buffer.JsonStringEnd(in data, 0, -1) != -1) { return 7; }
+        if (Buffer.JsonStringEnd(in data, len + 2, 0) != -1) { return 8; }
+        if (!Json.IsValidBytes(in data)) { return 9; }
+        data[len + 1] = 97;
+        if (Json.IsValidBytes(in data)) { return 10; }
+        if (Buffer.JsonStringEnd(in data, 0, len + 2) != -1) { return 11; }
+        len += 1;
+    }
+    mut buffer empty = Buffer.New(0);
+    if (Buffer.JsonStringEnd(in empty, 0, 0) != -1) { return 12; }
+    if (Buffer.JsonStringEnd(in empty, 0, 1) != -1) { return 13; }
+
+    mut buffer controls = Buffer.New(34);
+    controls[0] = 34;
+    mut i32 i = 1;
+    while (i <= 32) {
+        controls[i] = 97;
+        i += 1;
+    }
+    controls[33] = 34;
+    i = 1;
+    while (i <= 32) {
+        controls[i] = 0;
+        if (!StringCheck(in controls, -1)) { return 14; }
+        controls[i] = 31;
+        if (!StringCheck(in controls, -1)) { return 15; }
+        controls[i] = 32;
+        if (!StringCheck(in controls, 34)) { return 16; }
+        controls[i] = 127;
+        if (!StringCheck(in controls, 34)) { return 17; }
+        controls[i] = 97;
+        i += 1;
+    }
+
+    mut buffer allEsc = Buffer.New(18);
+    allEsc[0] = 34;
+    mut i32 p = 1;
+    allEsc[1] = 92; allEsc[2] = 34;
+    allEsc[3] = 92; allEsc[4] = 47;
+    allEsc[5] = 92; allEsc[6] = 92;
+    allEsc[7] = 92; allEsc[8] = 98;
+    allEsc[9] = 92; allEsc[10] = 102;
+    allEsc[11] = 92; allEsc[12] = 110;
+    allEsc[13] = 92; allEsc[14] = 114;
+    allEsc[15] = 92; allEsc[16] = 116;
+    allEsc[17] = 34;
+    if (!StringCheck(in allEsc, 18)) { return 18; }
+
+    mut buffer escQuote = Buffer.New(6);
+    escQuote[0] = 34;
+    escQuote[1] = 97;
+    escQuote[2] = 92;
+    escQuote[3] = 34;
+    escQuote[4] = 98;
+    escQuote[5] = 34;
+    if (!StringCheck(in escQuote, 6)) { return 19; }
+
+    mut buffer trunc = Buffer.New(2);
+    trunc[0] = 34;
+    trunc[1] = 92;
+    if (!StringCheck(in trunc, -1)) { return 20; }
+
+    buffer shortHex = Str.ToBuffer("\"\\u12\"");
+    if (!StringCheck(in shortHex, -1)) { return 21; }
+    buffer threeHex = Str.ToBuffer("\"\\u123\"");
+    if (!StringCheck(in threeHex, -1)) { return 22; }
+    buffer badHex = Str.ToBuffer("\"\\u12G4\"");
+    if (!StringCheck(in badHex, -1)) { return 23; }
+    buffer badEsc = Str.ToBuffer("\"\\q\"");
+    if (!StringCheck(in badEsc, -1)) { return 24; }
+    buffer loneHigh = Str.ToBuffer("\"\\uD800\"");
+    if (!StringCheck(in loneHigh, 8)) { return 25; }
+    buffer loneLow = Str.ToBuffer("\"\\uDC00\"");
+    if (!StringCheck(in loneLow, 8)) { return 26; }
+    buffer pair = Str.ToBuffer("\"\\uD83D\\uDE00\"");
+    if (!StringCheck(in pair, 14)) { return 27; }
+
+    mut buffer escBoundary = Buffer.New(19);
+    escBoundary[0] = 34;
+    i = 1;
+    while (i <= 15) {
+        escBoundary[i] = 97;
+        i += 1;
+    }
+    escBoundary[16] = 92;
+    escBoundary[17] = 34;
+    escBoundary[18] = 34;
+    if (!StringCheck(in escBoundary, 19)) { return 28; }
+
+    mut buffer hexBoundary = Buffer.New(21);
+    hexBoundary[0] = 34;
+    i = 1;
+    while (i <= 13) {
+        hexBoundary[i] = 97;
+        i += 1;
+    }
+    hexBoundary[14] = 92;
+    hexBoundary[15] = 117;
+    hexBoundary[16] = 48;
+    hexBoundary[17] = 48;
+    hexBoundary[18] = 52;
+    hexBoundary[19] = 49;
+    hexBoundary[20] = 34;
+    if (!StringCheck(in hexBoundary, 21)) { return 29; }
+    hexBoundary[18] = 71;
+    if (!StringCheck(in hexBoundary, -1)) { return 30; }
+
+    mut buffer utf3 = Buffer.New(19);
+    utf3[0] = 34;
+    i = 1;
+    while (i <= 14) {
+        utf3[i] = 97;
+        i += 1;
+    }
+    utf3[15] = 0xE9;
+    utf3[16] = 0x9B;
+    utf3[17] = 0xAA;
+    utf3[18] = 34;
+    if (!StringCheck(in utf3, 19)) { return 31; }
+
+    mut buffer utf4 = Buffer.New(19);
+    utf4[0] = 34;
+    i = 1;
+    while (i <= 13) {
+        utf4[i] = 97;
+        i += 1;
+    }
+    utf4[14] = 0xF0;
+    utf4[15] = 0x9F;
+    utf4[16] = 0x98;
+    utf4[17] = 0x80;
+    utf4[18] = 34;
+    if (!StringCheck(in utf4, 19)) { return 32; }
+
+    mut buffer utf2 = Buffer.New(19);
+    utf2[0] = 34;
+    i = 1;
+    while (i <= 15) {
+        utf2[i] = 97;
+        i += 1;
+    }
+    utf2[16] = 0xC3;
+    utf2[17] = 0xA9;
+    utf2[18] = 34;
+    if (!StringCheck(in utf2, 19)) { return 33; }
+
+    mut buffer cut3 = Buffer.New(18);
+    cut3[0] = 34;
+    i = 1;
+    while (i <= 14) {
+        cut3[i] = 97;
+        i += 1;
+    }
+    cut3[15] = 0xE9;
+    cut3[16] = 0x9B;
+    cut3[17] = 34;
+    if (!StringCheck(in cut3, -1)) { return 34; }
+
+    mut buffer badCont = Buffer.New(19);
+    badCont[0] = 34;
+    i = 1;
+    while (i <= 14) {
+        badCont[i] = 97;
+        i += 1;
+    }
+    badCont[15] = 0xE9;
+    badCont[16] = 0x9B;
+    badCont[17] = 65;
+    badCont[18] = 34;
+    if (!StringCheck(in badCont, -1)) { return 35; }
+
+    mut buffer overlong = Buffer.New(18);
+    overlong[0] = 34;
+    i = 1;
+    while (i <= 13) {
+        overlong[i] = 97;
+        i += 1;
+    }
+    overlong[14] = 0xE0;
+    overlong[15] = 0x80;
+    overlong[16] = 0x80;
+    overlong[17] = 34;
+    if (!StringCheck(in overlong, -1)) { return 36; }
+
+    mut buffer surrogate = Buffer.New(18);
+    surrogate[0] = 34;
+    i = 1;
+    while (i <= 13) {
+        surrogate[i] = 97;
+        i += 1;
+    }
+    surrogate[14] = 0xED;
+    surrogate[15] = 0xA0;
+    surrogate[16] = 0x80;
+    surrogate[17] = 34;
+    if (!StringCheck(in surrogate, -1)) { return 37; }
+
+    mut buffer badStandalone = Buffer.New(19);
+    badStandalone[0] = 34;
+    i = 1;
+    while (i <= 16) {
+        badStandalone[i] = 97;
+        i += 1;
+    }
+    badStandalone[17] = 0x80;
+    badStandalone[18] = 34;
+    if (!StringCheck(in badStandalone, -1)) { return 38; }
+
+    mut buffer badC0 = Buffer.New(19);
+    badC0[0] = 34;
+    i = 1;
+    while (i <= 15) {
+        badC0[i] = 97;
+        i += 1;
+    }
+    badC0[16] = 0xC0;
+    badC0[17] = 0x80;
+    badC0[18] = 34;
+    if (!StringCheck(in badC0, -1)) { return 39; }
+
+    mut buffer badF5 = Buffer.New(20);
+    badF5[0] = 34;
+    i = 1;
+    while (i <= 14) {
+        badF5[i] = 97;
+        i += 1;
+    }
+    badF5[15] = 0xF5;
+    badF5[16] = 0x80;
+    badF5[17] = 0x80;
+    badF5[18] = 0x80;
+    badF5[19] = 34;
+    if (!StringCheck(in badF5, -1)) { return 40; }
+    return 0;
+}
+
+private i32 CheckNumbers() {
+    if (!Json.IsValid("0") || !Json.IsValid("-0") || !Json.IsValid("0.0") ||
+        !Json.IsValid("0e0") || !Json.IsValid("-0.0e-0") || !Json.IsValid("1e01") ||
+        !Json.IsValid("1e+01") || !Json.IsValid("1E-1") || !Json.IsValid("1e+1")) { return 1; }
+    if (Json.IsValid("01") || Json.IsValid("-01") || Json.IsValid("00") ||
+        Json.IsValid("1.") || Json.IsValid(".1") || Json.IsValid("1e") ||
+        Json.IsValid("1e+") || Json.IsValid("1e-") || Json.IsValid("-") ||
+        Json.IsValid("1.2.3") || Json.IsValid("1e1e1") || Json.IsValid("1.e1") ||
+        Json.IsValid("1e+1.2")) { return 2; }
+    if (Json.IsValid("123x") || Json.IsValid("1234567890123456x")) { return 3; }
+    if (!Json.IsValid("[1234]") || !Json.IsValid("[12345]") ||
+        !Json.IsValid("[12345678]") || !Json.IsValid("[1234567890123456]") ||
+        !Json.IsValid("[1.2345]") || !Json.IsValid("[1e1234]") ||
+        !Json.IsValid("[1e+12345]") || !Json.IsValid("[1e-123456]") ||
+        !Json.IsValid("[1e0000]")) { return 4; }
+    if (Json.IsValid("[12a4]") || Json.IsValid("[123a]") ||
+        Json.IsValid("[1a34]") || Json.IsValid("[1.234a]") ||
+        Json.IsValid("[1.23456a]") || Json.IsValid("[1e1234a]") ||
+        Json.IsValid("[1e+12345a]") || Json.IsValid("[1x]") ||
+        Json.IsValid("[12x]") || Json.IsValid("[1234x]")) { return 5; }
+
+    mut i32 len = 1;
+    while (len <= 33) {
+        mut buffer num = Buffer.New(len);
+        FillDigits(ref num, 0, len);
+        if (!Json.IsValidBytes(in num)) { return 6; }
+        if (len >= 15 && len <= 18) {
+            mut buffer bad = Buffer.New(len + 1);
+            FillDigits(ref bad, 0, len);
+            bad[len] = 120;
+            if (Json.IsValidBytes(in bad)) { return 7; }
+            mut buffer arr = Buffer.New(len + 2);
+            arr[0] = 91;
+            FillDigits(ref arr, 1, len);
+            arr[len + 1] = 93;
+            if (!Json.IsValidBytes(in arr)) { return 8; }
+        }
+        len += 1;
+    }
+
+    len = 1;
+    while (len <= 20) {
+        mut buffer frac = Buffer.New(len + 2);
+        frac[0] = 49;
+        frac[1] = 46;
+        FillDigits(ref frac, 2, len);
+        if (!Json.IsValidBytes(in frac)) { return 9; }
+        mut buffer fracBad = Buffer.New(len + 3);
+        fracBad[0] = 49;
+        fracBad[1] = 46;
+        FillDigits(ref fracBad, 2, len);
+        fracBad[len + 2] = 120;
+        if (Json.IsValidBytes(in fracBad)) { return 10; }
+        mut buffer exponent = Buffer.New(len + 3);
+        exponent[0] = 49;
+        exponent[1] = 101;
+        exponent[2] = 45;
+        FillDigits(ref exponent, 3, len);
+        if (!Json.IsValidBytes(in exponent)) { return 11; }
+        mut buffer expBad = Buffer.New(len + 4);
+        expBad[0] = 49;
+        expBad[1] = 101;
+        expBad[2] = 43;
+        FillDigits(ref expBad, 3, len);
+        expBad[len + 3] = 120;
+        if (Json.IsValidBytes(in expBad)) { return 12; }
+        len += 1;
+    }
+
+    mut buffer highNum = Buffer.New(7);
+    highNum[0] = 91;
+    highNum[1] = 49;
+    highNum[2] = 50;
+    highNum[3] = 51;
+    highNum[4] = 52;
+    highNum[5] = 128;
+    highNum[6] = 93;
+    if (Json.IsValidBytes(in highNum)) { return 13; }
+    highNum[3] = 128;
+    if (Json.IsValidBytes(in highNum)) { return 14; }
+    highNum[3] = 176;
+    if (Json.IsValidBytes(in highNum)) { return 14; }
+    highNum[3] = 185;
+    if (Json.IsValidBytes(in highNum)) { return 14; }
+    highNum[3] = 255;
+    if (Json.IsValidBytes(in highNum)) { return 14; }
+    mut buffer highFrac = Buffer.New(9);
+    highFrac[0] = 91;
+    highFrac[1] = 49;
+    highFrac[2] = 46;
+    highFrac[3] = 50;
+    highFrac[4] = 51;
+    highFrac[5] = 128;
+    highFrac[6] = 52;
+    highFrac[7] = 93;
+    highFrac[8] = 32;
+    if (Json.IsValidBytes(in highFrac)) { return 15; }
+    mut buffer highExp = Buffer.New(9);
+    highExp[0] = 91;
+    highExp[1] = 49;
+    highExp[2] = 101;
+    highExp[3] = 50;
+    highExp[4] = 51;
+    highExp[5] = 255;
+    highExp[6] = 52;
+    highExp[7] = 93;
+    highExp[8] = 32;
+    if (Json.IsValidBytes(in highExp)) { return 16; }
+    return 0;
+}
+
+private i32 CheckKeys() {
+    mut i32 len = 0;
+    while (len <= 33) {
+        mut buffer key = Buffer.New(len);
+        mut i32 k = 0;
+        while (k < len) {
+            key[k] = 97;
+            k += 1;
+        }
+        mut buffer src = Buffer.New(len + 6);
+        src[0] = 123;
+        src[1] = 34;
+        k = 0;
+        while (k < len) {
+            src[2 + k] = 97;
+            k += 1;
+        }
+        src[2 + len] = 34;
+        src[3 + len] = 58;
+        src[4 + len] = 49;
+        src[5 + len] = 125;
+        if (!MatchKey(in src, in key, len + 4, 1)) { return 1; }
+        if (len > 0) {
+            mut i32 saved = key[0];
+            key[0] = 98;
+            if (!RejectKey(in src, in key)) { return 2; }
+            key[0] = saved;
+            saved = key[len - 1];
+            key[len - 1] = 98;
+            if (!RejectKey(in src, in key)) { return 3; }
+            key[len - 1] = saved;
+        }
+        len += 1;
+    }
+    buffer emptyKey = Str.ToBuffer("");
+    buffer oneKey = Str.ToBuffer("a");
+    buffer emptyField = Str.ToBuffer("{\"\":1}");
+    buffer oneField = Str.ToBuffer("{\"a\":1}");
+    if (!MatchKey(in emptyField, in emptyKey, 4, 1)) { return 4; }
+    if (!MatchKey(in oneField, in oneKey, 5, 1)) { return 5; }
+    if (!RejectKey(in emptyField, in oneKey)) { return 6; }
+    if (!RejectKey(in oneField, in emptyKey)) { return 7; }
+
+    buffer dup = Str.ToBuffer("{\"a\":1,\"a\":2}");
+    if (!MatchKey(in dup, in oneKey, 5, 1)) { return 8; }
+    buffer malEsc = Str.ToBuffer("{\"\\q\":1,\"a\":2}");
+    if (!RejectKey(in malEsc, in oneKey)) { return 9; }
+    buffer malHex = Str.ToBuffer("{\"\\u12G4\":1,\"a\":2}");
+    if (!RejectKey(in malHex, in oneKey)) { return 10; }
+    buffer malShort = Str.ToBuffer("{\"\\u12\":1,\"a\":2}");
+    if (!RejectKey(in malShort, in oneKey)) { return 11; }
+    buffer earlyOk = Str.ToBuffer("{\"a\":1,\"\\q\":2}");
+    if (!MatchKey(in earlyOk, in oneKey, 5, 1)) { return 12; }
+
+    buffer escDoc = Str.ToBuffer("{\"aaaaaaaaaaaaa\\u0062\":1}");
+    buffer escKey = Str.ToBuffer("aaaaaaaaaaaaab");
+    buffer escFirst = Str.ToBuffer("baaaaaaaaaaaab");
+    buffer escLast = Str.ToBuffer("aaaaaaaaaaaaac");
+    if (!MatchKey(in escDoc, in escKey, 23, 1)) { return 13; }
+    if (!RejectKey(in escDoc, in escFirst)) { return 14; }
+    if (!RejectKey(in escDoc, in escLast)) { return 15; }
+
+    buffer snowKey = Str.ToBuffer("aaaaaaaaaaaa雪");
+    buffer snowFirst = Str.ToBuffer("baaaaaaaaaaa雪");
+    buffer snowLast = Str.ToBuffer("aaaaaaaaaaaa雷");
+    buffer rawSnow = Str.ToBuffer("{\"aaaaaaaaaaaa雪\":1}");
+    buffer escSnow = Str.ToBuffer("{\"aaaaaaaaaaaa\\u96ea\":1}");
+    if (!MatchKey(in rawSnow, in snowKey, 19, 1)) { return 16; }
+    if (!MatchKey(in escSnow, in snowKey, 22, 1)) { return 17; }
+    if (!RejectKey(in rawSnow, in snowFirst)) { return 18; }
+    if (!RejectKey(in rawSnow, in snowLast)) { return 19; }
+    if (!RejectKey(in escSnow, in snowFirst)) { return 20; }
+    if (!RejectKey(in escSnow, in snowLast)) { return 21; }
+
+    buffer emojiKey = Str.ToBuffer("aaaaaaaaaaaa😀");
+    buffer emojiFirst = Str.ToBuffer("baaaaaaaaaaa😀");
+    buffer emojiLast = Str.ToBuffer("aaaaaaaaaaaa😁");
+    buffer surDoc = Str.ToBuffer("{\"aaaaaaaaaaaa\\uD83D\\uDE00\":1}");
+    if (!MatchKey(in surDoc, in emojiKey, 28, 1)) { return 22; }
+    if (!RejectKey(in surDoc, in emojiFirst)) { return 23; }
+    if (!RejectKey(in surDoc, in emojiLast)) { return 24; }
+
+    buffer loneDoc = Str.ToBuffer("{\"\\uD800\":1}");
+    buffer highDoc = Str.ToBuffer("{\"\\uD83D\\u0041\":1}");
+    buffer keyA = Str.ToBuffer("A");
+    if (!Json.IsValidBytes(in loneDoc)) { return 25; }
+    if (!RejectKey(in loneDoc, in emojiKey)) { return 26; }
+    if (!RejectKey(in highDoc, in keyA)) { return 27; }
+
+    mut buffer badRaw = Str.ToBuffer("{\"aaaaaaaaaaaa雪\":1}");
+    badRaw[16] = 65;
+    if (!RejectKey(in badRaw, in snowKey)) { return 28; }
+    mut buffer badLead = Str.ToBuffer("{\"aaaaaaaaaaaa雪\":1}");
+    badLead[14] = 192;
+    if (!RejectKey(in badLead, in snowKey)) { return 29; }
+    mut buffer badCtrl = Str.ToBuffer("{\"a\tb\":1,\"a\":2}");
+    if (!RejectKey(in badCtrl, in oneKey)) { return 30; }
+    mut buffer unterm = Str.ToBuffer("{\"abc");
+    if (!RejectKey(in unterm, in oneKey)) { return 31; }
+
+    buffer valFail1 = Str.ToBuffer("{\"a\":tru}");
+    buffer valFail2 = Str.ToBuffer("{\"a\":1.}");
+    buffer valFail3 = Str.ToBuffer("{\"a\":\"\\q\"}");
+    buffer valFail4 = Str.ToBuffer("{\"a\":1e+}");
+    if (!RejectKey(in valFail1, in oneKey)) { return 32; }
+    if (!RejectKey(in valFail2, in oneKey)) { return 33; }
+    if (!RejectKey(in valFail3, in oneKey)) { return 34; }
+    if (!RejectKey(in valFail4, in oneKey)) { return 35; }
+
+    buffer values = Str.ToBuffer("{\"a\":true,\"b\":false,\"c\":null,\"d\":-12.5e+2,\"e\":\"x\",\"f\":[1],\"g\":{\"x\":1}}");
+    buffer keyB = Str.ToBuffer("b");
+    buffer keyC = Str.ToBuffer("c");
+    buffer keyD = Str.ToBuffer("d");
+    buffer keyE = Str.ToBuffer("e");
+    buffer keyF = Str.ToBuffer("f");
+    buffer keyG = Str.ToBuffer("g");
+    if (!MatchKey(in values, in oneKey, 5, 4)) { return 36; }
+    if (!MatchKey(in values, in keyB, 14, 5)) { return 37; }
+    if (!MatchKey(in values, in keyC, 24, 4)) { return 38; }
+    if (!MatchKey(in values, in keyD, 33, 8)) { return 39; }
+    if (!MatchKey(in values, in keyE, 46, 3)) { return 40; }
+    if (!MatchKey(in values, in keyF, 54, 3)) { return 41; }
+    if (!MatchKey(in values, in keyG, 62, 7)) { return 42; }
+    return 0;
+}
+
+public i32 Main() {
+    mut i32 result = CheckStrings();
+    if (result != 0) { return 100 + result; }
+    result = CheckNumbers();
+    if (result != 0) { return 200 + result; }
+    result = CheckKeys();
+    if (result != 0) { return 300 + result; }
+    return 0;
+}

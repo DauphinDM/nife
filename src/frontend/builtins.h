@@ -28,6 +28,7 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Buffer.MinMax32", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32, Mode::Ref}, {Type::I32, Mode::Ref}}},
         {"Buffer.Mean32", Type::Bool, {{Type::Buffer, Mode::In}, {Type::F64, Mode::Ref}}},
         {"Buffer.SkipJsonSpace", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::I32}}},
+        {"Buffer.JsonStringEnd", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::I32}}},
         {"Buffer.SkipSpace", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::I32}}},
         {"Buffer.TrimEndSpace", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::I32}}},
         {"Buffer.Pointer", Type::U64, {{Type::Buffer, Mode::In}}},

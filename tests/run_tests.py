@@ -462,6 +462,71 @@ public i32 Main() {
     return 1, None
 
 
+def check_json_string_end_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    source = temp_root / "guard_json_string_end.nife"
+    source.write_text("""using std;
+extern("libc.so.6", "msvcrt.dll") i32 mprotect(u64 address, u64 size, i32 prot);
+
+private unsafe u64 ReservePages() {
+    buffer pages = Buffer.New(8176);
+    return Buffer.Pointer(in pages);
+}
+
+public i32 Main() {
+    unsafe {
+        u64 base = ReservePages();
+        mut buffer data = Buffer.New(4080);
+        if (base == 0 || Buffer.Pointer(in data) != base) { return 1; }
+        if (mprotect(base + 4080, 4096, 0) != 0) { return 2; }
+        mut i32 i = 0;
+        while (i < 4080) {
+            data[i] = 97;
+            i += 1;
+        }
+        data[0] = 34;
+        data[4079] = 34;
+        if (Buffer.JsonStringEnd(in data, 0, 4080) != 4080) { return 3; }
+        if (Buffer.JsonStringEnd(in data, 0, 4079) != -1) { return 4; }
+        data[4079] = 97;
+        if (Buffer.JsonStringEnd(in data, 0, 4080) != -1) { return 5; }
+        data[4076] = 34;
+        data[4077] = 92;
+        data[4078] = 110;
+        data[4079] = 34;
+        if (Buffer.JsonStringEnd(in data, 4076, 4080) != 4080) { return 6; }
+        data[4075] = 34;
+        data[4076] = 0xE9;
+        data[4077] = 0x9B;
+        data[4078] = 0xAA;
+        data[4079] = 34;
+        if (Buffer.JsonStringEnd(in data, 4075, 4080) != 4080) { return 7; }
+        data[4078] = 34;
+        data[4079] = 34;
+        if (Buffer.JsonStringEnd(in data, 4078, 4080) != 4080) { return 8; }
+        if (Buffer.JsonStringEnd(in data, 4079, 4080) != -1) { return 9; }
+        if (Buffer.JsonStringEnd(in data, -1, 4080) != -1) { return 10; }
+        if (Buffer.JsonStringEnd(in data, 4080, 4080) != -1) { return 11; }
+        if (Buffer.JsonStringEnd(in data, 4079, 4079) != -1) { return 12; }
+        if (Buffer.JsonStringEnd(in data, 0, 4081) != -1) { return 13; }
+        if (Buffer.JsonStringEnd(in data, 0, -1) != -1) { return 14; }
+        if (Buffer.JsonStringEnd(in data, 5, 4) != -1) { return 15; }
+        if (Buffer.JsonStringEnd(in data, 0, 0) != -1) { return 16; }
+    }
+    return 0;
+}
+""", encoding="utf-8")
+    exe = temp_root / "guard_json_string_end"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"Buffer.JsonStringEnd guard page test: compile failed: {comp.stderr[:500]}"
+    result = run([str(exe)], 20)
+    if result.returncode != 0:
+        return 0, f"Buffer.JsonStringEnd guard page test: exit {result.returncode}: {result.stderr[:500]}"
+    return 1, None
+
+
 def check_casefold_page_guard(nifec: Path, temp_root: Path):
     if platform.system() != "Linux":
         return 0, None
@@ -1803,6 +1868,7 @@ def main() -> int:
         check_str_length_page_guard,
         check_find_page_guard,
         check_ascii_end_page_guard,
+        check_json_string_end_page_guard,
         check_casefold_page_guard,
         check_prefix_suffix_page_guard,
         check_reverse_scan_page_guard,
