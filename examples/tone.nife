@@ -3,14 +3,13 @@ using std;
 using Audio;
 using Wav;
 
-private i32 Note(i32 frame, i32 rate, i32 frequency) {
-    if (frame < 0 || frame >= rate) { return 0; }
-    i32 phase = frame * frequency % rate;
-    i32 triangle = phase < rate / 2 ? phase : rate - phase;
-    i32 wave = triangle * 32000 / rate - 8000;
-    i32 attack = rate / 100;
-    if (frame < attack) { return wave * frame / attack; }
-    return wave * (rate - frame) / (rate - attack);
+private i32 Note(i32 frame, i32 frequency) {
+    if (frame < 0 || frame >= 44100) { return 0; }
+    i32 phase = frame * frequency % 44100;
+    i32 triangle = phase < 22050 ? phase : 44100 - phase;
+    i32 wave = triangle * 32000 / 44100 - 8000;
+    if (frame < 441) { return wave * frame / 441; }
+    return wave * (44100 - frame) / 43659;
 }
 
 public i32 Main() {
@@ -24,10 +23,20 @@ public i32 Main() {
     mut buffer pcm = Buffer.New(2 * (rate + 2 * beat));
     i32 frames = Audio.SampleCount(in pcm);
     mut i32 i = 0;
-    while (i < frames) {
-        i32 chord = Note(i, rate, 262) + Note(i - beat, rate, 330) + Note(i - 2 * beat, rate, 392);
-        Audio.SetSample(ref pcm, i, chord);
-        i += 1;
+    while (i + 1 < frames) {
+        i32 chord0 = Note(i, 262) + Note(i - beat, 330) + Note(i - 2 * beat, 392);
+        i32 clamped0 = chord0 < -32768 ? -32768 : (chord0 > 32767 ? 32767 : chord0);
+        i32 chord1 = Note(i + 1, 262) + Note(i + 1 - beat, 330) + Note(i + 1 - 2 * beat, 392);
+        i32 clamped1 = chord1 < -32768 ? -32768 : (chord1 > 32767 ? 32767 : chord1);
+        Buffer.Write32(ref pcm, (i >> 1) * 4, (clamped0 & 65535) | ((clamped1 & 65535) << 16));
+        i += 2;
+    }
+    if (i < frames) {
+        i32 chord = Note(i, 262) + Note(i - beat, 330) + Note(i - 2 * beat, 392);
+        i32 clamped = chord < -32768 ? -32768 : (chord > 32767 ? 32767 : chord);
+        i32 pos = i << 1;
+        pcm[pos] = clamped & 255;
+        pcm[pos + 1] = (clamped >> 8) & 255;
     }
     buffer wav = Wav.Encode(in pcm, rate);
     if (!File.Write(path, in wav, Buffer.Length(in wav))) { Console.Error("tone: write failed\n"); return 1; }

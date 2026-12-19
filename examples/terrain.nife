@@ -40,7 +40,7 @@ public i32 Main() {
                 i32 light = ((height - previous) * 4200.0) as i32;
                 color = light > 0 ? Color.Blend(color, 0xFFF2BB, light) : Color.Blend(color, 0x132344, -light);
             }
-            Graphics.SetPixel(ref image, x, y, color);
+            Buffer.Write32(ref image, (y * 320 + x) * 4, color & 0xFFFFFF);
             previous = height;
             x += 1;
         }

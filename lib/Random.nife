@@ -8,7 +8,7 @@ public u64 Next(ref u64 state) {
     return b ^ (b >> 31);
 }
 
-public f64 Unit(ref u64 state) => ((Next(ref state) >> 11) as f64) / 9007199254740992.0;
+public f64 Unit(ref u64 state) => ((Next(ref state) >> 11) as f64) * 1.1102230246251565e-16;
 
 public bool Range(ref u64 state, i32 low, i32 high, ref i32 value) {
     if (low >= high) { return false; }

@@ -54,7 +54,7 @@ public i32 ExtensionStart(str path) {
     }
     i32 separator = Str.LastByte(path, driveStart, length, 47, 92);
     i32 start = separator >= 0 ? separator + 1 : driveStart;
-    if (length == start || path[length - 1] == 46) { return -1; }
+    if (length == start || Str.LastByte(path, length - 1, length, 46, 46) >= 0) { return -1; }
     if (start + 1 >= length - 1) { return -1; }
     return Str.LastByte(path, start + 1, length - 1, 46, 46);
 }

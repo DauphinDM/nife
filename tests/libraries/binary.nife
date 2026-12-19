@@ -96,6 +96,285 @@ private bool HexRoundtrip(str plain) {
     return Bytes.Compare(in source, in dest) == 0;
 }
 
+private void Fill(ref buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = value;
+        i += 1;
+    }
+}
+
+private bool Filled(in buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        if (data[i] != value) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private buffer CopyBytes(in buffer source) {
+    i32 n = Buffer.Length(in source);
+    mut buffer result = Buffer.New(n);
+    mut i32 i = 0;
+    while (i < n) {
+        result[i] = source[i];
+        i += 1;
+    }
+    return result;
+}
+
+private bool DirectBase64Case(i32 size) {
+    mut buffer source = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        source[i] = (i * 37 + 11) & 255;
+        i += 1;
+    }
+    if (size > 0) { source[0] = 0; }
+    if (size > 1) { source[size - 1] = 255; }
+    i32 expected = (size + 2) / 3 * 4;
+    buffer publicText = Base64.Encode(in source);
+    mut buffer directText = Buffer.New(expected);
+    if (!Buffer.Base64Encode(in source, ref directText) ||
+        Buffer.Length(in directText) != expected ||
+        Bytes.Compare(in publicText, in directText) != 0) { return false; }
+    if (expected > 0) {
+        mut buffer shortResult = Buffer.New(expected - 1);
+        Fill(ref shortResult, 90);
+        if (Buffer.Base64Encode(in source, ref shortResult) || !Filled(in shortResult, 90)) { return false; }
+    }
+    mut buffer wideResult = Buffer.New(expected + 5);
+    Fill(ref wideResult, 165);
+    if (!Buffer.Base64Encode(in source, ref wideResult)) { return false; }
+    i = 0;
+    while (i < expected) {
+        if (wideResult[i] != directText[i]) { return false; }
+        i += 1;
+    }
+    while (i < expected + 5) {
+        if (wideResult[i] != 165) { return false; }
+        i += 1;
+    }
+    mut buffer exact = Buffer.New(size);
+    if (Buffer.Base64Decode(in publicText, ref exact) != size ||
+        Bytes.Compare(in source, in exact) != 0) { return false; }
+    mut buffer wideDest = Buffer.New(size + 4);
+    Fill(ref wideDest, 165);
+    if (Buffer.Base64Decode(in publicText, ref wideDest) != size) { return false; }
+    i = 0;
+    while (i < size) {
+        if (wideDest[i] != source[i]) { return false; }
+        i += 1;
+    }
+    while (i < size + 4) {
+        if (wideDest[i] != 165) { return false; }
+        i += 1;
+    }
+    if (size > 0) {
+        mut buffer shortDest = Buffer.New(size - 1);
+        Fill(ref shortDest, 81);
+        if (Buffer.Base64Decode(in publicText, ref shortDest) != -1 ||
+            !Filled(in shortDest, 81)) { return false; }
+        Fill(ref shortDest, 81);
+        if (Base64.TryDecode(in publicText, ref shortDest) != -1 ||
+            !Filled(in shortDest, 81)) { return false; }
+    }
+    return true;
+}
+
+private bool DirectHexCase(i32 size) {
+    mut buffer source = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        source[i] = (i * 53 + 19) & 255;
+        i += 1;
+    }
+    if (size > 0) { source[0] = 0; }
+    if (size > 1) { source[size - 1] = 255; }
+    i32 expected = size * 2;
+    buffer publicText = Hex.Encode(in source);
+    mut buffer directText = Buffer.New(expected);
+    if (!Buffer.HexEncode(in source, ref directText) ||
+        Buffer.Length(in directText) != expected ||
+        Bytes.Compare(in publicText, in directText) != 0) { return false; }
+    if (expected > 0) {
+        mut buffer shortResult = Buffer.New(expected - 1);
+        Fill(ref shortResult, 90);
+        if (Buffer.HexEncode(in source, ref shortResult) || !Filled(in shortResult, 90)) { return false; }
+    }
+    mut buffer wideResult = Buffer.New(expected + 3);
+    Fill(ref wideResult, 165);
+    if (!Buffer.HexEncode(in source, ref wideResult)) { return false; }
+    i = 0;
+    while (i < expected) {
+        if (wideResult[i] != directText[i]) { return false; }
+        i += 1;
+    }
+    while (i < expected + 3) {
+        if (wideResult[i] != 165) { return false; }
+        i += 1;
+    }
+    mut buffer upper = CopyBytes(in publicText);
+    i = 0;
+    while (i < expected) {
+        if (upper[i] >= 97 && upper[i] <= 102) { upper[i] = upper[i] - 32; }
+        i += 1;
+    }
+    mut buffer exact = Buffer.New(size);
+    if (Buffer.HexDecode(in publicText, ref exact) != size ||
+        Bytes.Compare(in source, in exact) != 0) { return false; }
+    mut buffer upperDest = Buffer.New(size);
+    if (Buffer.HexDecode(in upper, ref upperDest) != size ||
+        Bytes.Compare(in source, in upperDest) != 0) { return false; }
+    mut buffer publicUpperDest = Buffer.New(size);
+    if (Hex.TryDecode(in upper, ref publicUpperDest) != size ||
+        Bytes.Compare(in source, in publicUpperDest) != 0) { return false; }
+    mut buffer wideDest = Buffer.New(size + 4);
+    Fill(ref wideDest, 165);
+    if (Buffer.HexDecode(in upper, ref wideDest) != size) { return false; }
+    i = 0;
+    while (i < size) {
+        if (wideDest[i] != source[i]) { return false; }
+        i += 1;
+    }
+    while (i < size + 4) {
+        if (wideDest[i] != 165) { return false; }
+        i += 1;
+    }
+    if (size > 0) {
+        mut buffer shortDest = Buffer.New(size - 1);
+        Fill(ref shortDest, 81);
+        if (Buffer.HexDecode(in publicText, ref shortDest) != -1 ||
+            !Filled(in shortDest, 81)) { return false; }
+        Fill(ref shortDest, 81);
+        if (Hex.TryDecode(in publicText, ref shortDest) != -1 ||
+            !Filled(in shortDest, 81)) { return false; }
+    }
+    return true;
+}
+
+private bool DirectInvalidBase64(in buffer encoded, i32 position) {
+    mut buffer bad = CopyBytes(in encoded);
+    bad[position] = 42;
+    mut buffer dest = Buffer.New(Buffer.Length(in encoded));
+    Fill(ref dest, 81);
+    if (Base64.TryDecode(in bad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    Fill(ref dest, 81);
+    if (Buffer.Base64Decode(in bad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    return true;
+}
+
+private bool DirectInvalidHex(in buffer encoded, i32 position) {
+    mut buffer bad = CopyBytes(in encoded);
+    bad[position] = 122;
+    mut buffer dest = Buffer.New(Buffer.Length(in encoded) / 2);
+    Fill(ref dest, 81);
+    if (Hex.TryDecode(in bad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    Fill(ref dest, 81);
+    if (Buffer.HexDecode(in bad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    return true;
+}
+
+private bool DirectBadPadding(in buffer text) {
+    mut buffer dest = Buffer.New(Buffer.Length(in text) / 4 * 3 + 4);
+    Fill(ref dest, 81);
+    if (Base64.TryDecode(in text, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    Fill(ref dest, 81);
+    if (Buffer.Base64Decode(in text, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    return true;
+}
+
+private bool DirectCodecEdges() {
+    buffer empty = Buffer.New(0);
+    mut buffer nothing = Buffer.New(0);
+    if (Buffer.Base64Decode(in empty, ref nothing) != 0 ||
+        Buffer.HexDecode(in empty, ref nothing) != 0 ||
+        !Buffer.Base64Encode(in empty, ref nothing) ||
+        !Buffer.HexEncode(in empty, ref nothing)) { return false; }
+    buffer pairText = Bytes.FromString("Zm8=");
+    mut buffer pair = Buffer.New(2);
+    if (Buffer.Base64Decode(in pairText, ref pair) != 2 ||
+        pair[0] != 102 || pair[1] != 111) { return false; }
+    buffer singleText = Bytes.FromString("Zg==");
+    mut buffer single = Buffer.New(1);
+    if (Buffer.Base64Decode(in singleText, ref single) != 1 ||
+        single[0] != 102) { return false; }
+    buffer pad1 = Bytes.FromString("AAB=");
+    buffer pad2 = Bytes.FromString("AB==");
+    buffer pad3 = Bytes.FromString("Zh==");
+    buffer pad4 = Bytes.FromString("Zm9=");
+    if (!DirectBadPadding(in pad1) || !DirectBadPadding(in pad2) ||
+        !DirectBadPadding(in pad3) || !DirectBadPadding(in pad4)) { return false; }
+    mut buffer longPad1 = Buffer.New(68);
+    Fill(ref longPad1, 65);
+    longPad1[66] = 66;
+    longPad1[67] = 61;
+    if (!DirectBadPadding(in longPad1)) { return false; }
+    mut buffer longPad2 = Buffer.New(68);
+    Fill(ref longPad2, 65);
+    longPad2[65] = 66;
+    longPad2[66] = 61;
+    longPad2[67] = 61;
+    if (!DirectBadPadding(in longPad2)) { return false; }
+    mut buffer lengthBad = Buffer.New(67);
+    Fill(ref lengthBad, 65);
+    mut buffer dest = Buffer.New(64);
+    Fill(ref dest, 81);
+    if (Buffer.Base64Decode(in lengthBad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    Fill(ref dest, 81);
+    if (Base64.TryDecode(in lengthBad, ref dest) != -1 || !Filled(in dest, 81)) { return false; }
+    buffer oddSmall = Bytes.FromString("abc");
+    mut buffer oddDest = Buffer.New(8);
+    Fill(ref oddDest, 81);
+    if (Buffer.HexDecode(in oddSmall, ref oddDest) != -1 || !Filled(in oddDest, 81)) { return false; }
+    Fill(ref oddDest, 81);
+    if (Hex.TryDecode(in oddSmall, ref oddDest) != -1 || !Filled(in oddDest, 81)) { return false; }
+    mut buffer oddLarge = Buffer.New(65);
+    Fill(ref oddLarge, 97);
+    Fill(ref oddDest, 81);
+    if (Buffer.HexDecode(in oddLarge, ref oddDest) != -1 || !Filled(in oddDest, 81)) { return false; }
+    return true;
+}
+
+private bool DirectCodecSizes() {
+    if (!DirectBase64Case(0) || !DirectBase64Case(1) || !DirectBase64Case(2) ||
+        !DirectBase64Case(3) || !DirectBase64Case(63) || !DirectBase64Case(64) ||
+        !DirectBase64Case(65) || !DirectBase64Case(66) || !DirectBase64Case(79) ||
+        !DirectBase64Case(80) || !DirectBase64Case(127) || !DirectBase64Case(128) ||
+        !DirectBase64Case(129) || !DirectBase64Case(130) || !DirectBase64Case(255) ||
+        !DirectBase64Case(256) || !DirectBase64Case(4080) || !DirectBase64Case(8176)) { return false; }
+    if (!DirectHexCase(0) || !DirectHexCase(1) || !DirectHexCase(2) ||
+        !DirectHexCase(3) || !DirectHexCase(31) || !DirectHexCase(32) ||
+        !DirectHexCase(63) || !DirectHexCase(64) || !DirectHexCase(65) ||
+        !DirectHexCase(66) || !DirectHexCase(79) || !DirectHexCase(80) ||
+        !DirectHexCase(127) || !DirectHexCase(128) || !DirectHexCase(129) ||
+        !DirectHexCase(130) || !DirectHexCase(255) || !DirectHexCase(256) ||
+        !DirectHexCase(4080) || !DirectHexCase(8176)) { return false; }
+    return true;
+}
+
+private bool DirectInvalidCases() {
+    mut buffer source = Buffer.New(96);
+    mut i32 i = 0;
+    while (i < 96) {
+        source[i] = (i * 29 + 7) & 255;
+        i += 1;
+    }
+    buffer b64 = Base64.Encode(in source);
+    if (!DirectInvalidBase64(in b64, 0) ||
+        !DirectInvalidBase64(in b64, Buffer.Length(in b64) / 2) ||
+        !DirectInvalidBase64(in b64, Buffer.Length(in b64) - 1)) { return false; }
+    buffer hx = Hex.Encode(in source);
+    if (!DirectInvalidHex(in hx, 0) ||
+        !DirectInvalidHex(in hx, Buffer.Length(in hx) / 2) ||
+        !DirectInvalidHex(in hx, Buffer.Length(in hx) - 1)) { return false; }
+    if (!Base64Roundtrip("abc") || !HexRoundtrip("abc")) { return false; }
+    return true;
+}
+
 private bool ComparePattern(i32 size) {
     mut buffer a = Buffer.New(size);
     mut buffer b = Buffer.New(size);
@@ -663,5 +942,11 @@ public i32 Main() {
         VarInt.Size(72057594037927935) != 8 || VarInt.Size(72057594037927936) != 9 ||
         VarInt.Size(9223372036854775807) != 9 || VarInt.Size(9223372036854775808) != 10 ||
         VarInt.Size(0xffffffffffffffff) != 10) { return 65; }
+    if (!DirectCodecEdges()) { return 68; }
+    if (!DirectCodecSizes()) { return 69; }
+    if (!DirectInvalidCases()) { return 70; }
+    if (!CodecRoundtripSize(255) || !CodecRoundtripSize(256) ||
+        !CodecRoundtripSize(257) || !CodecRoundtripSize(4080) ||
+        !CodecRoundtripSize(8176)) { return 71; }
     return 0;
 }

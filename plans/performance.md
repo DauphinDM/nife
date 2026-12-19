@@ -1437,3 +1437,29 @@ Pass 55 changes:
 ## Next targets (pass 56)
 
 Evaluate native large-path Base64/Hex encode/decode kernels, then canonical loop-induction bounds proofs or SIB indexed addressing, and broader allocator/media reuse or output formatting/buffering candidates recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 56 results (native Base64/Hex codec kernels)
+
+Combined pass 56-58 controlled comparison of pass 55 baseline `p56-base` vs candidate `p56-58-cand` (each with own staged libraries, 7 runs after 2 warmups; examples compiled from current source for both): all outputs matched, full aggregate median runtime 585.439 -> 557.535 ms (-4.8%), total executable bytes 220,808 -> 215,544 B (-5,264 B). Codec gains: `base64` 26.203 -> 14.039 ms (-46.4%; binary 9,672 -> 7,720 B), `hex` 19.195 -> 10.960 ms (-42.9%; binary 5,224 -> 4,312 B). Small codec paths stayed within noise (`smallencode` -1.8%, `smalldecode` -1.3%) and shrank binaries.
+
+Pass 56 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`, `src/codegen/x64.{h,cpp}`: add `Buffer.Base64Encode`, `Buffer.HexEncode`, `Buffer.Base64Decode`, `Buffer.HexDecode` with full all-length validation/contracts and stack encode/decode maps; add minimal `movLoadIndexed8` SIB encoder for map lookups. Decode helpers use exact validation order (`len==0`, modulo/odd, padding, capacity, `$Buffer.IsBase64`/`$Buffer.IsHex`, padding bits) and no destination writes on failure; encode helpers validate 64-bit capacity and return false unchanged on short result. Only volatile GPRs, aligned frames with Windows shadow space around validator calls.
+- `lib/Base64.nife`, `lib/Hex.nife`: keep small paths (`EncodeSmall`/`DecodeSmall`, Hex small encode/decode) unchanged and delegate large paths to helpers; remove dead large maps/loops.
+- `tests/libraries/binary.nife`, `tests/cases/codec_oracle.nife`, `tests/run_tests.py`: add direct helper/large boundary/padding/capacity/sentinel tests, LCG oracle lengths 0..160, and Linux PROT_NONE codec page guard. Full non-GPU CTest 10/10 and Linux/Windows library tests passed.
+
+## Pass 57 results (example pixel/audio loops)
+
+- `examples/landscape.nife`: direct `Buffer.Read32`/`Write32` row loops for Sky/Lake replacing ~391k Graphics pixel validation calls, and literal-scale `Mix` helpers (`Mix96/120/162/168/256/60000`) removing runtime divisions. Same-compiler source comparison: landscape 9.453 -> 6.93 ms (~-27%); BMP hash exact (`bed931cd...`, 1,440,054 B).
+- `examples/tone.nife`: fixed-rate `Note` constants (44100/22050/441/43659) enabling magic-number division and two-sample packed writes with exact Audio.SetSample clamping; tone 2.297 -> 1.304 ms (-43.2%); WAV hash exact (`078861f3...`, 132,344 B).
+- `examples/terrain.nife`: direct row pixel writes; PPM hash exact (`e345a379...`, 172,815 B); source-level gain small (~0.7%).
+
+## Pass 58 results (Path extension scan and exact reciprocal scaling)
+
+- `lib/Path.nife`: `ExtensionStart` last-byte check uses `Str.LastByte(path, length - 1, length, 46, 46) >= 0`, removing a full scalar `Str.ByteAt` scan (~one third of Path helper instructions). Combined `path` 18.149 -> 10.730 ms (-40.9%; earlier 9-run 18.102 -> 10.506 ms -42.0%); binary +32 B; all edge tests exact.
+- `lib/Noise.nife`, `lib/Random.nife`: replace exact `/ 9007199254740992.0` with `* 1.1102230246251565e-16` (`2^-53` bits `0x3CA0000000000000`), removing ~1.38M `divsd` ops in terrain; combined terrain -2.9% (17.504 -> 16.995 ms); bit-exact `F64.Bits` tests added for Value2D/Random.Unit.
+- Tests: Path edge cases in `text.nife`, exact reciprocal/Noise/Random bits in `math.nife`; Linux/Windows/Wine tests passed.
+
+## Next targets (pass 59)
+
+Evaluate compact JSON delimiter fast paths, two-digit `Numbers.FormatI64` formatting, codegen SIB indexed addressing/loop-induction bounds proofs and immediate multiply strength reduction/R15 register allocation, and allocator uninitialized/internal buffer reuse recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

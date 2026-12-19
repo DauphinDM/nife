@@ -357,6 +357,26 @@ public i32 Main() {
         Path.ExtensionStart("C:/dir\\sub/file.tar.gz") != 19) { return 84; }
     if (Path.FileNameStart("dir\\sub/") != 8 || Path.DirectoryLength("dir\\sub/") != 7 ||
         Path.ExtensionStart("dir\\sub/") != -1) { return 85; }
+    if (Path.FileNameStart(".") != 0 || Path.DirectoryLength(".") != 0 ||
+        Path.ExtensionStart(".") != -1) { return 101; }
+    if (Path.FileNameStart("..") != 0 || Path.DirectoryLength("..") != 0 ||
+        Path.ExtensionStart("..") != -1) { return 102; }
+    if (Path.FileNameStart("a.b.") != 0 || Path.DirectoryLength("a.b.") != 0 ||
+        Path.ExtensionStart("a.b.") != -1) { return 103; }
+    if (Path.FileNameStart("C:/") != 3 || Path.DirectoryLength("C:/") != 3 ||
+        Path.ExtensionStart("C:/") != -1) { return 104; }
+    if (Path.FileNameStart("a/b\\c.d") != 4 || Path.DirectoryLength("a/b\\c.d") != 3 ||
+        Path.ExtensionStart("a/b\\c.d") != 5) { return 105; }
+    if (Path.FileNameStart("C:/dir\\sub/file.") != 11 || Path.DirectoryLength("C:/dir\\sub/file.") != 10 ||
+        Path.ExtensionStart("C:/dir\\sub/file.") != -1) { return 106; }
+    if (Path.FileNameStart("dir\\sub/.env") != 8 || Path.DirectoryLength("dir\\sub/.env") != 7 ||
+        Path.ExtensionStart("dir\\sub/.env") != -1) { return 107; }
+    str longDotPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.alpha.";
+    str longBinPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.bin";
+    if (Path.FileNameStart(longDotPath) != 73 || Path.DirectoryLength(longDotPath) != 72 ||
+        Path.ExtensionStart(longDotPath) != -1) { return 108; }
+    if (Path.FileNameStart(longBinPath) != 73 || Path.DirectoryLength(longBinPath) != 72 ||
+        Path.ExtensionStart(longBinPath) != 87) { return 109; }
     if (!Path.IsAbsolute("C:/") || Path.IsAbsolute("C:") || !Path.IsAbsolute("/") || !Path.IsAbsolute("///") ||
         Path.IsAbsolute("x//y") || Path.IsAbsolute("dir/") || Path.IsAbsolute("a.") || Path.IsAbsolute(".env") ||
         Path.IsAbsolute("a.b/.env") || Path.IsAbsolute("a\\b/c") ||

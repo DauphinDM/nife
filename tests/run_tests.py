@@ -1431,6 +1431,261 @@ public i32 Main() {
             libc.munmap(addr, size)
 
 
+def check_codec_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    source = temp_root / "guard_codec.nife"
+    source.write_text("""using std;
+extern("libc.so.6", "msvcrt.dll") i32 mprotect(u64 address, u64 size, i32 prot);
+
+private unsafe u64 ReservePages() {
+    buffer pages = Buffer.New(16384);
+    return Buffer.Pointer(in pages);
+}
+
+private void FillAll(ref buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = value;
+        i += 1;
+    }
+}
+
+private unsafe bool GuardBase64DecodeSource(i32 length) {
+    u64 base = ReservePages();
+    mut buffer source = Buffer.New(length);
+    if (base == 0 || Buffer.Pointer(in source) != base) { return false; }
+    if (mprotect(base + (length as u64), 4096, 0) != 0) { return false; }
+    FillAll(ref source, 65);
+    i32 full = length / 4 * 3;
+    mut buffer dest = Buffer.New(full);
+    mut bool ok = true;
+    if (Buffer.Base64Decode(in source, ref dest) != full ||
+        dest[0] != 0 || dest[full - 1] != 0) { ok = false; }
+    if (ok) {
+        source[length - 1] = 61;
+        if (Buffer.Base64Decode(in source, ref dest) != full - 1 ||
+            dest[0] != 0 || dest[full - 2] != 0) { ok = false; }
+    }
+    if (ok) {
+        source[length - 2] = 61;
+        if (Buffer.Base64Decode(in source, ref dest) != full - 2 ||
+            dest[0] != 0 || dest[full - 3] != 0) { ok = false; }
+    }
+    if (ok) {
+        FillAll(ref source, 65);
+        source[length - 1] = 42;
+        FillAll(ref dest, 81);
+        if (Buffer.Base64Decode(in source, ref dest) != -1 ||
+            dest[0] != 81 || dest[full - 1] != 81) { ok = false; }
+    }
+    if (ok) {
+        FillAll(ref source, 65);
+        source[length - 3] = 66;
+        source[length - 2] = 61;
+        source[length - 1] = 61;
+        FillAll(ref dest, 81);
+        if (Buffer.Base64Decode(in source, ref dest) != -1 ||
+            dest[0] != 81 || dest[full - 1] != 81) { ok = false; }
+    }
+    if (mprotect(base + (length as u64), 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardHexDecodeSource(i32 length) {
+    u64 base = ReservePages();
+    mut buffer source = Buffer.New(length);
+    if (base == 0 || Buffer.Pointer(in source) != base) { return false; }
+    if (mprotect(base + (length as u64), 4096, 0) != 0) { return false; }
+    mut i32 i = 0;
+    while (i < length) {
+        source[i] = (i % 2) == 0 ? 65 : 97;
+        i += 1;
+    }
+    i32 half = length / 2;
+    mut buffer dest = Buffer.New(half);
+    mut bool ok = Buffer.HexDecode(in source, ref dest) == half &&
+        dest[0] == 170 && dest[half - 1] == 170;
+    if (ok) {
+        source[0] = 122;
+        FillAll(ref dest, 81);
+        if (Buffer.HexDecode(in source, ref dest) != -1 ||
+            dest[0] != 81 || dest[half - 1] != 81) { ok = false; }
+    }
+    if (ok) {
+        source[0] = 65;
+        source[half] = 122;
+        FillAll(ref dest, 81);
+        if (Buffer.HexDecode(in source, ref dest) != -1 ||
+            dest[0] != 81 || dest[half - 1] != 81) { ok = false; }
+    }
+    if (ok) {
+        source[half] = 97;
+        source[length - 1] = 122;
+        FillAll(ref dest, 81);
+        if (Buffer.HexDecode(in source, ref dest) != -1 ||
+            dest[0] != 81 || dest[half - 1] != 81) { ok = false; }
+    }
+    if (mprotect(base + (length as u64), 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardBase64DecodeDest() {
+    u64 base = ReservePages();
+    mut buffer dest = Buffer.New(4080);
+    if (base == 0 || Buffer.Pointer(in dest) != base) { return false; }
+    if (mprotect(base + 4080, 4096, 0) != 0) { return false; }
+    mut buffer input = Buffer.New(5440);
+    FillAll(ref input, 65);
+    mut bool ok = Buffer.Base64Decode(in input, ref dest) == 4080 &&
+        dest[0] == 0 && dest[4079] == 0;
+    if (ok) {
+        mut buffer tooLong = Buffer.New(5444);
+        FillAll(ref tooLong, 65);
+        dest[0] = 81;
+        dest[4079] = 82;
+        if (Buffer.Base64Decode(in tooLong, ref dest) != -1 ||
+            dest[0] != 81 || dest[4079] != 82) { ok = false; }
+    }
+    if (mprotect(base + 4080, 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardHexDecodeDest() {
+    u64 base = ReservePages();
+    mut buffer dest = Buffer.New(4080);
+    if (base == 0 || Buffer.Pointer(in dest) != base) { return false; }
+    if (mprotect(base + 4080, 4096, 0) != 0) { return false; }
+    mut buffer input = Buffer.New(8160);
+    FillAll(ref input, 48);
+    mut bool ok = Buffer.HexDecode(in input, ref dest) == 4080 &&
+        dest[0] == 0 && dest[4079] == 0;
+    if (ok) {
+        mut buffer tooLong = Buffer.New(8164);
+        FillAll(ref tooLong, 48);
+        dest[0] = 81;
+        dest[4079] = 82;
+        if (Buffer.HexDecode(in tooLong, ref dest) != -1 ||
+            dest[0] != 81 || dest[4079] != 82) { ok = false; }
+    }
+    if (mprotect(base + 4080, 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardBase64EncodeDest() {
+    u64 base = ReservePages();
+    mut buffer result = Buffer.New(4080);
+    if (base == 0 || Buffer.Pointer(in result) != base) { return false; }
+    if (mprotect(base + 4080, 4096, 0) != 0) { return false; }
+    mut buffer source = Buffer.New(3060);
+    FillAll(ref source, 0);
+    mut bool ok = Buffer.Base64Encode(in source, ref result) &&
+        Buffer.Length(in result) == 4080 && result[0] == 65 && result[4079] == 65;
+    if (ok) {
+        mut buffer tooLong = Buffer.New(3063);
+        FillAll(ref tooLong, 7);
+        result[0] = 17;
+        result[4079] = 34;
+        if (Buffer.Base64Encode(in tooLong, ref result) ||
+            result[0] != 17 || result[4079] != 34) { ok = false; }
+    }
+    if (mprotect(base + 4080, 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardHexEncodeDest() {
+    u64 base = ReservePages();
+    mut buffer result = Buffer.New(4080);
+    if (base == 0 || Buffer.Pointer(in result) != base) { return false; }
+    if (mprotect(base + 4080, 4096, 0) != 0) { return false; }
+    mut buffer source = Buffer.New(2040);
+    FillAll(ref source, 165);
+    mut bool ok = Buffer.HexEncode(in source, ref result) &&
+        Buffer.Length(in result) == 4080 && result[0] == 97 && result[1] == 53 &&
+        result[4078] == 97 && result[4079] == 53;
+    if (ok) {
+        mut buffer tooLong = Buffer.New(2041);
+        FillAll(ref tooLong, 7);
+        result[0] = 17;
+        result[4079] = 34;
+        if (Buffer.HexEncode(in tooLong, ref result) ||
+            result[0] != 17 || result[4079] != 34) { ok = false; }
+    }
+    if (mprotect(base + 4080, 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardBase64EncodeSource(i32 length) {
+    u64 base = ReservePages();
+    mut buffer source = Buffer.New(length);
+    if (base == 0 || Buffer.Pointer(in source) != base) { return false; }
+    if (mprotect(base + (length as u64), 4096, 0) != 0) { return false; }
+    mut i32 i = 0;
+    while (i < length) {
+        source[i] = (i * 13 + 7) & 255;
+        i += 1;
+    }
+    i32 expected = (length + 2) / 3 * 4;
+    mut buffer result = Buffer.New(expected);
+    mut bool ok = Buffer.Base64Encode(in source, ref result) &&
+        Buffer.Length(in result) == expected &&
+        result[0] >= 43 && result[expected - 1] >= 43;
+    if (mprotect(base + (length as u64), 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+private unsafe bool GuardHexEncodeSource(i32 length) {
+    u64 base = ReservePages();
+    mut buffer source = Buffer.New(length);
+    if (base == 0 || Buffer.Pointer(in source) != base) { return false; }
+    if (mprotect(base + (length as u64), 4096, 0) != 0) { return false; }
+    mut i32 i = 0;
+    while (i < length) {
+        source[i] = (i * 17 + 5) & 255;
+        i += 1;
+    }
+    i32 expected = length * 2;
+    mut buffer result = Buffer.New(expected);
+    mut bool ok = Buffer.HexEncode(in source, ref result) &&
+        Buffer.Length(in result) == expected &&
+        result[0] >= 48 && result[expected - 1] >= 48;
+    if (mprotect(base + (length as u64), 4096, 3) != 0) { return false; }
+    return ok;
+}
+
+public i32 Main() {
+    unsafe {
+        if (!GuardBase64DecodeSource(4080)) { return 1; }
+        if (!GuardBase64DecodeSource(8176)) { return 2; }
+        if (!GuardBase64DecodeSource(12272)) { return 3; }
+        if (!GuardHexDecodeSource(4080)) { return 4; }
+        if (!GuardHexDecodeSource(8176)) { return 5; }
+        if (!GuardHexDecodeSource(12272)) { return 6; }
+        if (!GuardBase64DecodeDest()) { return 7; }
+        if (!GuardHexDecodeDest()) { return 8; }
+        if (!GuardBase64EncodeDest()) { return 9; }
+        if (!GuardHexEncodeDest()) { return 10; }
+        if (!GuardBase64EncodeSource(4080)) { return 11; }
+        if (!GuardBase64EncodeSource(8176)) { return 12; }
+        if (!GuardBase64EncodeSource(12272)) { return 13; }
+        if (!GuardHexEncodeSource(4080)) { return 14; }
+        if (!GuardHexEncodeSource(8176)) { return 15; }
+        if (!GuardHexEncodeSource(12272)) { return 16; }
+    }
+    return 0;
+}
+""", encoding="utf-8")
+    exe = temp_root / "guard_codec"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"codec guard page test: compile failed: {comp.stderr[:500]}"
+    result = run([str(exe)], 30)
+    if result.returncode != 0:
+        return 0, f"codec guard page test: exit {result.returncode}: {result.stderr[:500]}"
+    return 1, None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -1553,6 +1808,7 @@ def main() -> int:
         check_reverse_scan_page_guard,
         check_csv_page_guard,
         check_trim_space_page_guard,
+        check_codec_page_guard,
     ):
         guard_passed, guard_failure = guard_check(nifec, temp_root)
         if guard_failure is not None:

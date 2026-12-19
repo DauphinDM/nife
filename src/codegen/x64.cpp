@@ -242,6 +242,23 @@ void Assembler::movLoad8(Reg dst, Reg base, std::int32_t disp) {
     modrmMem(regNum(dst), base, disp);
 }
 
+void Assembler::movLoadIndexed8(Reg dst, Reg base, std::int32_t disp, Reg index) {
+    const int d = regNum(dst);
+    const int b = regNum(base);
+    const int i = regNum(index);
+    if ((i & 7) == 4) throw std::runtime_error("x64 SIB index cannot be RSP");
+    rex(false, (d & 8) != 0, (i & 8) != 0, (b & 8) != 0);
+    u8(0x0F);
+    u8(0xB6);
+    int mod = 2;
+    if (disp == 0 && (b & 7) != 5) mod = 0;
+    else if (disp >= -128 && disp <= 127) mod = 1;
+    u8(static_cast<std::uint8_t>((mod << 6) | ((d & 7) << 3) | 4));
+    u8(static_cast<std::uint8_t>(((i & 7) << 3) | (b & 7)));
+    if (mod == 1) u8(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
+    else if (mod == 2) u32(static_cast<std::uint32_t>(disp));
+}
+
 void Assembler::movStore8(Reg src, Reg base, std::int32_t disp) {
     const int s = regNum(src);
     if (s >= 4 && s < 8 && regNum(base) < 8) u8(0x40);

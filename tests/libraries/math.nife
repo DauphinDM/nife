@@ -100,6 +100,14 @@ public i32 Main() {
         if (!Random.Range(ref state, -2147483648, 2147483647, ref value) || value == 2147483647) { return 16; }
         i += 1;
     }
+    mut u64 unitState = 0;
+    if (F64.Bits(Random.Unit(ref unitState)) != 0x3FEC4415072F63B9 || unitState != 0x9E3779B97F4A7C15) { return 51; }
+    unitState = 0xFFFFFFFFFFFFFFFF;
+    if (F64.Bits(Random.Unit(ref unitState)) != 0x3FEC9B2E2EE36CA5 || unitState != 0x9E3779B97F4A7C14) { return 52; }
+    unitState = 12345678901234567890;
+    if (F64.Bits(Random.Unit(ref unitState)) != 0x3FEF2B3A8C6AD5FA || unitState != 0x498C23466A6986E7) { return 53; }
+    unitState = 0x8000000000000000;
+    if (F64.Bits(Random.Unit(ref unitState)) != 0x3FD207B02884AA7C || unitState != 0x1E3779B97F4A7C15) { return 54; }
 
     mut buffer data = Buffer.New(12);
     Buffer.Write32(ref data, 0, 2000000001);
@@ -193,6 +201,13 @@ public i32 Main() {
     if (!Near(Noise.Fbm2D(8, -0.5, 1.0, 2), (2.0 * a + b) / 3.0)) { return 24; }
     if (!IsNaN(Noise.Fbm2D(1, 0.0, 0.0, 25)) || !IsNaN(Noise.Value2D(1, 1e100, 0.0))) { return 25; }
     if (!Near(Noise.Value2D(7, -1e-9, 0.3), Noise.Value2D(7, 1e-9, 0.3))) { return 26; }
+    if (F64.Bits(1.1102230246251565e-16) != 0x3CA0000000000000) { return 55; }
+    if (F64.Bits(Noise.Value2D(8, -0.5, 1.0)) != 0x3FC672C362E75E6C) { return 56; }
+    if (F64.Bits(Noise.Value2D(9, -1.0, 2.0)) != 0x3FE621E5D8D9E720) { return 57; }
+    if (F64.Bits(Noise.Value2D(0, 0.0, 0.0)) != 0x0000000000000000) { return 58; }
+    if (F64.Bits(Noise.Value2D(1, 0.0, 0.0)) != 0x3FD5A485874402C0) { return 59; }
+    if (F64.Bits(Noise.Value2D(42, 3.25, -7.5)) != 0x3FD90D4399A2D892) { return 60; }
+    if (F64.Bits(Noise.Value2D(0xFFFFFFFFFFFFFFFF, -1.0, -1.0)) != 0x3FD7AA73377EE504) { return 61; }
 
     if (Easing.SmoothStep(0.25) != 0.15625 || Easing.InCubic(-0.2) != 0.0) { return 27; }
     if (Easing.OutCubic(0.5) != 0.875 || Easing.InOutCubic(0.75) != 0.9375) { return 28; }

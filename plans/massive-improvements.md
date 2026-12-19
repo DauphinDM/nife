@@ -76,4 +76,7 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 - Pass 53 landed native `Buffer.CsvCount`/`Buffer.CsvField` scanners and delegated `Csv.CountBytes`/`FieldBytes`; `csv` 22.09 -> 12.34 ms (-44.1%), executable -784 B, aggregate 632.8 -> 617.6 ms (-2.4%), outputs matched; full CTest 10/10.
 - Pass 54 landed codegen known-length/duplicate bounds-check elision, expression bounds and negative-literal folding with full call barriers and effectful-loop proof suspension; `hex` -7.2%, `base64` -7.7%, `crc32` -5.1%, `audio` -6.2%, `jsonstr` -5.6%, aggregate -0.9% to -1.1%, bytes -2,240 B; CTest 10/10.
 - Pass 55 landed native SSE2 `Buffer.SkipSpace`/`Buffer.TrimEndSpace` and `Text.Trim` delegation; `trim` 28.68 -> 4.44 ms (-84.5%), aggregate 618.5 -> 589.2 ms (-4.7%), outputs matched; full CTest 10/10.
-- Remaining top items: native Base64/Hex codec kernels, loop-induction bounds proofs/SIB addressing, and broader allocator/media reuse recorded below.
+- Pass 56 landed native Base64/Hex codec large-path helpers and SIB byte map loads; `base64` 26.20 -> 14.04 ms (-46.4%), `hex` 19.20 -> 10.96 ms (-42.9%), small paths preserved.
+- Pass 57 landed direct pixel/audio loops and literal-scale `Mix` in examples; landscape ~-27%, tone -43.2%, artifacts byte-identical.
+- Pass 58 landed Path `ExtensionStart` reverse scan and exact `2^-53` reciprocal in Noise/Random; `path` 18.15 -> 10.73 ms (-40.9%), terrain -2.9%, exact bits verified. Combined suite 585.4 -> 557.5 ms (-4.8%), bytes -5,264 B; CTest 10/10.
+- Remaining top items: compact JSON delimiters, two-digit I64 formatting, SIB indexed codegen/loop-induction bounds, immediate multiply strength reduction/R15 register, and allocator/media reuse recorded below.
