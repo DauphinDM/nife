@@ -512,6 +512,23 @@ void Assembler::movdXmm(Reg src, unsigned xmm) {
     u8(static_cast<std::uint8_t>(0xC0 | ((xmm & 7) << 3) | (srcNum & 7)));
 }
 
+void Assembler::packedReg(std::uint8_t opcode, unsigned dst, unsigned src) {
+    u8(0x66);
+    rex(false, (dst & 8) != 0, false, (src & 8) != 0);
+    u8(0x0F);
+    u8(opcode);
+    modrmReg(dst, src);
+}
+
+void Assembler::movdFromXmm(Reg dst, unsigned xmm) { packedReg(0x7E, xmm, regNum(dst)); }
+void Assembler::punpcklbwXmm(unsigned dst, unsigned src) { packedReg(0x60, dst, src); }
+void Assembler::punpckhbwXmm(unsigned dst, unsigned src) { packedReg(0x68, dst, src); }
+void Assembler::paddwXmm(unsigned dst, unsigned src) { packedReg(0xFD, dst, src); }
+void Assembler::padddXmm(unsigned dst, unsigned src) { packedReg(0xFE, dst, src); }
+void Assembler::porXmm(unsigned dst, unsigned src) { packedReg(0xEB, dst, src); }
+void Assembler::psadbwXmm(unsigned dst, unsigned src) { packedReg(0xF6, dst, src); }
+void Assembler::pmaddwdXmm(unsigned dst, unsigned src) { packedReg(0xF5, dst, src); }
+
 void Assembler::pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm) {
     u8(0x66);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));

@@ -40,37 +40,11 @@ public i32 Count(in buffer data) {
     mut i32 scalar = 0;
     mut i32 offset = 0;
     mut i32 count = 0;
-    while (size - offset >= 64) {
-        i32 m0 = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4) |
-            Buffer.Read32(in data, offset + 8) | Buffer.Read32(in data, offset + 12);
-        i32 m1 = Buffer.Read32(in data, offset + 16) | Buffer.Read32(in data, offset + 20) |
-            Buffer.Read32(in data, offset + 24) | Buffer.Read32(in data, offset + 28);
-        i32 m2 = Buffer.Read32(in data, offset + 32) | Buffer.Read32(in data, offset + 36) |
-            Buffer.Read32(in data, offset + 40) | Buffer.Read32(in data, offset + 44);
-        i32 m3 = Buffer.Read32(in data, offset + 48) | Buffer.Read32(in data, offset + 52) |
-            Buffer.Read32(in data, offset + 56) | Buffer.Read32(in data, offset + 60);
-        i32 m = m0 | m1 | m2 | m3;
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 64;
-        count += 64;
-    }
-    while (size - offset >= 16) {
-        i32 m = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4) |
-            Buffer.Read32(in data, offset + 8) | Buffer.Read32(in data, offset + 12);
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 16;
-        count += 16;
-    }
-    while (size - offset >= 8) {
-        i32 m = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4);
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 8;
-        count += 8;
-    }
     while (offset < size) {
         if (data[offset] < 128) {
-            offset += 1;
-            count += 1;
+            i32 end = Buffer.AsciiEnd(in data, offset + 1);
+            count += end - offset;
+            offset = end;
             continue;
         }
         i32 width = DecodeAt(in data, size, offset, ref scalar);
@@ -85,33 +59,9 @@ public bool Validate(in buffer data) {
     i32 size = Buffer.Length(in data);
     mut i32 scalar = 0;
     mut i32 offset = 0;
-    while (size - offset >= 64) {
-        i32 m0 = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4) |
-            Buffer.Read32(in data, offset + 8) | Buffer.Read32(in data, offset + 12);
-        i32 m1 = Buffer.Read32(in data, offset + 16) | Buffer.Read32(in data, offset + 20) |
-            Buffer.Read32(in data, offset + 24) | Buffer.Read32(in data, offset + 28);
-        i32 m2 = Buffer.Read32(in data, offset + 32) | Buffer.Read32(in data, offset + 36) |
-            Buffer.Read32(in data, offset + 40) | Buffer.Read32(in data, offset + 44);
-        i32 m3 = Buffer.Read32(in data, offset + 48) | Buffer.Read32(in data, offset + 52) |
-            Buffer.Read32(in data, offset + 56) | Buffer.Read32(in data, offset + 60);
-        i32 m = m0 | m1 | m2 | m3;
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 64;
-    }
-    while (size - offset >= 16) {
-        i32 m = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4) |
-            Buffer.Read32(in data, offset + 8) | Buffer.Read32(in data, offset + 12);
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 16;
-    }
-    while (size - offset >= 8) {
-        i32 m = Buffer.Read32(in data, offset) | Buffer.Read32(in data, offset + 4);
-        if ((m & 0x7F7F7F7F) != m) { break; }
-        offset += 8;
-    }
     while (offset < size) {
         if (data[offset] < 128) {
-            offset += 1;
+            offset = Buffer.AsciiEnd(in data, offset + 1);
             continue;
         }
         i32 width = DecodeAt(in data, size, offset, ref scalar);

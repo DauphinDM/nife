@@ -55,7 +55,7 @@ This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shad
 
 ## Performance
 
-Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused boolean and ternary branches, bounded inlining of small pure single-return user functions, function-wide register placement for hot value-only loop locals, inline buffer access with one shared cold bounds-failure stub per function and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, SSE2 16-byte page-safe string length/equality/case-fold scans and first-byte search scanning, SSE2 16-byte `Str.ToBuffer` copies, allocation-free decimal integer parsing, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A small-buffer free-list allocator reuses dropped buffers and avoids `mmap`/`munmap` syscalls in allocation-heavy code; shared libraries guard the free list with a spinlock. Libraries avoid repeated string rescans, scan `Path` components and extensions over one buffer conversion, specialize `Endian` 16/32/64-bit reads and writes with 32-bit buffer loads/stores and byte swaps, validate JSON literals/numbers/UTF-8 in one pass with word-wise literal checks, 4-byte plain-ASCII string skipping, and single-read number digits, inline scalar fast paths inside containers, 16-space runs, and 16-byte trailing-space skipping, use page-safe SSE2 16-byte `Str.StartsWith`/`EndsWith` compares, zero-copy `Str.Find` and `Buffer.Find` paths in `Text` (search uses SSE2 first-byte scans), expose buffer-only `Glob.MatchesBytes`, scan CSV field counts and extract fields with separate quoted/unquoted single-read loops (capturing delimiter bytes instead of re-reading row bytes) and no dummy allocations, scan INI lines with SWAR newline/CR skipping and inline section/key trimming, search strings without length rescans, compare buffers and copy or move ranges with 16-byte SSE2 blocks, 8-byte words, and byte tails (reused by `Text.Replace`/`Trim`, `Ini.GetBytes`, and `Wav` payloads while `Text.Replace` scans with zero-copy `Buffer.Find`), and fold/compare strings case-insensitively with SSE2 without copies, add validated/buffer-key JSON lookup entry points, compare 4-byte plain-ASCII JSON keys by word, inline URL hex nibble encode/decode arithmetic, encode large Hex 4 input bytes to 8 characters with a nibble map and two 32-bit stores, encode small Base64 with inline ASCII arithmetic and large payloads in two-group 32-bit batches, validate Base64/Hex in 8-character groups, decode large Base64 with grouped reads and overlapping 32-bit writes plus inline small-path arithmetic, format decimal integers with power-of-ten digit-count branches and one division per digit, size `VarInt` encodings with a 1–10-byte threshold tree, inline pixel bounds checks, axis-aligned line paths, incremental quotient/remainder diagonal line strokes, and 4-pixel unrolled span writes in `Graphics`, validate ASCII UTF-8 buffers with merged 64-byte, 16-byte, and 8-byte word checks, process Adler-32 in 4096-byte deferred-modulo chunks with 16-byte unrolled reads, build eight 256-entry reflected CRC-32 tables for buffers of at least 1024 bytes and consume eight bytes per lookup round, with byte-table/bitwise fallbacks for shorter inputs, inline lattice mixing and floor/smooth step in `Noise.Value2D`, blend `Color` channels without helper calls, write canvas/image pixels with overlapping 32-bit PPM loops, 4-pixel packed PPM encode/decode, row-copy `Image.Crop` via SSE2 `Buffer.Copy`, two-pair `Image.FlipHorizontal` swaps, an exact integer-scale byte-stride path in `Image.Resize`, and copy `Graphics.SaveBmp` canvases with `Buffer.Copy`, use insertion sort for small `Sort` counts and three-pass 11-bit LSD radix sort for large counts with a heapsort fallback near the maximum count, unroll `Statistics` MinMax/Mean/Variance loops four values per iteration, replace modulo with wrap arithmetic in `IntMap` probing and `Queue` head/tail updates, inline malformed-header checks in collection `Put`/`Get`/`Remove`/`Enqueue`/`Peek`/`Dequeue`/`Push`/`Pop`/`Add`/`RemoveAt` paths, read heap children once in `Heap.Pop`, and shift `IntList.RemoveAt` tails with SSE2 `Buffer.Move`, sign-extend packed i16 audio samples with arithmetic shifts, scale under 100% with i32 multiply/divide and two samples per 32-bit read/write, mix saturating packed words, and generate packed `Audio.Square` output with a half-period phase compare, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
+Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused boolean and ternary branches, bounded inlining of small pure single-return user functions, function-wide register placement for hot value-only loop locals, inline buffer access with one shared cold bounds-failure stub per function and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, SSE2 16-byte page-safe string length/equality/case-fold scans and first-byte search scanning, SSE2 16-byte `Str.ToBuffer` copies, allocation-free decimal integer parsing, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A free-list allocator reuses dropped small buffers and retains one medium and one large allocation up to 2.5 MiB, zero-filling every byte exposed by reuse; shared libraries protect cache state with a spinlock. Libraries avoid repeated string rescans, scan `Path` components and extensions over one buffer conversion, specialize `Endian` 16/32/64-bit reads and writes with 32-bit buffer loads/stores and byte swaps, validate JSON literals/numbers/UTF-8 in one pass with word-wise literal checks, 4-byte plain-ASCII string skipping, and single-read number digits, inline scalar fast paths inside containers, 16-space runs, and 16-byte trailing-space skipping, use page-safe SSE2 16-byte `Str.StartsWith`/`EndsWith` compares, zero-copy `Str.Find` and `Buffer.Find` paths in `Text` (search uses SSE2 first-byte scans), expose buffer-only `Glob.MatchesBytes`, scan CSV field counts and extract fields with separate quoted/unquoted single-read loops (capturing delimiter bytes instead of re-reading row bytes), skipping two short comma-delimited fields per 32-bit read, and make no dummy allocations, scan INI lines with SWAR newline/CR skipping and inline section/key trimming, search strings without length rescans, compare buffers and copy or move ranges with 16-byte SSE2 blocks, 8-byte words, and byte tails (reused by `Text.Replace`/`Trim`, `Ini.GetBytes`, and `Wav` payloads while `Text.Replace` scans with zero-copy `Buffer.Find`), and fold/compare strings case-insensitively with SSE2 without copies, add validated/buffer-key JSON lookup entry points, compare 4-byte plain-ASCII JSON keys by word, inline URL hex nibble encode/decode arithmetic, encode large Hex 4 input bytes to 8 characters with a nibble map and two 32-bit stores, encode small Base64 with inline ASCII arithmetic and large payloads in two-group 32-bit batches, validate Base64/Hex prefixes with shared bounded SSE2 range-mask scans, decode large Base64 with grouped reads and overlapping 32-bit writes plus inline small-path arithmetic, format decimal integers with power-of-ten digit-count branches and one division per digit, size `VarInt` encodings with a 1–10-byte threshold tree, inline pixel bounds checks, axis-aligned line paths, incremental quotient/remainder diagonal line strokes, and 4-pixel unrolled span writes in `Graphics`, scan ASCII UTF-8 runs with a bounded SSE2 helper, compute Adler-32 with a native SSE2 prefix/column accumulator, use 4-byte word scans in `Text.Trim`, build eight 256-entry reflected CRC-32 tables for buffers of at least 1024 bytes and consume eight bytes per lookup round, with byte-table/bitwise fallbacks for shorter inputs, inline lattice mixing and floor/smooth step in `Noise.Value2D`, blend `Color` channels without helper calls, write canvas/image pixels with overlapping 32-bit PPM loops, 4-pixel packed PPM encode/decode, row-copy `Image.Crop` via SSE2 `Buffer.Copy`, two-pair `Image.FlipHorizontal` swaps, an exact integer-scale byte-stride path in `Image.Resize`, and copy `Graphics.SaveBmp` canvases with `Buffer.Copy`, use insertion sort for small `Sort` counts and three-pass 11-bit LSD radix sort for large counts with a heapsort fallback near the maximum count, unroll `Statistics` MinMax/Mean loops four values per iteration and compute ordered compensated `Variance` natively with scalar SSE2, replace modulo with wrap arithmetic in `IntMap` probing and `Queue` head/tail updates, inline malformed-header checks in collection `Put`/`Get`/`Remove`/`Enqueue`/`Peek`/`Dequeue`/`Push`/`Pop`/`Add`/`RemoveAt` paths, read heap children once in `Heap.Pop`, and shift `IntList.RemoveAt` tails with SSE2 `Buffer.Move`, sign-extend packed i16 audio samples with arithmetic shifts, scale under 100% with i32 multiply/divide and two samples per 32-bit read/write, mix saturating packed words, and generate packed `Audio.Square` output with a half-period phase compare, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
 
 A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
 
@@ -70,10 +70,10 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 20M integer loop | 39.16 ms | 15.16 ms | -61% |
 | Recursive `Fib(32)` | 16.70 ms | 14.27 ms | -15% |
 | 4M byte writes + reads | 19.57 ms | 10.27 ms | -48% |
-| JSON array validation | 199.57 ms | 19.60 ms | -90% |
-| JSON literal validation | 197.60 ms | 18.77 ms | -91% |
-| Base64 encode + 3 decodes | 359.59 ms | 36.23 ms | -90% |
-| Hex encode + 3 decodes | 223.87 ms | 26.89 ms | -88% |
+| JSON array validation | 199.57 ms | 19.17 ms | -90% |
+| JSON literal validation | 197.60 ms | 19.68 ms | -90% |
+| Base64 encode + 3 decodes | 359.59 ms | 28.98 ms | -92% |
+| Hex encode + 3 decodes | 223.87 ms | 20.73 ms | -91% |
 | 50k glob matches | 545.59 ms | 5.17 ms | -99.1% |
 | 20M `Str.Length` loop | 417.63 ms | 68.89 ms | -84% |
 | Guard-rich 20M loop | 39.23 ms | 11.63 ms | -70% |
@@ -82,40 +82,41 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 3M magic-number 64-bit div/mod | 118.53 ms | 21.90 ms | -82% |
 | 200k `Numbers.FormatI64` calls | 36.27 ms | 9.38 ms | -74% |
 | 200k long string comparisons | 38.42 ms | 9.06 ms | -76% |
-| 200k `Str.ToBuffer` copies of a 124-byte string | 994.05 ms | 5.15 ms | -99.5% |
-| 400k Text prefix/suffix/find ops | 3782.84 ms | 7.06 ms | -99.8% |
-| 200k CSV count + field calls | 1145.41 ms | 49.41 ms | -96% |
+| 200k `Str.ToBuffer` copies of a 124-byte string | 994.05 ms | 4.25 ms | -99.6% |
+| 400k Text prefix/suffix/find ops | 3782.84 ms | 7.68 ms | -99.8% |
+| 200k CSV count + field calls | 1145.41 ms | 23.93 ms | -98% |
 | 50k `DateTime` round trips (11 runs after 3 warmups; `9c667d3`: 11.088 ms) | 25.704 ms | 2.12 ms | -92% |
+| 16x `Text.Trim` on 3x1 MiB mixed whitespace (pass-49 baseline) | 76.92 ms | 29.19 ms | -62% |
 | 200k mixed 16/32/64-bit endian ops | 30.69 ms | 8.95 ms | -71% |
 | 100k long path operations | 729.52 ms | 22.25 ms | -97% |
-| 10x string/number JSON validation | 63.67 ms | 4.72 ms | -93% |
-| JSON key lookup (`TryGetValidBytes`, pass-45 baseline) | 14.97 ms | 9.77 ms | -35% |
+| 10x string/number JSON validation | 63.67 ms | 5.08 ms | -92% |
+| JSON key lookup (`TryGetValidBytes`, pass-45 baseline) | 14.97 ms | 10.12 ms | -32% |
 | 200x URL encode + decode of 2 KiB | 19.37 ms | 3.81 ms | -80% |
 | 400x lookup in 6 KiB INI config | 22.55 ms | 4.00 ms | -82% |
 | 200k VarInt write+read cycles | 17.66 ms | 6.58 ms | -63% |
 | 100k 240-byte case-insensitive compares | 1364.44 ms | 3.87 ms | -99.7% |
-| 100 1MB buffer comparisons | 458.57 ms | 8.60 ms | -98% |
+| 100 1MB buffer comparisons | 458.57 ms | 6.94 ms | -98% |
 | 30x (1 MiB copy + 1 MiB move) | 237.33 ms | 4.35 ms | -98% |
 | 300k decimal i64 parses | 56.07 ms | 5.12 ms | -91% |
 | 200k small Base64+Hex decodes | 32.79 ms | 9.35 ms | -71% |
-| 20x `Text.Replace` over 64 KiB | 15.61 ms | 0.56 ms | -96% |
-| 10x 256 KiB WAV encode/decode | 19.91 ms | 3.03 ms | -85% |
-| 200k small Base64 encodes | 1022.66 ms | 4.63 ms | -99.5% |
-| 5x 4MB UTF-8 ASCII validation | 184.49 ms | 10.45 ms | -94% |
-| 4x 4MB Adler-32 checksums | 122.42 ms | 16.37 ms | -87% |
+| 20x `Text.Replace` over 64 KiB | 15.61 ms | 0.57 ms | -96% |
+| 10x 256 KiB WAV encode/decode | 19.91 ms | 1.99 ms | -90% |
+| 200k small Base64 encodes | 1022.66 ms | 4.50 ms | -99.6% |
+| 5x 4MB UTF-8 ASCII validation | 184.49 ms | 8.01 ms | -96% |
+| 4x 4MB Adler-32 checksums | 122.42 ms | 6.34 ms | -95% |
 | 5x 1MB CRC-32 checksums | 248.53 ms | 6.94 ms | -97% |
-| PPM encode + decode | 27.76 ms | 8.74 ms | -69% |
+| PPM encode + decode | 27.76 ms | 8.03 ms | -71% |
 | Audio volume + mix | 41.21 ms | 6.14 ms | -85% |
-| 10x sort 50k packed i32s | 107.98 ms | 10.53 ms | -90% |
-| 10x MinMax+Mean+Variance on 500k i32s | 99.57 ms | 62.22 ms | -38% |
-| Collection workload (IntMap/Queue/Heap/IntList) | 31.68 ms | 2.13 ms | -93% |
+| 10x sort 50k packed i32s | 107.98 ms | 9.94 ms | -91% |
+| 10x MinMax+Mean+Variance on 500k i32s | 99.57 ms | 27.03 ms | -73% |
+| Collection workload (IntMap/Queue/Heap/IntList) | 31.68 ms | 2.09 ms | -93% |
 | 180k formatted integer lines | 100.56 ms | 48.45 ms | -52% |
-| 200k small-buffer allocations | 937.11 ms | 2.14 ms | -99.8% |
+| 200k small-buffer allocations | 937.11 ms | 1.27 ms | -99.9% |
 | `landscape` example | 29.75 ms | 9.38 ms | -68% |
 | 10x 800x600 `FillRect` | 12.44 ms | 3.22 ms | -74% |
-| 20x 50 diagonal lines | 5.67 ms | 2.56 ms | -55% |
-| 20x Image Crop/Flip/Resize workload | 176.03 ms | 4.28 ms | -98% |
-| 50x exact 2x `Image.Resize` downscale | 56.83 ms | 3.11 ms | -95% |
+| 20x 50 diagonal lines | 5.67 ms | 2.82 ms | -50% |
+| 20x Image Crop/Flip/Resize workload | 176.03 ms | 2.97 ms | -98% |
+| 50x exact 2x `Image.Resize` downscale | 56.83 ms | 2.24 ms | -96% |
 | `terrain` example | 36.45 ms | 17.87 ms | -51% |
 | `tone` example | 5.04 ms | 2.33 ms | -54% |
 

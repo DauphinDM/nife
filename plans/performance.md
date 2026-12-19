@@ -1316,8 +1316,35 @@ Pass 49 changes:
 - `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md`: documented register placement, bounded inlining, shared bounds-failure stub, updated codegen limits, bounds coverage, and new integration cases.
 - Verified with the pass-49 CTest run (10/10), full clean 52-case benchmarks above, and integrated codegen review (no issues).
 
-## Next targets (pass 50)
+## Pass 50 results (native bulk helpers, large-buffer cache and library fast paths)
 
-- Evaluate the isolated runtime/library prototypes accumulated for the next batch (inspect `/tmp/opencode/nife-loop-*-src` prototypes): native SSE2 Adler-32, bounded SSE2 ASCII-end scan and codec alphabet validation, ordered SSE2 `Statistics.Variance`, bounded large-buffer reuse, short CSV pair scanning and word-wise `Text.Trim`. Measure each against pass 49, guard-check buffer boundaries, verify exact numeric outputs, and integrate only reproducible wins with full docs/tests/review/packaging.
-- Continue the ranked `plans/massive-improvements.md` work not yet landed: JSON/CSV scanning helpers, allocator uninitialized/large-buffer reuse, and bounds-check/inline-access refinement. Re-evaluate small-fixture regressions (`alloc`, `resize`) with stable measurements before/after any codegen refinement.
-- Continue benchmark, full tests, package, review, publish.
+Two controlled full-suite runs compared pass 49 and pass 50 with each compiler's own staged libraries and opposite case order, 9 runs after 2 warmups. All 53 deterministic fixture outputs matched. Median total runtime fell from 716.734 ms to 622.412 ms (-13.2%; reverse order 712.535 -> 621.887 ms, -12.7%). Executable bytes fell from 225,032 to 223,480 (-0.7%), and compile time stayed flat (95.943 -> 96.212 ms). The largest reproducible changes:
+
+| Case | Pass 49 | Pass 50 | Change |
+| --- | ---: | ---: | ---: |
+| `adler` | 16.642 ms | 6.341 ms | -61.9% |
+| `stats` | 62.674 ms | 27.025 ms | -56.9% |
+| `csv` | 50.055 ms | 23.933 ms | -52.2% |
+| `alloc` | 2.255 ms | 1.266 ms | -43.9% |
+| `wav` | 2.991 ms | 1.985 ms | -33.6% |
+| `image` | 4.289 ms | 3.016 ms | -29.7% |
+| `utf8` | 10.379 ms | 8.010 ms | -22.8% |
+| `hex` | 26.949 ms | 20.999 ms | -22.1% |
+| `strtobuf` | 5.262 ms | 4.172 ms | -20.7% |
+| `base64` | 35.685 ms | 29.041 ms | -18.6% |
+| `bytescompare` | 8.611 ms | 7.018 ms | -18.5% |
+| `ppm` | 8.781 ms | 8.028 ms | -8.6% |
+| `sort` | 10.511 ms | 9.926 ms | -5.6% |
+
+Pass 50 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/x64.{h,cpp}`, `src/codegen/runtime_memory.cpp`: add `Buffer.AsciiEnd`, shared bounded SSE2 `Buffer.IsHex`/`Buffer.IsBase64` prefix validation, native SSE2 `Buffer.Adler32` (16-byte prefix/weighted-column accumulators, 2,048-byte deferred modulo chunks and scalar tail), and ordered scalar SSE2 `Buffer.Variance32` (signed `i32` to `i64` sum, `f64` mean, element-order compensated variance, exact `4`-byte reads). All use volatile registers, preserve both ABIs and never read past the buffer.
+- `runtime_memory.cpp` allocator: retain one medium cached block up to 528,368 bytes and one large block up to 2,101,232 bytes alongside the existing 64 KiB free list; oversized or displaced blocks are freed, reused blocks are cleared over the rounded 16-byte span of the requested length after releasing the shared lock, and full slots free incoming blocks. Public `Buffer.New` zero-fill behavior and locking are unchanged.
+- `lib/Checksum.nife`, `lib/Statistics.nife`, `lib/Utf8.nife`, `lib/Text.nife`, `lib/Hex.nife`, `lib/Base64.nife`, `lib/Csv.nife`: delegate Adler-32 and variance to native helpers; skip UTF-8 ASCII runs via `Buffer.AsciiEnd`; scan 4-byte whitespace words in `Text.Trim`; validate codec prefixes with SSE2 and use zero-based decode maps; skip pairs of short comma fields per 32-bit read in CSV count/parse.
+- `tests/cases/ascii_end.nife`, `tests/cases/buffer_alloc.nife`, `tests/libraries/binary.nife`, `tests/libraries/math.nife`, `tests/libraries/formats.nife`, `tests/libraries/text.nife`, `tests/run_tests.py`, `tests/engine.py`: add scalar and bit-exact oracles, invalid/capacity/unchanged-output cases, both cached-slot reuse/zero-fill/isolation/oversize checks, shared-library concurrency probes and one Linux `mprotect` guard probe covering all five new helpers at an exact page end. `tests/bench/trim.nife` and `tests/bench.py` add a long mixed-whitespace fixture. `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md` updated.
+- Isolated comparisons used the same baseline compiler with staged libraries; deterministic outputs and artifact hashes matched. Focused 13-run checks confirmed the wins; the `text` fixture rose 7.047 -> 7.754 ms because the allocator expansion shifted its otherwise instruction-identical hot functions by 0x70 bytes, while sub-millisecond `jsonstr`/`textreplace` changes stayed within short-case variance. Revisit runtime function alignment in a later compiler pass.
+- Full non-GPU CTest, Linux and Windows target checks, package builds and smoke tests cover both branches.
+
+## Next targets (pass 51)
+
+Evaluate the next layer after these wins: faster JSON/CSV/INI delimiter and string classification helpers, remaining Base64/Hex encode paths, Statistics MinMax/Mean vectorization with exact outputs, broader allocator reuse/zeroing policy, loop bounds-check hoisting in codegen, and the language/compiler medium targets recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.

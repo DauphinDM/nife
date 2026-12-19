@@ -100,8 +100,16 @@ public:
     void movdquXmmStore(unsigned xmm, Reg base);
     void movdqaXmm(unsigned dst, unsigned src);
     void movdXmm(Reg src, unsigned xmm);
+    void movdFromXmm(Reg dst, unsigned xmm);
+    void punpcklbwXmm(unsigned dst, unsigned src);
+    void punpckhbwXmm(unsigned dst, unsigned src);
+    void paddwXmm(unsigned dst, unsigned src);
+    void padddXmm(unsigned dst, unsigned src);
+    void psadbwXmm(unsigned dst, unsigned src);
+    void pmaddwdXmm(unsigned dst, unsigned src);
     void pshufdXmm(unsigned dst, unsigned src, std::uint8_t imm);
     void pandXmm(unsigned dst, unsigned src);
+    void porXmm(unsigned dst, unsigned src);
     void paddbXmm(unsigned dst, unsigned src);
     void pcmpgtbXmm(unsigned dst, unsigned src);
     void pxorXmm(unsigned dst, unsigned src);
@@ -123,6 +131,7 @@ private:
     void modrmMem(int regField, Reg base, std::int32_t disp);
     void patchU32(std::uint32_t offset, std::uint32_t v);
     void aluImm(Reg dst, int ext, std::int32_t imm, bool is64);
+    void packedReg(std::uint8_t opcode, unsigned dst, unsigned src);
 
     std::vector<std::uint32_t> labelOffsets_;
     std::vector<LabelFixup> labelFixups_;

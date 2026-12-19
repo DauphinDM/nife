@@ -21,6 +21,8 @@ inline const Builtin* findBuiltin(std::string_view name) {
     static const Builtin functions[] = {
         {"Buffer.New", Type::Buffer, {{Type::I32}}},
         {"Buffer.Length", Type::I32, {{Type::Buffer, Mode::In}}},
+        {"Buffer.Adler32", Type::U32, {{Type::Buffer, Mode::In}}},
+        {"Buffer.Variance32", Type::Bool, {{Type::Buffer, Mode::In}, {Type::F64, Mode::Ref}}},
         {"Buffer.Pointer", Type::U64, {{Type::Buffer, Mode::In}}},
         {"Buffer.ReadByte", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Buffer.Read32", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
@@ -35,6 +37,9 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Str.Find", Type::I32, {{Type::Str}, {Type::Str}, {Type::I32}}},
         {"Str.ParseI64", Type::Bool, {{Type::Str}, {Type::I64, Mode::Ref}}},
         {"Buffer.Find", Type::I32, {{Type::Buffer, Mode::In}, {Type::Str}, {Type::I32}}},
+        {"Buffer.AsciiEnd", Type::I32, {{Type::Buffer, Mode::In}, {Type::I32}}},
+        {"Buffer.IsHex", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
+        {"Buffer.IsBase64", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}}},
         {"Buffer.Compare", Type::I32, {{Type::Buffer, Mode::In}, {Type::Buffer, Mode::In}}},
         {"Buffer.Copy", Type::Bool, {{Type::Buffer, Mode::In}, {Type::I32}, {Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
         {"Buffer.Move", Type::Bool, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}, {Type::I32}}},

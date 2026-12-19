@@ -108,12 +108,6 @@ private i32 DecodeSmall(in buffer text, i32 end, i32 padding, ref buffer dest) {
         if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
     }
     mut i32 i = 0;
-    while (i < end) {
-        i32 c = text[i];
-        if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 43 || c == 47)) { return -1; }
-        i += 1;
-    }
-    i = 0;
     mut i32 j = 0;
     while (i + 4 <= end) {
         i32 c0 = text[i];
@@ -159,53 +153,34 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     i32 padding = length - end;
     if (length / 4 * 3 - padding > Buffer.Length(in dest)) { return -1; }
+    if (!Buffer.IsBase64(in text, end)) { return -1; }
     if (length <= 64) { return DecodeSmall(in text, end, padding, ref dest); }
     mut buffer map = Buffer.New(256);
     mut i32 k = 0;
     while (k < 26) {
-        map[65 + k] = k + 1;
-        map[97 + k] = k + 27;
+        map[65 + k] = k;
+        map[97 + k] = k + 26;
         k += 1;
     }
     k = 0;
     while (k < 10) {
-        map[48 + k] = k + 53;
+        map[48 + k] = k + 52;
         k += 1;
     }
-    map[43] = 63;
-    map[47] = 64;
+    map[43] = 62;
+    map[47] = 63;
     if (padding > 0) {
-        i32 last = map[text[end - 1]] - 1;
-        if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
+        i32 last = map[text[end - 1]];
+        if ((last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
     }
     mut i32 i = 0;
-    while (end - i >= 8) {
-        i32 w0 = Buffer.Read32(in text, i);
-        i32 w1 = Buffer.Read32(in text, i + 4);
-        if (map[w0 & 255] == 0 || map[(w0 >> 8) & 255] == 0 ||
-            map[(w0 >> 16) & 255] == 0 || map[(w0 >> 24) & 255] == 0 ||
-            map[w1 & 255] == 0 || map[(w1 >> 8) & 255] == 0 ||
-            map[(w1 >> 16) & 255] == 0 || map[(w1 >> 24) & 255] == 0) { return -1; }
-        i += 8;
-    }
-    while (end - i >= 4) {
-        i32 w = Buffer.Read32(in text, i);
-        if (map[w & 255] == 0 || map[(w >> 8) & 255] == 0 ||
-            map[(w >> 16) & 255] == 0 || map[(w >> 24) & 255] == 0) { return -1; }
-        i += 4;
-    }
-    while (i < end) {
-        if (map[text[i]] == 0) { return -1; }
-        i += 1;
-    }
-    i = 0;
     mut i32 j = 0;
     while (end - i >= 8) {
         i32 w = Buffer.Read32(in text, i);
-        i32 d0 = map[w & 255] - 1;
-        i32 d1 = map[(w >> 8) & 255] - 1;
-        i32 d2 = map[(w >> 16) & 255] - 1;
-        i32 d3 = map[(w >> 24) & 255] - 1;
+        i32 d0 = map[w & 255];
+        i32 d1 = map[(w >> 8) & 255];
+        i32 d2 = map[(w >> 16) & 255];
+        i32 d3 = map[(w >> 24) & 255];
         i32 b0 = (d0 << 2) | (d1 >> 4);
         i32 b1 = (d1 << 4) | (d2 >> 2);
         i32 b2 = (d2 << 6) | d3;
@@ -215,10 +190,10 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     while (i + 4 <= end) {
         i32 w = Buffer.Read32(in text, i);
-        i32 d0 = map[w & 255] - 1;
-        i32 d1 = map[(w >> 8) & 255] - 1;
-        i32 d2 = map[(w >> 16) & 255] - 1;
-        i32 d3 = map[(w >> 24) & 255] - 1;
+        i32 d0 = map[w & 255];
+        i32 d1 = map[(w >> 8) & 255];
+        i32 d2 = map[(w >> 16) & 255];
+        i32 d3 = map[(w >> 24) & 255];
         dest[j] = (d0 << 2) | (d1 >> 4);
         dest[j + 1] = (d1 << 4) | (d2 >> 2);
         dest[j + 2] = (d2 << 6) | d3;
@@ -228,7 +203,7 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     mut i32 bits = 0;
     mut i32 pending = 0;
     while (i < end) {
-        pending = (pending << 6) | (map[text[i]] - 1);
+        pending = (pending << 6) | map[text[i]];
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

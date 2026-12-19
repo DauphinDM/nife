@@ -50,43 +50,5 @@ public bool Mean(in buffer data, ref f64 result) {
 }
 
 public bool Variance(in buffer data, ref f64 result) {
-    mut f64 mean = 0.0;
-    if (!Mean(in data, ref mean)) { return false; }
-    mut f64 sum = 0.0;
-    mut f64 correction = 0.0;
-    mut i32 pos = 0;
-    i32 bytes = Buffer.Length(in data);
-    while (bytes - pos >= 16) {
-        f64 d0 = (Buffer.Read32(in data, pos) as f64) - mean;
-        f64 t0 = d0 * d0 - correction;
-        f64 s0 = sum + t0;
-        correction = (s0 - sum) - t0;
-        sum = s0;
-        f64 d1 = (Buffer.Read32(in data, pos + 4) as f64) - mean;
-        f64 t1 = d1 * d1 - correction;
-        f64 s1 = sum + t1;
-        correction = (s1 - sum) - t1;
-        sum = s1;
-        f64 d2 = (Buffer.Read32(in data, pos + 8) as f64) - mean;
-        f64 t2 = d2 * d2 - correction;
-        f64 s2 = sum + t2;
-        correction = (s2 - sum) - t2;
-        sum = s2;
-        f64 d3 = (Buffer.Read32(in data, pos + 12) as f64) - mean;
-        f64 t3 = d3 * d3 - correction;
-        f64 s3 = sum + t3;
-        correction = (s3 - sum) - t3;
-        sum = s3;
-        pos += 16;
-    }
-    while (pos < bytes) {
-        f64 delta = (Buffer.Read32(in data, pos) as f64) - mean;
-        f64 term = delta * delta - correction;
-        f64 total = sum + term;
-        correction = (total - sum) - term;
-        sum = total;
-        pos += 4;
-    }
-    result = sum / ((bytes >> 2) as f64);
-    return true;
+    return Buffer.Variance32(in data, ref result);
 }

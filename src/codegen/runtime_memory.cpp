@@ -1,4 +1,5 @@
 #include "codegen/runtime.h"
+#include "codegen/float.h"
 
 namespace nife {
 namespace {
@@ -34,14 +35,29 @@ void unlockList(x64::Assembler& a, x64::Reg base, x64::Reg scratch) {
     a.movStore(scratch, base, 8, false);
 }
 
+constexpr int smallCapacity = 64 * 1024 - 16;
+constexpr int mediumCapacity = 512 * 1024 + 4096 - 16;
+constexpr int largeCapacity = 2 * 1024 * 1024 + 4096 - 16;
+
+void cacheSlot(x64::Assembler& a, x64::Reg size) {
+    const auto selected = a.newLabel();
+    a.leaData(R10, 16);
+    a.cmpImm(size, mediumCapacity, true);
+    a.jccShortLabel(Cond::BE, selected);
+    a.leaData(R10, 24);
+    a.bind(selected);
+}
+
 void allocate(x64::Assembler& a, Target target, bool shared) {
     const auto invalid = a.newLabel();
     const auto failed = a.newLabel();
     const auto scan = a.newLabel();
     const auto next = a.newLabel();
+    const auto large = a.newLabel();
+    const auto reuse = a.newLabel();
+    const auto miss = a.newLabel();
     const auto fresh = a.newLabel();
     const auto zeroChunks = a.newLabel();
-    const auto zeroTail = a.newLabel();
     const auto cachedDone = a.newLabel();
     const auto returned = a.newLabel();
     const bool windows = target == Target::WindowsX64;
@@ -50,48 +66,55 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
     a.testRr(RAX, true);
     a.jccLabel(Cond::L, invalid);
     a.movStore(RAX, RBP, -8, true);
+    a.cmpImm(RAX, largeCapacity, true);
+    a.jccLabel(Cond::A, fresh);
     a.leaData(R10, 0);
-    if (shared) lockList(a, R10, R9);
+    if (shared) {
+        a.movRr(RDX, R10, true);
+        lockList(a, RDX, R9);
+    }
+    a.cmpImm(RAX, smallCapacity, true);
+    a.jccLabel(Cond::A, large);
     a.movLoad(R11, R10, 0, true);
     a.bind(scan);
     a.testRr(R11, true);
-    a.jzLabel(fresh);
+    a.jzLabel(miss);
     a.movLoad(R8, R11, -16, true);
-    a.movLoad(RAX, RBP, -8, true);
     a.cmpRr(R8, RAX, true);
     a.jccLabel(Cond::B, next);
     a.movLoad(R9, R11, 0, true);
+    a.jmpLabel(reuse);
+    a.bind(large);
+    cacheSlot(a, RAX);
+    a.movLoad(R11, R10, 0, true);
+    a.testRr(R11, true);
+    a.jzLabel(miss);
+    a.cmpRrMem(RAX, R11, -16, true);
+    a.jccLabel(Cond::A, miss);
+    a.xorRr(R9, R9, false);
+    a.bind(reuse);
     a.movStore(R9, R10, 0, true);
+    if (shared) unlockList(a, RDX, R9);
     a.movStore(RAX, R11, -8, true);
-    a.movRr(RCX, RAX, true);
-    a.movRr(R9, R11, true);
-    a.movRi(RDX, 0, false);
-    a.bind(zeroChunks);
-    a.cmpImm(RCX, 8, true);
-    a.jccLabel(Cond::B, zeroTail);
-    a.movStore(RDX, R9, 0, true);
-    a.lea(R9, R9, 8);
-    a.subImm(RCX, 8, true);
-    a.jmpLabel(zeroChunks);
-    a.bind(zeroTail);
-    a.testRr(RCX, true);
+    a.testRr(RAX, true);
     a.jzLabel(cachedDone);
-    a.movStore8(RDX, R9, 0);
-    a.lea(R9, R9, 1);
-    a.subImm(RCX, 1, true);
-    a.jmpLabel(zeroTail);
+    a.movRr(R9, R11, true);
+    a.pxorXmm(0, 0);
+    a.bind(zeroChunks);
+    a.movdquXmmStore(0, R9);
+    a.lea(R9, R9, 16);
+    a.subImm(RAX, 16, true);
+    a.jccShortLabel(Cond::G, zeroChunks);
     a.bind(cachedDone);
     a.movRr(RAX, R11, true);
-    if (shared) {
-        a.leaData(R10, 0);
-        unlockList(a, R10, R9);
-    }
     a.jmpLabel(returned);
     a.bind(next);
     a.movRr(R10, R11, true);
     a.movLoad(R11, R11, 0, true);
     a.jmpLabel(scan);
 
+    a.bind(miss);
+    if (shared) unlockList(a, RDX, R9);
     a.bind(fresh);
     a.movLoad(R8, RBP, -8, true);
     a.addImm(R8, 4111, true);
@@ -123,10 +146,6 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
     a.movLoad(R11, RBP, -8, true);
     a.movStore(R11, RAX, 8, true);
     a.lea(RAX, RAX, 16);
-    if (shared) {
-        a.leaData(R10, 0);
-        unlockList(a, R10, R9);
-    }
     a.bind(returned);
     leaveFrame(a);
     a.bind(invalid);
@@ -137,20 +156,37 @@ void allocate(x64::Assembler& a, Target target, bool shared) {
 
 void release(x64::Assembler& a, Target target, bool shared) {
     const auto done = a.newLabel();
+    const auto large = a.newLabel();
+    const auto store = a.newLabel();
+    const auto full = a.newLabel();
     const auto destroy = a.newLabel();
     const auto ptr = argReg(target, 0);
     a.testRr(ptr, true);
     a.jzLabel(done);
     a.movLoad(R11, ptr, -16, true);
-    a.cmpImm(R11, 65536, true);
+    a.cmpImm(R11, largeCapacity, true);
     a.jccLabel(Cond::A, destroy);
     a.leaData(R10, 0);
-    if (shared) lockList(a, R10, R9);
+    if (shared) {
+        a.movRr(RDX, R10, true);
+        lockList(a, RDX, R9);
+    }
+    a.cmpImm(R11, smallCapacity, true);
+    a.jccLabel(Cond::A, large);
     a.movLoad(R8, R10, 0, true);
     a.movStore(R8, ptr, 0, true);
+    a.jmpLabel(store);
+    a.bind(large);
+    cacheSlot(a, R11);
+    a.movLoad(R8, R10, 0, true);
+    a.testRr(R8, true);
+    a.jnzLabel(full);
+    a.bind(store);
     a.movStore(ptr, R10, 0, true);
-    if (shared) unlockList(a, R10, R9);
+    if (shared) unlockList(a, RDX, R9);
     a.jmpLabel(done);
+    a.bind(full);
+    if (shared) unlockList(a, RDX, R9);
     a.bind(destroy);
     if (target == Target::WindowsX64) {
         a.lea(ptr, ptr, -16);
@@ -442,6 +478,165 @@ void endsWith(x64::Assembler& a, Target target) {
     a.xorRr(RAX, RAX, false);
     a.bind(done);
     leaveFrame(a);
+}
+
+void bufferVariance32(x64::Assembler& a, Target target) {
+    const auto data = argReg(target, 0);
+    const auto invalid = a.newLabel();
+    const auto accumulate = a.newLabel();
+    const auto variance = a.newLabel();
+    constexpr unsigned count = 0, mean = 1, sum = 2, correction = 3, term = 4, previous = 5;
+    constexpr std::uint8_t cvtsi2sd = 0x2A, addsd = 0x58, mulsd = 0x59, subsd = 0x5C, divsd = 0x5E;
+    const auto scalar = [&](std::uint8_t op, unsigned dst, unsigned src, bool wide = false) {
+        a.code.push_back(0xF2);
+        if (wide) a.code.push_back(0x48);
+        const auto modrm = static_cast<std::uint8_t>(0xC0 | (dst << 3) | src);
+        a.code.insert(a.code.end(), {0x0F, op, modrm});
+    };
+
+    a.movLoad(RAX, data, -8, false);
+    a.testRr(RAX, false);
+    a.jccLabel(Cond::LE, invalid);
+    a.movRr(R8, RAX, false);
+    a.andEaxImm32(3);
+    a.jnzLabel(invalid);
+    a.movRr(RAX, R8, false);
+    a.shiftImm(x64::ShiftOp::Shr, RAX, 2, false);
+    scalar(cvtsi2sd, count, 0);
+    a.addRr(R8, data, true);
+    a.movRr(R9, data, true);
+    a.xorRr(R10, R10, false);
+    a.bind(accumulate);
+    a.movLoad(RAX, R9, 0, false);
+    a.movsxd(RAX, RAX);
+    a.addRr(R10, RAX, true);
+    a.addImm(R9, 4, true);
+    a.cmpRr(R9, R8, true);
+    a.jccShortLabel(Cond::NE, accumulate);
+    a.movRr(RAX, R10, true);
+    scalar(cvtsi2sd, mean, 0, true);
+    scalar(divsd, mean, count);
+
+    a.pxorXmm(sum, sum);
+    a.pxorXmm(correction, correction);
+    a.bind(variance);
+    a.movLoad(RAX, data, 0, false);
+    a.pxorXmm(term, term);
+    scalar(cvtsi2sd, term, 0);
+    scalar(subsd, term, mean);
+    scalar(mulsd, term, term);
+    scalar(subsd, term, correction);
+    a.movdqaXmm(previous, sum);
+    scalar(addsd, sum, term);
+    a.movdqaXmm(correction, sum);
+    scalar(subsd, correction, previous);
+    scalar(subsd, correction, term);
+    a.addImm(data, 4, true);
+    a.cmpRr(data, R8, true);
+    a.jccShortLabel(Cond::NE, variance);
+    scalar(divsd, sum, count);
+    fromXmm(a, RAX, sum, Type::F64);
+    a.movStore(RAX, argReg(target, 1), 0, true);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(invalid);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void bufferAdler32(x64::Assembler& a, Target target) {
+    const auto chunk = a.newLabel();
+    const auto ready = a.newLabel();
+    const auto blocks = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto bytes = a.newLabel();
+    const auto reduce = a.newLabel();
+    constexpr unsigned low = 0, high = 1, sum = 2, prefixes = 3, zero = 4, tmp = 5;
+    a.movRr(R10, argReg(target, 0), true);
+    a.movLoad(R11, R10, -8, false);
+    a.movRi(R8, 1, false);
+    a.xorRr(R9, R9, false);
+    a.pxorXmm(zero, zero);
+    a.bind(chunk);
+    a.cmpImm(R11, 16, false);
+    a.jccLabel(Cond::B, tail);
+    a.movRr(RCX, R11, false);
+    a.andImm(RCX, -16, false);
+    a.cmpImm(RCX, 2048, false);
+    a.jccShortLabel(Cond::BE, ready);
+    a.movRi(RCX, 2048, false);
+    a.bind(ready);
+    a.subRr(R11, RCX, false);
+    a.movdXmm(R8, sum);
+    a.pxorXmm(prefixes, prefixes);
+    a.pxorXmm(low, low);
+    a.pxorXmm(high, high);
+    a.bind(blocks);
+    a.padddXmm(prefixes, sum);
+    a.movdquXmmLoad(tmp, R10);
+    a.psadbwXmm(tmp, zero);
+    a.padddXmm(sum, tmp);
+    a.movdquXmmLoad(tmp, R10);
+    a.punpcklbwXmm(tmp, zero);
+    a.paddwXmm(low, tmp);
+    a.movdquXmmLoad(tmp, R10);
+    a.punpckhbwXmm(tmp, zero);
+    a.paddwXmm(high, tmp);
+    a.addImm(R10, 16, true);
+    a.subImm(RCX, 16, false);
+    a.jccShortLabel(Cond::NE, blocks);
+
+    a.pshufdXmm(tmp, sum, 0x4E);
+    a.padddXmm(sum, tmp);
+    a.movdFromXmm(R8, sum);
+    a.pshufdXmm(tmp, prefixes, 0x4E);
+    a.padddXmm(prefixes, tmp);
+    a.movdFromXmm(RAX, prefixes);
+    a.shiftImm(x64::ShiftOp::Shl, RAX, 4, false);
+    a.addRr(R9, RAX, false);
+
+    a.leaString(RAX, "\x10\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01");
+    a.movdquXmmLoad(tmp, RAX);
+    a.movdqaXmm(sum, tmp);
+    a.punpcklbwXmm(tmp, zero);
+    a.punpckhbwXmm(sum, zero);
+    a.pmaddwdXmm(low, tmp);
+    a.pmaddwdXmm(high, sum);
+    a.padddXmm(low, high);
+    a.pshufdXmm(tmp, low, 0x4E);
+    a.padddXmm(low, tmp);
+    a.pshufdXmm(tmp, low, 0xB1);
+    a.padddXmm(low, tmp);
+    a.movdFromXmm(RAX, low);
+    a.addRr(R9, RAX, false);
+    a.jmpShortLabel(reduce);
+
+    a.bind(tail);
+    a.testRr(R11, false);
+    a.jccShortLabel(Cond::E, reduce);
+    a.bind(bytes);
+    a.movLoad8(RAX, R10, 0);
+    a.addRr(R8, RAX, false);
+    a.addRr(R9, R8, false);
+    a.incR(R10, true);
+    a.subImm(R11, 1, false);
+    a.jccShortLabel(Cond::NE, bytes);
+    a.bind(reduce);
+    a.movRi(RCX, 65521, false);
+    a.movRr(RAX, R8, false);
+    a.xorRr(RDX, RDX, false);
+    a.divR(RCX, false);
+    a.movRr(R8, RDX, false);
+    a.movRr(RAX, R9, false);
+    a.xorRr(RDX, RDX, false);
+    a.divR(RCX, false);
+    a.movRr(R9, RDX, false);
+    a.testRr(R11, false);
+    a.jnzLabel(chunk);
+    a.movRr(RAX, R9, false);
+    a.shiftImm(x64::ShiftOp::Shl, RAX, 16, false);
+    a.orRr(RAX, R8, false);
+    a.ret();
 }
 
 void bufferCompare(x64::Assembler& a, Target target) {
@@ -1070,6 +1265,125 @@ void bufferFind(x64::Assembler& a, Target target) {
     findSearch(a);
 }
 
+void bufferAlphabet(x64::Assembler& a, Target target, bool base64) {
+    const auto data = argReg(target, 0);
+    const auto blocks = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto next = a.newLabel();
+    const auto valid = a.newLabel();
+    const auto invalid = a.newLabel();
+    const int letters = base64 ? 26 : 6;
+    constexpr unsigned input = 0, mask = 1, tmp = 2, digitBias = 3, digitLimit = 4, letterLimit = 5;
+    const auto splat = [&](unsigned dst, int byte) {
+        a.movRi(RAX, byte * 0x01010101U, false);
+        a.movdXmm(RAX, dst);
+        a.pshufdXmm(dst, dst, 0);
+    };
+    a.movsxd(R8, argReg(target, 1));
+    a.cmpRrMem(R8, data, -8, true);
+    a.jccLabel(Cond::A, invalid);
+    a.cmpImm(R8, 16, false);
+    a.jccLabel(Cond::B, tail);
+    splat(digitBias, 127 - '9');
+    splat(digitLimit, 127 - 10);
+    splat(letterLimit, 127 - letters);
+    a.bind(blocks);
+    a.movdquXmmLoad(input, data);
+    a.movdqaXmm(mask, input);
+    a.paddbXmm(mask, digitBias);
+    a.pcmpgtbXmm(mask, digitLimit);
+    for (int first : {'A', 'a'}) {
+        splat(tmp, 128 - first - letters);
+        a.paddbXmm(tmp, input);
+        a.pcmpgtbXmm(tmp, letterLimit);
+        a.porXmm(mask, tmp);
+    }
+    if (base64) {
+        for (int c : {'+', '/'}) {
+            splat(tmp, c);
+            a.pcmpeqbXmm(tmp, input);
+            a.porXmm(mask, tmp);
+        }
+    }
+    a.pmovmskb(RAX, mask);
+    a.cmpEaxImm32(0xFFFF);
+    a.jccLabel(Cond::NE, invalid);
+    a.addImm(data, 16, true);
+    a.subImm(R8, 16, false);
+    a.cmpImm(R8, 16, false);
+    a.jccLabel(Cond::AE, blocks);
+    a.bind(tail);
+    a.testRr(R8, false);
+    a.jccShortLabel(Cond::E, valid);
+    a.movLoad8(RAX, data, 0);
+    if (base64) {
+        a.cmpImm(RAX, '+', false);
+        a.jccShortLabel(Cond::E, next);
+        a.cmpImm(RAX, '/', false);
+        a.jccShortLabel(Cond::E, next);
+    }
+    a.lea(R9, RAX, -'0');
+    a.cmpImm(R9, 9, false);
+    a.jccShortLabel(Cond::BE, next);
+    a.orImm(RAX, 32, false);
+    a.subImm(RAX, 'a', false);
+    a.cmpImm(RAX, letters, false);
+    a.jccShortLabel(Cond::AE, invalid);
+    a.bind(next);
+    a.incR(data, true);
+    a.subImm(R8, 1, false);
+    a.jmpShortLabel(tail);
+    a.bind(valid);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(invalid);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void bufferAsciiEnd(x64::Assembler& a, Target target) {
+    const auto data = argReg(target, 0);
+    const auto invalid = a.newLabel();
+    const auto blocks = a.newLabel();
+    const auto found = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto done = a.newLabel();
+    a.movsxd(RAX, argReg(target, 1));
+    a.movLoad(R8, data, -8, true);
+    a.cmpRr(RAX, R8, true);
+    a.jccLabel(Cond::A, invalid);
+    a.addRr(RAX, data, true);
+    a.addRr(R8, data, true);
+    a.lea(R9, R8, -16);
+    a.bind(blocks);
+    a.cmpRr(RAX, R9, true);
+    a.jccShortLabel(Cond::A, tail);
+    a.movdquXmmLoad(0, RAX);
+    a.pmovmskb(R10, 0);
+    a.testRr(R10, false);
+    a.jccShortLabel(Cond::NE, found);
+    a.addImm(RAX, 16, true);
+    a.jmpShortLabel(blocks);
+    a.bind(found);
+    a.bsfRr(R10, R10);
+    a.addRr(RAX, R10, true);
+    a.jmpShortLabel(done);
+    a.bind(tail);
+    a.cmpRr(RAX, R8, true);
+    a.jccShortLabel(Cond::E, done);
+    a.movLoad8(R10, RAX, 0);
+    a.cmpImm(R10, 128, false);
+    a.jccShortLabel(Cond::AE, done);
+    a.incR(RAX, true);
+    a.jmpShortLabel(tail);
+    a.bind(done);
+    a.subRr(RAX, data, false);
+    a.ret();
+    a.bind(invalid);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+}
+
 void compareStrings(x64::Assembler& a, Target target, bool equal) {
     const auto left = argReg(target, 0);
     const auto right = argReg(target, 1);
@@ -1152,6 +1466,14 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         stringFind(a, target);
     } else if (symbol == "$Buffer.Find") {
         bufferFind(a, target);
+    } else if (symbol == "$Buffer.AsciiEnd") {
+        bufferAsciiEnd(a, target);
+    } else if (symbol == "$Buffer.IsHex" || symbol == "$Buffer.IsBase64") {
+        bufferAlphabet(a, target, symbol == "$Buffer.IsBase64");
+    } else if (symbol == "$Buffer.Adler32") {
+        bufferAdler32(a, target);
+    } else if (symbol == "$Buffer.Variance32") {
+        bufferVariance32(a, target);
     } else if (symbol == "$Buffer.Compare") {
         bufferCompare(a, target);
     } else if (symbol == "$Buffer.Copy") {

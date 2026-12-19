@@ -43,6 +43,7 @@ FIXTURES = [
      ["0123456789abcdef" * 16, "0123456789abcdef" * 16, "0123456789abcdef" * 15 + "0123456789abcdeZ"],
      "600000"),
     ("text", BENCH / "text.nife", [], "400000"),
+    ("trim", BENCH / "trim.nife", [], "true"),
     ("csv", BENCH / "csv.nife", [], "25200000"),
     ("hex", BENCH / "hex.nife", [], "0"),
     ("ascii", BENCH / "ascii.nife", [], "100000"),

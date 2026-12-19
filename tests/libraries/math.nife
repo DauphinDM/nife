@@ -9,6 +9,30 @@ private bool Near(f64 actual, f64 expected) => Math.Abs(actual - expected) < 1e-
 
 private bool IsNaN(f64 x) => x != x;
 
+private f64 ReferenceVariance(in buffer data) {
+    i32 bytes = Buffer.Length(in data);
+    f64 count = (bytes / 4) as f64;
+    mut i64 total = 0;
+    mut i32 pos = 0;
+    while (pos < bytes) {
+        total += Buffer.Read32(in data, pos) as i64;
+        pos += 4;
+    }
+    f64 mean = (total as f64) / count;
+    mut f64 sum = 0.0;
+    mut f64 correction = 0.0;
+    pos = 0;
+    while (pos < bytes) {
+        f64 delta = (Buffer.Read32(in data, pos) as f64) - mean;
+        f64 term = delta * delta - correction;
+        f64 updated = sum + term;
+        correction = (updated - sum) - term;
+        sum = updated;
+        pos += 4;
+    }
+    return sum / count;
+}
+
 public i32 Main() {
     if (!Near(Math.Sqrt(2.0), 1.4142135623730951)) { return 1; }
     if (!IsNaN(Math.Sqrt(-1.0)) || Math.Sqrt(0.0) != 0.0) { return 2; }
@@ -42,7 +66,7 @@ public i32 Main() {
     Buffer.Write32(ref data, 8, 2000000002);
     mut f64 stat = 0.0;
     if (!Statistics.Mean(in data, ref stat) || stat != 2000000001.0) { return 17; }
-    if (!Statistics.Variance(in data, ref stat) || !Near(stat, 2.0 / 3.0)) { return 18; }
+    if (!Statistics.Variance(in data, ref stat) || stat != 2.0 / 3.0) { return 18; }
     Buffer.Write32(ref data, 8, -7);
     mut i32 low = 0;
     mut i32 high = 0;
@@ -50,7 +74,27 @@ public i32 Main() {
     buffer empty = Buffer.New(0);
     buffer partial = Buffer.New(5);
     if (Statistics.Mean(in empty, ref stat) || Statistics.MinMax(in partial, ref low, ref high)) { return 20; }
-    if (Statistics.Variance(in partial, ref stat) || !Near(stat, 2.0 / 3.0)) { return 21; }
+    if (Statistics.Variance(in empty, ref stat) || stat != 2.0 / 3.0 ||
+        Statistics.Variance(in partial, ref stat) || stat != 2.0 / 3.0) { return 21; }
+    mut i32 count = 1;
+    while (count <= 33) {
+        mut buffer samples = Buffer.New(count * 4);
+        i = 0;
+        while (i < count) {
+            Buffer.Write32(ref samples, i * 4, 2000000000 + i % 7);
+            i += 1;
+        }
+        if (!Statistics.Variance(in samples, ref stat) || stat != ReferenceVariance(in samples)) { return 33; }
+        Buffer.Write32(ref samples, 0, -2147483648);
+        if (count > 1) { Buffer.Write32(ref samples, 4, 2147483647); }
+        i = 2;
+        while (i < count) {
+            Buffer.Write32(ref samples, i * 4, Random.Next(ref state) as i32);
+            i += 1;
+        }
+        if (!Statistics.Variance(in samples, ref stat) || stat != ReferenceVariance(in samples)) { return 34; }
+        count += 1;
+    }
     mut buffer stat4 = Buffer.New(16);
     Buffer.Write32(ref stat4, 0, 1);
     Buffer.Write32(ref stat4, 4, 2);

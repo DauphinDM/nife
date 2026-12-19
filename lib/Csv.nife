@@ -8,6 +8,14 @@ private i32 Parse(in buffer row, i32 index, ref buffer dest) {
     mut i32 field = 0;
     mut i32 written = 0;
     while (true) {
+        while (n - i >= 4) {
+            u32 pair = Buffer.Read32(in row, i) as u32;
+            if ((pair & 0xFF00FF00) != 0x2C002C00 ||
+                (pair & 255) <= 44 || ((pair >> 16) & 255) <= 44) { break; }
+            if (index == field || index == field + 1) { break; }
+            i += 4;
+            field += 2;
+        }
         if (i == n) {
             if (field == 2147483647) { return -1; }
             field += 1;
@@ -63,6 +71,13 @@ public i32 CountBytes(in buffer row) {
     mut i32 i = 0;
     mut i32 field = 0;
     while (true) {
+        while (n - i >= 4) {
+            u32 pair = Buffer.Read32(in row, i) as u32;
+            if ((pair & 0xFF00FF00) != 0x2C002C00 ||
+                (pair & 255) <= 44 || ((pair >> 16) & 255) <= 44) { break; }
+            i += 4;
+            field += 2;
+        }
         if (i == n) {
             if (field == 2147483647) { return -1; }
             field += 1;

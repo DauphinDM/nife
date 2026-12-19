@@ -72,6 +72,50 @@ public i32 Main() {
     if (Csv.Field("\"a\"\"b\",c", 0, ref data) != 3 || !Same(in data, 3, "a\"b")) { return 65; }
     if (Csv.Count("\"x\"x") != -1 || Csv.Count("a\"") != -1 || Csv.Count("a\nb") != -1) { return 12; }
     if (Csv.Field("ok,\"oops", 0, ref data) != -1 || Csv.Field(row, 1, ref tiny) != -1) { return 13; }
+    if (Csv.Count("ab,cd,ef") != 3 || Csv.Count("a,b,c,d,e") != 5 ||
+        Csv.Count("ab,cd,efgh,ij,kl") != 5 ||
+        Csv.Field("ab,cd,ef", 1, ref data) != 2 || !Same(in data, 2, "cd") ||
+        Csv.Field("ab,cd,efgh,ij,kl", 2, ref data) != 4 || !Same(in data, 4, "efgh") ||
+        Csv.Field("ab,cd,efgh,ij,kl", 3, ref data) != 2 || !Same(in data, 2, "ij")) { return 83; }
+    if (Csv.Field("abcd,efgh,", 2, ref data) != 0 || Csv.Field("abcd,efgh,", 3, ref data) != -1 ||
+        Csv.Count("abcd,efgh,") != 3 || Csv.Count(",,x,,") != 5 ||
+        Csv.Field("abcd,efgh,ijkl", 2, ref data) != 4 || !Same(in data, 4, "ijkl")) { return 84; }
+    if (Csv.Count("\"a\"\"b\",c,d") != 3 || Csv.Field("\"a\"\"b\",c,d", 0, ref data) != 3 ||
+        !Same(in data, 3, "a\"b") || Csv.Field("\"\",\"x\"", 0, ref data) != 0 ||
+        Csv.Count("\"\",\"x\"") != 2 || Csv.Field("a,\"\"\"\"", 1, ref data) != 1 ||
+        !Same(in data, 1, "\"")) { return 85; }
+    if (Csv.Count("abcd,efgh,bad\"quote") != -1 ||
+        Csv.Field("abcd,efgh,bad\"quote", 0, ref data) != -1 ||
+        Csv.Count("abcd,efgh,x\ny") != -1 || Csv.Field("abcd,efgh,x\ny", 1, ref data) != -1 ||
+        Csv.Count("abcd,efgh,x\ry") != -1) { return 86; }
+    mut buffer csvRaw = Buffer.New(9);
+    csvRaw[0] = 200;
+    csvRaw[1] = 98;
+    csvRaw[2] = 44;
+    csvRaw[3] = 0;
+    csvRaw[4] = 44;
+    csvRaw[5] = 1;
+    csvRaw[6] = 31;
+    csvRaw[7] = 44;
+    csvRaw[8] = 120;
+    if (Csv.CountBytes(in csvRaw) != 4 || Csv.FieldBytes(in csvRaw, 0, ref data) != 2 ||
+        data[0] != 200 || data[1] != 98 ||
+        Csv.FieldBytes(in csvRaw, 1, ref data) != 1 || data[0] != 0 ||
+        Csv.FieldBytes(in csvRaw, 2, ref data) != 2 || data[0] != 1 || data[1] != 31 ||
+        Csv.FieldBytes(in csvRaw, 3, ref data) != 1 || data[0] != 120) { return 87; }
+    tiny[0] = 122;
+    tiny[1] = 121;
+    if (Csv.Field("abc,def", 0, ref tiny) != -1) { return 88; }
+    tiny[0] = 122;
+    tiny[1] = 121;
+    if (Csv.Field(",,", 1, ref tiny) != 0 || tiny[0] != 122 || tiny[1] != 121 ||
+        Csv.Field("\"abcd\",x", 0, ref tiny) != -1 ||
+        Csv.Field("xyz,zzz", 1, ref tiny) != -1 ||
+        Csv.Field("abcdef,de", 1, ref tiny) != 2 || tiny[0] != 100 || tiny[1] != 101) { return 89; }
+    tiny[0] = 122;
+    tiny[1] = 121;
+    if (Csv.Field("ab,cccccc", 0, ref tiny) != 2 || tiny[0] != 97 || tiny[1] != 98 ||
+        Csv.FieldBytes(in csvRaw, -1, ref tiny) != -1 || tiny[0] != 97 || tiny[1] != 98) { return 90; }
     buffer record = Str.ToBuffer(row);
     size = Csv.FieldBytes(in record, 1, ref data);
     if (Csv.CountBytes(in record) != 4 || !Same(in data, size, "a,\"b\"\nc")) { return 43; }

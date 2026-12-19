@@ -187,9 +187,71 @@ public i32 Main() {
         if (Utf8.Validate(in asc) || Utf8.Count(in asc) != -1) { return 62; }
         u += 1;
     }
+    mut buffer mixed = Str.ToBuffer("雪0123456789abcdef0123456789abcdef🙂0123456789abcdef");
+    mixed[4] = 0;
+    if (!Utf8.Validate(in mixed) || Utf8.Count(in mixed) != 50) { return 64; }
+    mixed[Buffer.Length(in mixed) - 1] = 128;
+    if (Utf8.Validate(in mixed) || Utf8.Count(in mixed) != -1) { return 65; }
     str longPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.alpha.bin";
     if (!Path.IsAbsolute(longPath) || !Path.HasDrive(longPath) ||
         Path.FileNameStart(longPath) != 73 || Path.DirectoryLength(longPath) != 72 ||
         Path.ExtensionStart(longPath) != 93) { return 63; }
+    mut buffer trimWs = Buffer.New(31);
+    mut i32 tw = 0;
+    while (tw < 31) {
+        mut i32 wm = tw % 6;
+        if (wm == 5) { trimWs[tw] = 32; } else { trimWs[tw] = 9 + wm; }
+        tw += 1;
+    }
+    trimWs[15] = 90;
+    buffer trimMid = Text.Trim(in trimWs);
+    if (Buffer.Length(in trimMid) != 1 || trimMid[0] != 90) { return 66; }
+    mut buffer shortWs = Buffer.New(12);
+    tw = 0;
+    while (tw < 12) {
+        mut i32 swm = tw % 6;
+        if (swm == 5) { shortWs[tw] = 32; } else { shortWs[tw] = 9 + swm; }
+        tw += 1;
+    }
+    shortWs[6] = 65;
+    buffer shortMid = Text.Trim(in shortWs);
+    if (Buffer.Length(in shortMid) != 1 || shortMid[0] != 65) { return 67; }
+    mut buffer onlyWs = Buffer.New(31);
+    tw = 0;
+    while (tw < 31) {
+        mut i32 owm = tw % 6;
+        if (owm == 5) { onlyWs[tw] = 32; } else { onlyWs[tw] = 9 + owm; }
+        tw += 1;
+    }
+    buffer noWs = Text.Trim(in onlyWs);
+    if (Buffer.Length(in noWs) != 0) { return 68; }
+    mut buffer binTrim = Buffer.New(35);
+    tw = 0;
+    while (tw < 35) {
+        mut i32 bwm = tw % 6;
+        if (bwm == 5) { binTrim[tw] = 32; } else { binTrim[tw] = 9 + bwm; }
+        tw += 1;
+    }
+    binTrim[16] = 200;
+    binTrim[17] = 0;
+    binTrim[18] = 255;
+    buffer binMid = Text.Trim(in binTrim);
+    if (Buffer.Length(in binMid) != 3 || binMid[0] != 200 || binMid[1] != 0 || binMid[2] != 255) { return 69; }
+    mut buffer ctlTrim = Buffer.New(38);
+    tw = 0;
+    while (tw < 38) {
+        mut i32 cwm = tw % 6;
+        if (cwm == 5) { ctlTrim[tw] = 32; } else { ctlTrim[tw] = 9 + cwm; }
+        tw += 1;
+    }
+    ctlTrim[16] = 8;
+    ctlTrim[17] = 14;
+    ctlTrim[18] = 15;
+    ctlTrim[19] = 31;
+    ctlTrim[20] = 127;
+    ctlTrim[21] = 1;
+    buffer ctlMid = Text.Trim(in ctlTrim);
+    if (Buffer.Length(in ctlMid) != 6 || ctlMid[0] != 8 || ctlMid[1] != 14 || ctlMid[2] != 15 ||
+        ctlMid[3] != 31 || ctlMid[4] != 127 || ctlMid[5] != 1) { return 70; }
     return 0;
 }

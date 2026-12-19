@@ -22,6 +22,37 @@ private bool AdlerMatches(i32 size, u32 expected) {
     return Checksum.Adler32(in data) == expected;
 }
 
+private bool AdlerPattern(i32 size, bool allHigh) {
+    mut buffer data = Buffer.New(size);
+    mut u32 a = 1;
+    mut u32 b = 0;
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = allHigh ? 255 : ((i * 37 + i / 251 + 11) & 255);
+        a = (a + (data[i] as u32)) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    u32 expected = (b << 16) | a;
+    buffer original = Bytes.Slice(in data, 0, size);
+    return Buffer.Adler32(in data) == expected && Bytes.Compare(in data, in original) == 0 &&
+           Checksum.Adler32(in data) == expected && Bytes.Compare(in data, in original) == 0;
+}
+
+private bool AdlerSize(i32 size) {
+    return AdlerPattern(size, true) && AdlerPattern(size, false);
+}
+
+private bool AdlerBoundaries() {
+    mut i32 offset = -1;
+    while (offset <= 1) {
+        if (!AdlerSize(16 + offset) || !AdlerSize(128 + offset) ||
+            !AdlerSize(2048 + offset) || !AdlerSize(4096 + offset)) { return false; }
+        offset += 1;
+    }
+    return AdlerSize(0) && AdlerSize(8192) && AdlerSize(8207) && AdlerSize(16517);
+}
+
 private bool CrcMatches(i32 size, u32 expected) {
     mut buffer data = Buffer.New(size);
     mut i32 i = 0;
@@ -264,6 +295,38 @@ private bool MoveExactBounds() {
             !MoveExactPattern(count, 70 + count % 7, 3 + count % 5) ||
             !MoveExactPattern(count, 2, 80 + count % 3)) { return false; }
         count += 1;
+    }
+    return true;
+}
+
+private bool CodecPrefixes() {
+    mut buffer data = Buffer.New(68);
+    mut i32 offset = 0;
+    while (offset < 68) {
+        data[offset] = 65;
+        offset += 1;
+    }
+    if (Buffer.IsHex(in data, -1) || Buffer.IsBase64(in data, -1) ||
+        Buffer.IsHex(in data, 69) || Buffer.IsBase64(in data, 69)) { return false; }
+    mut buffer dest = Bytes.Slice(in data, 0, 51);
+    buffer original = Bytes.Slice(in data, 0, 51);
+    offset = 0;
+    while (offset < 68) {
+        mut i32 c = 0;
+        while (c < 256) {
+            data[offset] = c;
+            bool digit = c >= 48 && c <= 57;
+            bool hex = digit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+            bool b64 = digit || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 43 || c == 47;
+            if (!Buffer.IsHex(in data, offset) || !Buffer.IsBase64(in data, offset) ||
+                Buffer.IsHex(in data, offset + 1) != hex || Buffer.IsBase64(in data, offset + 1) != b64 ||
+                Buffer.IsHex(in data, 68) != hex || Buffer.IsBase64(in data, 68) != b64) { return false; }
+            c += 1;
+        }
+        if (Hex.TryDecode(in data, ref dest) != -1 || Bytes.Compare(in dest, in original) != 0 ||
+            Base64.TryDecode(in data, ref dest) != -1 || Bytes.Compare(in dest, in original) != 0) { return false; }
+        data[offset] = 65;
+        offset += 1;
     }
     return true;
 }
@@ -575,10 +638,12 @@ public i32 Main() {
         !AdlerMatches(4097, 0x1529F871) || !AdlerMatches(8191, 0xC14AEFFA) ||
         !AdlerMatches(8192, 0xB23BF0E2) || !AdlerMatches(8193, 0xA333F0E9) ||
         !AdlerMatches(16384, 0x4847E1D2)) { return 58; }
+    if (!AdlerBoundaries()) { return 66; }
     if (!CompareLengths() || !ComparePrefixes()) { return 59; }
     if (!CopyLengths() || !CopyExactBounds()) { return 60; }
     if (!MoveLengths() || !MoveExactBounds()) { return 61; }
     if (!CodecSizes()) { return 62; }
+    if (!CodecPrefixes()) { return 67; }
     if (!ToBufferBoundaries()) { return 63; }
     if (!CrcMatches(1023, 0xE19E9A00) || !CrcMatches(1024, 0x7C321B5D) ||
         !CrcMatches(1025, 0x59C0657C) || !CrcMatches(1026, 0x59E59702) ||

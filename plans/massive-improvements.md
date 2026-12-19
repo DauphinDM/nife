@@ -67,5 +67,6 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 ## Status update
 
 - Pass 48 landed the validated DateTime civil-date quick win (`c393056`).
-- Pass 49 landed the first codegen batch (hot loop-local register placement, bounded pure inlining, register-direct comparisons/updates, shared bounds-fail stub) with ~21% aggregate 52-case runtime reduction and ~7% smaller executables; awaiting its integration/packaging publish.
-- Remaining top items: native SSE2/runtime bulk helpers, allocator uninitialized fill/large-buffer reuse, bounds-check/length-load elimination refinement, and remaining medium library targets.
+- Pass 49 landed the first codegen batch (hot loop-local register placement, bounded pure inlining, register-direct comparisons/updates, shared bounds-fail stub) with ~21% aggregate 52-case runtime reduction and ~7% smaller executables; published as `2f4868d`.
+- Pass 50 landed native SSE2 bulk helpers (Adler-32, AsciiEnd, IsHex/IsBase64, Variance32), medium/large buffer cache reuse, CSV short-field pair scanning, word-wise Text.Trim and codec-library integration; controlled 52-case aggregate runtime 716.7 -> 622.4 ms (-13.2%) with all outputs matching; awaiting packaging/review publish.
+- Remaining top items: codegen register/loop refinement, bounds-check/length-load elimination, JSON/CSV/INI delimiter and string classification helpers, broader allocator reuse/zeroing policy, and language/compiler medium targets.

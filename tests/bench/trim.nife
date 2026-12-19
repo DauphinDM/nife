@@ -1,0 +1,30 @@
+using std;
+using Text;
+
+private bool Check(i32 first, i32 second) {
+    i32 size = 1048576;
+    mut buffer text = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        Buffer.Write32(ref text, i, first);
+        Buffer.Write32(ref text, i + 4, second);
+        i += 8;
+    }
+    i32 mid = size / 2 + 1;
+    text[mid] = 255;
+    text[mid + 1] = 32;
+    text[mid + 2] = 0;
+    i = 0;
+    while (i < 16) {
+        buffer core = Text.Trim(in text);
+        if (Buffer.Length(in core) != 3 || core[0] != 255 || core[1] != 32 || core[2] != 0) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public i32 Main() {
+    Console.WriteLine(Check(0x20202020, 0x20202020) && Check(0x09090909, 0x09090909) &&
+                      Check(0x0C0B0A09, 0x09200D20));
+    return 0;
+}

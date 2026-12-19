@@ -2,6 +2,45 @@
 namespace Tests;
 using std;
 
+private bool CheckSlot(i32 minimum, i32 capacity) {
+    mut buffer live = Buffer.New(minimum);
+    live[0] = 77;
+    mut u64 ptr = 0;
+    {
+        mut buffer seed = Buffer.New(capacity - 4080);
+        if (Buffer.Length(in seed) != capacity - 4080) { return false; }
+        ptr = Buffer.Pointer(in seed);
+    }
+    {
+        mut buffer full = Buffer.New(capacity);
+        if (Buffer.Pointer(in full) != ptr || Buffer.Length(in full) != capacity) { return false; }
+        mut i32 i = 0;
+        while (i < capacity) {
+            full[i] = 99;
+            i += 1;
+        }
+    }
+    {
+        mut buffer smaller = Buffer.New(minimum);
+        if (Buffer.Pointer(in smaller) != ptr || Buffer.Length(in smaller) != minimum) { return false; }
+        if (smaller[0] != 0 || smaller[minimum - 1] != 0) { return false; }
+        smaller[0] = 55;
+    }
+    {
+        mut buffer beyond = Buffer.New(capacity + 1);
+        if (Buffer.Length(in beyond) != capacity + 1 || beyond[capacity] != 0) { return false; }
+        beyond[capacity] = 33;
+    }
+    mut buffer restored = Buffer.New(capacity);
+    if (Buffer.Pointer(in restored) != ptr || Buffer.Length(in restored) != capacity) { return false; }
+    mut i32 j = 0;
+    while (j < capacity) {
+        if (restored[j] != 0) { return false; }
+        j += 1;
+    }
+    return live[0] == 77;
+}
+
 public i32 Main() {
     mut i32 round = 0;
     while (round < 2000) {
@@ -61,5 +100,8 @@ public i32 Main() {
     mut buffer preceding = Buffer.New(2000);
     if (Buffer.Pointer(in preceding) != smallPtr) { return 11; }
     if (matched[0] != 0 || preceding[0] != 0) { return 12; }
+    if (!CheckSlot(65521, 528368)) { return 13; }
+    if (!CheckSlot(528369, 2101232)) { return 14; }
+    if (large[0] != 77 || freshLarge[0] != 55) { return 15; }
     return 0;
 }
