@@ -2646,32 +2646,29 @@ void bufferCsv(x64::Assembler& a, Target target, bool field) {
         a.xorRr(R8, R8, true);
         a.addRr(R10, R11, true);
     }
+    a.lea(RDI, R10, -4);
     a.bind(pairLoop);
-    a.movRr(RAX, R10, true);
-    a.subRr(RAX, R11, true);
-    a.cmpImm(RAX, 4, true);
-    a.jccLabel(Cond::L, pairDone);
+    a.cmpRr(R11, RDI, true);
+    a.jccLabel(Cond::A, pairDone);
     a.movLoad(RAX, R11, 0, false);
+    a.movRr(RSI, RAX, false);
     a.andEaxImm32(0xFF00FF00u);
     a.cmpEaxImm32(0x2C002C00u);
     a.jccLabel(Cond::NE, pairDone);
-    a.movLoad(RAX, R11, 0, false);
+    a.movRr(RAX, RSI, false);
     a.andImm(RAX, 255, false);
     a.cmpImm(RAX, 44, false);
     a.jccLabel(Cond::BE, pairDone);
-    a.movLoad(RAX, R11, 0, false);
-    a.shiftImm(x64::ShiftOp::Shr, RAX, 16, false);
-    a.andImm(RAX, 255, false);
-    a.cmpImm(RAX, 44, false);
+    a.shiftImm(x64::ShiftOp::Shr, RSI, 16, false);
+    a.andImm(RSI, 255, false);
+    a.cmpImm(RSI, 44, false);
     a.jccLabel(Cond::BE, pairDone);
     if (field) {
         a.movRr(RAX, R8, true);
         a.shiftImm(x64::ShiftOp::Shr, RAX, 32, true);
-        a.cmpRr(RAX, R8, false);
-        a.jccLabel(Cond::E, pairDone);
-        a.subImm(RAX, 1, false);
-        a.cmpRr(RAX, R8, false);
-        a.jccLabel(Cond::E, pairDone);
+        a.subRr(RAX, R8, false);
+        a.cmpImm(RAX, 1, false);
+        a.jccLabel(Cond::BE, pairDone);
     }
     a.addImm(R11, 4, true);
     a.addImm(R8, 2, true);
