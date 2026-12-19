@@ -16,7 +16,7 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 
 | Test | Entry point | Covers |
 | --- | --- | --- |
-| `binary_emitters` | `tests/unit/binary_tests.cpp` | ELF64 and PE32+ headers, program headers, sections, NOBITS `.bss` zero-data segments, import tables, fixups, and exact SIB/BSWAP/BTC/BTR encoder byte assertions. |
+| `binary_emitters` | `tests/unit/binary_tests.cpp` | ELF64 and PE32+ headers, program headers, sections, NOBITS `.bss` zero-data segments, import tables, fixups, branch relaxation boundary/fixup compaction tests, and exact SIB/BSWAP/BTC/BTR encoder byte assertions. |
 | `elf_imports` | `tests/unit/elf_imports.cpp` | Dynamic ELF layout, `GLOB_DAT` relocations, import validation, and conflicting symbol rejection. |
 | `pe_imports` | `tests/unit/pe_imports.cpp` | Multiple DLL import descriptors, table alignment, malformed imports, and deterministic output. |
 | `shared_emitters` | `tests/unit/shared_tests.cpp` | Shared ELF `ET_DYN` segments, hashes, dynamic symbols, GLOB_DAT/GOT layout, PE32+ DLL flags, `.edata` export tables, base relocation blocks, and shared-emitter rejection paths. |

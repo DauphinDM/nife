@@ -604,7 +604,7 @@ def build_rpm(work: Path, args: argparse.Namespace, stager: Stager | None = None
 
     script = (
         "set -euo pipefail; "
-        "dnf install -y rpm-build cmake gcc-c++ make >/dev/null; "
+        "dnf install -y rpm-build cmake gcc-c++ libstdc++-static make >/dev/null; "
         "rpmbuild -ba --define '_topdir /work' /work/SPECS/nife.spec"
     )
     log(f"building RPM in {FEDORA_IMAGE}")

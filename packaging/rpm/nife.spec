@@ -8,6 +8,7 @@ Source0:        https://github.com/DauphinDM/nife/releases/download/v%{version}/
 
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
+BuildRequires:  libstdc++-static
 BuildRequires:  make
 
 %description

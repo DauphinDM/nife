@@ -249,7 +249,7 @@ def check_find_page_guard(nifec: Path, temp_root: Path):
     if comp.returncode != 0:
         return 0, f"find guard page test: compile failed: {comp.stderr[:500]}"
     data = exe.read_bytes()
-    prologue = bytes.fromhex("4989fa4989f34c63ca4d85c90f8c")
+    prologue = bytes.fromhex("4989fa4989f34c63ca4d85c9")
     end_marker = bytes.fromhex("4489c8c3b8ffffffffc3")
     starts = []
     idx = 0
@@ -261,9 +261,16 @@ def check_find_page_guard(nifec: Path, temp_root: Path):
         idx = i + 1
     str_start = buf_start = None
     for i in starts:
-        if data[i + 18:i + 21] == bytes.fromhex("4c89d0"):
+        branch = i + len(prologue)
+        if data[branch:branch + 2] == bytes.fromhex("0f8c"):
+            body = branch + 6
+        elif data[branch:branch + 1] == bytes.fromhex("7c"):
+            body = branch + 2
+        else:
+            continue
+        if data[body:body + 3] == bytes.fromhex("4c89d0"):
             str_start = i
-        elif data[i + 18:i + 22] == bytes.fromhex("4d8b42f8"):
+        elif data[body:body + 4] == bytes.fromhex("4d8b42f8"):
             buf_start = i
     if str_start is None or buf_start is None:
         return 0, "find guard page test: emitted Find helper signatures not found"

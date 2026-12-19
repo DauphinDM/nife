@@ -1553,6 +1553,12 @@ Continue with hotspot/compile-size scout findings (e.g., remaining loop/codegen/
 - `dc2cb48`: `Buffer.CsvCount`/`CsvField` pair loop single 4-byte load reuse; `csv` 12.212 -> 11.492 ms (-5.9%, +0 B), oracle/guard tests passed.
 - Selected 7-case total 72.928 -> 64.479 ms (-11.6%), binaries -608 B; full 55-fixture suite 486.634 -> 480.259 ms (-1.3%), all outputs/artifact hashes matched. Rejected WP3 constant compound update (strlen runtime +0.1% despite fewer instructions; branch-throughput bound). Deferred landscape per-pixel idiv optimization. Integrated review found CSV pair loop clobbered nonvolatile Win64 RDI/RSI; fixed in `940c84e` with 16-byte Windows frame save/restore (Linux frameless) and recheck cleared. Full non-GPU CTest 10/10 passed (integration 211.3 s, applications 338.8 s, libraries 76.3 s, engine 25.2 s).
 
-## Next targets (pass 69)
+## Pass 69 results (branch relaxation and static compiler runtime)
 
-Execute Rust runtime-gap phase 1 per `plans/rust-gap.md`: exact constant/assignment bound propagation, `Buffer.New(var)` length aliases, register/spill peepholes, bitmask comparison `test` peepholes, div/mod quotient reuse, runtime copy/move/zero unroll; then branch relaxation/static linking and SSE2 loop/buffer vectorization. Also begin structs M1 per `plans/structs-m1.md` once the next perf batch lands. Record rejected experiments and keep publishing each accepted batch to both branches.
+- `67267d6`: iterative rel32->rel8 branch relaxation in `Assembler` with jump-to-next removal and compaction updates for labels, branch fixups, calls/IAT/data fixups; exact boundary/fixup unit tests. Zero-immediate `xor` peephole deferred (flag liveness).
+- `6bbe496`: Linux GNU/Clang `nifec` statically links libstdc++/libgcc; GCC/Clang builds verified and Nix flake build passed.
+- Benchmark vs pass68 baseline (7 runs, 55 fixtures): all outputs/artifact hashes matched; generated binaries 232,504 -> 212,912 B (-19,592 B, -8.43%), compile median total 99.334 -> 74.342 ms (-25.2%), runtime 483.683 -> 478.496 ms (-1.1%, noise). Unit tests 4/4, libraries/applications/engine focused checks passed. Updated find guard-page byte probe in `tests/run_tests.py` to accept both rel32 and relaxed rel8 branches; `--filter find` passed 16/16 Linux+Wine. Full non-GPU CTest 10/10 passed after integration.
+
+## Next targets (pass 70)
+
+Execute Rust runtime-gap phase 1 per `plans/rust-gap.md` (constant/assignment bounds + `Buffer.New(var)` aliases, register/spill peepholes, bitmask comparisons, div/mod quotient reuse, copy/move unroll) and start structs M1 from `plans/structs-m1.md`; add branch relaxation/static link outcomes to docs/packages and continue head-to-head Rust parity tracking.

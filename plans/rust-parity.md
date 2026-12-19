@@ -15,6 +15,7 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
   - Runtime: Nife faster in 3/15 (`add`, `base64`, `hex`), within 5% in 3 (`jsonlit`, `stats`, `example-tone`), Rust faster in 9/15 (`loop`, `cond`, `divpow`, `buffer`, `bytescopy` etc. via LLVM auto-vectorization/closed-form optimization; Rust runtime geomean ~1.83x faster).
   - `example-tone` WAV artifact matched exact hash/size for both.
   - Honest gap: runtime codegen/loop optimization needs work to beat `rustc -O` broadly; Nife already leads compile speed, binary size, and codec cases.
+  - Re-run after pass69 branch relaxation/static linking (`--runs 11`): Nife compile 0.84–2.42 ms vs Rust 75–205 ms (geomean 88.0× faster), binaries default 215.8× / stripped 163.9× smaller; runtime Nife wins 3/15 (`add`, `base64`, `hex`; `jsonlit`/`stats`/`tone` near parity), Rust geomean ~1.9× faster.
 
 ## Execution plan
 
