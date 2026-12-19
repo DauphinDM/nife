@@ -1,0 +1,28 @@
+using std;
+using Graphics;
+using Image;
+public i32 Main() {
+    mut buffer src = Graphics.Create(320, 180);
+    mut i32 y = 0;
+    while (y < 180) {
+        mut i32 x = 0;
+        while (x < 320) {
+            Graphics.SetPixel(ref src, x, y, ((x * 7 + y * 13) & 255) << 16 | ((x * 3) & 255) << 8 | (y & 255));
+            x += 1;
+        }
+        y += 1;
+    }
+    mut i32 sum = 0;
+    mut i32 r = 0;
+    while (r < 20) {
+        mut buffer crop = Image.Crop(in src, 17, 9, 280, 160);
+        Image.FlipHorizontal(ref crop);
+        sum = (sum + Graphics.GetPixel(in crop, 0, 0) + Graphics.GetPixel(in crop, 279, 159)) & 0x7FFFFFFF;
+        mut buffer resized = Image.Resize(in src, 160, 90);
+        Image.FlipHorizontal(ref resized);
+        sum = (sum + Graphics.GetPixel(in resized, 0, 0) + Graphics.GetPixel(in resized, 159, 89)) & 0x7FFFFFFF;
+        r += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

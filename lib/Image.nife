@@ -10,17 +10,12 @@ public buffer Crop(in buffer canvas, i32 x, i32 y, i32 width, i32 height) {
         return Graphics.Create(0, 0);
     }
     mut buffer result = Graphics.Create(width, height);
+    i32 rowBytes = width * 4;
     mut i32 row = 0;
     while (row < height) {
-        mut i32 source = ((y + row) * sourceWidth + x) * 4;
-        mut i32 dest = row * width * 4;
-        mut i32 col = 0;
-        while (col < width) {
-            Buffer.Write32(ref result, dest, Buffer.Read32(in canvas, source));
-            source += 4;
-            dest += 4;
-            col += 1;
-        }
+        i32 source = ((y + row) * sourceWidth + x) * 4;
+        i32 dest = row * rowBytes;
+        Buffer.Copy(in canvas, source, ref result, dest, rowBytes);
         row += 1;
     }
     return result;
@@ -79,13 +74,25 @@ public bool FlipHorizontal(ref buffer canvas) {
     while (row < height) {
         i32 base = row * width * 4;
         mut i32 x = 0;
-        while (x < half) {
+        while (x + 2 <= half) {
+            i32 left0 = base + x * 4;
+            i32 right0 = base + (width - 1 - x) * 4;
+            i32 pixel0 = Buffer.Read32(in canvas, left0);
+            Buffer.Write32(ref canvas, left0, Buffer.Read32(in canvas, right0));
+            Buffer.Write32(ref canvas, right0, pixel0);
+            i32 left1 = left0 + 4;
+            i32 right1 = right0 - 4;
+            i32 pixel1 = Buffer.Read32(in canvas, left1);
+            Buffer.Write32(ref canvas, left1, Buffer.Read32(in canvas, right1));
+            Buffer.Write32(ref canvas, right1, pixel1);
+            x += 2;
+        }
+        if (x < half) {
             i32 left = base + x * 4;
             i32 right = base + (width - 1 - x) * 4;
             i32 pixel = Buffer.Read32(in canvas, left);
             Buffer.Write32(ref canvas, left, Buffer.Read32(in canvas, right));
             Buffer.Write32(ref canvas, right, pixel);
-            x += 1;
         }
         row += 1;
     }

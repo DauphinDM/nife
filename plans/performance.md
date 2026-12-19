@@ -1009,3 +1009,24 @@ Pass 38 changes:
 
 - Look for word-level helpers in remaining library loops (`Glob` matcher, JSON `StringEnd`/`NumberEnd`, `Url`/`Ini`) and evaluate any measurable benchmark wins.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 39 results (Image row copies and two-pair horizontal flips)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `image` (20x Crop 280x160 + Flip + Resize 160x90 + Flip) | 176.077 ms | 5.209 ms | -97.0% |
+
+Pass 39 changes:
+
+- `lib/Image.nife`: `Crop` computes `rowBytes = width * 4` once and copies each contiguous row with `Buffer.Copy` (16-byte SSE2 blocks, 8-byte words, byte tails) instead of a per-pixel read/write loop. `FlipHorizontal` swaps two pixel pairs per loop iteration (`x + 2 <= half`) and handles the remaining pair in a tail; column offsets and header validation are unchanged.
+- `tests/bench/image.nife`, `tests/bench.py`: added an `image` fixture (20 rounds of 280x160 Crop + Flip and 160x90 Resize + Flip, output `767295420`).
+- `tests/libraries/media.nife`: added a 5x2 wide `Image.Crop` check with a nonzero pixel in the last copied column (`Buffer.Copy` span plus tail verified) and a 7x1 odd-width `Image.FlipHorizontal` check asserting all swapped columns (paired and final-pair swaps).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented row copies, paired flips, tests, and benchmark numbers.
+- Verified `media` and `formats` library tests on Linux and Windows under Wine; controlled pre-pass before/after ~7.25 → ~5.25 ms (~28% faster), fresh benchmark 176.08 → 5.21 ms (-97.0%).
+
+## Next targets (pass 40)
+
+- Evaluate `Image.Resize` nearest-neighbor inner loop and `Statistics`/collection library loops; look for remaining word/SIMD wins in `Glob`, `Json` strings/numbers, and `Url`/`Ini`.
+- Continue benchmark, full tests, package, review, publish.

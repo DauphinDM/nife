@@ -20,6 +20,29 @@ public i32 Main() {
     if (!Image.FlipHorizontal(ref canvas) || Graphics.GetPixel(in canvas, 0, 0) != rgb) { return 4; }
     buffer part = Image.Crop(in canvas, 1, 1, 1, 1);
     if (Graphics.GetPixel(in part, 0, 0) != 0xFF0011) { return 5; }
+    Graphics.SetPixel(ref canvas, 4, 0, 0x445566);
+    mut buffer wideCrop = Image.Crop(in canvas, 0, 0, 5, 2);
+    if (Graphics.Width(in wideCrop) != 5 || Graphics.Height(in wideCrop) != 2 ||
+        Graphics.GetPixel(in wideCrop, 0, 0) != rgb ||
+        Graphics.GetPixel(in wideCrop, 1, 1) != 0xFF0011 ||
+        Graphics.GetPixel(in wideCrop, 4, 0) != 0x445566) { return 49; }
+    Graphics.SetPixel(ref canvas, 4, 0, 0);
+    mut buffer strip7 = Graphics.Create(7, 1);
+    Graphics.SetPixel(ref strip7, 0, 0, 0x010101);
+    Graphics.SetPixel(ref strip7, 1, 0, 0x020202);
+    Graphics.SetPixel(ref strip7, 2, 0, 0x030303);
+    Graphics.SetPixel(ref strip7, 3, 0, 0x040404);
+    Graphics.SetPixel(ref strip7, 4, 0, 0x050505);
+    Graphics.SetPixel(ref strip7, 5, 0, 0x060606);
+    Graphics.SetPixel(ref strip7, 6, 0, 0x070707);
+    if (!Image.FlipHorizontal(ref strip7) ||
+        Graphics.GetPixel(in strip7, 0, 0) != 0x070707 ||
+        Graphics.GetPixel(in strip7, 1, 0) != 0x060606 ||
+        Graphics.GetPixel(in strip7, 2, 0) != 0x050505 ||
+        Graphics.GetPixel(in strip7, 3, 0) != 0x040404 ||
+        Graphics.GetPixel(in strip7, 4, 0) != 0x030303 ||
+        Graphics.GetPixel(in strip7, 5, 0) != 0x020202 ||
+        Graphics.GetPixel(in strip7, 6, 0) != 0x010101) { return 50; }
     buffer scaled = Image.Resize(in canvas, 24, 4);
     if (Graphics.GetPixel(in scaled, 3, 3) != 0xFF0011) { return 6; }
     buffer badCrop = Image.Crop(in canvas, 2147483647, 0, 2, 1);
