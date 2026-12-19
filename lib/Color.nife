@@ -15,11 +15,11 @@ public i32 Gray(i32 rgb) {
     return (299 * Red(rgb) + 587 * Green(rgb) + 114 * Blue(rgb) + 500) / 1000;
 }
 
-private i32 Channel(i32 a, i32 b, i32 alpha) => (a * (255 - alpha) + b * alpha + 127) / 255;
-
 public i32 Blend(i32 background, i32 foreground, i32 alpha) {
-    i32 t = Clamp(alpha);
-    return Rgb(Channel(Red(background), Red(foreground), t),
-               Channel(Green(background), Green(foreground), t),
-               Channel(Blue(background), Blue(foreground), t));
+    i32 t = alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha);
+    i32 inv = 255 - t;
+    i32 red = (((background >> 16) & 255) * inv + ((foreground >> 16) & 255) * t + 127) / 255;
+    i32 green = (((background >> 8) & 255) * inv + ((foreground >> 8) & 255) * t + 127) / 255;
+    i32 blue = ((background & 255) * inv + (foreground & 255) * t + 127) / 255;
+    return (red << 16) | (green << 8) | blue;
 }

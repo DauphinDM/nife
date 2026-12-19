@@ -624,3 +624,25 @@ Pass 21 changes:
 - Consider SSE2 `Buffer.Compare` for large buffers and `Str.EqualIgnoreCase` case-folding scans.
 - Investigate `Console` integer formatting throughput and `Noise`/`Matrix` helper call overhead in examples.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 22 results (inlined Noise and Color blending)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. The `terrain` example PPM SHA-256 matched baseline exactly.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `example-terrain` | 36.445 ms | 18.340 ms | -50% |
+
+Pass 22 changes:
+
+- `lib/Noise.nife`: `Value2D` now inlines `Floor` and `Smooth`, shares the x/y lattice offset multiplications between corner keys, and hashes all four corners inline instead of calling the private `Lattice` helper four times; removed the now-unused private helpers. The hash arithmetic, coordinate offsets, division by 2^53, and interpolation order are unchanged.
+- `lib/Color.nife`: `Blend` inlines the clamped alpha and background/foreground channel extraction, computes each channel with the same `(a*(255-t) + b*t + 127)/255` formula, and packs the result directly instead of calling `Clamp`/`Channel`/`Rgb`/`Red`/`Green`/`Blue`.
+- `lib/README.md`, `README.md`: documented inlined noise/blend paths and updated the terrain benchmark.
+- Verified `math`, `geometry`, and `media` library tests on Linux and Windows under Wine; the terrain output hash matched expected.
+
+## Next targets (pass 23)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scan loops; prototype word/byte-class scanning against the 200k count+field fixture.
+- Consider SSE2 `Buffer.Compare` and `Str.EqualIgnoreCase`; investigate remaining `Base64.Encode` large-path costs and `Console` integer formatting.
+- Explore `Ini`/`Url`/`Path` hot loops and more `Noise`/`Matrix` reductions in examples.
+- Continue benchmark, full tests, package, review, publish.
