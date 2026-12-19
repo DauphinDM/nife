@@ -127,6 +127,86 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_str_length_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_len.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str s = Args.Count() > 0 ? Args.Get(0) : \"x\";\n"
+        "    return Str.Length(s) & 63;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_len"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"length guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    signature = bytes.fromhex("4989f94989fa4983e2f04989f84183e00f660fefc966410f6f02660f74c1")
+    start = data.find(signature)
+    if start < 0:
+        return 0, "length guard page test: emitted Str.Length helper signature not found"
+    end_marker = bytes.fromhex("4c29c8c3")
+    end = data.find(end_marker, start)
+    if end < 0:
+        return 0, "length guard page test: emitted Str.Length helper terminator not found"
+    code = data[start:end + len(end_marker)]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    prot_read, prot_write, prot_exec = 1, 2, 4
+    map_private, map_anon = 2, 0x20
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, map_private | map_anon, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        code_addr = allocate(page, prot_read | prot_write)
+        ctypes.memmove(code_addr, code, len(code))
+        if libc.mprotect(code_addr, page, prot_read | prot_exec) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect code failed")
+        fn_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+        length = fn_type(code_addr)
+        buf = allocate(page * 2, prot_read | prot_write)
+        if libc.mprotect(buf + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+        for offset in range(4080, page):
+            n = page - offset - 1
+            raw = bytes(65 + (i % 26) for i in range(n)) + b"\0"
+            ctypes.memmove(buf + offset, raw, len(raw))
+            if length(buf + offset) != n:
+                return 0, f"length guard page test: mismatch at page offset {offset}"
+        for start, n in ((4065, 15), (4000, 95)):
+            ctypes.memmove(buf + start, bytes(65 + (i % 26) for i in range(n)) + b"\0", n + 1)
+            if length(buf + start) != n:
+                return 0, f"length guard page test: multi-block mismatch at offset {start}"
+        ctypes.memmove(buf + 4088, b"\0", 1)
+        ctypes.memmove(buf + 4090, b"xyz\0", 4)
+        if length(buf + 4090) != 3:
+            return 0, "length guard page test: NUL before start offset was counted"
+        return 1, None
+    except OSError as exc:
+        return 0, f"length guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -244,6 +324,12 @@ def main() -> int:
         failures.append(guard_failure)
     else:
         passed += guard_passed
+
+    len_guard_passed, len_guard_failure = check_str_length_page_guard(nifec, temp_root)
+    if len_guard_failure is not None:
+        failures.append(len_guard_failure)
+    else:
+        passed += len_guard_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 

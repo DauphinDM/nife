@@ -462,4 +462,49 @@ void Assembler::xorEaxImm32(std::uint32_t imm) {
     u32(imm);
 }
 
+
+void Assembler::movdqaXmmLoad(unsigned xmm, Reg base) {
+    u8(0x66);
+    const auto baseNum = static_cast<unsigned>(base);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | ((xmm >> 3) << 2) | ((baseNum >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x6F);
+    modrmMem(static_cast<int>(xmm), base, 0);
+}
+
+void Assembler::pxorXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0xEF);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
+void Assembler::pcmpeqbXmm(unsigned dst, unsigned src) {
+    u8(0x66);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dst >> 3) & 1) << 2) | ((src >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0x74);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dst & 7) << 3) | (src & 7)));
+}
+
+void Assembler::pmovmskb(Reg dst, unsigned xmm) {
+    u8(0x66);
+    const auto dstNum = static_cast<unsigned>(dst);
+    const auto rexByte = static_cast<std::uint8_t>(0x40 | (((dstNum >> 3) & 1) << 2) | ((xmm >> 3) & 1));
+    if (rexByte != 0x40) u8(rexByte);
+    u8(0x0F);
+    u8(0xD7);
+    u8(static_cast<std::uint8_t>(0xC0 | ((dstNum & 7) << 3) | (xmm & 7)));
+}
+
+void Assembler::bsfRr(Reg dst, Reg src) {
+    rex(false, (static_cast<unsigned>(dst) & 8) != 0, false, (static_cast<unsigned>(src) & 8) != 0);
+    u8(0x0F);
+    u8(0xBC);
+    modrmReg(regNum(dst), regNum(src));
+}
 }

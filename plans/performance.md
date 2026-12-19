@@ -500,3 +500,26 @@ Pass 16 changes:
 - Evaluate SSE2 16-byte `Str.Length` and page-safe `Str.Equal` scanning, updating guard-page coverage.
 - Investigate `Base64.Encode`/`TryDecode` medium-input overhead, `Url` encode/decode loops, and `Graphics.SetPixel` per-pixel validation in examples.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 17 results (SSE2 aligned-block Str.Length)
+
+`strlen` loops over a 72-byte string 20,000,000 times; median of 5 runs after 1 warmup. Baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Pass 16 | Current (Pass 17) | vs baseline |
+| --- | ---: | ---: | ---: | ---: |
+| `strlen` (20M `Str.Length` calls) | 417.625 ms | 170.000 ms | 89.044 ms | -79% |
+
+Pass 17 changes:
+
+- `src/codegen/x64.h`, `src/codegen/x64.cpp`: added SSE2 encoding helpers `movdqaXmmLoad`, `pxorXmm`, `pcmpeqbXmm`, `pmovmskb`, and 32-bit `bsfRr` (with REX handling for high registers).
+- `src/codegen/runtime_memory.cpp`: rewrote the non-`ByteAt` `Str.Length` runtime helper. It aligns the input pointer down to a 16-byte block, computes the byte offset, loads one aligned block with `movdqa`, compares against zero with `pcmpeqb`, extracts the NUL mask with `pmovmskb`, shifts out bytes before the input offset with `shr cl`, and returns the first set bit via `bsf` (length is the bit index in the first block). If no NUL is in the first block, it advances 16-byte blocks and returns `(block + bit_index) - start`; aligned block loads stay within a page so no byte alignment loop or page-crossing overread is possible.
+- `tests/run_tests.py`: added `check_str_length_page_guard`, which extracts the emitted `Str.Length` helper signature from a compiled ELF, calls it from an executable mmap, and checks strings at page offsets 4080..4095 ending before a `PROT_NONE` guard page, cross-block strings (start 4065 length 15 with NUL at the next 16-byte block; start 4000 length 95 ending at 4095), and a NUL byte before the start offset.
+- `README.md`, `src/README.md`, `tests/README.md`: documented SSE2 length scans and guard-page coverage.
+- Verified `str_builtins` and the full Linux case/guard suite (`run_tests.py --no-windows`: 85 passed, 0 failed) on the rebuilt compiler, plus `str_builtins` Windows execution under Wine; `strlen` measured 89.04 ms (vs 170.00 ms previous, 417.63 ms baseline).
+
+## Next targets (pass 18)
+
+- Extend page-safe SSE2 to `Str.Equal`/`Buffer.Compare` (16-byte compare with NUL/equality masks) and update guard-page checks.
+- Optimize `Csv.CountBytes`/`FieldBytes` scanning; consider grouped byte checks or a reusable delimiter-scan helper.
+- Explore `Base64.Encode` medium sizes, `Url` loops, and `Graphics.SetPixel` per-pixel validation overhead in examples.
+- Continue benchmark, full tests, package, review, publish.

@@ -95,6 +95,11 @@ public:
     void shrdImm(Reg dst, Reg src, std::uint8_t count);
     void setccAl(Cond cond);
     void xorEaxImm32(std::uint32_t imm);
+    void movdqaXmmLoad(unsigned xmm, Reg base);
+    void pxorXmm(unsigned dst, unsigned src);
+    void pcmpeqbXmm(unsigned dst, unsigned src);
+    void pmovmskb(Reg dst, unsigned xmm);
+    void bsfRr(Reg dst, Reg src);
 
 private:
     struct LabelFixup {
