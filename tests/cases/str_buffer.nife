@@ -1,0 +1,29 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private bool Check(str s, i32 len, i32 first, i32 last) {
+    mut buffer b = Str.ToBuffer(s);
+    if (Buffer.Length(in b) != len) { return false; }
+    if (len == 0) { return true; }
+    if (b[0] != first || b[len - 1] != last) { return false; }
+    mut i32 i = 0;
+    while (i < len) {
+        if (b[i] != s[i]) { return false; }
+        i += 1;
+    }
+    b[0] = 0;
+    return s[0] == first;
+}
+
+public i32 Main() {
+    if (!Check("", 0, 0, 0)) { return 1; }
+    if (!Check("A", 1, 65, 65)) { return 2; }
+    if (!Check("1234567", 7, 49, 55)) { return 3; }
+    if (!Check("12345678", 8, 49, 56)) { return 4; }
+    if (!Check("123456789", 9, 49, 57)) { return 5; }
+    if (!Check("0123456789abcdef", 16, 48, 102)) { return 6; }
+    if (!Check("0123456789abcdefg", 17, 48, 103)) { return 7; }
+    if (!Check("0123456789abcdefghijklmnopqrstuvw", 33, 48, 119)) { return 8; }
+    return 0;
+}

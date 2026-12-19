@@ -37,6 +37,11 @@ FIXTURES = [
     ("ppm", BENCH / "ppm.nife", [], "25720138"),
     ("audio", BENCH / "audio.nife", [], "1499834588"),
     ("jsonlit", BENCH / "jsonlit.nife", [], "true"),
+    ("magicdiv64", BENCH / "magicdiv64.nife", [], "789424090"),
+    ("i64fmt", BENCH / "i64fmt.nife", [], "566513766"),
+    ("strcompare", BENCH / "strcompare.nife",
+     ["0123456789abcdef" * 16, "0123456789abcdef" * 16, "0123456789abcdef" * 15 + "0123456789abcdeZ"],
+     "600000"),
 ]
 
 SINK_FIXTURES = [

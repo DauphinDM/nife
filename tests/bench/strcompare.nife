@@ -1,0 +1,17 @@
+using std;
+
+public i32 Main() {
+    if (Args.Count() < 3) { return 1; }
+    str a = Args.Get(0);
+    str b = Args.Get(1);
+    str c = Args.Get(2);
+    mut i32 hits = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        if (a == b) { hits += 1; }
+        if (a != c) { hits += 2; }
+        i += 1;
+    }
+    Console.WriteLine(hits);
+    return 0;
+}

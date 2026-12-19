@@ -76,6 +76,15 @@ void Assembler::finalizeLabels() {
         if (f.label >= labelOffsets_.size() || labelOffsets_[f.label] == 0xFFFFFFFFu) {
             throw std::runtime_error("unbound x64 label");
         }
+        if (f.shortJump) {
+            const std::int64_t delta = static_cast<std::int64_t>(labelOffsets_[f.label]) -
+                                       static_cast<std::int64_t>(f.dispOffset + 1);
+            if (delta < -128 || delta > 127) {
+                throw std::runtime_error("short x64 branch out of range");
+            }
+            code[f.dispOffset] = static_cast<std::uint8_t>(static_cast<std::int8_t>(delta));
+            continue;
+        }
         const std::int64_t delta = static_cast<std::int64_t>(labelOffsets_[f.label]) -
                                    static_cast<std::int64_t>(f.dispOffset + 4);
         patchU32(f.dispOffset, static_cast<std::uint32_t>(static_cast<std::int32_t>(delta)));
@@ -88,6 +97,20 @@ void Assembler::jmpLabel(std::uint32_t label) {
     const std::uint32_t off = static_cast<std::uint32_t>(code.size());
     u32(0);
     labelFixups_.push_back({off, label});
+}
+
+void Assembler::jmpShortLabel(std::uint32_t label) {
+    u8(0xEB);
+    const std::uint32_t off = static_cast<std::uint32_t>(code.size());
+    u8(0);
+    labelFixups_.push_back({off, label, true});
+}
+
+void Assembler::jccShortLabel(Cond cond, std::uint32_t label) {
+    u8(static_cast<std::uint8_t>(condCode(cond) - 0x20));
+    const std::uint32_t off = static_cast<std::uint32_t>(code.size());
+    u8(0);
+    labelFixups_.push_back({off, label, true});
 }
 
 void Assembler::jzLabel(std::uint32_t label) { jccLabel(Cond::E, label); }
@@ -227,6 +250,24 @@ void Assembler::movStore8(Reg src, Reg base, std::int32_t disp) {
     modrmMem(s, base, disp);
 }
 
+void Assembler::cmpAlMem(Reg base, std::int32_t disp) {
+    rex(false, false, false, (regNum(base) & 8) != 0);
+    u8(0x3A);
+    modrmMem(0, base, disp);
+}
+
+void Assembler::cmpRrMem(Reg lhs, Reg base, std::int32_t disp, bool is64) {
+    rex(is64, (regNum(lhs) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x3B);
+    modrmMem(regNum(lhs), base, disp);
+}
+
+void Assembler::incR(Reg dst, bool is64) {
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    u8(0xFF);
+    modrmReg(0, regNum(dst));
+}
+
 void Assembler::lea(Reg dst, Reg base, std::int32_t disp) {
     rex(true, (regNum(dst) & 8) != 0, false, (regNum(base) & 8) != 0);
     u8(0x8D);
@@ -239,9 +280,25 @@ void Assembler::movsxd(Reg dst, Reg src) {
     modrmReg(regNum(dst), regNum(src));
 }
 
+void Assembler::andEaxImm32(std::uint32_t imm) {
+    u8(0x25);
+    u32(imm);
+}
+
+void Assembler::cmpEaxImm32(std::uint32_t imm) {
+    u8(0x3D);
+    u32(imm);
+}
+
 void Assembler::addRr(Reg dst, Reg src, bool is64) {
     rex(is64, (regNum(src) & 8) != 0, false, (regNum(dst) & 8) != 0);
     u8(0x01);
+    modrmReg(regNum(src), regNum(dst));
+}
+
+void Assembler::adcRr(Reg dst, Reg src, bool is64) {
+    rex(is64, (regNum(src) & 8) != 0, false, (regNum(dst) & 8) != 0);
+    u8(0x11);
     modrmReg(regNum(src), regNum(dst));
 }
 
@@ -372,6 +429,18 @@ void Assembler::shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64) {
     modrmReg(ext, regNum(dst));
     u8(count);
 }
+
+void Assembler::shrdImm(Reg dst, Reg src, std::uint8_t count) {
+    rex(true, (regNum(src) & 8) != 0, false, (regNum(dst) & 8) != 0);
+    u8(0x0F);
+    u8(0xAC);
+    modrmReg(regNum(src), regNum(dst));
+    u8(count);
+}
+
+
+
+
 
 void Assembler::setccAl(Cond cond) {
     u8(0x0F);

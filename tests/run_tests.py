@@ -35,6 +35,98 @@ def compile_case(nifec: Path, target: str, source: Path, output: Path):
     return run([str(nifec), "--target", target, "-o", str(output), str(source)], 60)
 
 
+def check_str_equal_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_str.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str a = Args.Count() > 0 ? Args.Get(0) : \"x\";\n"
+        "    return a == \"x\" ? 0 : 1;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_str"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    signature = bytes.fromhex("49bb0101010101010101")
+    start = data.find(signature)
+    if start < 0:
+        return 0, "guard page test: emitted Str.Equal helper signature not found"
+    end = data.find(b"\xc3", start)
+    if end < 0:
+        return 0, "guard page test: emitted Str.Equal helper terminator not found"
+    code = data[start:end + 1]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    prot_read, prot_write, prot_exec = 1, 2, 4
+    map_private, map_anon = 2, 0x20
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, map_private | map_anon, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        code_addr = allocate(page, prot_read | prot_write)
+        ctypes.memmove(code_addr, code, len(code))
+        if libc.mprotect(code_addr, page, prot_read | prot_exec) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect code failed")
+        fn_type = ctypes.CFUNCTYPE(ctypes.c_int, void_p, void_p)
+        equal = fn_type(code_addr)
+        a = allocate(page * 2, prot_read | prot_write)
+        b = allocate(page * 2, prot_read | prot_write)
+        if libc.mprotect(a + page, page, 0) != 0 or libc.mprotect(b + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+
+        def put(base, offset, raw):
+            ctypes.memmove(base + offset, raw, len(raw))
+
+        for offset in range(4080, page):
+            length = page - offset - 1
+            raw = bytes(65 + (i % 26) for i in range(length)) + b"\0"
+            put(a, offset, raw)
+            put(b, offset, raw)
+            if equal(a + offset, b + offset) != 1:
+                return 0, f"guard page test: equal strings failed at page offset {offset}"
+            if length > 0:
+                diff = bytearray(raw)
+                diff[length - 1] ^= 0x20
+                put(b, offset, bytes(diff))
+                if equal(a + offset, b + offset) != 0:
+                    return 0, f"guard page test: mismatched strings failed at page offset {offset}"
+                put(b, offset, raw)
+        put(a, 4088, b"abc\0X\0")
+        put(b, 4088, b"abc\0Y\0")
+        if equal(a + 4088, b + 4088) != 1:
+            return 0, "guard page test: bytes after NUL affected equality"
+        put(a, page - 1, b"\0")
+        put(b, 4080, b"x\0")
+        if equal(a + page - 1, b + 4080) != 0:
+            return 0, "guard page test: empty vs nonempty failed near page boundary"
+        return 1, None
+    except OSError as exc:
+        return 0, f"guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -146,6 +238,12 @@ def main() -> int:
         failures.append(f"bogus target should exit 2, got {bad_res.returncode}")
     else:
         passed += 1
+
+    guard_passed, guard_failure = check_str_equal_page_guard(nifec, temp_root)
+    if guard_failure is not None:
+        failures.append(guard_failure)
+    else:
+        passed += guard_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 

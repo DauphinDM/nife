@@ -1,0 +1,16 @@
+using std;
+using Numbers;
+
+public i32 Main() {
+    mut buffer out = Buffer.New(32);
+    mut i64 sum = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        i64 v = 0 - (i as i64) * 1000003 - 7;
+        i32 n = Numbers.FormatI64(v, ref out, 0);
+        sum = (sum * 31 + (n as i64) + (out[0] as i64)) & 2147483647;
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

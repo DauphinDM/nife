@@ -1,0 +1,29 @@
+// expect-exit: 0
+namespace Tests;
+
+public i32 Main() {
+    str empty = "";
+    if (!(empty == "") || empty != "") { return 1; }
+    if (empty == "a" || !(empty != "a")) { return 2; }
+    if (empty == "0" || !("0" != empty)) { return 3; }
+    str shortA = "abc";
+    str shortB = "abc";
+    if (!(shortA == shortB) || shortA != shortB) { return 4; }
+    if (shortA == "abd" || !(shortA != "abd")) { return 5; }
+    if ("ab" == "abc" || !("abc" != "ab")) { return 6; }
+    str longA = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    str longB = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    str longC = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!";
+    str longD = "!123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    str longE = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY";
+    if (!(longA == longB) || longA != longB) { return 7; }
+    if (longA == longC || longC == longA || !(longA != longC)) { return 8; }
+    if (longA == longD || !(longA != longD) || longD == longD == false) { return 9; }
+    if (longA == longE || !(longA != longE) || !(longE != longA)) { return 10; }
+    if (("prefix-" == "prefix-") != true || ("prefix-a" == "prefix-b")) { return 11; }
+    str unicode = "雪😀é";
+    str unicodeSame = "雪😀é";
+    str unicodeDiff = "雪😀è";
+    if (!(unicode == unicodeSame) || unicode == unicodeDiff || !(unicode != unicodeDiff)) { return 12; }
+    return 0;
+}

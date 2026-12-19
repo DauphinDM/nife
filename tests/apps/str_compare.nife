@@ -1,0 +1,17 @@
+using std;
+
+public i32 Main() {
+    if (Args.Count() < 4) { return 99; }
+    str a = Args.Get(0);
+    str b = Args.Get(1);
+    str c = Args.Get(2);
+    str d = Args.Get(3);
+    if (!(a == b) || (a != b)) { return 1; }
+    if (a == c || !(a != c)) { return 2; }
+    if (a == d || !(a != d)) { return 3; }
+    if (!(b == a) || c == a || d == a) { return 4; }
+    if (!(c == c) || !(d == d) || !(c != d)) { return 5; }
+    if ((a == b && b != c) != true) { return 6; }
+    Console.WriteLine("str compare ok");
+    return 0;
+}

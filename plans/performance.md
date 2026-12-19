@@ -198,3 +198,35 @@ Pass 4 changes:
 - 64-bit magic division/modulo and reciprocal `Numbers.FormatI64` formatting.
 - Reuse per-frame push/scratch buffers in `vulkan_scene`/`Vulkan.Frame`; evaluate buffered console output without breaking pipe-failure semantics.
 - Continue benchmark, test, package, review, and publish batches.
+
+## Pass 5 results (64-bit magic division and word string operations)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6`. Baseline medians for the new fixtures were measured with the baseline compiler and its bundled libraries.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `magicdiv64` | 118.527 ms | 23.046 ms | -81% (binary 1640 -> 1256 bytes) |
+| `i64fmt` | 35.825 ms | 18.231 ms | -49% |
+| `strcompare` | 37.907 ms | 14.114 ms | -63% (binary 1648 -> 1320 bytes) |
+| `glob` | 545.586 ms | 7.655 ms | -99% (pass 4: 9.850 ms; word-copy `Str.ToBuffer`) |
+
+Pass 5 changes:
+
+- `src/codegen/codegen.cpp`: `magic64Divisor` and `emitDivModMagic64` extend constant `/` and `%` strength reduction to `i64`/`u64` when the divisor is not a power of two and fits `0x7fffffff_ffffffff`. Magic derivation uses a 64-iteration host restoring division (no 128-bit extension), and generated code uses `mul` high word plus `add`/`adc` carry and `shrd` to form the 65-bit sum shift; signed path normalizes magnitude and restores sign, remainder via 64-bit multiply-subtract.
+- `src/codegen/x64.{h,cpp}`: `adcRr`, `shrdImm`, `cmpAlMem`, `cmpRrMem`, `incR`, `andEaxImm32`, `cmpEaxImm32`; short branch fixups (`jmpShortLabel`, `jccShortLabel`) with range validation; `Str.Equal`/`NotEqual` word loop is kept compact enough that `example-tone` stays at 4392 bytes (one-page text).
+- `src/codegen/runtime_memory.cpp`: `Str.Equal`/`NotEqual` compares 8-byte words with a single combined mismatch-or-NUL branch and page-boundary checks per pointer, falling back to a byte loop on mismatch/NUL/boundary. `Str.ToBuffer` copies eight bytes at a time with a byte tail.
+- `lib/Numbers.nife` benefits without source changes: `FormatI64` `/ 10` and `% 10` now lower to 64-bit magic multiply/shift, halving its benchmark time. (A deferred experiment with accumulator-form immediates was reverted after regressing `adler`; the page-check helper uses dedicated non-hot encodings only.)
+- `tests/cases/magic_div.nife`: 64-bit edge values (`INT64_MIN`, `INT64_MAX`, `UINT64_MAX`, large divisors, fallback >`INT64_MAX`), precomputed independent quotient/remainder reference vectors across divisor classes including shift-63 magic and >`INT64_MAX` fallback divisors, recurrence identity checks, and compound `/=`/`%=`.
+- `tests/cases/str_equal.nife`, `tests/cases/str_buffer.nife`: empty/short/long/UTF-8 string equality and `Str.ToBuffer` lengths 0/1/7/8/9/16/17/33 with source immutability.
+- `tests/apps/str_compare.nife` and `tests/applications.py`: distinct pointer equal/mismatched argument strings at short and 256-byte lengths.
+- `tests/run_tests.py`: deterministic Linux guard-page harness extracts the emitted `Str.Equal` helper from a compiled program and calls it on strings at every page offset 4080..4095 with the following page mapped `PROT_NONE`, covering same-word trailing bytes after the NUL and empty/nonempty comparisons across the boundary.
+- `tests/bench/magicdiv64.nife`, `tests/bench/i64fmt.nife`, `tests/bench/strcompare.nife`; benchmark fixture list updated.
+
+Verified baseline-vs-new parity on a mixed 27-divisor 64-bit stress program (edges, recurrence, compound ops), 91 randomized string-equality cases including UTF-8, the guard-page helper harness (offsets 4080..4095), and Windows execution under Wine.
+
+## Next targets (pass 6)
+
+- Zero-copy string entry points: runtime `Str.StartsWith`/`Str.EndsWith`/`Str.Find` builtins (or buffer range helpers) and `Text` wrappers; public `Glob.MatchesBytes`; JSON `TryGetValidBytes`/buffer-key lookup overloads; `Ini`/`Csv` buffer-key overloads.
+- Base64/Hex decode single-pass nibble validation and CSV CountBytes without dummy buffer allocation; `Numbers.ParseI64` copy avoidance.
+- Renderer scratch buffer reuse in `examples/vulkan_scene.nife` and `lib/Vulkan.nife` `Frame`.
+- Continue measuring with repo benchmarks, re-run full tests and packaging, review and publish each verified batch.

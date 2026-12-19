@@ -170,6 +170,7 @@ def suite(nifec, target, cwd, env, runner):
         "graphics": [TESTS / "graphics.nife", GRAPHICS],
         "wc": [EXAMPLES / "wc.nife"],
         "console": [APPS / "console.nife"],
+        "str_compare": [APPS / "str_compare.nife"],
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
         "bounds": [APPS / "bounds.nife"],
@@ -200,6 +201,11 @@ def suite(nifec, target, cwd, env, runner):
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"
                           b"0truefalse\n\xe9\x9b\xaa\n", stderr="é!".encode())
+    long_arg = "0123456789abcdef" * 16
+    app("str_compare", "", "", "a", "b", stdout=b"str compare ok\n")
+    app("str_compare", "a", "a", "b", "a ", stdout=b"str compare ok\n")
+    app("str_compare", long_arg, long_arg, long_arg[:-1] + "Z", long_arg + "x",
+        stdout=b"str compare ok\n")
     for data in (b"", b"\n \r\t\v\f", b"a\x00b\xff\nc", b"x" * 100000 + bytes(range(256)) * 1024):
         lines = data.count(b"\n")
         expected = f"{lines} {len(data.split())} {len(data)}\n"

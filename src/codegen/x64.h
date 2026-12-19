@@ -28,6 +28,8 @@ public:
     void finalizeLabels();
 
     void jmpLabel(std::uint32_t label);
+    void jmpShortLabel(std::uint32_t label);
+    void jccShortLabel(Cond cond, std::uint32_t label);
     void jzLabel(std::uint32_t label);
     void jnzLabel(std::uint32_t label);
     void jccLabel(Cond cond, std::uint32_t label);
@@ -56,10 +58,16 @@ public:
     void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
     void movLoad8(Reg dst, Reg base, std::int32_t disp);
     void movStore8(Reg src, Reg base, std::int32_t disp);
+    void cmpAlMem(Reg base, std::int32_t disp);
+    void cmpRrMem(Reg lhs, Reg base, std::int32_t disp, bool is64);
+    void incR(Reg dst, bool is64);
     void lea(Reg dst, Reg base, std::int32_t disp);
     void movsxd(Reg dst, Reg src);
 
+    void andEaxImm32(std::uint32_t imm);
+    void cmpEaxImm32(std::uint32_t imm);
     void addRr(Reg dst, Reg src, bool is64);
+    void adcRr(Reg dst, Reg src, bool is64);
     void subRr(Reg dst, Reg src, bool is64);
     void andRr(Reg dst, Reg src, bool is64);
     void orRr(Reg dst, Reg src, bool is64);
@@ -83,6 +91,7 @@ public:
     void notR(Reg dst, bool is64);
     void shiftCl(ShiftOp op, Reg dst, bool is64);
     void shiftImm(ShiftOp op, Reg dst, std::uint8_t count, bool is64);
+    void shrdImm(Reg dst, Reg src, std::uint8_t count);
     void setccAl(Cond cond);
     void xorEaxImm32(std::uint32_t imm);
 
@@ -90,6 +99,7 @@ private:
     struct LabelFixup {
         std::uint32_t dispOffset = 0;
         std::uint32_t label = 0;
+        bool shortJump = false;
     };
 
     void u8(std::uint8_t v);
