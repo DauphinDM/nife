@@ -883,3 +883,24 @@ Pass 32 changes:
 - Test a 32-byte serial unroll for `Adler32` (the weighted 16-byte formula prototype was slower at ~20.5 ms vs ~18.4 ms and was rejected).
 - Evaluate remaining `Graphics`/`Ppm`/`Wav` and example hot paths; consider compiler bounds-check elimination for guarded `row[i]` reads.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 33 results (merged 64-byte UTF-8 ASCII fast path)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `utf8` (5x 4MB ASCII validation) | 184.487 ms | 12.312 ms | -93.3% |
+
+Pass 33 changes:
+
+- `lib/Utf8.nife`: `Count` and `Validate` now skip 64-byte all-ASCII blocks by OR-ing 16 `Buffer.Read32` values into one accumulator and testing `(merged & 0x7F7F7F7F) == merged`, then process 16-byte and 8-byte blocks with merged-OR checks before scalar UTF-8 decoding. Bounds use `size - offset`; a non-ASCII byte breaks to the narrower loops and scalar decoder at the same offset. Controlled same-compiler comparison measured ~13.0 → ~11.9 ms (~8%).
+- `tests/libraries/text.nife`: added ASCII/no-UTF8 checks for 63–65 and 127–129-byte buffers in both `Validate` and `Count`, plus a high-byte rejection at each last position.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented merged 64/16/8-byte ASCII checks and block-boundary tests.
+- Verified `text`, `formats`, and `binary` library tests on Linux and Windows under Wine; `utf8` 184.49 → 12.31 ms.
+
+## Next targets (pass 34)
+
+- Evaluate 32-byte Adler serial unroll (prototype ~1.5% gain, not merged yet) and `Audio`/`Wav` residual loops; weighted Adler formula was slower and rejected.
+- Investigate `Glob` matcher overhead, `Noise.Fbm2D` scale multiplication, and remaining example hot paths (`landscape`, `terrain`, `tone`).
+- Continue benchmark, full tests, package, review, publish.

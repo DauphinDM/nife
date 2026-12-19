@@ -173,5 +173,19 @@ public i32 Main() {
         !FormatMatches(9223372036854775807, "9223372036854775807") ||
         !FormatMatches(-9223372036854775808, "-9223372036854775808") ||
         !FormatMatches(-1000000000000000000, "-1000000000000000000")) { return 60; }
+    mut i32 u = 0;
+    while (u < 6) {
+        mut i32 sz = 63 + u;
+        if (u == 3) { sz = 127; }
+        if (u == 4) { sz = 128; }
+        if (u == 5) { sz = 129; }
+        mut buffer asc = Buffer.New(sz);
+        mut i32 ai2 = 0;
+        while (ai2 < sz) { asc[ai2] = 65 + (ai2 % 26); ai2 += 1; }
+        if (!Utf8.Validate(in asc) || Utf8.Count(in asc) != sz) { return 61; }
+        asc[sz - 1] = 200;
+        if (Utf8.Validate(in asc) || Utf8.Count(in asc) != -1) { return 62; }
+        u += 1;
+    }
     return 0;
 }
