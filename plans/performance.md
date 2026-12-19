@@ -422,3 +422,29 @@ Pass 13 changes:
 - Investigate `Csv` count/field scan costs, `Text.Replace` buffer copy reuse, `Path`/`Ini` repeated string scans, and `Url` encode/decode writes.
 - Evaluate SSE2/16-byte `Str.Length`/`Str.Equal` scanning (align-safe within pages) and optional `Buffer.Zero`/fill word helper.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 14 results (hybrid small-input Base64/Hex decode)
+
+`smalldecode` runs 200,000 rounds of decoding 4 Base64 characters (`Zm9v`, 3 bytes) and 8 Hex characters (`00112233`, 4 bytes) into fixed 4-byte buffers; median of 5 runs after 1 warmup. Baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `smalldecode` (200k small Base64+Hex decode pairs) | 31.749 ms | 13.262 ms | -58% |
+| `base64` large fixture (encode + 3 decodes, 3-run check) | 354.52 ms (`0328cf6`) | 58.763 ms | -83% |
+| `hex` large fixture (encode + 3 decodes, 3-run check) | 221.15 ms (`0328cf6`) | 53.250 ms | -76% |
+
+Pass 14 changes:
+
+- `lib/Base64.nife`: added `DecodeSmall`, used when input length is at most 64 characters. It validates padding bits and every character through `Digit` before writing, then decodes 4-character groups directly; no 256-byte lookup map is allocated or filled for short payloads. Larger inputs keep the existing lookup-map path after the same range checks.
+- `lib/Hex.nife`: inputs up to 64 characters validate ASCII hex digits and decode pairs with direct arithmetic branches before writing, avoiding the 256-byte map allocation; longer inputs keep the lookup-map path.
+- `lib/README.md`, `README.md`, `tests/README.md`: documented the small-input/large-input decode split and fixture.
+- `tests/libraries/binary.nife`: added Base64/Hex roundtrips at 48/49-byte and 32/33-byte boundaries covering the 64-character split, plus invalid 66/68-character inputs that must leave the destination unchanged.
+- `tests/bench/smalldecode.nife`, `tests/bench.py`: reproducible fixture for repeated small decodes.
+- Verified `tests/libraries/binary.nife` on Linux and Windows under Wine; large Base64/Hex fixtures remained within improved/no-regression range (58.76 ms and 53.25 ms).
+
+## Next targets (pass 15)
+
+- Replace byte-copy loops in `Text.Trim`/`Text.Replace`, `Ini.GetBytes`, and `Wav` encode/decode with `Buffer.Copy` and measure a baseline-compatible fixture.
+- Investigate `Csv` count/field scan costs and `Base64.Encode` small-input map setup.
+- Evaluate SSE2/16-byte `Str.Length`/`Str.Equal` scanning (align-safe within pages) and optional `Buffer.Zero`/fill helper.
+- Continue benchmark, full tests, package, review, publish.

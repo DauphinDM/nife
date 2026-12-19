@@ -1,0 +1,19 @@
+using std;
+using Base64;
+using Hex;
+
+public i32 Main() {
+    mut buffer b64 = Buffer.New(4);
+    mut buffer hex = Buffer.New(4);
+    buffer b64text = Str.ToBuffer("Zm9v");
+    buffer hextext = Str.ToBuffer("00112233");
+    mut i32 count = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        count += Base64.TryDecode(in b64text, ref b64);
+        count += Hex.TryDecode(in hextext, ref hex);
+        i += 1;
+    }
+    Console.WriteLine(count);
+    return 0;
+}

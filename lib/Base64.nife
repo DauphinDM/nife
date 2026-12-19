@@ -56,6 +56,45 @@ private i32 Digit(i32 c) {
     return -1;
 }
 
+private i32 DecodeSmall(in buffer text, i32 end, i32 padding, ref buffer dest) {
+    if (padding > 0) {
+        i32 last = Digit(text[end - 1]);
+        if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
+    }
+    mut i32 i = 0;
+    while (i < end) {
+        if (Digit(text[i]) < 0) { return -1; }
+        i += 1;
+    }
+    i = 0;
+    mut i32 j = 0;
+    while (i + 4 <= end) {
+        i32 d0 = Digit(text[i]);
+        i32 d1 = Digit(text[i + 1]);
+        i32 d2 = Digit(text[i + 2]);
+        i32 d3 = Digit(text[i + 3]);
+        dest[j] = (d0 << 2) | (d1 >> 4);
+        dest[j + 1] = (d1 << 4) | (d2 >> 2);
+        dest[j + 2] = (d2 << 6) | d3;
+        i += 4;
+        j += 3;
+    }
+    mut i32 bits = 0;
+    mut i32 pending = 0;
+    while (i < end) {
+        pending = (pending << 6) | Digit(text[i]);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            dest[j] = pending >> bits;
+            pending = pending & ((1 << bits) - 1);
+            j += 1;
+        }
+        i += 1;
+    }
+    return j;
+}
+
 public i32 TryDecode(in buffer text, ref buffer dest) {
     i32 length = Buffer.Length(in text);
     if (length == 0) { return 0; }
@@ -67,6 +106,7 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
     }
     i32 padding = length - end;
     if (length / 4 * 3 - padding > Buffer.Length(in dest)) { return -1; }
+    if (length <= 64) { return DecodeSmall(in text, end, padding, ref dest); }
     mut buffer map = Buffer.New(256);
     mut i32 k = 0;
     while (k < 26) {

@@ -277,5 +277,17 @@ public i32 Main() {
     }
     if (!Bytes.Move(ref moveBuf, 7, 7, 12) || Bytes.Move(ref moveBuf, -1, 0, 1) ||
         Bytes.Move(ref moveBuf, 0, 32, 1) || Bytes.Move(ref moveBuf, 0, 0, -1)) { return 50; }
+    if (!Base64Roundtrip("0123456789abcdef0123456789abcdef0123456789abcdef") ||
+        !Base64Roundtrip("0123456789abcdef0123456789abcdef0123456789abcdefX")) { return 52; }
+    if (!HexRoundtrip("0123456789abcdef0123456789abcdef") ||
+        !HexRoundtrip("0123456789abcdef0123456789abcdefX")) { return 53; }
+    buffer longHexInvalid = Bytes.FromString("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeffzz");
+    mut buffer longDest = Buffer.New(33);
+    longDest[0] = 81;
+    if (Hex.TryDecode(in longHexInvalid, ref longDest) != -1 || longDest[0] != 81) { return 54; }
+    buffer longBase64Invalid = Bytes.FromString("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJj*GVmWA==");
+    mut buffer longBase64Dest = Buffer.New(49);
+    longBase64Dest[0] = 81;
+    if (Base64.TryDecode(in longBase64Invalid, ref longBase64Dest) != -1 || longBase64Dest[0] != 81) { return 55; }
     return 0;
 }
