@@ -306,6 +306,220 @@ void stringToBuffer(x64::Assembler& a, Target target) {
     fail(a, target, "string too long for buffer\n");
 }
 
+void startsWith(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto loop = a.newLabel();
+    const auto yes = a.newLabel();
+    const auto no = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.bind(loop);
+    a.movLoad8(RAX, R11, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(yes);
+    a.cmpAlMem(R10, 0);
+    a.jccShortLabel(Cond::NE, no);
+    a.incR(R10, true);
+    a.incR(R11, true);
+    a.jmpShortLabel(loop);
+    a.bind(yes);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(no);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void endsWith(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto textScan = a.newLabel();
+    const auto textDone = a.newLabel();
+    const auto suffixScan = a.newLabel();
+    const auto suffixDone = a.newLabel();
+    const auto loop = a.newLabel();
+    const auto yes = a.newLabel();
+    const auto no = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.movRr(RDX, R10, true);
+    a.bind(textScan);
+    a.movLoad8(RAX, RDX, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(textDone);
+    a.incR(RDX, true);
+    a.jmpShortLabel(textScan);
+    a.bind(textDone);
+    a.movRr(RCX, R11, true);
+    a.bind(suffixScan);
+    a.movLoad8(RAX, RCX, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(suffixDone);
+    a.incR(RCX, true);
+    a.jmpShortLabel(suffixScan);
+    a.bind(suffixDone);
+    a.movRr(R9, RCX, true);
+    a.subRr(R9, R11, true);
+    a.movRr(R8, RDX, true);
+    a.subRr(R8, R10, true);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::A, no);
+    a.subRr(RDX, R9, true);
+    a.bind(loop);
+    a.cmpRr(R11, RCX, true);
+    a.jccLabel(Cond::AE, yes);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpAlMem(RDX, 0);
+    a.jccShortLabel(Cond::NE, no);
+    a.incR(R11, true);
+    a.incR(RDX, true);
+    a.jmpShortLabel(loop);
+    a.bind(yes);
+    a.movRi(RAX, 1, false);
+    a.ret();
+    a.bind(no);
+    a.xorRr(RAX, RAX, false);
+    a.ret();
+}
+
+void findSearch(x64::Assembler& a) {
+    const auto searchLoop = a.newLabel();
+    const auto compareLoop = a.newLabel();
+    const auto nextPos = a.newLabel();
+    const auto found = a.newLabel();
+    const auto notFound = a.newLabel();
+    a.bind(searchLoop);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::A, notFound);
+    a.movRr(RAX, R10, true);
+    a.addRr(RAX, R9, true);
+    a.movRr(RDX, R11, true);
+    a.bind(compareLoop);
+    a.movLoad8(RCX, RDX, 0);
+    a.testRr(RCX, false);
+    a.jzLabel(found);
+    a.cmpClMem(RAX, 0);
+    a.jccLabel(Cond::NE, nextPos);
+    a.incR(RAX, true);
+    a.incR(RDX, true);
+    a.jmpLabel(compareLoop);
+    a.bind(nextPos);
+    a.incR(R9, true);
+    a.jmpLabel(searchLoop);
+    a.bind(found);
+    a.movRr(RAX, R9, false);
+    a.ret();
+    a.bind(notFound);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+}
+
+void stringFind(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto arg2 = argReg(target, 2);
+    const auto textScan = a.newLabel();
+    const auto textDone = a.newLabel();
+    const auto partScan = a.newLabel();
+    const auto partDone = a.newLabel();
+    const auto emptyPart = a.newLabel();
+    const auto invalid = a.newLabel();
+    const auto toSearch = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.movsxd(R9, arg2);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.movRr(R8, R10, true);
+    a.bind(textScan);
+    a.movLoad8(RAX, R8, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(textDone);
+    a.incR(R8, true);
+    a.jmpShortLabel(textScan);
+    a.bind(textDone);
+    a.movRr(RDX, R8, true);
+    a.subRr(RDX, R10, true);
+    a.cmpRr(R9, RDX, true);
+    a.jccLabel(Cond::A, invalid);
+    a.movRr(RDX, R11, true);
+    a.xorRr(RCX, RCX, true);
+    a.bind(partScan);
+    a.movLoad8(RAX, RDX, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(partDone);
+    a.incR(RDX, true);
+    a.incR(RCX, true);
+    a.jmpShortLabel(partScan);
+    a.bind(partDone);
+    a.testRr(RCX, true);
+    a.jzLabel(emptyPart);
+    a.movRr(RDX, R8, true);
+    a.subRr(RDX, R10, true);
+    a.subRr(RDX, R9, true);
+    a.cmpRr(RCX, RDX, true);
+    a.jccLabel(Cond::A, invalid);
+    a.subRr(R8, RCX, true);
+    a.movRr(RAX, R8, true);
+    a.subRr(RAX, R10, true);
+    a.movRr(R8, RAX, true);
+    a.jmpShortLabel(toSearch);
+    a.bind(emptyPart);
+    a.movRr(RAX, R9, false);
+    a.ret();
+    a.bind(invalid);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+    a.bind(toSearch);
+    findSearch(a);
+}
+
+void bufferFind(x64::Assembler& a, Target target) {
+    const auto arg0 = argReg(target, 0);
+    const auto arg1 = argReg(target, 1);
+    const auto arg2 = argReg(target, 2);
+    const auto partScan = a.newLabel();
+    const auto partDone = a.newLabel();
+    const auto emptyPart = a.newLabel();
+    const auto invalid = a.newLabel();
+    const auto toSearch = a.newLabel();
+    a.movRr(R10, arg0, true);
+    a.movRr(R11, arg1, true);
+    a.movsxd(R9, arg2);
+    a.testRr(R9, true);
+    a.jccLabel(Cond::L, invalid);
+    a.movLoad(R8, R10, -8, true);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::A, invalid);
+    a.movRr(RDX, R11, true);
+    a.xorRr(RCX, RCX, true);
+    a.bind(partScan);
+    a.movLoad8(RAX, RDX, 0);
+    a.testRr(RAX, false);
+    a.jzLabel(partDone);
+    a.incR(RDX, true);
+    a.incR(RCX, true);
+    a.jmpLabel(partScan);
+    a.bind(partDone);
+    a.testRr(RCX, true);
+    a.jzLabel(emptyPart);
+    a.movRr(RDX, R8, true);
+    a.subRr(RDX, R9, true);
+    a.cmpRr(RCX, RDX, true);
+    a.jccLabel(Cond::A, invalid);
+    a.subRr(R8, RCX, true);
+    a.jmpShortLabel(toSearch);
+    a.bind(emptyPart);
+    a.movRr(RAX, R9, false);
+    a.ret();
+    a.bind(invalid);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+    a.bind(toSearch);
+    findSearch(a);
+}
+
 void compareStrings(x64::Assembler& a, Target target, bool equal) {
     const auto left = argReg(target, 0);
     const auto right = argReg(target, 1);
@@ -378,6 +592,14 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         scanString(a, target, symbol == "$Str.ByteAt");
     } else if (symbol == "$Str.ToBuffer") {
         stringToBuffer(a, target);
+    } else if (symbol == "$Str.StartsWith") {
+        startsWith(a, target);
+    } else if (symbol == "$Str.EndsWith") {
+        endsWith(a, target);
+    } else if (symbol == "$Str.Find") {
+        stringFind(a, target);
+    } else if (symbol == "$Buffer.Find") {
+        bufferFind(a, target);
     } else if (symbol == "$Str.Equal" || symbol == "$Str.NotEqual") {
         compareStrings(a, target, symbol == "$Str.Equal");
     } else {

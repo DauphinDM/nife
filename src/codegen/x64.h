@@ -59,6 +59,7 @@ public:
     void movLoad8(Reg dst, Reg base, std::int32_t disp);
     void movStore8(Reg src, Reg base, std::int32_t disp);
     void cmpAlMem(Reg base, std::int32_t disp);
+    void cmpClMem(Reg base, std::int32_t disp);
     void cmpRrMem(Reg lhs, Reg base, std::int32_t disp, bool is64);
     void incR(Reg dst, bool is64);
     void lea(Reg dst, Reg base, std::int32_t disp);

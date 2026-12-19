@@ -74,6 +74,14 @@ public i32 Main() {
     if (!Glob.Matches("a**b?c*", "abbbc") || !Glob.Matches("*", "") || !Glob.Matches("", "")) { return 40; }
     if (Glob.Matches("?", "") || Glob.Matches("a", "ab") || Glob.Matches("*A", "a")) { return 41; }
     if (Glob.Matches("*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) { return 42; }
+    buffer gpat = Str.ToBuffer("a**b?c*");
+    buffer gtext = Str.ToBuffer("abbbc");
+    buffer gmiss = Str.ToBuffer("abbbd");
+    buffer gempty = Str.ToBuffer("");
+    buffer gq = Str.ToBuffer("?");
+    if (!Glob.MatchesBytes(in gpat, in gtext) || Glob.MatchesBytes(in gpat, in gmiss)) { return 46; }
+    if (Glob.MatchesBytes(in gq, in gempty) || Glob.MatchesBytes(in gpat, in gempty) ||
+        !Glob.MatchesBytes(in gempty, in gempty)) { return 47; }
     mut buffer large = Buffer.New(65536);
     mut i32 i = 0;
     while (i < 65536) {

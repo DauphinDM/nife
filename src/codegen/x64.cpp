@@ -256,6 +256,12 @@ void Assembler::cmpAlMem(Reg base, std::int32_t disp) {
     modrmMem(0, base, disp);
 }
 
+void Assembler::cmpClMem(Reg base, std::int32_t disp) {
+    rex(false, false, false, (regNum(base) & 8) != 0);
+    u8(0x3A);
+    modrmMem(1, base, disp);
+}
+
 void Assembler::cmpRrMem(Reg lhs, Reg base, std::int32_t disp, bool is64) {
     rex(is64, (regNum(lhs) & 8) != 0, false, (regNum(base) & 8) != 0);
     u8(0x3B);

@@ -4,6 +4,10 @@ using std;
 public bool Matches(str pattern, str text) {
     buffer tokens = Str.ToBuffer(pattern);
     buffer bytes = Str.ToBuffer(text);
+    return MatchesBytes(in tokens, in bytes);
+}
+
+public bool MatchesBytes(in buffer tokens, in buffer bytes) {
     i32 length = Buffer.Length(in tokens);
     i32 size = Buffer.Length(in bytes);
     if (length == 0) { return size == 0; }

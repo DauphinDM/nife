@@ -1,0 +1,21 @@
+using std;
+using Text;
+
+public i32 Main() {
+    str text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567NEEDLE_AT_20056789abcdef0123456789abcdef";
+    str prefix = "01234567";
+    str suffix = "89abcdef";
+    str needle = "NEEDLE_AT_200";
+    buffer bytes = Str.ToBuffer(text);
+    mut i32 hits = 0;
+    mut i32 i = 0;
+    while (i < 100000) {
+        if (Text.StartsWith(text, prefix)) { hits += 1; }
+        if (Text.EndsWith(text, suffix)) { hits += 1; }
+        if (Text.IndexOf(text, needle) == 200) { hits += 1; }
+        if (Text.Find(in bytes, needle, 0) == 200) { hits += 1; }
+        i += 1;
+    }
+    Console.WriteLine(hits);
+    return 0;
+}

@@ -1,0 +1,18 @@
+using std;
+using Csv;
+
+public i32 Main() {
+    str row = "a,b,\"c,d\",e,\"f\"\"g\",h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z";
+    buffer bytes = Str.ToBuffer(row);
+    mut buffer out = Buffer.New(16);
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < 200000) {
+        sum += Csv.CountBytes(in bytes);
+        sum += Csv.FieldBytes(in bytes, 2, ref out);
+        sum += out[0];
+        i += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

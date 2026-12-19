@@ -1,22 +1,8 @@
 namespace Text;
 using std;
 
-private bool MatchesAt(str text, str part, i32 offset) {
-    i32 size = Str.Length(part);
-    if (offset < 0 || size > Str.Length(text) - offset) { return false; }
-    if (size == 0) { return true; }
-    buffer bytes = Str.ToBuffer(text);
-    buffer pattern = Str.ToBuffer(part);
-    mut i32 i = 0;
-    while (i < size) {
-        if (pattern[i] != bytes[offset + i]) { return false; }
-        i += 1;
-    }
-    return true;
-}
-
-public bool StartsWith(str text, str prefix) => MatchesAt(text, prefix, 0);
-public bool EndsWith(str text, str suffix) => MatchesAt(text, suffix, Str.Length(text) - Str.Length(suffix));
+public bool StartsWith(str text, str prefix) => Str.StartsWith(text, prefix);
+public bool EndsWith(str text, str suffix) => Str.EndsWith(text, suffix);
 
 private i32 FindBytes(in buffer text, in buffer part, i32 offset) {
     i32 length = Buffer.Length(in part);
@@ -35,16 +21,9 @@ private i32 FindBytes(in buffer text, in buffer part, i32 offset) {
     return -1;
 }
 
-public i32 Find(in buffer text, str part, i32 offset) {
-    if (offset < 0 || offset > Buffer.Length(in text)) { return -1; }
-    buffer pattern = Str.ToBuffer(part);
-    return FindBytes(in text, in pattern, offset);
-}
+public i32 Find(in buffer text, str part, i32 offset) => Buffer.Find(in text, part, offset);
 
-public i32 IndexOf(str text, str part) {
-    buffer bytes = Str.ToBuffer(text);
-    return Find(in bytes, part, 0);
-}
+public i32 IndexOf(str text, str part) => Str.Find(text, part, 0);
 
 private bool Space(i32 c) => c == 32 || (c >= 9 && c <= 13);
 

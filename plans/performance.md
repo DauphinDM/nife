@@ -230,3 +230,32 @@ Verified baseline-vs-new parity on a mixed 27-divisor 64-bit stress program (edg
 - Base64/Hex decode single-pass nibble validation and CSV CountBytes without dummy buffer allocation; `Numbers.ParseI64` copy avoidance.
 - Renderer scratch buffer reuse in `examples/vulkan_scene.nife` and `lib/Vulkan.nife` `Frame`.
 - Continue measuring with repo benchmarks, re-run full tests and packaging, review and publish each verified batch.
+
+## Pass 6 results (zero-copy string search and CSV counting)
+
+Median of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Both new fixtures use existing public APIs in the baseline compiler; current output matches the baseline byte-for-byte on every run.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `text` | 3715.003 ms | 58.875 ms | -98% |
+| `csv` | 1132.093 ms | 82.465 ms | -93% |
+
+Pass 6 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: added zero-copy `Str.StartsWith`, `Str.EndsWith`, `Str.Find`, and `Buffer.Find` runtime builtins. `Str.Find` and `Buffer.Find` share a bounded byte-search loop over NUL-terminated parts; both preserve empty-pattern, negative-offset, offset-at-end, and no-underflow semantics; `Buffer.Find` uses the 16-byte buffer length header and scans arbitrary binary data (including embedded NUL bytes).
+- `src/codegen/x64.{h,cpp}`: added `cmpClMem` (`cmp cl, [base+disp]`) used by the finder.
+- `lib/Text.nife`: `StartsWith`/`EndsWith`/`IndexOf` delegate directly to `Str` builtins; `Find(in buffer, ...)` delegates to `Buffer.Find`, removing per-call `Str.ToBuffer` copies and the `MatchesAt` helper.
+- `lib/Glob.nife`: split `Matches` into `MatchesBytes(in buffer pattern, in buffer text)` plus a string wrapper; buffer callers avoid both per-call copies while the string API is unchanged.
+- `lib/Csv.nife`: `CountBytes` uses a dedicated count-only scan with the same quote/escape/line-break validation as `Parse`, eliminating the dummy `Buffer.New(0)` allocation and destination branch on every call.
+- `lib/README.md`: documented the new string and buffer builtins plus `Glob.MatchesBytes` and allocation-free `Csv.CountBytes`.
+- `tests/cases/str_builtins.nife`: edge, UTF-8, embedded-NUL buffer, offset, empty-pattern, and underflow/out-of-range tests for all four builtins on Linux and Windows.
+- `tests/libraries/text.nife`: `Glob.MatchesBytes` empty/miss/match checks; existing `Text` tests exercise the wrappers.
+- `tests/bench/text.nife`, `tests/bench/csv.nife`: reproducible fixtures added to `tests/bench.py`.
+
+## Next targets (pass 7)
+
+- Base64/Hex decode: validate and decode using one nibble/character classification pass; preserve destination-unchanged-on-invalid behavior; add a `codecdecode` fixture.
+- JSON lookup: add `TryGetValidBytes`/buffer-key overloads avoiding whole-document revalidation and key conversion per call; add a `jsonlookup` fixture.
+- Renderer scratch buffers: reuse per-frame push/matrix scratch in `examples/vulkan_scene.nife` and evaluate `Vulkan.Frame` scratch layout.
+- Numbers.ParseI64/Ascii.EqualsIgnoreCase copy avoidance; investigate `Str.Find` word-skip acceleration for long texts.
+- Continue measure, full tests, package, review, and publish batches.

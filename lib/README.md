@@ -15,6 +15,8 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Str.Length(s)` | Byte length of a string. |
 | `Str.ByteAt(s, index)` | Byte value at `index`; `s[index]` is shorthand. |
 | `Str.ToBuffer(s) -> buffer` | Copy all bytes of `s` into a new owned buffer without a NUL terminator. Linear time. |
+| `Str.StartsWith(s, prefix)`, `Str.EndsWith(s, suffix)` | Compare a byte prefix/suffix without copying either string. |
+| `Str.Find(s, part, offset) -> i32` | First byte index of `part` in `s` at or after `offset`, or `-1` when missing or `offset` is negative/out of range. An empty `part` returns a valid `offset`. |
 | `s == t`, `s != t` | Compare string contents. |
 
 `str` values are immutable, NUL-terminated UTF-8. Literal NUL bytes are rejected. Lengths and indices are bytes, not characters. Windows arguments and paths are converted from UTF-16 to UTF-8.
@@ -26,6 +28,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Buffer.New(size)` | Allocate an owned zero-filled buffer, or exit with status `101` on a negative size or allocation failure. |
 | `Buffer.Length(in b)` | Length in bytes. |
 | `Buffer.Pointer(in b)` | Return the data address as `u64`, for storing in native structs or passing through raw pointers. Keep the buffer alive while native code uses the address. |
+| `Buffer.Find(in b, part, offset) -> i32` | First byte index of a `str` `part` in the buffer at or after `offset`, or `-1`; never copies the pattern. |
 | `Buffer.ReadByte(in b, i)`, `Buffer.WriteByte(ref b, i, value)` | Read or write one byte. `b[i]` and `b[i] = value` are shorthand; writes keep the low 8 bits. |
 | `Buffer.Read32(in b, i)`, `Buffer.Write32(ref b, i, value)` | Read or write a 32-bit value at byte offset `i`. |
 
@@ -103,10 +106,10 @@ Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(t
 | --- | --- |
 | `Ascii` | `IsAscii`, `IsControl`, `IsPrintable`, `IsSpace`, `IsDigit`, `IsLower`, `IsUpper`, `IsLetter`, `IsAlphaNumeric`, `IsHexDigit` classify an `i32` code unit. `ToLower`/`ToUpper` change ASCII letters; `EqualsIgnoreCase(str, str)` compares ASCII case-insensitively. |
 | `Utf8` | `Width(scalar)` returns 1–4 code units or `-1` for invalid scalars. `Decode(in data, offset, ref scalar)` returns bytes consumed or `-1`; it rejects overlong forms, surrogates and values above U+10FFFF. `Encode(ref data, offset, scalar)` writes at the offset and returns bytes written or `-1`. `Count(in data)` returns code points or `-1`; `Validate(in data)` is its boolean form. |
-| `Text` | `StartsWith`/`EndsWith`, `Find(in buffer, part, offset) -> i32` (first byte index or `-1`), `IndexOf(str, str)`, `Trim(in buffer) -> buffer` (trims spaces and tab/line-break whitespace), and `Replace(in buffer, part, replacement, ref output) -> i32` (non-overlapping replacements; bytes written or `-1` for an empty part or short output). |
+| `Text` | `StartsWith`/`EndsWith`, `Find(in buffer, part, offset) -> i32` (first byte index or `-1`, via zero-copy `Buffer.Find`), `IndexOf(str, str)` (via `Str.Find`), `Trim(in buffer) -> buffer` (trims spaces and tab/line-break whitespace), and `Replace(in buffer, part, replacement, ref output) -> i32` (non-overlapping replacements; bytes written or `-1` for an empty part or short output). |
 | `Numbers` | `ParseI64(str, ref i64)` and `ParseI32(str, ref i32)` accept an optional `+`/`-` and ASCII digits, check the destination range, and leave the output unchanged on failure. `FormatI64`/`FormatI32` write decimal digits at an offset without a terminator and return bytes written or `-1`. |
 | `Path` | Syntactic path helpers without filesystem access: `IsSeparator`, `HasDrive` (`C:`), `IsAbsolute`, `FileNameStart`, `DirectoryLength`, and `ExtensionStart` (`-1` if none). Both `/` and `\` count as separators; the offsets are byte positions. |
-| `Glob` | `Matches(pattern, text) -> bool`: case-sensitive byte wildcard match with `*` and `?`, using an iterative matcher with no recursive backtracking. |
+| `Glob` | `Matches(pattern, text) -> bool` and `MatchesBytes(in pattern, in text) -> bool`: case-sensitive byte wildcard match with `*` and `?`, using an iterative matcher with no recursive backtracking. `MatchesBytes` accepts buffers directly and avoids per-call string copies. |
 
 ### Math, random numbers and animation
 
@@ -161,7 +164,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 | Module | Public operations |
 | --- | --- |
 | `Json` | `IsValid(str)` / `IsValidBytes(in buffer)` validate JSON syntax and UTF-8, rejecting trailing data and container nesting deeper than 64. `Quote(str, ref dest)` / `QuoteBytes(in text, ref dest)` write a quoted JSON string (escaping control characters) and return bytes written or `-1`; invalid UTF-8 or short output fails. `TryGet(in source, key, ref offset, ref length) -> bool` finds the first top-level object member with a matching decoded key (including `\u` escapes and UTF-8) and returns the raw value's byte range. It validates the whole document and leaves outputs unchanged on `false`. Escaped surrogate pairs in keys are decoded; validation checks `\uXXXX` syntax without rejecting lone escaped surrogates. |
-| `Csv` | `Count(str)` / `CountBytes(in row)` and `Field(str, index, ref dest)` / `FieldBytes(in row, index, ref dest)`. One record per call (no line terminator); quotes may contain commas, newlines and doubled quotes. Count returns number of fields or `-1`; Field returns bytes written or `-1` for invalid input, missing field or short output. |
+| `Csv` | `Count(str)` / `CountBytes(in row)` and `Field(str, index, ref dest)` / `FieldBytes(in row, index, ref dest)`. One record per call (no line terminator); quotes may contain commas, newlines and doubled quotes. Count returns number of fields or `-1` (CountBytes scans without allocating a destination); Field returns bytes written or `-1` for invalid input, missing field or short output. |
 | `Ini` | `Get(str, section, key, ref dest) -> i32` and `GetBytes(in text, section, key, ref dest) -> i32`. Section and key names are case-sensitive; `""` is the global section. Whole-line `#`/`;` comments, surrounding spaces/tabs, and `key = value` are supported. Returns value bytes or `-1` for malformed input, a missing key, or short output. |
 | `Url` | `Encode`/`EncodeBytes(in text, ref dest) -> i32` percent-encode every byte except RFC 3986 unreserved `A-Z a-z 0-9 - . _ ~`; `Decode`/`DecodeBytes` decode `%XX`, leave `+` literal, and accept arbitrary decoded bytes. Encode/decode return bytes or `-1` on malformed escapes or short output. |
 | `DateTime` | Proleptic Gregorian calendar years 1–9999: `IsLeapYear`, `DaysInMonth`, `IsValid`, `ToEpochDay(year, month, day, ref result)` (days since 1970-01-01, which is day 0), and `FromEpochDay(days, ref year, ref month, ref day)`. Conversion failures return `false` without changing outputs. |
