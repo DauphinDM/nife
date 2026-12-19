@@ -21,6 +21,11 @@ struct IatFixup {
     std::string symbol;
 };
 
+struct DataFixup {
+    std::uint32_t dispOffset = 0;
+    std::uint32_t dataOffset = 0;
+};
+
 struct ExportSymbol {
     std::string name;
     std::uint32_t offset = 0;
@@ -32,6 +37,8 @@ struct MachineModule {
     std::vector<Symbol> symbols;
     std::vector<CallFixup> calls;
     std::vector<IatFixup> iatFixups;
+    std::vector<DataFixup> dataFixups;
+    std::vector<std::uint8_t> data;
     std::vector<std::string> imports;
     std::vector<ExportSymbol> exports;
     bool shared = false;

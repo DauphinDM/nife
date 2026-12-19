@@ -1,0 +1,13 @@
+using std;
+public i32 Main() {
+    mut i32 i = 0;
+    mut i32 x = 0;
+    while (i < 200000) {
+        mut buffer b = Buffer.New(64);
+        b[0] = 1;
+        x += b[0] + Buffer.Length(in b);
+        i += 1;
+    }
+    Console.WriteLine(x);
+    return 0;
+}

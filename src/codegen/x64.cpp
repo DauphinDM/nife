@@ -129,6 +129,15 @@ void Assembler::leaString(Reg dst, const std::string& value) {
     leaSymbol(dst, "$str:" + value);
 }
 
+void Assembler::leaData(Reg dst, std::uint32_t dataOffset) {
+    rex(true, (regNum(dst) & 8) != 0, false, false);
+    u8(0x8D);
+    u8(static_cast<std::uint8_t>(((regNum(dst) & 7) << 3) | 5));
+    const auto off = static_cast<std::uint32_t>(code.size());
+    u32(0);
+    dataFixups.push_back({off, dataOffset});
+}
+
 void Assembler::pushRbp() { u8(0x55); }
 void Assembler::popRbp() { u8(0x5D); }
 void Assembler::pushReg(Reg r) {

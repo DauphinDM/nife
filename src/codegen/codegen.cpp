@@ -42,6 +42,7 @@ public:
         asm_.code.insert(asm_.code.begin(), prologue.code.begin(), prologue.code.end());
         for (auto& c : asm_.calls) c.dispOffset += prefix;
         for (auto& f : asm_.iatFixups) f.dispOffset += prefix;
+        for (auto& f : asm_.dataFixups) f.dispOffset += prefix;
         return std::move(asm_);
     }
 
@@ -1048,6 +1049,16 @@ MachineModule Codegen::generate() {
         for (const auto& f : a.iatFixups) {
             module.iatFixups.push_back({base + f.dispOffset, f.symbol});
         }
+        for (const auto& f : a.dataFixups) {
+            module.dataFixups.push_back({base + f.dispOffset, f.dataOffset});
+        }
+    }
+    if (!module.dataFixups.empty()) {
+        std::uint32_t dataSize = 16;
+        for (const auto& f : module.dataFixups) {
+            if (f.dataOffset > dataSize || dataSize - f.dataOffset < 8) dataSize = f.dataOffset + 8;
+        }
+        module.data.assign(dataSize, 0);
     }
     for (const auto& name : literals) {
         module.symbols.push_back({name, static_cast<std::uint32_t>(module.text.size())});

@@ -72,6 +72,7 @@ struct DynamicLayout {
     std::size_t readEnd = 0;
     std::size_t writable = 0;
     std::size_t dynamic = 0;
+    std::size_t dynamicSize = 0;
 };
 
 DynamicLayout emitImports(const MachineModule& module, ByteBuffer& out, Sections& sections,
@@ -170,7 +171,8 @@ DynamicLayout emitImports(const MachineModule& module, ByteBuffer& out, Sections
     tag(8, relaSize);
     tag(9, 24);
     tag(0, 0);
-    sections.add(".dynamic", 6, 3, layout.dynamic, out.size() - layout.dynamic, 8, 16, strIndex);
+    layout.dynamicSize = out.size() - layout.dynamic;
+    sections.add(".dynamic", 6, 3, layout.dynamic, layout.dynamicSize, 8, 16, strIndex);
     return layout;
 }
 
@@ -332,6 +334,28 @@ SharedLayout emitSharedTables(const MachineModule& module, ByteBuffer& out, Sect
     tag(0, 0);
     const std::size_t dynamicSize = out.size() - dynamic;
     sections.add(".dynamic", 6, 3, dynamic, dynamicSize, 8, 16, strIndex);
+    std::size_t dataOffset = 0;
+    if (!module.data.empty()) {
+        out.zeroes(alignUp(out.size(), 8) - out.size());
+        dataOffset = out.size();
+        out.append(module.data);
+        sections.add(".data", 1, 3, dataOffset, module.data.size(), 8);
+    }
+    for (const auto& fixup : module.dataFixups) {
+        if (fixup.dispOffset > module.text.size() || module.text.size() - fixup.dispOffset < 4) {
+            throw std::runtime_error("ELF data fixup displacement offset out of range");
+        }
+        if (fixup.dataOffset >= module.data.size()) {
+            throw std::runtime_error("ELF data fixup target out of range");
+        }
+        const std::int64_t delta = static_cast<std::int64_t>(dataOffset + fixup.dataOffset) -
+                                   static_cast<std::int64_t>(textOffset + fixup.dispOffset + 4);
+        if (delta < std::numeric_limits<std::int32_t>::min() ||
+            delta > std::numeric_limits<std::int32_t>::max()) {
+            throw std::runtime_error("ELF data fixup displacement out of range");
+        }
+        out.patch_u32(textOffset + fixup.dispOffset, static_cast<std::uint32_t>(static_cast<std::int32_t>(delta)));
+    }
     SharedLayout layout;
     layout.writable = writable;
     layout.dynamic = dynamic;
@@ -412,7 +436,9 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
         throw std::runtime_error("ELF output does not support IAT fixups");
     }
 
-    const std::uint16_t programCount = dynamic ? 6 : 2;
+    const bool hasData = !module.data.empty();
+    const std::uint16_t programCount = static_cast<std::uint16_t>((dynamic ? 6 : 2) +
+                                                                  (!dynamic && hasData ? 1 : 0));
     const auto programSize = programCount * kProgramHeaderSize;
     const auto textOffset = alignUp(kHeaderSize + programSize, kTextAlign);
     ByteBuffer out;
@@ -423,6 +449,32 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
     DynamicLayout layout;
     layout.readEnd = out.size();
     if (dynamic) layout = emitImports(module, out, sections, textOffset);
+    std::size_t dataOffset = 0;
+    if (hasData) {
+        if (dynamic) {
+            out.zeroes(alignUp(out.size(), 8) - out.size());
+        } else {
+            out.zeroes(alignUp(out.size(), kPageSize) - out.size());
+        }
+        dataOffset = out.size();
+        out.append(module.data);
+        sections.add(".data", 1, 3, dataOffset, module.data.size(), 8);
+    }
+    for (const auto& fixup : module.dataFixups) {
+        if (fixup.dispOffset > module.text.size() || module.text.size() - fixup.dispOffset < 4) {
+            throw std::runtime_error("ELF data fixup displacement offset out of range");
+        }
+        if (fixup.dataOffset >= module.data.size()) {
+            throw std::runtime_error("ELF data fixup target out of range");
+        }
+        const std::int64_t delta = static_cast<std::int64_t>(dataOffset + fixup.dataOffset) -
+                                   static_cast<std::int64_t>(textOffset + fixup.dispOffset + 4);
+        if (delta < std::numeric_limits<std::int32_t>::min() ||
+            delta > std::numeric_limits<std::int32_t>::max()) {
+            throw std::runtime_error("ELF data fixup displacement out of range");
+        }
+        out.patch_u32(textOffset + fixup.dispOffset, static_cast<std::uint32_t>(static_cast<std::int32_t>(delta)));
+    }
     const auto loadEnd = out.size();
     const auto namesIndex = sections.add(".shstrtab", 3, 0, out.size(),
                                          sections.names.size() + sizeof(".shstrtab"), 1);
@@ -473,7 +525,9 @@ std::vector<std::uint8_t> emit_elf(const MachineModule& module) {
     segment(1, 5, 0, layout.readEnd, kPageSize);
     if (dynamic) {
         segment(1, 6, layout.writable, loadEnd - layout.writable, kPageSize);
-        segment(2, 6, layout.dynamic, loadEnd - layout.dynamic, 8);
+        segment(2, 6, layout.dynamic, layout.dynamicSize, 8);
+    } else if (hasData) {
+        segment(1, 6, dataOffset, module.data.size(), kPageSize);
     }
     segment(0x6474E551u, 6, 0, 0, 16);
     std::copy(header.data().begin(), header.data().end(), out.data().begin());

@@ -23,14 +23,62 @@ void fail(x64::Assembler& a, Target target, const char* message) {
 void allocate(x64::Assembler& a, Target target) {
     const auto invalid = a.newLabel();
     const auto failed = a.newLabel();
+    const auto scan = a.newLabel();
+    const auto next = a.newLabel();
+    const auto fresh = a.newLabel();
+    const auto zeroChunks = a.newLabel();
+    const auto zeroTail = a.newLabel();
+    const auto cachedDone = a.newLabel();
+    const auto returned = a.newLabel();
     const bool windows = target == Target::WindowsX64;
-    enterFrame(a, windows ? 48 : 16);
+    enterFrame(a, windows ? 64 : 32);
     a.movsxd(RAX, argReg(target, 0));
     a.testRr(RAX, true);
     a.jccLabel(Cond::L, invalid);
     a.movStore(RAX, RBP, -8, true);
-    a.lea(argReg(target, 1), RAX, 8);
+    a.leaData(R10, 0);
+    a.movLoad(R11, R10, 0, true);
+    a.bind(scan);
+    a.testRr(R11, true);
+    a.jzLabel(fresh);
+    a.movLoad(R8, R11, -16, true);
+    a.movLoad(RAX, RBP, -8, true);
+    a.cmpRr(R8, RAX, true);
+    a.jccLabel(Cond::B, next);
+    a.movLoad(R9, R11, 0, true);
+    a.movStore(R9, R10, 0, true);
+    a.movStore(RAX, R11, -8, true);
+    a.movRr(RCX, RAX, true);
+    a.movRr(R9, R11, true);
+    a.movRi(RDX, 0, false);
+    a.bind(zeroChunks);
+    a.cmpImm(RCX, 8, true);
+    a.jccLabel(Cond::B, zeroTail);
+    a.movStore(RDX, R9, 0, true);
+    a.lea(R9, R9, 8);
+    a.subImm(RCX, 8, true);
+    a.jmpLabel(zeroChunks);
+    a.bind(zeroTail);
+    a.testRr(RCX, true);
+    a.jzLabel(cachedDone);
+    a.movStore8(RDX, R9, 0);
+    a.lea(R9, R9, 1);
+    a.subImm(RCX, 1, true);
+    a.jmpLabel(zeroTail);
+    a.bind(cachedDone);
+    a.movRr(RAX, R11, true);
+    a.jmpLabel(returned);
+    a.bind(next);
+    a.movLoad(R11, R11, 0, true);
+    a.jmpLabel(scan);
+
+    a.bind(fresh);
+    a.movLoad(R8, RBP, -8, true);
+    a.addImm(R8, 4111, true);
+    a.andImm(R8, -4096, true);
+    a.movStore(R8, RBP, -16, true);
     if (windows) {
+        a.movRr(RDX, R8, true);
         a.movRi(RCX, 0, false);
         a.movRi(R8, 0x3000, false);
         a.movRi(R9, 4, false);
@@ -38,6 +86,7 @@ void allocate(x64::Assembler& a, Target target) {
         a.testRr(RAX, true);
         a.jzLabel(failed);
     } else {
+        a.movRr(RSI, R8, true);
         a.movRi(RAX, 9, false);
         a.movRi(RDI, 0, false);
         a.movRi(RDX, 3, false);
@@ -48,9 +97,13 @@ void allocate(x64::Assembler& a, Target target) {
         a.testRr(RAX, true);
         a.jccLabel(Cond::L, failed);
     }
-    a.movLoad(R10, RBP, -8, true);
+    a.movLoad(R10, RBP, -16, true);
+    a.subImm(R10, 16, true);
     a.movStore(R10, RAX, 0, true);
-    a.lea(RAX, RAX, 8);
+    a.movLoad(R11, RBP, -8, true);
+    a.movStore(R11, RAX, 8, true);
+    a.lea(RAX, RAX, 16);
+    a.bind(returned);
     leaveFrame(a);
     a.bind(invalid);
     fail(a, target, "negative buffer length\n");
@@ -60,19 +113,29 @@ void allocate(x64::Assembler& a, Target target) {
 
 void release(x64::Assembler& a, Target target) {
     const auto done = a.newLabel();
+    const auto destroy = a.newLabel();
     const auto ptr = argReg(target, 0);
     a.testRr(ptr, true);
     a.jzLabel(done);
-    a.lea(ptr, ptr, -8);
+    a.leaData(R10, 0);
+    a.movLoad(R11, ptr, -16, true);
+    a.cmpImm(R11, 65536, true);
+    a.jccLabel(Cond::A, destroy);
+    a.movLoad(R8, R10, 0, true);
+    a.movStore(R8, ptr, 0, true);
+    a.movStore(ptr, R10, 0, true);
+    a.jmpLabel(done);
+    a.bind(destroy);
     if (target == Target::WindowsX64) {
+        a.lea(ptr, ptr, -16);
         enterFrame(a, 32);
         a.movRi(RDX, 0, false);
         a.movRi(R8, 0x8000, false);
         a.callIat("VirtualFree");
         leaveFrame(a);
     } else {
-        a.movLoad(RSI, RDI, 0, true);
-        a.lea(RSI, RSI, 8);
+        a.lea(ptr, ptr, -16);
+        a.lea(RSI, R11, 16);
         a.movRi(RAX, 11, false);
         a.syscall();
     }

@@ -3,7 +3,7 @@ using std;
 
 public bool MinMax(in buffer data, ref i32 minimum, ref i32 maximum) {
     i32 bytes = Buffer.Length(in data);
-    if (bytes == 0 || bytes % 4 != 0) { return false; }
+    if (bytes == 0 || (bytes & 3) != 0) { return false; }
     minimum = Buffer.Read32(in data, 0);
     maximum = minimum;
     mut i32 pos = 4;
@@ -18,14 +18,14 @@ public bool MinMax(in buffer data, ref i32 minimum, ref i32 maximum) {
 
 public bool Mean(in buffer data, ref f64 result) {
     i32 bytes = Buffer.Length(in data);
-    if (bytes == 0 || bytes % 4 != 0) { return false; }
+    if (bytes == 0 || (bytes & 3) != 0) { return false; }
     mut i64 sum = 0;
     mut i32 pos = 0;
     while (pos < bytes) {
         sum += Buffer.Read32(in data, pos) as i64;
         pos += 4;
     }
-    result = (sum as f64) / ((bytes / 4) as f64);
+    result = (sum as f64) / ((bytes >> 2) as f64);
     return true;
 }
 
@@ -35,7 +35,8 @@ public bool Variance(in buffer data, ref f64 result) {
     mut f64 sum = 0.0;
     mut f64 correction = 0.0;
     mut i32 pos = 0;
-    while (pos < Buffer.Length(in data)) {
+    i32 bytes = Buffer.Length(in data);
+    while (pos < bytes) {
         f64 delta = (Buffer.Read32(in data, pos) as f64) - mean;
         f64 term = delta * delta - correction;
         f64 total = sum + term;
@@ -43,6 +44,6 @@ public bool Variance(in buffer data, ref f64 result) {
         sum = total;
         pos += 4;
     }
-    result = sum / ((pos / 4) as f64);
+    result = sum / ((bytes >> 2) as f64);
     return true;
 }

@@ -1,0 +1,51 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+public i32 Main() {
+    mut i32 round = 0;
+    while (round < 2000) {
+        mut buffer block = Buffer.New(256);
+        mut i32 i = 0;
+        while (i < 256) {
+            if (block[i] != 0) { return 1; }
+            block[i] = round & 255;
+            i += 1;
+        }
+        round += 1;
+    }
+    mut buffer kept = Buffer.New(40);
+    mut i32 j = 0;
+    while (j < 40) {
+        kept[j] = j + 1;
+        j += 1;
+    }
+    buffer zeroes = Buffer.New(80);
+    if (zeroes[0] != 0 || zeroes[79] != 0) { return 2; }
+    {
+        mut buffer temp = Buffer.New(128);
+        if (temp[0] != 0 || temp[127] != 0) { return 3; }
+        temp[0] = 99;
+    }
+    mut buffer reused = Buffer.New(128);
+    if (reused[0] != 0 || reused[127] != 0) { return 4; }
+    j = 0;
+    while (j < 40) {
+        if (kept[j] != j + 1) { return 5; }
+        j += 1;
+    }
+    mut buffer large = Buffer.New(100000);
+    if (large[0] != 0 || large[99999] != 0) { return 6; }
+    large[0] = 77;
+    {
+        mut buffer droppedLarge = Buffer.New(100000);
+        if (droppedLarge[0] != 0 || droppedLarge[99999] != 0) { return 7; }
+        droppedLarge[0] = 88;
+    }
+    mut buffer freshLarge = Buffer.New(100000);
+    if (freshLarge[0] != 0 || freshLarge[99999] != 0) { return 8; }
+    freshLarge[0] = 55;
+    large[1] = 1;
+    if (large[0] != 77 || freshLarge[0] != 55 || zeroes[0] != 0 || zeroes[79] != 0) { return 9; }
+    return 0;
+}

@@ -38,10 +38,11 @@ public i32 EncodeBytes(in buffer text, ref buffer dest) {
 
 public i32 DecodeBytes(in buffer text, ref buffer dest) {
     i32 n = Buffer.Length(in text);
+    i32 capacity = Buffer.Length(in dest);
     mut i32 pos = 0;
     mut i32 i = 0;
     while (i < n) {
-        if (pos == Buffer.Length(in dest)) { return -1; }
+        if (pos == capacity) { return -1; }
         mut i32 c = text[i];
         i += 1;
         if (c == 37) {

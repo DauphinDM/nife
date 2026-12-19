@@ -67,3 +67,44 @@ Implemented optimizations:
 - Optimize JSON validation to combine UTF-8 and syntax passes; add buffer overloads where APIs repeatedly copy strings.
 - Optimize allocation-heavy repeated-call paths in `Text`, `Json` helpers, and renderer scratch buffers.
 - Continue measuring with `tests/bench.py`, re-run CTest/libraries/packages, and publish each verified batch.
+
+## Pass 2 results (small-buffer allocator and JSON validation)
+
+Median of 5 runs after 1 warmup; `0328cf6` baseline, current `feature/library-catalog` with allocator. The 200k-allocation case is `tests/bench/alloc.nife`; its baseline is 937.109 ms.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `loop` | 39.162 ms | 19.707 ms | -50% |
+| `fib` | 16.699 ms | 14.410 ms | -14% |
+| `buffer` | 19.565 ms | 11.494 ms | -41% |
+| `json` | 197.927 ms | 49.481 ms | -75% |
+| `base64` | 354.518 ms | 129.256 ms | -64% |
+| `glob` | 545.586 ms | 10.850 ms | -98% |
+| `strlen` | 416.188 ms | 170.340 ms | -59% |
+| `cond` | 39.233 ms | 14.096 ms | -64% |
+| `add` | 145.558 ms | 103.964 ms | -29% |
+| `utf8` | 181.512 ms | 40.719 ms | -78% |
+| `divpow` | 222.818 ms | 29.513 ms | -87% |
+| `adler` | 119.776 ms | 46.666 ms | -61% |
+| `alloc` | 937.109 ms | 1.909 ms | -99.8% |
+| `example-landscape` | 28.711 ms | 13.082 ms | -54% |
+| `example-terrain` | 35.613 ms | 26.205 ms | -26% |
+| `example-tone` | 5.036 ms | 3.120 ms | -38% |
+
+Pass 2 changes:
+
+- `src/machine/module.h`, `src/codegen/x64.*`, `src/codegen/codegen.cpp`, `src/binary/elf_emitter.cpp`, `src/binary/pe_emitter.cpp`: writable runtime data with PC-relative data fixups. Static/dynamic/shared ELF get a writable data segment/section; PE places the data in the existing writable `.idata` section so section-header layout stays bounded. `leaData` generates RIP-relative fixups.
+- `src/codegen/runtime_memory.cpp`: 16-byte internal buffer header (capacity + visible length), free-list cache for buffers up to 64 KiB, cached buffers are zeroed before reuse, larger buffers are unmapped/freed immediately, and fresh OS pages stay lazily zeroed. `Buffer.New(0)`, negative sizes, allocation failures, and `Buffer.Drop(nullptr)` retain their prior behavior.
+- `lib/Json.nife` validates UTF-8 bytes inside strings during the single syntax scan instead of a separate full-buffer pass.
+- `lib/Csv.nife`, `lib/Url.nife`, `lib/Statistics.nife`: hoist output lengths, use shifts/masks for 4-byte alignment and mean/variance count.
+- `tests/cases/buffer_alloc.nife`: allocator reuse, zero-fill, live-buffer isolation, and large-block release regression on Linux and Windows targets.
+- `tests/bench/alloc.nife`: 200k small-buffer allocation benchmark.
+
+Allocator design note: cached blocks are bounded per allocation size to the 64 KiB threshold, but a single-threaded process retains some freed small blocks until exit. Runtime buffer allocation follows Nife's single-threaded execution model; do not call buffer-allocating exported functions concurrently from native threads.
+
+## Next targets (pass 3)
+
+- Magic-number strength reduction for non-power signed/unsigned constant division/modulo (`% 97`, `/ 100`), with exhaustive edge tests.
+- Optimize UTF-8/Text/JSON helper calls and avoid per-call pattern copies via buffer overloads (`Glob.MatchesBytes`, `Text.FindBytes`, etc.).
+- Word-at-a-time `Str.Equal` and faster formatted integer output; more inline builtins (`Console`, `Bytes` loops) where measurement justifies.
+- Review inline code size and ELF data-segment padding; improve binary size while preserving writable data isolation.

@@ -91,7 +91,17 @@ std::vector<std::uint8_t> emit_pe(const MachineModule& module) {
             descriptor += kDescriptorSize;
         }
     }
-    const std::uint32_t idataRawSize = hasImports
+    const bool hasData = !module.data.empty();
+    std::uint32_t dataRva = 0;
+    if (hasData) {
+        if (module.data.size() > std::numeric_limits<std::uint32_t>::max() - kFileAlignment) {
+            throw std::runtime_error("PE data section too large");
+        }
+        idata.zeroes((8 - idata.size() % 8) % 8);
+        dataRva = idataRva + static_cast<std::uint32_t>(idata.size());
+        idata.append(module.data);
+    }
+    const std::uint32_t idataRawSize = (hasImports || hasData)
         ? alignUp(static_cast<std::uint32_t>(idata.size()), kFileAlignment) : kFileAlignment;
     const std::uint32_t idataVirtualSize = idataRawSize;
     idata.zeroes(idataRawSize - idata.size());
@@ -161,6 +171,25 @@ std::vector<std::uint8_t> emit_pe(const MachineModule& module) {
     }
 
     std::vector<std::uint8_t> text = module.text;
+    for (const DataFixup& fixup : module.dataFixups) {
+        const std::size_t offset = static_cast<std::size_t>(fixup.dispOffset);
+        if (offset > text.size() || text.size() - offset < 4) {
+            throw std::runtime_error("PE data fixup displacement offset out of range");
+        }
+        if (fixup.dataOffset >= module.data.size()) {
+            throw std::runtime_error("PE data fixup target out of range");
+        }
+        const std::int64_t delta = static_cast<std::int64_t>(dataRva + fixup.dataOffset) -
+                                   static_cast<std::int64_t>(kTextRva + fixup.dispOffset + 4);
+        if (delta < std::numeric_limits<std::int32_t>::min() ||
+            delta > std::numeric_limits<std::int32_t>::max()) {
+            throw std::runtime_error("PE data fixup displacement out of range");
+        }
+        const auto value = static_cast<std::uint32_t>(static_cast<std::int32_t>(delta));
+        for (std::uint32_t byte = 0; byte < 4; ++byte) {
+            text[offset + byte] = static_cast<std::uint8_t>(value >> (8 * byte));
+        }
+    }
     for (const IatFixup& fixup : module.iatFixups) {
         const auto slot = slots.find(fixup.symbol);
         if (slot == slots.end()) {
@@ -292,7 +321,6 @@ std::vector<std::uint8_t> emit_pe(const MachineModule& module) {
         out.u16(0);
         out.u32(0x40000040u);
     }
-
     out.zeroes(kHeadersSize - static_cast<std::uint32_t>(out.size()));
     out.append(text);
     out.zeroes(textRawSize - textSize);

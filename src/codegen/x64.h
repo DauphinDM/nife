@@ -21,6 +21,7 @@ public:
     std::vector<std::uint8_t> code;
     std::vector<CallFixup> calls;
     std::vector<IatFixup> iatFixups;
+    std::vector<DataFixup> dataFixups;
 
     std::uint32_t newLabel();
     void bind(std::uint32_t label);
@@ -34,6 +35,7 @@ public:
     void callIat(const std::string& symbol);
     void leaSymbol(Reg dst, const std::string& symbol);
     void leaString(Reg dst, const std::string& value);
+    void leaData(Reg dst, std::uint32_t dataOffset);
 
     void pushRbp();
     void popRbp();

@@ -3,6 +3,7 @@ using std;
 
 private i32 Parse(in buffer row, i32 index, ref buffer dest) {
     i32 n = Buffer.Length(in row);
+    i32 capacity = Buffer.Length(in dest);
     mut i32 i = 0;
     mut i32 field = 0;
     mut i32 written = 0;
@@ -23,7 +24,7 @@ private i32 Parse(in buffer row, i32 index, ref buffer dest) {
                 if (i == n || row[i] != 34) { break; }
             }
             if (field == index) {
-                if (written == Buffer.Length(in dest)) { return -1; }
+                if (written == capacity) { return -1; }
                 dest[written] = c;
                 written += 1;
             }
