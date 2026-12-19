@@ -1,0 +1,49 @@
+using std;
+using Ini;
+public i32 Main() {
+    mut buffer config = Buffer.New(5856);
+    mut i32 pos = 0;
+    mut i32 s = 0;
+    while (s < 48) {
+        config[pos] = 91; pos += 1;
+        config[pos] = 103; pos += 1;
+        config[pos] = 114; pos += 1;
+        config[pos] = 111; pos += 1;
+        config[pos] = 117; pos += 1;
+        config[pos] = 112; pos += 1;
+        config[pos] = 48 + s / 10; pos += 1;
+        config[pos] = 48 + s % 10; pos += 1;
+        config[pos] = 93; pos += 1;
+        config[pos] = 10; pos += 1;
+        mut i32 k = 0;
+        while (k < 8) {
+            config[pos] = 107; pos += 1;
+            config[pos] = 101; pos += 1;
+            config[pos] = 121; pos += 1;
+            config[pos] = 48 + k; pos += 1;
+            config[pos] = 61; pos += 1;
+            config[pos] = 118; pos += 1;
+            config[pos] = 97; pos += 1;
+            config[pos] = 108; pos += 1;
+            config[pos] = 117; pos += 1;
+            config[pos] = 101; pos += 1;
+            config[pos] = 48 + s / 10; pos += 1;
+            config[pos] = 48 + s % 10; pos += 1;
+            config[pos] = 48 + k; pos += 1;
+            config[pos] = 10; pos += 1;
+            k += 1;
+        }
+        s += 1;
+    }
+    mut buffer dest = Buffer.New(16);
+    mut i32 sum = 0;
+    mut i32 round = 0;
+    while (round < 400) {
+        i32 n = Ini.GetBytes(in config, "group47", "key7", ref dest);
+        if (n != 8) { return 1; }
+        sum += n;
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

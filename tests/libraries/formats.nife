@@ -174,5 +174,14 @@ public i32 Main() {
         !Json.TryGetValidBytes(in longKeys, in k5, ref offset, ref length) || offset != 47 || length != 1 ||
         Json.TryGetValidBytes(in longKeys, in k3, ref offset, ref length) ||
         Json.TryGetValidBytes(in longKeys, in k7, ref offset, ref length)) { return 70; }
+    str lineConfig = "[g]\na=1\r\nb=22\nc=333\r\nd=4444\ne=55555\nf=666666";
+    size = Ini.Get(lineConfig, "g", "a", ref data);
+    if (!Same(in data, size, "1")) { return 71; }
+    size = Ini.Get(lineConfig, "g", "c", ref data);
+    if (!Same(in data, size, "333")) { return 71; }
+    size = Ini.Get(lineConfig, "g", "e", ref data);
+    if (!Same(in data, size, "55555")) { return 71; }
+    size = Ini.Get(lineConfig, "g", "f", ref data);
+    if (!Same(in data, size, "666666")) { return 71; }
     return 0;
 }

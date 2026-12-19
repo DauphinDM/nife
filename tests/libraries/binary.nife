@@ -585,5 +585,15 @@ public i32 Main() {
         !CrcMatches(1027, 0x3AE3DE29) || !CrcMatches(1028, 0xDA55317E) ||
         !CrcMatches(1029, 0x11D4341D) || !CrcMatches(1030, 0x89CD95A4) ||
         !CrcMatches(1031, 0xEF53B7CF) || !CrcMatches(4096, 0x5D1C4EE3)) { return 64; }
+    if (VarInt.Size(0) != 1 || VarInt.Size(127) != 1 || VarInt.Size(128) != 2 ||
+        VarInt.Size(16383) != 2 || VarInt.Size(16384) != 3 ||
+        VarInt.Size(2097151) != 3 || VarInt.Size(2097152) != 4 ||
+        VarInt.Size(268435455) != 4 || VarInt.Size(268435456) != 5 ||
+        VarInt.Size(34359738367) != 5 || VarInt.Size(34359738368) != 6 ||
+        VarInt.Size(4398046511103) != 6 || VarInt.Size(4398046511104) != 7 ||
+        VarInt.Size(562949953421311) != 7 || VarInt.Size(562949953421312) != 8 ||
+        VarInt.Size(72057594037927935) != 8 || VarInt.Size(72057594037927936) != 9 ||
+        VarInt.Size(9223372036854775807) != 9 || VarInt.Size(9223372036854775808) != 10 ||
+        VarInt.Size(0xffffffffffffffff) != 10) { return 65; }
     return 0;
 }

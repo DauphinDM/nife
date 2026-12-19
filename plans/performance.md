@@ -1220,3 +1220,29 @@ Pass 46 changes:
 
 - Evaluate and optimize remaining measurable library loops: CSV 4-byte/word field scanning, `Ini.GetBytes` helper/line scans, `Statistics.Variance` independent ILP without changing results (or confirm no safe gain), `Audio`/`Ppm`/`Wav` residual costs, `Glob` string-overload allocation/copy costs, and `Base64`/`Hex` validation/decode two-pass costs.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 47 results (word-wise INI line scanning and branch-tree VarInt sizes)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `ini` (400x lookup of last key in 48-section/8-key config) | 22.548 ms | 6.422 ms | -71.5% |
+| `varint` (200k VarInt write + read roundtrips) | 17.664 ms | 8.511 ms | -51.8% |
+
+Pass 47 changes:
+
+- `lib/Ini.nife`: line-end scans now check 4-byte words with SWAR zero-byte tests against `\n` (`0x0A0A0A0A`) and `\r` (`0x0D0D0D0D`) before a scalar tail; `Skip`/`TrimEnd` loops were changed to single-read break loops with inline copies in `GetBytes` for leading spaces/tabs, trailing spaces/tabs, section close detection, first/last section-name trimming, key trailing trim, and value start skip. Starts/ends, CRLF treatment, comments, malformed-line returns, capacity checks, and `Buffer.Copy` value extraction are unchanged. Controlled pass-46→pass-47 (same compiler) 6.46 → 4.65 ms (-28%).
+- `lib/VarInt.nife`: `Size` uses a threshold branch tree (`<128`, `<2^14`, …, `<2^63`) returning 1–10 instead of shifting in a loop; `Write`/`TryRead` encodings and canonical overlong checks are unchanged. Controlled 8.44 → 7.83 ms (-7.2%).
+- `tests/bench/ini.nife`, `tests/bench.py`: added a deterministic 48-section × 8-key config lookup fixture (`3200`).
+- `tests/bench/varint.nife`, `tests/bench.py`: added a 200k write/read roundtrip fixture (`1533945`).
+- `tests/libraries/formats.nife`: added CRLF/LF config lookups with line lengths 3–6 verifying values (return 71).
+- `tests/libraries/binary.nife`: added `VarInt.Size` threshold boundary checks from 0/127/128 through 2^63−1/2^63 and `0xffffffffffffffff` (return 65).
+- `README.md`, `lib/README.md`, `tests/README.md`: documented word-wise INI scanning, inline trim loops, VarInt size tree, fixtures, tests, and benchmark rows.
+- Verified `binary` and `formats` library tests on Linux and Windows under Wine.
+- Rejected: Csv selected/unselected field loop split was ~0.5% on `csv`; standard greedy Glob (17.4 ms vs 3.9 ms MatchesBytes) and extra star early return were slower because existing suffix anchoring/star branch already short-circuits.
+
+## Next targets (pass 48)
+
+- Evaluate remaining library/codegen opportunities with fixtures: CSV word-level field scanning beyond simple splits, Base64/Hex validation/decode unrolling, `Audio`/`Ppm`/`Wav` residual cycles, `Text.Trim`/whitespace helpers, `DateTime` conversions, and any compiler codegen wins that reduce repeated stack-slot traffic in tight library loops.
+- Continue benchmark, full tests, package, review, publish.

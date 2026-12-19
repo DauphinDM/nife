@@ -67,6 +67,8 @@ FIXTURES = [
     ("line", BENCH / "line.nife", [], "1348146815"),
     ("jsonlookup", BENCH / "jsonlookup.nife", [], "20000"),
     ("url", BENCH / "url.nife", [], "1427200"),
+    ("ini", BENCH / "ini.nife", [], "3200"),
+    ("varint", BENCH / "varint.nife", [], "1533945"),
 ]
 
 SINK_FIXTURES = [

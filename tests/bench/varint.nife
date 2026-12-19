@@ -1,0 +1,18 @@
+using std;
+using VarInt;
+public i32 Main() {
+    mut buffer data = Buffer.New(64);
+    mut u64 total = 0;
+    mut i32 round = 0;
+    while (round < 200000) {
+        u64 value = ((round as u64) * 2654435761 + 12345) ^ ((round as u64) << 33);
+        i32 n = VarInt.Write(ref data, 0, value);
+        mut u64 out = 0;
+        i32 r = VarInt.TryRead(in data, 0, ref out);
+        if (n != r || out != value) { return 1; }
+        total += n as u64;
+        round += 1;
+    }
+    Console.WriteLine(total as i32);
+    return 0;
+}
