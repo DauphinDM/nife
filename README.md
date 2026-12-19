@@ -55,7 +55,7 @@ This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shad
 
 ## Performance
 
-Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused branch conditions, inline buffer access and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, SSE2 16-byte page-safe string length/equality/case-fold scans and first-byte search scanning, word-copy `Str.ToBuffer`, allocation-free decimal integer parsing, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A small-buffer free-list allocator reuses dropped buffers and avoids `mmap`/`munmap` syscalls in allocation-heavy code; shared libraries guard the free list with a spinlock. Libraries avoid repeated string rescans, validate JSON literals/numbers/UTF-8 in one pass with word-wise literal checks and 16-space runs, use zero-copy `Str.StartsWith`/`EndsWith`/`Find` and `Buffer.Find` paths in `Text` (search now uses SSE2 first-byte scans), expose buffer-only `Glob.MatchesBytes`, scan CSV field counts and extract fields with separate quoted/unquoted loops and no dummy allocations, search strings without length rescans, compare buffers and copy or move ranges with 16-byte SSE2 blocks, 8-byte words, and byte tails (reused by `Text.Replace`/`Trim`, `Ini.GetBytes`, and `Wav` payloads while `Text.Replace` scans with zero-copy `Buffer.Find`), and fold/compare strings case-insensitively with SSE2 without copies, add validated/buffer-key JSON lookup entry points, encode large Hex 4 input bytes to 8 characters with a nibble map and two 32-bit stores, encode small Base64 with inline ASCII arithmetic and large payloads in two-group 32-bit batches, validate Base64/Hex in 8-character groups, decode large Base64 with grouped reads and overlapping 32-bit writes plus inline small-path arithmetic, format decimal integers with one division per digit, inline pixel bounds checks and axis-aligned line paths in `Graphics`, validate ASCII UTF-8 buffers with 16-byte word checks, process Adler-32 in 4096-byte deferred-modulo chunks with 8-byte reads, inline lattice mixing and floor/smooth step in `Noise.Value2D`, blend `Color` channels without helper calls, write canvas/image pixels with overlapping 32-bit PPM loops, scale/mix audio samples with split multiply/divide and process two samples per 32-bit read/write with packed `Audio.Square` output, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
+Generated machine code uses compact x86-64 encodings, immediate ALU operations, direct leaf and pure operand handling, fused branch conditions, inline buffer access and length operations, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, SSE2 16-byte page-safe string length/equality/case-fold scans and first-byte search scanning, SSE2 16-byte `Str.ToBuffer` copies, allocation-free decimal integer parsing, reciprocal decimal formatting, and single-write numeric/bool `Console.WriteLine`. A small-buffer free-list allocator reuses dropped buffers and avoids `mmap`/`munmap` syscalls in allocation-heavy code; shared libraries guard the free list with a spinlock. Libraries avoid repeated string rescans, validate JSON literals/numbers/UTF-8 in one pass with word-wise literal checks and 16-space runs, use zero-copy `Str.StartsWith`/`EndsWith`/`Find` and `Buffer.Find` paths in `Text` (search now uses SSE2 first-byte scans), expose buffer-only `Glob.MatchesBytes`, scan CSV field counts and extract fields with separate quoted/unquoted loops and no dummy allocations, search strings without length rescans, compare buffers and copy or move ranges with 16-byte SSE2 blocks, 8-byte words, and byte tails (reused by `Text.Replace`/`Trim`, `Ini.GetBytes`, and `Wav` payloads while `Text.Replace` scans with zero-copy `Buffer.Find`), and fold/compare strings case-insensitively with SSE2 without copies, add validated/buffer-key JSON lookup entry points, encode large Hex 4 input bytes to 8 characters with a nibble map and two 32-bit stores, encode small Base64 with inline ASCII arithmetic and large payloads in two-group 32-bit batches, validate Base64/Hex in 8-character groups, decode large Base64 with grouped reads and overlapping 32-bit writes plus inline small-path arithmetic, format decimal integers with one division per digit, inline pixel bounds checks and axis-aligned line paths in `Graphics`, validate ASCII UTF-8 buffers with 16-byte word checks, process Adler-32 in 4096-byte deferred-modulo chunks with 16-byte unrolled reads, inline lattice mixing and floor/smooth step in `Noise.Value2D`, blend `Color` channels without helper calls, write canvas/image pixels with overlapping 32-bit PPM loops, scale/mix audio samples with split multiply/divide and process two samples per 32-bit read/write with packed `Audio.Square` output, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
 
 A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
 
@@ -72,7 +72,7 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 4M byte writes + reads | 19.57 ms | 11.30 ms | -42% |
 | JSON array validation | 200.73 ms | 29.08 ms | -86% |
 | JSON literal validation | 198.04 ms | 27.72 ms | -86% |
-| Base64 encode + 3 decodes | 359.58 ms | 44.04 ms | -88% |
+| Base64 encode + 3 decodes | 362.59 ms | 43.86 ms | -88% |
 | Hex encode + 3 decodes | 225.40 ms | 35.07 ms | -84% |
 | 50k glob matches | 545.59 ms | 7.66 ms | -99% |
 | 20M `Str.Length` loop | 417.63 ms | 89.04 ms | -79% |
@@ -82,18 +82,19 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 3M magic-number 64-bit div/mod | 118.53 ms | 23.05 ms | -81% |
 | 200k `Numbers.FormatI64` calls | 36.61 ms | 15.77 ms | -57% |
 | 200k long string comparisons | 38.42 ms | 9.10 ms | -76% |
+| 200k `Str.ToBuffer` copies of a 124-byte string | 994.05 ms | 4.94 ms | -99% |
 | 400k Text prefix/suffix/find ops | 3728.32 ms | 8.39 ms | -99.8% |
 | 200k CSV count + field calls | 1130.07 ms | 66.75 ms | -94% |
 | 100k 240-byte case-insensitive compares | 1364.44 ms | 3.91 ms | -99.7% |
 | 100 1MB buffer comparisons | 458.57 ms | 8.30 ms | -98% |
 | 30x (1 MiB copy + 1 MiB move) | 237.33 ms | 5.06 ms | -98% |
 | 300k decimal i64 parses | 56.07 ms | 4.92 ms | -91% |
-| 200k small Base64+Hex decodes | 31.75 ms | 13.26 ms | -58% |
+| 200k small Base64+Hex decodes | 32.79 ms | 12.22 ms | -63% |
 | 20x `Text.Replace` over 64 KiB | 15.61 ms | 0.72 ms | -95% |
 | 10x 256 KiB WAV encode/decode | 19.91 ms | 3.21 ms | -84% |
-| 200k small Base64 encodes | 1017.93 ms | 6.95 ms | -99% |
+| 200k small Base64 encodes | 1022.66 ms | 6.24 ms | -99% |
 | 5x 4MB UTF-8 ASCII validation | 184.94 ms | 12.83 ms | -93% |
-| 4x 4MB Adler-32 checksums | 121.06 ms | 19.42 ms | -84% |
+| 4x 4MB Adler-32 checksums | 122.42 ms | 18.40 ms | -85% |
 | PPM encode + decode | 27.44 ms | 11.50 ms | -58% |
 | Audio volume + mix | 41.20 ms | 11.26 ms | -73% |
 | 180k formatted integer lines | 100.56 ms | 47.93 ms | -52% |

@@ -1,13 +1,6 @@
 namespace Base64;
 using std;
 
-private i32 Char(i32 value) {
-    if (value < 26) { return value + 65; }
-    if (value < 52) { return value + 71; }
-    if (value < 62) { return value - 4; }
-    return value == 62 ? 43 : 47;
-}
-
 private void EncodeSmall(in buffer data, i32 length, ref buffer result) {
     mut i32 i = 0;
     mut i32 j = 0;
@@ -15,10 +8,14 @@ private void EncodeSmall(in buffer data, i32 length, ref buffer result) {
         i32 a = data[i];
         i32 b = data[i + 1];
         i32 c = data[i + 2];
-        result[j] = Char(a >> 2);
-        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
-        result[j + 2] = Char(((b & 15) << 2) | (c >> 6));
-        result[j + 3] = Char(c & 63);
+        i32 v0 = a >> 2;
+        i32 v1 = ((a & 3) << 4) | (b >> 4);
+        i32 v2 = ((b & 15) << 2) | (c >> 6);
+        i32 v3 = c & 63;
+        result[j] = v0 < 26 ? 65 + v0 : (v0 < 52 ? v0 + 71 : (v0 < 62 ? v0 - 4 : (v0 == 62 ? 43 : 47)));
+        result[j + 1] = v1 < 26 ? 65 + v1 : (v1 < 52 ? v1 + 71 : (v1 < 62 ? v1 - 4 : (v1 == 62 ? 43 : 47)));
+        result[j + 2] = v2 < 26 ? 65 + v2 : (v2 < 52 ? v2 + 71 : (v2 < 62 ? v2 - 4 : (v2 == 62 ? 43 : 47)));
+        result[j + 3] = v3 < 26 ? 65 + v3 : (v3 < 52 ? v3 + 71 : (v3 < 62 ? v3 - 4 : (v3 == 62 ? 43 : 47)));
         i += 3;
         j += 4;
     }
@@ -26,10 +23,22 @@ private void EncodeSmall(in buffer data, i32 length, ref buffer result) {
         i32 a = data[i];
         i32 b = i + 1 < length ? data[i + 1] : 0;
         i32 c = i + 2 < length ? data[i + 2] : 0;
-        result[j] = Char(a >> 2);
-        result[j + 1] = Char(((a & 3) << 4) | (b >> 4));
-        result[j + 2] = i + 1 < length ? Char(((b & 15) << 2) | (c >> 6)) : 61;
-        result[j + 3] = i + 2 < length ? Char(c & 63) : 61;
+        i32 v0 = a >> 2;
+        i32 v1 = ((a & 3) << 4) | (b >> 4);
+        result[j] = v0 < 26 ? 65 + v0 : (v0 < 52 ? v0 + 71 : (v0 < 62 ? v0 - 4 : (v0 == 62 ? 43 : 47)));
+        result[j + 1] = v1 < 26 ? 65 + v1 : (v1 < 52 ? v1 + 71 : (v1 < 62 ? v1 - 4 : (v1 == 62 ? 43 : 47)));
+        if (i + 1 < length) {
+            i32 v2 = ((b & 15) << 2) | (c >> 6);
+            result[j + 2] = v2 < 26 ? 65 + v2 : (v2 < 52 ? v2 + 71 : (v2 < 62 ? v2 - 4 : (v2 == 62 ? 43 : 47)));
+        } else {
+            result[j + 2] = 61;
+        }
+        if (i + 2 < length) {
+            i32 v3 = c & 63;
+            result[j + 3] = v3 < 26 ? 65 + v3 : (v3 < 52 ? v3 + 71 : (v3 < 62 ? v3 - 4 : (v3 == 62 ? 43 : 47)));
+        } else {
+            result[j + 3] = 61;
+        }
     }
 }
 
@@ -41,7 +50,7 @@ public buffer Encode(in buffer data) {
     mut buffer map = Buffer.New(64);
     mut i32 k = 0;
     while (k < 64) {
-        map[k] = Char(k);
+        map[k] = k < 26 ? 65 + k : (k < 52 ? k + 71 : (k < 62 ? k - 4 : (k == 62 ? 43 : 47)));
         k += 1;
     }
     mut i32 i = 0;
@@ -91,32 +100,30 @@ public buffer Encode(in buffer data) {
     return result;
 }
 
-private i32 Digit(i32 c) {
-    if (c >= 65 && c <= 90) { return c - 65; }
-    if (c >= 97 && c <= 122) { return c - 71; }
-    if (c >= 48 && c <= 57) { return c + 4; }
-    if (c == 43) { return 62; }
-    if (c == 47) { return 63; }
-    return -1;
-}
 
 private i32 DecodeSmall(in buffer text, i32 end, i32 padding, ref buffer dest) {
     if (padding > 0) {
-        i32 last = Digit(text[end - 1]);
+        i32 lastChar = text[end - 1];
+        i32 last = lastChar >= 97 ? lastChar - 71 : (lastChar >= 65 ? lastChar - 65 : (lastChar >= 48 ? lastChar + 4 : (lastChar == 43 ? 62 : (lastChar == 47 ? 63 : -1))));
         if (last < 0 || (last & ((1 << (padding * 2)) - 1)) != 0) { return -1; }
     }
     mut i32 i = 0;
     while (i < end) {
-        if (Digit(text[i]) < 0) { return -1; }
+        i32 c = text[i];
+        if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 43 || c == 47)) { return -1; }
         i += 1;
     }
     i = 0;
     mut i32 j = 0;
     while (i + 4 <= end) {
-        i32 d0 = Digit(text[i]);
-        i32 d1 = Digit(text[i + 1]);
-        i32 d2 = Digit(text[i + 2]);
-        i32 d3 = Digit(text[i + 3]);
+        i32 c0 = text[i];
+        i32 c1 = text[i + 1];
+        i32 c2 = text[i + 2];
+        i32 c3 = text[i + 3];
+        i32 d0 = c0 >= 97 ? c0 - 71 : (c0 >= 65 ? c0 - 65 : (c0 >= 48 ? c0 + 4 : (c0 == 43 ? 62 : 63)));
+        i32 d1 = c1 >= 97 ? c1 - 71 : (c1 >= 65 ? c1 - 65 : (c1 >= 48 ? c1 + 4 : (c1 == 43 ? 62 : 63)));
+        i32 d2 = c2 >= 97 ? c2 - 71 : (c2 >= 65 ? c2 - 65 : (c2 >= 48 ? c2 + 4 : (c2 == 43 ? 62 : 63)));
+        i32 d3 = c3 >= 97 ? c3 - 71 : (c3 >= 65 ? c3 - 65 : (c3 >= 48 ? c3 + 4 : (c3 == 43 ? 62 : 63)));
         dest[j] = (d0 << 2) | (d1 >> 4);
         dest[j + 1] = (d1 << 4) | (d2 >> 2);
         dest[j + 2] = (d2 << 6) | d3;
@@ -126,7 +133,9 @@ private i32 DecodeSmall(in buffer text, i32 end, i32 padding, ref buffer dest) {
     mut i32 bits = 0;
     mut i32 pending = 0;
     while (i < end) {
-        pending = (pending << 6) | Digit(text[i]);
+        i32 c = text[i];
+        i32 d = c >= 97 ? c - 71 : (c >= 65 ? c - 65 : (c >= 48 ? c + 4 : (c == 43 ? 62 : 63)));
+        pending = (pending << 6) | d;
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

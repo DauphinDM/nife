@@ -786,3 +786,31 @@ Pass 28 changes:
 - Inline Base64 small-path ASCII arithmetic and remove private `Char`/`Digit` helpers (prototype `smalldecode` ~13.1 → ~11.2 ms, `smallencode` ~7.0 → ~6.3 ms).
 - Add 16-byte SSE2 `Str.ToBuffer` copy loop and a `strtobuf` benchmark fixture (custom prototype ~6.4 → ~5.1 ms).
 - Unroll Adler-32 chunk loop to 16 bytes per iteration (prototype `adler` ~19.4 → ~18.5 ms); continue full tests, packaging, review, publish.
+
+## Pass 29 results (inline Base64 small paths, 16-byte Str.ToBuffer and Adler-32 loops)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `strtobuf` (200k `Str.ToBuffer` copies of 124 bytes) | 994.045 ms | 4.942 ms | -99.5% |
+| `smalldecode` (200k small Base64+Hex decodes) | 32.793 ms | 12.215 ms | -62.8% |
+| `smallencode` (200k small Base64 encodes) | 1022.658 ms | 6.240 ms | -99.4% |
+| `adler` (4x 4MB Adler-32 checksums) | 122.423 ms | 18.402 ms | -85.0% |
+| `base64` (Base64 encode + 3 decodes of 3MB) | 362.586 ms | 43.859 ms | -87.9% |
+
+Pass 29 changes:
+
+- `src/codegen/runtime_memory.cpp`: `stringToBuffer` copies 16 bytes per loop with `movdqu` load/store before the existing 8-byte word and byte loops.
+- `lib/Base64.nife`: inline ASCII arithmetic in `EncodeSmall`/`DecodeSmall` and the map initialization, removing the private `Char`/`Digit` helper calls; small-path validation and decode read each character once per pass, preserving padding-bit checks and no-write-on-invalid behavior.
+- `lib/Checksum.nife`: `Adler32` chunk loop unrolls to 16 bytes via four 32-bit reads before the 8-byte loop and byte tail, using `end - i` bounds to avoid wrapping.
+- `tests/bench/strtobuf.nife`, `tests/bench.py`: added a `strtobuf` benchmark fixture measuring 200k `Str.ToBuffer` copies of a 124-byte string (`27392`).
+- `tests/libraries/binary.nife`: added `ToBufferMatches`/`ToBufferBoundaries` covering empty, sub-word, 7/8-byte, 15/16/17-byte, 31/32/33-byte, and 63/64/65-byte strings against `Str.Length` and `Str.ByteAt`.
+- `README.md`, `src/README.md`, `lib/README.md`, `tests/README.md`: documented 16-byte `Str.ToBuffer`, 16-byte Adler-32 chunks, inline Base64 small paths, the `strtobuf` benchmark, and boundary tests.
+- Verified `binary`, `formats`, and `text` library tests on Linux and Windows under Wine; `strtobuf` 994.05 → 4.94 ms, `smalldecode` 32.79 → 12.22 ms, `smallencode` 1022.66 → 6.24 ms, `adler` 122.42 → 18.40 ms, `base64` 362.59 → 43.86 ms.
+
+## Next targets (pass 30)
+
+- Prototype two-digit `Console` decimal formatting in `runtime_io.cpp` to halve digit-loop iterations (`intfmt` ~48.9 ms, syscall-dominated).
+- Evaluate page-safe 16-byte/word `Str.StartsWith`/`EndsWith` prefix/suffix comparisons and remaining `text`/`glob` cost.
+- Investigate remaining `Ppm`, `Noise`, `Csv`, and `Console` hot paths; continue benchmark, full tests, package, review, publish.

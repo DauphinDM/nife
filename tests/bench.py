@@ -53,6 +53,7 @@ FIXTURES = [
     ("textreplace", BENCH / "textreplace.nife", [], "1291520"),
     ("wav", BENCH / "wav.nife", [], "5684320"),
     ("smallencode", BENCH / "smallencode.nife", [], "1600000"),
+    ("strtobuf", BENCH / "strtobuf.nife", [], "27392"),
 ]
 
 SINK_FIXTURES = [

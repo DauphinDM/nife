@@ -253,6 +253,7 @@ void scanString(x64::Assembler& a, Target target, bool byteAt) {
 void stringToBuffer(x64::Assembler& a, Target target) {
     const auto arg = argReg(target, 0);
     const auto invalid = a.newLabel();
+    const auto wideLoop = a.newLabel();
     const auto wordLoop = a.newLabel();
     const auto loop = a.newLabel();
     const auto done = a.newLabel();
@@ -269,6 +270,15 @@ void stringToBuffer(x64::Assembler& a, Target target) {
     a.jzLabel(done);
     a.movLoad(R10, RBP, -8, true);
     a.movRr(R11, RAX, true);
+    a.bind(wideLoop);
+    a.cmpImm(RCX, 16, true);
+    a.jccLabel(Cond::B, wordLoop);
+    a.movdquXmmLoad(0, R10);
+    a.movdquXmmStore(0, R11);
+    a.lea(R10, R10, 16);
+    a.lea(R11, R11, 16);
+    a.subImm(RCX, 16, true);
+    a.jmpLabel(wideLoop);
     a.bind(wordLoop);
     a.cmpImm(RCX, 8, true);
     a.jccLabel(Cond::B, loop);

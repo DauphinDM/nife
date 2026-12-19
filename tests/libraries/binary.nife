@@ -287,6 +287,31 @@ private bool CodecSizes() {
     return true;
 }
 
+private bool ToBufferMatches(str text) {
+    buffer copied = Str.ToBuffer(text);
+    i32 n = Str.Length(text);
+    if (Buffer.Length(in copied) != n) { return false; }
+    mut i32 i = 0;
+    while (i < n) {
+        if (text[i] != copied[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool ToBufferBoundaries() {
+    return ToBufferMatches("") && ToBufferMatches("a") &&
+        ToBufferMatches("0123456") && ToBufferMatches("01234567") &&
+        ToBufferMatches("0123456789abcde") && ToBufferMatches("0123456789abcdef") &&
+        ToBufferMatches("0123456789abcdefg") &&
+        ToBufferMatches("0123456789abcdef0123456789abcde") &&
+        ToBufferMatches("0123456789abcdef0123456789abcdef") &&
+        ToBufferMatches("0123456789abcdef0123456789abcdef0") &&
+        ToBufferMatches("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde") &&
+        ToBufferMatches("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") &&
+        ToBufferMatches("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+}
+
 public i32 Main() {
     buffer blank = Bytes.FromString("");
     if (Buffer.Length(in blank) != 0) { return 29; }
@@ -544,5 +569,6 @@ public i32 Main() {
     if (!CopyLengths() || !CopyExactBounds()) { return 60; }
     if (!MoveLengths() || !MoveExactBounds()) { return 61; }
     if (!CodecSizes()) { return 62; }
+    if (!ToBufferBoundaries()) { return 63; }
     return 0;
 }
