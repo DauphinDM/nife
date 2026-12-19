@@ -1700,6 +1700,177 @@ void bufferAsciiEnd(x64::Assembler& a, Target target) {
     a.ret();
 }
 
+void bufferCsv(x64::Assembler& a, Target target, bool field) {
+    const auto pairLoop = a.newLabel();
+    const auto pairDone = a.newLabel();
+    const auto endRow = a.newLabel();
+    const auto quoteStart = a.newLabel();
+    const auto quoteLoop = a.newLabel();
+    const auto quoteCopy = a.newLabel();
+    const auto quoteClose = a.newLabel();
+    const auto unquotedLoop = a.newLabel();
+    const auto afterField = a.newLabel();
+    const auto done = a.newLabel();
+    const auto fail = a.newLabel();
+    const auto loadLength = [&](x64::Reg dst, x64::Reg ptr) {
+        a.movLoad(dst, ptr, -8, true);
+        a.movsxd(dst, dst);
+        a.testRr(dst, true);
+        a.jccLabel(Cond::L, fail);
+    };
+    const auto checkFieldMax = [&]() {
+        a.cmpImm(R8, 0x7fffffff, false);
+        a.jccLabel(Cond::E, fail);
+    };
+    if (field) {
+        a.movRr(R11, argReg(target, 0), true);
+        a.movsxd(RAX, argReg(target, 1));
+        a.movRr(RDX, argReg(target, 2), true);
+        loadLength(R10, R11);
+        loadLength(RCX, RDX);
+        a.testRr(RAX, true);
+        a.jccLabel(Cond::L, fail);
+        a.shiftImm(x64::ShiftOp::Shl, RAX, 32, true);
+        a.movRr(R8, RAX, true);
+        a.addRr(R10, R11, true);
+        a.addRr(RCX, RDX, true);
+        a.movRr(R9, RDX, true);
+    } else {
+        a.movRr(R11, argReg(target, 0), true);
+        loadLength(R10, R11);
+        a.xorRr(R8, R8, true);
+        a.addRr(R10, R11, true);
+    }
+    a.bind(pairLoop);
+    a.movRr(RAX, R10, true);
+    a.subRr(RAX, R11, true);
+    a.cmpImm(RAX, 4, true);
+    a.jccLabel(Cond::L, pairDone);
+    a.movLoad(RAX, R11, 0, false);
+    a.andEaxImm32(0xFF00FF00u);
+    a.cmpEaxImm32(0x2C002C00u);
+    a.jccLabel(Cond::NE, pairDone);
+    a.movLoad(RAX, R11, 0, false);
+    a.andImm(RAX, 255, false);
+    a.cmpImm(RAX, 44, false);
+    a.jccLabel(Cond::BE, pairDone);
+    a.movLoad(RAX, R11, 0, false);
+    a.shiftImm(x64::ShiftOp::Shr, RAX, 16, false);
+    a.andImm(RAX, 255, false);
+    a.cmpImm(RAX, 44, false);
+    a.jccLabel(Cond::BE, pairDone);
+    if (field) {
+        a.movRr(RAX, R8, true);
+        a.shiftImm(x64::ShiftOp::Shr, RAX, 32, true);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::E, pairDone);
+        a.subImm(RAX, 1, false);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::E, pairDone);
+    }
+    a.addImm(R11, 4, true);
+    a.addImm(R8, 2, true);
+    a.jmpLabel(pairLoop);
+    a.bind(pairDone);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, endRow);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpImm(RAX, 34, false);
+    a.jccLabel(Cond::E, quoteStart);
+    a.bind(unquotedLoop);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpImm(RAX, 44, false);
+    a.jccLabel(Cond::E, afterField);
+    a.cmpImm(RAX, 34, false);
+    a.jccLabel(Cond::E, fail);
+    a.cmpImm(RAX, 10, false);
+    a.jccLabel(Cond::E, fail);
+    a.cmpImm(RAX, 13, false);
+    a.jccLabel(Cond::E, fail);
+    if (field) {
+        const auto skip = a.newLabel();
+        a.movRr(RAX, R8, true);
+        a.shiftImm(x64::ShiftOp::Shr, RAX, 32, true);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::NE, skip);
+        a.cmpRr(R9, RCX, true);
+        a.jccLabel(Cond::AE, fail);
+        a.movLoad8(RAX, R11, 0);
+        a.movStore8(RAX, R9, 0);
+        a.addImm(R9, 1, true);
+        a.bind(skip);
+    }
+    a.addImm(R11, 1, true);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, afterField);
+    a.jmpLabel(unquotedLoop);
+    a.bind(quoteStart);
+    a.addImm(R11, 1, true);
+    a.jmpLabel(quoteLoop);
+    a.bind(quoteLoop);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, fail);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpImm(RAX, 34, false);
+    a.jccLabel(Cond::NE, quoteCopy);
+    a.addImm(R11, 1, true);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, quoteClose);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpImm(RAX, 34, false);
+    a.jccLabel(Cond::NE, quoteClose);
+    a.jmpLabel(quoteCopy);
+    a.bind(quoteCopy);
+    if (field) {
+        const auto skip = a.newLabel();
+        a.movRr(RAX, R8, true);
+        a.shiftImm(x64::ShiftOp::Shr, RAX, 32, true);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::NE, skip);
+        a.cmpRr(R9, RCX, true);
+        a.jccLabel(Cond::AE, fail);
+        a.movLoad8(RAX, R11, 0);
+        a.movStore8(RAX, R9, 0);
+        a.addImm(R9, 1, true);
+        a.bind(skip);
+    }
+    a.addImm(R11, 1, true);
+    a.jmpLabel(quoteLoop);
+    a.bind(quoteClose);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, afterField);
+    a.movLoad8(RAX, R11, 0);
+    a.cmpImm(RAX, 44, false);
+    a.jccLabel(Cond::NE, fail);
+    a.bind(afterField);
+    checkFieldMax();
+    a.addImm(R8, 1, true);
+    a.cmpRr(R11, R10, true);
+    a.jccLabel(Cond::E, done);
+    a.addImm(R11, 1, true);
+    a.jmpLabel(pairLoop);
+    a.bind(endRow);
+    checkFieldMax();
+    a.addImm(R8, 1, true);
+    a.jmpLabel(done);
+    a.bind(done);
+    if (field) {
+        a.movRr(RAX, R8, true);
+        a.shiftImm(x64::ShiftOp::Shr, RAX, 32, true);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::GE, fail);
+        a.movRr(RAX, R9, true);
+        a.subRr(RAX, RDX, true);
+        a.ret();
+    } else {
+        a.movRr(RAX, R8, false);
+        a.ret();
+    }
+    a.bind(fail);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.ret();
+}
+
 void compareStrings(x64::Assembler& a, Target target, bool equal) {
     const auto left = argReg(target, 0);
     const auto right = argReg(target, 1);
@@ -1804,6 +1975,10 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         bufferCopy(a, target);
     } else if (symbol == "$Buffer.Move") {
         bufferMove(a, target);
+    } else if (symbol == "$Buffer.CsvCount") {
+        bufferCsv(a, target, false);
+    } else if (symbol == "$Buffer.CsvField") {
+        bufferCsv(a, target, true);
     } else if (symbol == "$Str.ParseI64") {
         parseI64(a, target);
     } else if (symbol == "$Str.EqualIgnoreCase") {

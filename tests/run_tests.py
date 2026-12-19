@@ -934,6 +934,249 @@ def check_reverse_scan_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_csv_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_csv.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    mut buffer row = Str.ToBuffer(\"a,b\");\n"
+        "    mut buffer out = Buffer.New(2);\n"
+        "    mut i32 r = Buffer.CsvCount(in row);\n"
+        "    r += Buffer.CsvField(in row, 1, ref out);\n"
+        "    return r;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_csv"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"csv guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    count_sig = bytes.fromhex("4989fb4d8b53f84d63d24d85d2")
+    field_sig = bytes.fromhex("4989fb4863c64889d2")
+    end_marker = bytes.fromhex("b8ffffffffc3")
+    count_start = data.find(count_sig)
+    field_start = data.find(field_sig)
+    if count_start < 0 or field_start < 0:
+        return 0, "csv guard page test: emitted helpers not found"
+    count_end = data.find(end_marker, count_start)
+    field_end = data.find(end_marker, field_start)
+    if count_end < 0 or field_end < 0:
+        return 0, "csv guard page test: emitted helper terminators not found"
+    count_code = data[count_start:count_end + len(end_marker)]
+    field_code = data[field_start:field_end + len(end_marker)]
+    if len(count_code) > 1024 or len(field_code) > 1024:
+        return 0, "csv guard page test: extracted helper code too large"
+    if not (count_start + len(count_code) <= field_start or
+            field_start + len(field_code) <= count_start):
+        return 0, "csv guard page test: emitted helpers overlap"
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        def load_fn(code, argtypes):
+            addr = allocate(page, 1 | 2)
+            ctypes.memmove(addr, code, len(code))
+            if libc.mprotect(addr, page, 1 | 4) != 0:
+                raise OSError(ctypes.get_errno(), "mprotect code failed")
+            return ctypes.CFUNCTYPE(ctypes.c_int, *argtypes)(addr)
+
+        count_fn = load_fn(count_code, [void_p])
+        field_fn = load_fn(field_code, [void_p, ctypes.c_int, void_p])
+        row_mem = allocate(page * 2, 1 | 2)
+        dst_mem = allocate(page * 2, 1 | 2)
+        if libc.mprotect(row_mem + page, page, 0) != 0 or libc.mprotect(dst_mem + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+
+        def ref_count(raw):
+            n = len(raw)
+            i = 0
+            field = 0
+            while True:
+                if i == n:
+                    if field == 2147483647:
+                        return -1
+                    field += 1
+                    break
+                c = raw[i]
+                if c == 34:
+                    i += 1
+                    while True:
+                        if i == n:
+                            return -1
+                        c = raw[i]
+                        if c == 34:
+                            i += 1
+                            if i == n or raw[i] != 34:
+                                break
+                        i += 1
+                    if i != n and raw[i] != 44:
+                        return -1
+                else:
+                    while True:
+                        if c == 44:
+                            break
+                        if c == 34 or c == 10 or c == 13:
+                            return -1
+                        i += 1
+                        if i == n:
+                            break
+                        c = raw[i]
+                if field == 2147483647:
+                    return -1
+                field += 1
+                if i == n:
+                    break
+                i += 1
+            return field
+
+        def ref_field(raw, index, capacity):
+            if index < 0:
+                return -1, b""
+            n = len(raw)
+            i = 0
+            field = 0
+            out = bytearray()
+            while True:
+                if i == n:
+                    if field == 2147483647:
+                        return -1, bytes(out)
+                    field += 1
+                    break
+                c = raw[i]
+                if c == 34:
+                    i += 1
+                    while True:
+                        if i == n:
+                            return -1, bytes(out)
+                        c = raw[i]
+                        if c == 34:
+                            i += 1
+                            if i == n or raw[i] != 34:
+                                break
+                        if field == index:
+                            if len(out) == capacity:
+                                return -1, bytes(out)
+                            out.append(c)
+                        i += 1
+                    if i != n and raw[i] != 44:
+                        return -1, bytes(out)
+                else:
+                    while True:
+                        if c == 44:
+                            break
+                        if c == 34 or c == 10 or c == 13:
+                            return -1, bytes(out)
+                        if field == index:
+                            if len(out) == capacity:
+                                return -1, bytes(out)
+                            out.append(c)
+                        i += 1
+                        if i == n:
+                            break
+                        c = raw[i]
+                if field == 2147483647:
+                    return -1, bytes(out)
+                field += 1
+                if i == n:
+                    break
+                i += 1
+            if index < field:
+                return len(out), bytes(out)
+            return -1, bytes(out)
+
+        def place_row(raw):
+            n = len(raw)
+            ptr = row_mem + page - n
+            ctypes.memmove(ptr - 8, n.to_bytes(8, "little"), 8)
+            if n:
+                ctypes.memmove(ptr, raw, n)
+            return ptr
+
+        def place_dest(capacity):
+            ptr = dst_mem + page - capacity
+            ctypes.memmove(ptr - 8, capacity.to_bytes(8, "little"), 8)
+            if capacity:
+                ctypes.memmove(ptr, b"\xa5" * capacity, capacity)
+            return ptr
+
+        def check_pattern(raw, label):
+            n = len(raw)
+            row_ptr = place_row(raw)
+            expected = ref_count(raw)
+            got = count_fn(row_ptr)
+            if got != expected:
+                return f"csv guard page test: count {label} expected {expected}, got {got}"
+            if n <= 16:
+                indices = list(range(-2, n + 3))
+            else:
+                indices = [-2, -1, 0, 1, 2, 3, n // 2, n, n + 1]
+            for index in indices:
+                full_result, full_out = ref_field(raw, index, n)
+                caps = sorted({0, max(0, len(full_out) - 1), len(full_out), len(full_out) + 1})
+                for cap in caps:
+                    if cap > 4081:
+                        continue
+                    dst_ptr = place_dest(cap)
+                    got_field = field_fn(row_ptr, index, dst_ptr)
+                    want_field, want_out = ref_field(raw, index, cap)
+                    if got_field != want_field:
+                        return f"csv guard page test: field {label} index {index} cap {cap} expected {want_field}, got {got_field}"
+                    if cap:
+                        actual = ctypes.string_at(dst_ptr, cap)
+                        expected_bytes = want_out + b"\xa5" * (cap - len(want_out))
+                        if actual != expected_bytes:
+                            return f"csv guard page test: destination {label} index {index} cap {cap} mismatch"
+                if full_result >= 0 and full_result != len(full_out):
+                    return f"csv guard page test: reference {label} index {index} inconsistent"
+            return None
+
+        lengths = [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4079, 4080]
+        for n in lengths:
+            patterns = [("plain", b"a" * n if n else b"")]
+            if n:
+                patterns.append(("commas", b"," * n))
+                patterns.append(("pair", (b"a,b," * ((n + 3) // 4))[:n]))
+                if n >= 2:
+                    patterns.append(("quoted", b'"' + b"x" * (n - 2) + b'"'))
+                else:
+                    patterns.append(("quote", b'"'))
+                if n >= 4:
+                    patterns.append(("closing_tail", b'a,"' + b"x" * (n - 4) + b'"'))
+                    patterns.append(("doubled_tail", b'"' + b"x" * (n - 4) + b'"""'))
+                if n >= 3:
+                    patterns.append(("bad_tail_quote", b"a," + b"x" * (n - 3) + b'"'))
+            for name, raw in patterns:
+                failure = check_pattern(raw, f"{name} len {n}")
+                if failure is not None:
+                    return 0, failure
+        return 1, None
+    except OSError as exc:
+        return 0, f"csv guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -1054,6 +1297,7 @@ def main() -> int:
         check_casefold_page_guard,
         check_prefix_suffix_page_guard,
         check_reverse_scan_page_guard,
+        check_csv_page_guard,
     ):
         guard_passed, guard_failure = guard_check(nifec, temp_root)
         if guard_failure is not None:

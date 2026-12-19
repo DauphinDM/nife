@@ -1,0 +1,242 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+using Csv;
+
+private u32 Next(ref u32 seed) {
+    seed = seed * 1664525 + 1013904223;
+    return seed;
+}
+
+private i32 RefCount(in buffer row) {
+    i32 n = Buffer.Length(in row);
+    mut i32 i = 0;
+    mut i32 field = 0;
+    while (true) {
+        if (i == n) {
+            if (field == 2147483647) { return -1; }
+            field += 1;
+            break;
+        }
+        mut i32 c = row[i];
+        if (c == 34) {
+            i += 1;
+            while (true) {
+                if (i == n) { return -1; }
+                c = row[i];
+                if (c == 34) {
+                    i += 1;
+                    if (i == n || row[i] != 34) { break; }
+                }
+                i += 1;
+            }
+            if (i != n && row[i] != 44) { return -1; }
+        } else {
+            while (true) {
+                if (c == 44) { break; }
+                if (c == 34 || c == 10 || c == 13) { return -1; }
+                i += 1;
+                if (i == n) { break; }
+                c = row[i];
+            }
+        }
+        if (field == 2147483647) { return -1; }
+        field += 1;
+        if (i == n) { break; }
+        i += 1;
+    }
+    return field;
+}
+
+private i32 RefField(in buffer row, i32 index, ref buffer dest) {
+    if (index < 0) { return -1; }
+    i32 n = Buffer.Length(in row);
+    i32 capacity = Buffer.Length(in dest);
+    mut i32 i = 0;
+    mut i32 field = 0;
+    mut i32 written = 0;
+    while (true) {
+        if (i == n) {
+            if (field == 2147483647) { return -1; }
+            field += 1;
+            break;
+        }
+        mut i32 c = row[i];
+        if (c == 34) {
+            i += 1;
+            while (true) {
+                if (i == n) { return -1; }
+                c = row[i];
+                if (c == 34) {
+                    i += 1;
+                    if (i == n || row[i] != 34) { break; }
+                }
+                if (field == index) {
+                    if (written == capacity) { return -1; }
+                    dest[written] = c;
+                    written += 1;
+                }
+                i += 1;
+            }
+            if (i != n && row[i] != 44) { return -1; }
+        } else {
+            while (true) {
+                if (c == 44) { break; }
+                if (c == 34 || c == 10 || c == 13) { return -1; }
+                if (field == index) {
+                    if (written == capacity) { return -1; }
+                    dest[written] = c;
+                    written += 1;
+                }
+                i += 1;
+                if (i == n) { break; }
+                c = row[i];
+            }
+        }
+        if (field == 2147483647) { return -1; }
+        field += 1;
+        if (i == n) { break; }
+        i += 1;
+    }
+    return index < field ? written : -1;
+}
+
+private void Fill(ref buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = value;
+        i += 1;
+    }
+}
+
+private bool SameBuffers(in buffer a, in buffer b) {
+    i32 n = Buffer.Length(in a);
+    if (n != Buffer.Length(in b)) { return false; }
+    mut i32 i = 0;
+    while (i < n) {
+        if (a[i] != b[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private i32 PickByte(ref u32 seed) {
+    u32 r = Next(ref seed);
+    u32 v = (r >> 16) & 255;
+    if (v < 18) { return 0; }
+    if (v < 42) { return 34; }
+    if (v < 82) { return 44; }
+    if (v < 98) { return 13; }
+    if (v < 114) { return 10; }
+    i32 p = v as i32;
+    if (v < 146) { return 48 + p % 10; }
+    if (v < 178) { return 65 + p % 26; }
+    if (v < 202) { return 97 + p % 26; }
+    return 128 + p % 128;
+}
+
+private i32 CheckRow(in buffer row, ref u32 seed) {
+    i32 n = Buffer.Length(in row);
+    i32 count = RefCount(in row);
+    if (Csv.CountBytes(in row) != count || Buffer.CsvCount(in row) != count) { return 1; }
+    mut i32 index = -2;
+    while (index <= n + 2) {
+        u32 r = Next(ref seed);
+        i32 pick = ((r >> 16) & 65535) as i32;
+        mut i32 capacity = pick % (n + 5);
+        mut buffer expected = Buffer.New(capacity);
+        mut buffer actual = Buffer.New(capacity);
+        Fill(ref expected, 165);
+        Fill(ref actual, 165);
+        i32 want = RefField(in row, index, ref expected);
+        i32 got = Csv.FieldBytes(in row, index, ref actual);
+        if (got != want || !SameBuffers(in expected, in actual)) { return 2; }
+        index += 1;
+    }
+    return 0;
+}
+
+private i32 CheckCapacities(in buffer row, i32 index) {
+    i32 n = Buffer.Length(in row);
+    mut i32 capacity = 0;
+    while (capacity <= n + 3) {
+        mut buffer expected = Buffer.New(capacity);
+        mut buffer actual = Buffer.New(capacity);
+        Fill(ref expected, 165);
+        Fill(ref actual, 165);
+        i32 want = RefField(in row, index, ref expected);
+        i32 got = Csv.FieldBytes(in row, index, ref actual);
+        if (got != want || !SameBuffers(in expected, in actual)) { return 1; }
+        capacity += 1;
+    }
+    return 0;
+}
+
+private i32 CheckStr(str text, ref u32 seed) {
+    buffer row = Str.ToBuffer(text);
+    return CheckRow(in row, ref seed);
+}
+
+public i32 Main() {
+    mut u32 seed = 123456789;
+    if (CheckStr("", ref seed) != 0) { return 1; }
+    if (CheckStr(",", ref seed) != 0) { return 2; }
+    if (CheckStr("\"a\",b", ref seed) != 0) { return 3; }
+    if (CheckStr("a,\"b,c\r\nd\"\"e\",,tail", ref seed) != 0) { return 4; }
+    str longRow = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,\"long,quoted\r\n\"\"field\"\"\",tail,";
+    if (CheckStr(longRow, ref seed) != 0) { return 5; }
+    str pairRow = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,a,b,c,d,e,f,g,h,last";
+    if (CheckStr(pairRow, ref seed) != 0) { return 6; }
+    if (CheckStr("bad\"quote,ok", ref seed) != 0) { return 7; }
+    if (CheckStr("bad\nline,ok", ref seed) != 0) { return 8; }
+    if (CheckStr("a,\"unclosed", ref seed) != 0) { return 9; }
+    if (CheckStr("a,\"x\"y,z", ref seed) != 0) { return 10; }
+    mut buffer raw = Buffer.New(19);
+    raw[0] = 200;
+    raw[1] = 65;
+    raw[2] = 0;
+    raw[3] = 44;
+    raw[4] = 34;
+    raw[5] = 0;
+    raw[6] = 44;
+    raw[7] = 13;
+    raw[8] = 10;
+    raw[9] = 255;
+    raw[10] = 34;
+    raw[11] = 34;
+    raw[12] = 34;
+    raw[13] = 44;
+    raw[14] = 128;
+    raw[15] = 0;
+    raw[16] = 44;
+    raw[17] = 44;
+    raw[18] = 34;
+    if (CheckRow(in raw, ref seed) != 0) { return 11; }
+    if (CheckCapacities(in raw, 0) != 0 || CheckCapacities(in raw, 1) != 0 ||
+        CheckCapacities(in raw, 2) != 0 || CheckCapacities(in raw, 3) != 0 ||
+        CheckCapacities(in raw, -1) != 0) { return 12; }
+    buffer longBuf = Str.ToBuffer(longRow);
+    if (CheckCapacities(in longBuf, 24) != 0 || CheckCapacities(in longBuf, 25) != 0 ||
+        CheckCapacities(in longBuf, 26) != 0) { return 13; }
+    mut i32 iter = 0;
+    while (iter < 180) {
+        u32 lr = Next(ref seed);
+        i32 r16 = ((lr >> 16) & 65535) as i32;
+        mut i32 length = r16 % 111;
+        if ((iter % 19) == 0) { length += 40; }
+        mut buffer row = Buffer.New(length);
+        mut i32 j = 0;
+        while (j < length) {
+            row[j] = PickByte(ref seed);
+            j += 1;
+        }
+        if (CheckRow(in row, ref seed) != 0) { return 14; }
+        if (iter < 8) {
+            mut i32 idx = (iter % 5) - 1;
+            if (CheckCapacities(in row, idx) != 0) { return 15; }
+        }
+        iter += 1;
+    }
+    return 0;
+}

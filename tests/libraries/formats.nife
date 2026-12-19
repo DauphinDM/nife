@@ -15,6 +15,25 @@ private bool Same(in buffer data, i32 size, str expected) {
     return true;
 }
 
+private void Reset(ref buffer data, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = value;
+        i += 1;
+    }
+}
+
+private bool Filled(in buffer data, i32 start, i32 value) {
+    i32 n = Buffer.Length(in data);
+    mut i32 i = start;
+    while (i < n) {
+        if (data[i] != value) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
 public i32 Main() {
     mut buffer data = Buffer.New(64);
     mut buffer tiny = Buffer.New(2);
@@ -286,5 +305,114 @@ public i32 Main() {
     spaceText[5] = 13;
     spaceText[6] = 32;
     if (Buffer.SkipJsonSpace(in spaceText, 0, 7) != 7) { return 108; }
+
+    mut buffer wide = Buffer.New(128);
+    str longCsv = "abcd,efgh,ijkl,mnop,qrst,uvwx,yz01,2345,6789,ABCD,EFGH,IJKL,MNOP,QRST,\"a,b\r\nc\"\"d\",last";
+    if (Csv.Count(longCsv) != 16) { return 110; }
+    size = Csv.Field(longCsv, 14, ref wide);
+    if (!Same(in wide, size, "a,b\r\nc\"d")) { return 111; }
+    size = Csv.Field(longCsv, 15, ref wide);
+    if (!Same(in wide, size, "last") || Csv.Field(longCsv, 16, ref wide) != -1) { return 112; }
+    if (Csv.Field(longCsv, -1, ref wide) != -1 || Csv.Field(longCsv, -7, ref wide) != -1 ||
+        Csv.Field(longCsv, 2147483647, ref wide) != -1) { return 113; }
+    str pairCsv = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,a,b,c,d,e,f,g,h,last";
+    if (Csv.Count(pairCsv) != 35) { return 114; }
+    size = Csv.Field(pairCsv, 1, ref data);
+    if (!Same(in data, size, "b")) { return 115; }
+    size = Csv.Field(pairCsv, 20, ref data);
+    if (!Same(in data, size, "u")) { return 116; }
+    size = Csv.Field(pairCsv, 33, ref data);
+    if (!Same(in data, size, "h")) { return 117; }
+    size = Csv.Field(pairCsv, 34, ref data);
+    if (!Same(in data, size, "last") || Csv.Field(pairCsv, 35, ref data) != -1) { return 118; }
+    str quotedEdges = "\"a,b\",x,\"c\r\nd\"\"e\"";
+    if (Csv.Count(quotedEdges) != 3) { return 119; }
+    size = Csv.Field(quotedEdges, 0, ref data);
+    if (!Same(in data, size, "a,b")) { return 120; }
+    size = Csv.Field(quotedEdges, 1, ref data);
+    if (!Same(in data, size, "x")) { return 121; }
+    size = Csv.Field(quotedEdges, 2, ref data);
+    if (!Same(in data, size, "c\r\nd\"e")) { return 122; }
+    str quotedAll = "\"a,b\",\"c\r\nd\",\"e\"\"f\"";
+    if (Csv.Count(quotedAll) != 3) { return 123; }
+    size = Csv.Field(quotedAll, 0, ref data);
+    if (!Same(in data, size, "a,b")) { return 124; }
+    size = Csv.Field(quotedAll, 1, ref data);
+    if (!Same(in data, size, "c\r\nd")) { return 125; }
+    size = Csv.Field(quotedAll, 2, ref data);
+    if (!Same(in data, size, "e\"f")) { return 126; }
+    str longQuoted = "\"0123456789abcdefghijklmnopqrstuvwxyz,0123456789abcdefghijklmnopqrstuvwxyz\"\"tail\",ok";
+    if (Csv.Count(longQuoted) != 2) { return 127; }
+    size = Csv.Field(longQuoted, 0, ref wide);
+    if (size != 78 || !Same(in wide, size, "0123456789abcdefghijklmnopqrstuvwxyz,0123456789abcdefghijklmnopqrstuvwxyz\"tail")) { return 128; }
+    size = Csv.Field(longQuoted, 1, ref data);
+    if (!Same(in data, size, "ok")) { return 129; }
+    str emptyCsv = ",,a,,b,,";
+    if (Csv.Count(emptyCsv) != 7) { return 130; }
+    if (Csv.Field(emptyCsv, 0, ref data) != 0 || Csv.Field(emptyCsv, 1, ref data) != 0 ||
+        Csv.Field(emptyCsv, 3, ref data) != 0 || Csv.Field(emptyCsv, 5, ref data) != 0 ||
+        Csv.Field(emptyCsv, 6, ref data) != 0 || Csv.Field(emptyCsv, 7, ref data) != -1) { return 131; }
+    size = Csv.Field(emptyCsv, 2, ref data);
+    if (!Same(in data, size, "a")) { return 132; }
+    size = Csv.Field(emptyCsv, 4, ref data);
+    if (!Same(in data, size, "b")) { return 133; }
+    mut buffer binRow = Buffer.New(16);
+    binRow[0] = 200;
+    binRow[1] = 104;
+    binRow[2] = 0;
+    binRow[3] = 44;
+    binRow[4] = 34;
+    binRow[5] = 0;
+    binRow[6] = 44;
+    binRow[7] = 13;
+    binRow[8] = 10;
+    binRow[9] = 255;
+    binRow[10] = 34;
+    binRow[11] = 34;
+    binRow[12] = 34;
+    binRow[13] = 44;
+    binRow[14] = 128;
+    binRow[15] = 255;
+    if (Csv.CountBytes(in binRow) != 3) { return 134; }
+    if (Csv.FieldBytes(in binRow, 0, ref data) != 3 || data[0] != 200 || data[1] != 104 || data[2] != 0) { return 135; }
+    if (Csv.FieldBytes(in binRow, 1, ref data) != 6 || data[0] != 0 || data[1] != 44 ||
+        data[2] != 13 || data[3] != 10 || data[4] != 255 || data[5] != 34) { return 136; }
+    if (Csv.FieldBytes(in binRow, 2, ref data) != 2 || data[0] != 128 || data[1] != 255) { return 137; }
+    mut buffer partial = Buffer.New(8);
+    Reset(ref partial, 118);
+    if (Csv.Field("ab,cd\"e", 0, ref partial) != -1 || partial[0] != 97 || partial[1] != 98 ||
+        !Filled(in partial, 2, 118)) { return 138; }
+    Reset(ref partial, 118);
+    if (Csv.Field("abc,\"oops", 0, ref partial) != -1 || partial[0] != 97 || partial[1] != 98 ||
+        partial[2] != 99 || !Filled(in partial, 3, 118)) { return 139; }
+    Reset(ref partial, 118);
+    if (Csv.Field("\"ab\"x,ok", 0, ref partial) != -1 || partial[0] != 97 || partial[1] != 98 ||
+        !Filled(in partial, 2, 118)) { return 140; }
+    Reset(ref partial, 118);
+    if (Csv.Field("a,ok\nbad", 0, ref partial) != -1 || partial[0] != 97 ||
+        !Filled(in partial, 1, 118)) { return 141; }
+    Reset(ref partial, 118);
+    if (Csv.Field("a,ok\rbad", 0, ref partial) != -1 || partial[0] != 97 ||
+        !Filled(in partial, 1, 118)) { return 142; }
+    Reset(ref partial, 118);
+    if (Csv.Field("a,b", 5, ref partial) != -1 || !Filled(in partial, 0, 118)) { return 143; }
+    mut buffer exact = Buffer.New(4);
+    Reset(ref exact, 118);
+    if (Csv.Field("abcd,efgh", 0, ref exact) != 4 || !Same(in exact, 4, "abcd")) { return 144; }
+    Reset(ref exact, 118);
+    if (Csv.Field("abc,efgh", 0, ref exact) != 3 || !Same(in exact, 3, "abc") || exact[3] != 118) { return 145; }
+    Reset(ref exact, 118);
+    if (Csv.Field("abcde,efgh", 0, ref exact) != -1 || !Same(in exact, 4, "abcd")) { return 146; }
+    Reset(ref exact, 118);
+    if (Csv.Field("\"abc\"", 0, ref exact) != 3 || !Same(in exact, 3, "abc") || exact[3] != 118) { return 147; }
+    Reset(ref exact, 118);
+    if (Csv.Field("\"abcde\"", 0, ref exact) != -1 || !Same(in exact, 4, "abcd")) { return 148; }
+    mut buffer zeroCap = Buffer.New(0);
+    if (Csv.Field(",a", 0, ref zeroCap) != 0 || Csv.Field("a,", 1, ref zeroCap) != 0 ||
+        Csv.Field("a,b", 1, ref zeroCap) != -1 || Csv.Field("a,b", 0, ref zeroCap) != -1) { return 149; }
+    if (Csv.Count("\"\"\"") != -1 || Csv.Count("\"a\"\"") != -1 ||
+        Csv.Count("\"a\"\r") != -1 || Csv.Count("\"a\"b") != -1) { return 150; }
+    if (Buffer.CsvCount(in binRow) != 3 || Buffer.CsvField(in binRow, -1, ref data) != -1 ||
+        Buffer.CsvField(in binRow, 2, ref data) != 2 || data[0] != 128 || data[1] != 255) { return 151; }
     return 0;
 }

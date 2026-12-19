@@ -1,117 +1,12 @@
 namespace Csv;
 using std;
 
-private i32 Parse(in buffer row, i32 index, ref buffer dest) {
-    i32 n = Buffer.Length(in row);
-    i32 capacity = Buffer.Length(in dest);
-    mut i32 i = 0;
-    mut i32 field = 0;
-    mut i32 written = 0;
-    while (true) {
-        while (n - i >= 4) {
-            u32 pair = Buffer.Read32(in row, i) as u32;
-            if ((pair & 0xFF00FF00) != 0x2C002C00 ||
-                (pair & 255) <= 44 || ((pair >> 16) & 255) <= 44) { break; }
-            if (index == field || index == field + 1) { break; }
-            i += 4;
-            field += 2;
-        }
-        if (i == n) {
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            break;
-        }
-        mut i32 c = row[i];
-        if (c == 34) {
-            i += 1;
-            while (true) {
-                if (i == n) { return -1; }
-                c = row[i];
-                if (c == 34) {
-                    i += 1;
-                    if (i == n || row[i] != 34) { break; }
-                }
-                if (field == index) {
-                    if (written == capacity) { return -1; }
-                    dest[written] = c;
-                    written += 1;
-                }
-                i += 1;
-            }
-            if (i != n && row[i] != 44) { return -1; }
-        } else {
-            while (true) {
-                if (c == 44) { break; }
-                if (c == 34 || c == 10 || c == 13) { return -1; }
-                if (field == index) {
-                    if (written == capacity) { return -1; }
-                    dest[written] = c;
-                    written += 1;
-                }
-                i += 1;
-                if (i == n) { break; }
-                c = row[i];
-            }
-        }
-        if (field == 2147483647) { return -1; }
-        field += 1;
-        if (i == n) { break; }
-        i += 1;
-    }
-    if (index == -1) { return field; }
-    return index < field ? written : -1;
-}
-
 public i32 CountBytes(in buffer row) {
-    i32 n = Buffer.Length(in row);
-    mut i32 i = 0;
-    mut i32 field = 0;
-    while (true) {
-        while (n - i >= 4) {
-            u32 pair = Buffer.Read32(in row, i) as u32;
-            if ((pair & 0xFF00FF00) != 0x2C002C00 ||
-                (pair & 255) <= 44 || ((pair >> 16) & 255) <= 44) { break; }
-            i += 4;
-            field += 2;
-        }
-        if (i == n) {
-            if (field == 2147483647) { return -1; }
-            field += 1;
-            break;
-        }
-        mut i32 c = row[i];
-        if (c == 34) {
-            i += 1;
-            while (true) {
-                if (i == n) { return -1; }
-                c = row[i];
-                if (c == 34) {
-                    i += 1;
-                    if (i == n || row[i] != 34) { break; }
-                }
-                i += 1;
-            }
-            if (i != n && row[i] != 44) { return -1; }
-        } else {
-            while (true) {
-                if (c == 44) { break; }
-                if (c == 34 || c == 10 || c == 13) { return -1; }
-                i += 1;
-                if (i == n) { break; }
-                c = row[i];
-            }
-        }
-        if (field == 2147483647) { return -1; }
-        field += 1;
-        if (i == n) { break; }
-        i += 1;
-    }
-    return field;
+    return Buffer.CsvCount(in row);
 }
 
 public i32 FieldBytes(in buffer row, i32 index, ref buffer dest) {
-    if (index < 0) { return -1; }
-    return Parse(in row, index, ref dest);
+    return Buffer.CsvField(in row, index, ref dest);
 }
 
 public i32 Count(str row) {

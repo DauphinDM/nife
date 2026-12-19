@@ -1385,3 +1385,17 @@ Pass 52 changes:
 ## Next targets (pass 53)
 
 Evaluate native large-path Base64/Hex encode/decode kernels or native CSV count/field scanners (both preserve existing small paths, validation order, exact destinations and bounds), then canonical loop bounds-check elimination or length caching in codegen and broader allocator/media reuse. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 53 results (native CSV count and field scanners)
+
+Controlled 53-fixture comparison of pass 52 baseline `p53-base` vs candidate `p53-cand` (each with own staged libraries, 7 runs after 2 warmups): all deterministic outputs matched. `csv` fell 22.088 -> 12.338 ms (-44.1%) in the focused 15-run check and executable shrank 784 B (4,048 -> 3,264 B); full-suite aggregate median runtime 632.801 -> 617.561 ms (-2.4%), total executable bytes 222,408 -> 221,624 B, compile medians 94.785 -> 92.518 ms. Unrelated fixtures have +0 B changes.
+
+Pass 53 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/runtime_memory.cpp`: add `Buffer.CsvCount(in row) -> i32` and `Buffer.CsvField(in row, index, ref dest) -> i32` emitted by one parameterized `bufferCsv` helper. Mirrors the exact state machine: 4-byte pair skip for two short single-byte fields, quote/doubled-quote handling, malformed quote/LF/CR rejection, field-count overflow guard, progressive destination writes with capacity check, negative index rejection and final `index < field` result. Signed-extended header lengths, pointer-bounded loads/writes, volatile GPRs only, no frame/calls/XMM, both ABIs.
+- `lib/Csv.nife`: `CountBytes` and `FieldBytes` delegate to the new builtins; dead private `Parse` removed; string wrappers unchanged.
+- `tests/libraries/formats.nife`, `tests/cases/csv_oracle.nife`, `tests/run_tests.py`: add large/quoted/NUL/high-byte/capacity/partial-write edge cases, deterministic LCG oracle over generated malformed/valid rows and all indices/capacities, and Linux PROT_NONE row/destination guard-page probes across scalar/pair boundaries. Full non-GPU CTest 10/10 and Linux/Windows library suites passed.
+
+## Next targets (pass 54)
+
+Implement safe codegen bounds-check elimination for freshly allocated constant-length buffers and duplicate same-index check elision, plus negative-literal folding and immediate forms, targeting `hex`, `base64`, `crc32`, `audio` and `image` without changing failure semantics. Record rejected experiments and keep publishing each accepted batch to both branches.
