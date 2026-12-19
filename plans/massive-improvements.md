@@ -1,0 +1,56 @@
+# Massive performance improvement handoff (GPT-6.3 Astra persistent)
+
+## Repository and rules
+
+- Root: `/home/snobbledev/src/nife`; branch `feature/library-catalog`; publish to both `feature/library-catalog` and `main` after fast-forward merge.
+- Preserve public `v0.5.0` release tag/assets (`20d51f49d4db77ce04fd694ba3af0c65b1c02498`), AUR publication hold, existing Nife syntax/semantics, buffer ownership, zero-initialization of public `Buffer.New`, and the new README lockup logos from commit `fa1dbe2` (`assets/nife-lockup-*.png`, already active in README).
+- Read `plans/performance.md` first. It records 47 passes, measured fixtures, and rejected prototypes. Do not retest rejected prototypes: Ppm 8-pixel, Noise Fbm scale, Audio Mix unroll/branchless clamp, Graphics GetPixel/SetPixel validation rewrite, guarded JSON Space call sites, nested JSON Space, Hex encode/decode unroll, weighted/32-byte Adler, shell/merge sort, general i32 Resize, Csv selected/unselected loop split, standard greedy Glob, extra Glob star return, Statistics 8x unroll.
+- Workflow per verified batch: inspect/reproduce, prototype + benchmark (`tests/bench.py`), tests (`ctest --test-dir build --output-on-failure -E '^(opengl|vulkan)$'`), integrated review, Linux/Nix/Windows packaging + smoke tests, update `README.md`, `lib/README.md`, `tests/README.md`, `src/README.md`, `plans/performance.md`, commit/push to both branches. Packaging commands are in `plans/performance.md` and prior pass history.
+- Current benchmark hotspot order (see latest rows in `plans/performance.md` / README table): `stats` 65 ms (Variance 55 ms alone), `csv` 52 ms, `base64` 40 ms, `path` 35 ms, `hex` 32 ms, `json`/`jsonlit` 23 ms, `adler` 18 ms, `sort` 14 ms, `endian` 10 ms, `audio`/`ppm` ~7–10 ms; `landscape`/`terrain` examples also matter.
+
+## Ready quick win (validated prototype, not yet committed)
+
+### DateTime civil-date formulas
+
+- Prototype: `/tmp/opencode/DateTime-new2.nife`; fixture: `/tmp/opencode/datetime.nife` (expected output `55592270346`); exhaustive verifier: `/tmp/opencode/test_datetime_all.nife` (checked all 3,652,059 valid dates, epoch range -719162..2932896, 117 ms).
+- Replace `StartOfYear`/binary-search `FromEpochDay` and month loop `ToEpochDay` with Howard Hinnant civil-date formulas; inline `ToEpochDay` validation avoiding `IsValid`/`DaysInMonth`/`IsLeapYear` calls. Controlled pass-47 compiler old vs new library: 50k roundtrip pairs 11.0 → 2.1 ms (~81% faster). Existing `formats` tests pass; add boundary/leap tests + `datetime` fixture expected `55592270346`.
+
+## Massive improvement directions (ranked; benchmark each before adopting)
+
+### 1. Compiler register allocation / stack-slot traffic reduction
+
+- Evidence: every local and parameter lives in `[rbp-...]` stack slots. `FunctionEmitter::loadSlot`/`storeSlot` (`src/codegen/codegen.cpp:88-103`), params copied to slots in `emitParamSetup` (`:107-118`), `genExpr` Var handling reloads/stores slots (`:637-680`), loop locals reload every iteration (`Statistics.Variance` 55 ms for 5M elements = ~11 ns/element; JSON/CSV/Csv/Ini loops all pay this).
+- Scope: add a lightweight register-cache/peephole layer over emitted x86 or AST-level local allocation for hot loop variables/params; preserve ABI/call clobbers, Windows shadow space, spill slots, buffer drop ordering, and ownership rules. Start with a post-emission peephole pass eliminating redundant `mov [rbp-x],reg; mov reg,[rbp-x]`/repeated loads in basic blocks with no calls/stores, or a per-block cache for pure locals. Benchmark full suite; expect broad 10–40% gains.
+
+### 2. Automatic inlining of small non-recursive library/private functions
+
+- Evidence: Nife emits direct calls with full prologue/param slot setup for every function; manual inlining repeatedly won 20–90% (passes 36, 43, 44, 46, 47; e.g., JSON scalar fast paths, URL codec helpers, INI trim loops). Many private helpers remain (`Utf8.Decode`, `Csv` helpers, `Ini.Matches`, `Graphics` helpers, `Ppm.Digits`, etc.).
+- Scope: AST inliner for small non-recursive functions (private and maybe small public leaf functions) with a size/call-depth budget and no ownership/drop semantic changes; respect `ref`/`in`/`buffer` modes and `take`/drop rules. Compiler compile-time budget matters. Add tests for recursion/ownership/side-effect ordering; benchmark all fixtures and binary sizes. Massive broad win and simplifies library code.
+
+### 3. Native SSE2/runtime helpers for bulk library loops
+
+- Evidence: runtime already has SSE2 for buffer compare/copy/move/find/string scans (`src/codegen/runtime_memory.cpp`), but libraries are scalar for remaining hotspots. `Stats.Variance` 55 ms; `Csv` 52 ms; `Base64` 40 ms; `Hex` 32 ms; `Json` 23 ms; `Adler32` 18 ms. `src/frontend/builtins.h` lists builtins; `src/codegen/runtime_memory.cpp` emits helpers; `src/codegen/x64.h` has SSE2 primitives (`pcmpeqb`, `pand`, `pmovmskb`, etc.).
+- Scope: add focused runtime builtins/helpers (or library-callable intrinsics) for:
+  - SSE2 Adler-32 using 16-bit multiply-add/byte-weight accumulation or 32-byte chunks (replacing scalar serial chain).
+  - SSE2 delimiter/class scanning for CSV/JSON/INI/UTF-8 (e.g., `Buffer.FindAny`/count special bytes), using page/bounds safety patterns from find/compare helpers and guard-page/oracle tests.
+  - SSE2/SSE2-f64 Statistics MinMax/Mean/Variance with documented numeric accuracy (preserve test expectations/compensated precision; benchmark exact outputs).
+  - Base64/Hex decode/validation vector range checks or grouped table loops if measurable after codegen/inliner.
+- Always add guard-page/oracle tests (`tests/run_tests.py`) for new runtime helpers, and avoid unsafe reads past buffer/page bounds.
+
+### 4. Allocator zeroing and large-buffer reuse
+
+- Evidence: `Buffer.New` zeroes all bytes on allocation (`src/codegen/runtime_memory.cpp:37-95` allocate zeroChunks/zeroTail) even when library callers fully overwrite output (`Graphics.Create`, `Image.Crop`, `Image.Resize`, `Wav.Encode/Decode`, `Sort` hist/temp, `Ppm.Encode/Decode`). `release` (`:138-160`) caches only <=65536 bytes; larger buffers use `mmap`/`munmap` or `VirtualAlloc`/`VirtualFree` each call (Sort temp/hist, Wav 256 KiB, Ppm/Gfx images). This explains residual costs in `sort`, `wav`, `ppm`, `image`, `resize`, `landscape`.
+- Scope: add internal uninitialized allocation entry for library paths that fully initialize every byte before returning (keep public `Buffer.New` zeroing contract and test buffer reuse zero-fill), and/or extend allocator cache for larger blocks with caps/eviction and thread-safe shared lock handling. Validate no data leaks/stale bytes, ownership/drop semantics, OOM behavior. Benchmark media/sort/collections fixtures.
+
+### 5. Loop-invariant/bounds-check reduction in `Buffer.Read32`/`Write32` inline codegen
+
+- Evidence: `emitInlineBufferAccess` (`src/codegen/codegen.cpp:462-489`) loads chunk length `[R10-8]` and compares bounds on every access; library loops using writes/reads pay a memory load+compare+branch each element (`Graphics` spans, `Image`/`Ppm`, `Sort`, `Statistics`). New deferred bounds-fail stubs removed taken jumps but bounds loads remain.
+- Scope: add range-aware optimization for simple loops/guarded indices or cache immutable buffer length/base pointer for repeated accesses in a basic block (watch calls/mutations/drops, `take`, aliasing). Alternatively add explicit/efficient runtime slice/pointer helpers if codegen analysis is too risky. Guard-page/bounds failure tests required.
+
+### 6. Remaining medium candidates (after the above)
+
+- DateTime formulas (ready quick win above); CSV SWAR delimiter scanning beyond loop split (must handle quotes/doubled quotes/capacity/field count/overflow); Base64/Hex two-pass validation/decode merging or wider unroll experiments (measurement first); `Path` buffer API reuse; C# engine/renderer/examples hot paths (`examples/terrain.nife`, landscape Sky/Lake loops) after codegen/inlining; `Text.Trim`/whitespace word scans.
+
+## Logo requirement
+
+The new README lockup logos are already on the feature branch commit `fa1dbe2` (`assets/nife-lockup-dark.png` 1,416,118 B, `assets/nife-lockup-light.png` 1,360,928 B) and README lines 1–6 reference them. Keep them; do not restore the old compact images.
