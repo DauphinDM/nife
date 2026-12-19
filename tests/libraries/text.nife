@@ -119,5 +119,20 @@ public i32 Main() {
     if (Ascii.EqualsIgnoreCase("[", "{") || Ascii.EqualsIgnoreCase("_", "?") ||
         Ascii.EqualsIgnoreCase("@", "`") || Ascii.EqualsIgnoreCase("AZ", "az") != true ||
         Ascii.EqualsIgnoreCase("HELLO", "hello") != true || Ascii.EqualsIgnoreCase("a", "A ")) { return 48; }
+    str swPrefix = "0123456789abcdef0123456789abcdef";
+    str swText = "0123456789abcdef0123456789abcdefTAIL";
+    if (!Text.StartsWith(swText, swPrefix) || !Text.StartsWith(swText, "") ||
+        !Text.StartsWith("", "") || Text.StartsWith(swText, "0123456789abcdef0123456789abcdefX") ||
+        Text.StartsWith("0123456789abcdefX0123456789abcdef", swPrefix) ||
+        Text.StartsWith("abc", "abcd") || Text.StartsWith("", "a") ||
+        !Text.StartsWith("abcd", "abc") || !Text.StartsWith("雪abc", "雪")) { return 58; }
+    str ewSuffix = "0123456789abcdef0123456789abcdef";
+    str ewText = "HEAD0123456789abcdef0123456789abcdef";
+    if (!Text.EndsWith(ewText, ewSuffix) || !Text.EndsWith(ewText, "") ||
+        !Text.EndsWith("", "") || !Text.EndsWith("abc", "abc") ||
+        !Text.EndsWith("abcabc", "abc") || !Text.EndsWith("abc", "bc") ||
+        !Text.EndsWith("abc雪", "雪") || Text.EndsWith(ewText, "X0123456789abcdef0123456789abcdef") ||
+        Text.EndsWith("HEAD0123456789abcdefX123456789abcdef", ewSuffix) ||
+        Text.EndsWith("abc", "abcabc") || Text.EndsWith("abc", "abcd")) { return 59; }
     return 0;
 }

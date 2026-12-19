@@ -814,3 +814,27 @@ Pass 29 changes:
 - Prototype two-digit `Console` decimal formatting in `runtime_io.cpp` to halve digit-loop iterations (`intfmt` ~48.9 ms, syscall-dominated).
 - Evaluate page-safe 16-byte/word `Str.StartsWith`/`EndsWith` prefix/suffix comparisons and remaining `text`/`glob` cost.
 - Investigate remaining `Ppm`, `Noise`, `Csv`, and `Console` hot paths; continue benchmark, full tests, package, review, publish.
+
+## Pass 30 results (SSE2 prefix/suffix compares and 4-pixel PPM loops)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `text` (400k Text prefix/suffix/find operations) | 3782.840 ms | 7.399 ms | -99.8% |
+| `ppm` (4 rounds PPM encode + decode of 640x360) | 27.761 ms | 9.668 ms | -65.2% |
+
+Pass 30 changes:
+
+- `src/codegen/runtime_memory.cpp`: `startsWith` scans 16-byte blocks with `movdqu` only when both pointers are at page offsets at most 4080, compares with `pcmpeqb`/`pmovmskb`, finds the pattern NUL with a zero-mask `pcmpeqb`, and checks equality bits below the first NUL; page-boundary cases fall back to the scalar NUL-terminated loop. `endsWith` keeps the two `Str.Length` calls, aligns the text pointer to the suffix length, and uses the same page-gated 16-byte compare with scalar fallback before returning.
+- `lib/Ppm.nife`: `Decode` unpacks four pixels per iteration from 12 input bytes (three `Buffer.Read32` reads) into four 32-bit canvas writes; `Encode` converts four canvas pixels (four 32-bit reads) into three packed `Buffer.Write32` outputs (12 PPM bytes) with the same red/blue swap, followed by the existing scalar pixel/byte tails. Bounds use `size - pos >= 12` / `end - pos >= 12`.
+- `tests/libraries/text.nife`: added `StartsWith`/`EndsWith` cases for empty strings, 32-byte prefixes/suffixes, mismatches inside the second 16-byte block and adjacent to it, longer/shorter texts, repeated suffixes, and multi-byte UTF-8.
+- `tests/run_tests.py`: added `check_prefix_suffix_page_guard`, extracting the emitted `Str.StartsWith`, `Str.EndsWith`, and `Str.Length` helpers into executable memory (relocating the two EndsWith length calls) and checking both calls at page offsets 4080–4095 against a `PROT_NONE` next page for matching, mismatched, longer/shorter, empty, multi-block, and bytes-after-NUL patterns; `run_tests.py --no-windows`: 89 passed, 0 failed.
+- `README.md`, `src/README.md`, `lib/README.md`, `tests/README.md`: documented page-safe SSE2 prefix/suffix compares, 4-pixel PPM packing, and the new benchmark numbers.
+- Verified `text`, `media`, and `formats` library tests on Linux and Windows under Wine; `text` 3782.84 → 7.40 ms, `ppm` 27.76 → 9.67 ms. (Rejected a nested 16-space `Json.Space` prototype: it improved `json` ~2 ms but regressed `jsonlit` ~1.8 ms.)
+
+## Next targets (pass 31)
+
+- Hoist non-space checks at `Json` whitespace call sites to avoid millions of tiny `Space` calls in `jsonlit`, then retest nested long-space skipping.
+- Investigate `Csv` unquoted field span scanning/copy and remaining `Noise`/`terrain`, `Graphics`, and `Wav` hot paths.
+- Continue benchmark, full tests, package, review, publish.

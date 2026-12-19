@@ -525,6 +525,162 @@ def check_casefold_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_prefix_suffix_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_sw.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str a = Args.Count() > 0 ? Args.Get(0) : \"abc\";\n"
+        "    str b = Args.Count() > 1 ? Args.Get(1) : \"ab\";\n"
+        "    mut i32 r = 0;\n"
+        "    if (Str.StartsWith(a, b)) { r += 1; }\n"
+        "    if (Str.EndsWith(a, b)) { r += 2; }\n"
+        "    return r;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_sw"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"prefix/suffix guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    sw_sig = bytes.fromhex("4989fa4989f3660fefdb4489d025ff0f0000")
+    sw_start = data.find(sw_sig)
+    sw_end_marker = bytes.fromhex("31c0c3")
+    sw_end = data.find(sw_end_marker, sw_start) + len(sw_end_marker) if sw_start >= 0 else -1
+    len_sig = bytes.fromhex("4989f94989fa4983e2f04989f84183e00f660fefc966410f6f02660f74c1")
+    len_start = data.find(len_sig)
+    len_end_marker = bytes.fromhex("4c29c8c3")
+    len_end = data.find(len_end_marker, len_start) + len(len_end_marker) if len_start >= 0 else -1
+    ew_sig = bytes.fromhex("554889e54883ec2048897df8488975f0")
+    ew_start = data.find(ew_sig)
+    ew_end_marker = bytes.fromhex("4889ec5dc3")
+    ew_end = data.find(ew_end_marker, ew_start) + len(ew_end_marker) if ew_start >= 0 else -1
+    if min(sw_start, len_start, ew_start) < 0 or min(sw_end, len_end, ew_end) < 0:
+        return 0, "prefix/suffix guard page test: emitted helpers not found"
+    sw_code = bytearray(data[sw_start:sw_end])
+    ew_code = bytearray(data[ew_start:ew_end])
+    len_code = bytearray(data[len_start:len_end])
+    sw_off = 0
+    ew_off = (len(sw_code) + 15) & ~15
+    len_off = (ew_off + len(ew_code) + 15) & ~15
+    patched = 0
+    for i in range(len(ew_code) - 4):
+        if ew_code[i] == 0xE8:
+            rel = int.from_bytes(ew_code[i + 1:i + 5], "little", signed=True)
+            if ew_start + i + 5 + rel == len_start:
+                new_rel = len_off - (ew_off + i + 5)
+                ew_code[i + 1:i + 5] = (new_rel & 0xFFFFFFFF).to_bytes(4, "little")
+                patched += 1
+    if patched != 2:
+        return 0, f"prefix/suffix guard page test: expected 2 EndsWith length calls, patched {patched}"
+    code_size = len_off + len(len_code)
+    if code_size > 4096:
+        return 0, "prefix/suffix guard page test: extracted helper code too large"
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        code_addr = allocate(page, 1 | 2)
+        code = bytearray(page)
+        code[sw_off:sw_off + len(sw_code)] = sw_code
+        code[ew_off:ew_off + len(ew_code)] = ew_code
+        code[len_off:len_off + len(len_code)] = len_code
+        ctypes.memmove(code_addr, bytes(code), page)
+        if libc.mprotect(code_addr, page, 1 | 4) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect code failed")
+        starts_with = ctypes.CFUNCTYPE(ctypes.c_int, void_p, void_p)(code_addr + sw_off)
+        ends_with = ctypes.CFUNCTYPE(ctypes.c_int, void_p, void_p)(code_addr + ew_off)
+        guard = allocate(page * 2, 1 | 2)
+        scratch = allocate(page * 2, 1 | 2)
+        if libc.mprotect(guard + page, page, 0) != 0 or libc.mprotect(scratch + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+
+        def place(base, offset, raw):
+            ctypes.memmove(base + offset, raw + b"\0", len(raw) + 1)
+
+        def make_bytes(n, seed, salt=0):
+            return bytes((((i * 37 + seed + salt) % 255) + 1) for i in range(n))
+
+        for offset in range(4080, page):
+            n = page - offset - 1
+            text = make_bytes(n, offset)
+            place(guard, offset, text)
+            patterns = [b"", text[:n // 2], text[:1], text, text + b"x", b"x" + text]
+            if n > 0:
+                patterns.append(text[:-1] + bytes([((text[-1] + 1) % 255) + 1]))
+            for pat in patterns:
+                poff = page - len(pat) - 1
+                place(scratch, poff, pat)
+                if starts_with(guard + offset, scratch + poff) != (1 if text.startswith(pat) else 0):
+                    return 0, f"prefix/suffix guard page test: StartsWith offset {offset} len {len(pat)}"
+                if ends_with(guard + offset, scratch + poff) != (1 if text.endswith(pat) else 0):
+                    return 0, f"prefix/suffix guard page test: EndsWith offset {offset} len {len(pat)}"
+
+        base = 4000
+        text = make_bytes(80, 7)
+        place(guard, base, text)
+        long_patterns = [
+            b"", text[:1], text[:15], text[:16], text[:17], text[:31], text[:32],
+            text[:33], text[:64], text, b"x" + text, text + b"x",
+            text[:79] + bytes([((text[79] + 1) % 255) + 1]),
+        ]
+        for idx, pat in enumerate(long_patterns):
+            place(scratch, 1000, pat)
+            if starts_with(guard + base, scratch + 1000) != (1 if text.startswith(pat) else 0):
+                return 0, f"prefix/suffix guard page test: multi-block StartsWith case {idx}"
+            if ends_with(guard + base, scratch + 1000) != (1 if text.endswith(pat) else 0):
+                return 0, f"prefix/suffix guard page test: multi-block EndsWith case {idx}"
+        for pat in [text[:15], text[:16], text[:17], text[:31], text[:32], text[:33]]:
+            poff = page - len(pat) - 1
+            place(scratch, poff, pat)
+            if starts_with(guard + base, scratch + poff) != (1 if text.startswith(pat) else 0):
+                return 0, f"prefix/suffix guard page test: boundary StartsWith len {len(pat)}"
+            if ends_with(guard + base, scratch + poff) != (1 if text.endswith(pat) else 0):
+                return 0, f"prefix/suffix guard page test: boundary EndsWith len {len(pat)}"
+
+        ctypes.memmove(scratch + 2000, b"abc\0JUNKxyz\0", 12)
+        ctypes.memmove(guard + 3000, b"abcdef\0", 7)
+        if starts_with(guard + 3000, scratch + 2000) != 1:
+            return 0, "prefix/suffix guard page test: startsWith bytes after NUL affected result"
+        ctypes.memmove(guard + 3000, b"xyzabc\0", 7)
+        if ends_with(guard + 3000, scratch + 2000) != 1:
+            return 0, "prefix/suffix guard page test: endsWith bytes after NUL affected result"
+        ctypes.memmove(scratch + 2000, b"abd\0JUNK\0", 9)
+        ctypes.memmove(guard + 3000, b"abcdef\0", 7)
+        if starts_with(guard + 3000, scratch + 2000) != 0:
+            return 0, "prefix/suffix guard page test: startsWith mismatch failed"
+        ctypes.memmove(scratch + 2000, b"abd\0JUNK\0", 9)
+        ctypes.memmove(guard + 3000, b"xyzabc\0", 7)
+        if ends_with(guard + 3000, scratch + 2000) != 0:
+            return 0, "prefix/suffix guard page test: endsWith mismatch failed"
+        return 1, None
+    except OSError as exc:
+        return 0, f"prefix/suffix guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -660,6 +816,12 @@ def main() -> int:
         failures.append(casefold_failure)
     else:
         passed += casefold_passed
+
+    prefix_passed, prefix_failure = check_prefix_suffix_page_guard(nifec, temp_root)
+    if prefix_failure is not None:
+        failures.append(prefix_failure)
+    else:
+        passed += prefix_passed
 
     shutil.rmtree(temp_root, ignore_errors=True)
 
