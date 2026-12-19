@@ -66,6 +66,13 @@ public i32 Main() {
     if (!Numbers.ParseI64("-000000000000000000000000", ref wide) || wide != 0) { return 50; }
     if (Numbers.ParseI64("+", ref wide) || Numbers.ParseI64(" 1", ref wide) ||
         Numbers.ParseI64("1x", ref wide) || wide != 0) { return 51; }
+    buffer bigTrim = Str.ToBuffer(" \t\r\nABCDEFGH0123456789\n \t");
+    buffer bigTrimmed = Text.Trim(in bigTrim);
+    if (Buffer.Length(in bigTrimmed) != 18 || Text.Find(in bigTrimmed, "ABCDEFGH0123456789", 0) != 0) { return 52; }
+    buffer replaceIn = Str.ToBuffer("01234567AB01234567");
+    mut buffer replaceOut = Buffer.New(24);
+    if (Text.Replace(in replaceIn, "AB", "12345678", ref replaceOut) != 24 ||
+        Text.Find(in replaceOut, "012345671234567801234567", 0) != 0) { return 53; }
     if (Numbers.FormatI32(-123, ref decimal, 17) != -1 || decimal[17] != 56 || Numbers.FormatI32(0, ref decimal, -1) != -1) { return 33; }
     if (Numbers.FormatI32(0, ref decimal, 19) != 1 || decimal[19] != 48) { return 34; }
 

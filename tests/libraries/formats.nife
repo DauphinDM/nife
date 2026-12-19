@@ -82,6 +82,9 @@ public i32 Main() {
     buffer settings = Str.ToBuffer(config);
     size = Ini.GetBytes(in settings, "next", "key", ref data);
     if (!Same(in data, size, "c")) { return 44; }
+    buffer longSettings = Str.ToBuffer("[main]\nkey=0123456789abcdefghijklmnopqrstuvwxyz\n");
+    size = Ini.GetBytes(in longSettings, "main", "key", ref data);
+    if (!Same(in data, size, "0123456789abcdefghijklmnopqrstuvwxyz")) { return 56; }
 
     size = Url.Encode("az09-._~ +/雪", ref data);
     if (!Same(in data, size, "az09-._~%20%2B%2F%E9%9B%AA")) { return 19; }

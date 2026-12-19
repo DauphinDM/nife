@@ -1,0 +1,23 @@
+using std;
+using Text;
+public i32 Main() {
+    i32 size = 65536;
+    mut buffer source = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) { source[i] = 97; i += 1; }
+    i = 0;
+    while (i < size) {
+        mut i32 j = 0;
+        while (j < 16) { source[i + j] = 98; j += 1; }
+        i += 1024;
+    }
+    mut buffer output = Buffer.New(size);
+    mut i32 sum = 0;
+    mut i32 round = 0;
+    while (round < 20) {
+        sum += Text.Replace(in source, "bbbbbbbbbbbbbbbb", "X", ref output);
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}

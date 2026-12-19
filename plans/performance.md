@@ -448,3 +448,29 @@ Pass 14 changes:
 - Investigate `Csv` count/field scan costs and `Base64.Encode` small-input map setup.
 - Evaluate SSE2/16-byte `Str.Length`/`Str.Equal` scanning (align-safe within pages) and optional `Buffer.Zero`/fill helper.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 15 results (Buffer.Copy reuse in Text, Ini, and Wav)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `textreplace` (20x 64 KiB buffer replacement) | 15.819 ms | 6.098 ms | -61% |
+| `wav` (10x 256 KiB PCM encode + decode) | 19.909 ms | 3.213 ms | -84% |
+
+Pass 15 changes:
+
+- `lib/Wav.nife`: private payload copy now calls `Buffer.Copy` instead of a per-byte loop, accelerating both WAV `Encode` and `Decode` for large PCM.
+- `lib/Text.nife`: `Trim` copies the remaining slice with `Buffer.Copy`, and `Replace` copies source segments and replacement inserts with `Buffer.Copy` instead of byte loops while preserving the precomputed-capacity/-1 semantics.
+- `lib/Ini.nife`: `GetBytes` copies the selected value with `Buffer.Copy` after the existing bounds check.
+- `lib/README.md`, `README.md`, `tests/README.md`: documented the reuse and new fixtures.
+- `tests/libraries/media.nife`: added a 4096-byte 22050 Hz WAV roundtrip compared byte-for-byte via `Bytes.Compare`; `tests/libraries/formats.nife`: added a 36-byte `Ini.GetBytes` value test covering the word-copy path; `tests/libraries/text.nife`: added a 19-byte trimmed slice assertion and a full-output `Replace` assertion with 8-byte unmatched segments and an 8-byte replacement.
+- `tests/bench/wav.nife`, `tests/bench/textreplace.nife`, `tests/bench.py`: reproducible baseline-compatible fixtures.
+- Verified `text`/`formats`/`media` library tests on Linux and Windows under Wine.
+
+## Next targets (pass 16)
+
+- Investigate `Base64.Encode` small-input 64-byte map allocation; consider direct arithmetic path for short payloads.
+- Optimize `Csv` count/field scans (reduce repeated bounds checks/scanning, maybe runtime helper or grouped checks).
+- Evaluate SSE2 16-byte `Str.Length`/`Str.Equal` scanning with page-safe alignment and guard-page tests; compare against current 8-byte word loop.
+- Continue benchmark, full tests, package, review, publish.

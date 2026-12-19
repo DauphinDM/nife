@@ -56,11 +56,7 @@ public i32 GetBytes(in buffer text, str section, str key, ref buffer dest) {
         }
     }
     if (size > Buffer.Length(in dest)) { return -1; }
-    mut i32 i = 0;
-    while (i < size) {
-        dest[i] = text[value + i];
-        i += 1;
-    }
+    if (size > 0) { Buffer.Copy(in text, value, ref dest, 0, size); }
     return size;
 }
 

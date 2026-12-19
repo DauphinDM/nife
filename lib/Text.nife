@@ -33,11 +33,7 @@ public buffer Trim(in buffer text) {
     while (start < end && Space(text[start])) { start += 1; }
     while (end > start && Space(text[end - 1])) { end -= 1; }
     mut buffer result = Buffer.New(end - start);
-    mut i32 i = 0;
-    while (i < end - start) {
-        result[i] = text[start + i];
-        i += 1;
-    }
+    if (end > start) { Buffer.Copy(in text, start, ref result, 0, end - start); }
     return result;
 }
 
@@ -60,17 +56,15 @@ public i32 Replace(in buffer text, str part, str replacement, ref buffer output)
     while (pos < size) {
         found = FindBytes(in text, in pattern, pos);
         i32 end = found < 0 ? size : found;
-        while (pos < end) {
-            output[written] = text[pos];
-            written += 1;
-            pos += 1;
+        if (end > pos) {
+            Buffer.Copy(in text, pos, ref output, written, end - pos);
+            written += end - pos;
         }
+        pos = end;
         if (found < 0) { break; }
-        mut i32 i = 0;
-        while (i < added) {
-            output[written] = insert[i];
-            written += 1;
-            i += 1;
+        if (added > 0) {
+            Buffer.Copy(in insert, 0, ref output, written, added);
+            written += added;
         }
         pos += length;
     }

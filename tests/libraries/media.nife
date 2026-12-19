@@ -5,6 +5,7 @@ using Image;
 using Ppm;
 using Audio;
 using Wav;
+using Bytes;
 
 public i32 Main() {
     i32 rgb = Color.Rgb(10, 35, 255);
@@ -148,5 +149,15 @@ public i32 Main() {
         Graphics.GetPixel(in oddDecoded, 2, 0) != 0x445566 ||
         Graphics.GetPixel(in oddDecoded, 3, 0) != 0x778899 ||
         Graphics.GetPixel(in oddDecoded, 4, 0) != 0xAABBCC) { return 37; }
+    mut buffer bigPcm = Buffer.New(4096);
+    mut i32 bi = 0;
+    while (bi < 4096) {
+        bigPcm[bi] = (bi * 37 + 11) & 255;
+        bi += 1;
+    }
+    buffer bigWav = Wav.Encode(in bigPcm, 22050);
+    buffer bigDecoded = Wav.Decode(in bigWav, ref rate);
+    if (rate != 22050 || Buffer.Length(in bigDecoded) != 4096 ||
+        Bytes.Compare(in bigPcm, in bigDecoded) != 0) { return 38; }
     return 0;
 }

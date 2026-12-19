@@ -1,0 +1,19 @@
+using std;
+using Wav;
+public i32 Main() {
+    i32 size = 262144;
+    mut buffer pcm = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) { pcm[i] = (i * 13 + 7) & 255; i += 1; }
+    mut i32 sum = 0;
+    mut i32 rate = 0;
+    mut i32 round = 0;
+    while (round < 10) {
+        buffer encoded = Wav.Encode(in pcm, 44100);
+        buffer decoded = Wav.Decode(in encoded, ref rate);
+        sum += Buffer.Length(in encoded) + Buffer.Length(in decoded) + rate;
+        round += 1;
+    }
+    Console.WriteLine(sum);
+    return 0;
+}
