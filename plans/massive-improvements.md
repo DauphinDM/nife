@@ -63,3 +63,9 @@ Start from `9c667d3` on `feature/library-catalog`. For each pass, save a copy of
 2. The compiler specialist owns each code generation prototype in sequence. Check both calling conventions, scalar widths, aliases, evaluation order, recursion and cleanup. The test specialist owns focused regression cases. Use the full benchmark suite for changes that affect arbitrary programs.
 3. The runtime specialist owns each measured bulk operation and allocator change. The test specialist owns independent reference and memory boundary checks. Keep zero-fill visible to every caller and reject unchecked reads or changes in floating-point results. Then evaluate bounds checks and the remaining library workloads.
 4. After measurements, the documentation specialist updates the relevant READMEs. The conductor integrates results, records timings, runs the non-GPU CTest suite, obtains one integrated review, builds and smoke-tests the packages, verifies the source checksum, and publishes both branches by fast-forward. Retain the feature branch between passes. No release or package-index publication is part of this work.
+
+## Status update
+
+- Pass 48 landed the validated DateTime civil-date quick win (`c393056`).
+- Pass 49 landed the first codegen batch (hot loop-local register placement, bounded pure inlining, register-direct comparisons/updates, shared bounds-fail stub) with ~21% aggregate 52-case runtime reduction and ~7% smaller executables; awaiting its integration/packaging publish.
+- Remaining top items: native SSE2/runtime bulk helpers, allocator uninitialized fill/large-buffer reuse, bounds-check/length-load elimination refinement, and remaining medium library targets.

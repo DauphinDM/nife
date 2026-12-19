@@ -216,7 +216,8 @@ def suite(nifec, target, cwd, env, runner):
     (cwd / dst).write_bytes(payload * 2)
     app("files", "a 雪🙂", src, dst, stdout="a 雪🙂\n".encode() + payload)
     check((cwd / dst).read_bytes() == payload, f"{dst}: binary copy mismatch")
-    for op in ("read", "write", "wide", "string"):
+    for op in ("read", "write", "wide", "write-wide", "read-negative", "write-negative",
+               "read-max", "write-max", "string"):
         kind = b"string" if op == "string" else b"buffer"
         app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
     app("landscape")

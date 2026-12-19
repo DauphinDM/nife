@@ -37,7 +37,7 @@ Lengths, byte offsets, counts, and integer arguments use `i32`.
 | `Buffer.ReadByte(in b, i)`, `Buffer.WriteByte(ref b, i, value)` | Read or write one byte. `b[i]` and `b[i] = value` are shorthand; writes keep the low 8 bits. |
 | `Buffer.Read32(in b, i)`, `Buffer.Write32(ref b, i, value)` | Read or write a 32-bit value at byte offset `i`. |
 
-Byte and 32-bit accesses are bounds-checked and exit with status `101` if the index is outside the buffer. The compiler cannot check lengths once a raw pointer has been passed to native code through `extern`, so keep native calls within the buffer.
+Byte and 32-bit accesses are bounds-checked and exit with status `101` if the index is outside the buffer, including negative and maximum integer offsets. Generated code shares one cold bounds-failure stub per function, so checked accesses in loops still test each access. The compiler cannot check lengths once a raw pointer has been passed to native code through `extern`, so keep native calls within the buffer.
 
 ### Bit reinterpreting
 

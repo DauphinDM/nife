@@ -1,0 +1,57 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+private void Add(ref i32 value, in i32 delta) {
+    value += delta;
+}
+
+private i32 Next(ref i32 offset) {
+    offset += 4;
+    return offset - 4;
+}
+
+private i32 Inner(i32 seed) {
+    mut buffer data = Buffer.New(4);
+    mut i32 j = 0;
+    mut i32 sum = seed;
+    mut i32 step = 1;
+    while (j < 4) {
+        data[j] = step;
+        sum += data[j];
+        if (j == 2) { return sum + Args.Count(); }
+        step += 1;
+        j += 1;
+    }
+    return -1;
+}
+
+public i32 Main() {
+    mut i32 i = 0;
+    mut i32 count = 0;
+    mut i32 late = 0;
+    mut i64 wide = 4294967296;
+    while (i < 8) {
+        late += i;
+        wide += Inner(i) as i64;
+        Add(ref count, in i);
+        i += 1;
+    }
+    if (wide != 4294967372) { return 1; }
+    if (count != 28) { return 2; }
+    Add(ref late, in count);
+    if (late != 56) { return 3; }
+    mut buffer words = Buffer.New(16);
+    mut i32 offset = 0;
+    mut i32 pos = 0;
+    while (pos < 16) {
+        Buffer.Write32(ref words, Next(ref offset), offset);
+        Buffer.Write32(ref words, Next(ref offset), Inner(offset));
+        if (Buffer.Read32(in words, pos) != pos + 4) { return 4; }
+        pos += 4;
+        if (Buffer.Read32(in words, pos) != pos + 10) { return 5; }
+        pos += 4;
+    }
+    if (offset != 16) { return 6; }
+    return 42;
+}

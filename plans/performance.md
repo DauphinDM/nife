@@ -1259,6 +1259,65 @@ Pass 47 changes:
 
 `tests/libraries/formats.nife` checks both endpoints, the February transitions around 1900 and 2400, invalid components and unchanged outputs on failure. A separate exhaustive check on Linux and Windows under Wine enumerated all 3,652,059 dates in years 1–9999, compared the forward conversion with consecutive epoch days from −719162 to 2932896 and checked the inverse for each date.
 
-## Next targets (pass 49)
+## Pass 49 results (register placement, bounded pure inlining, register-direct operations)
 
-Measure the effect of keeping frequently accessed loop variables in nonvolatile registers. Reserve `R15` for process arguments and keep address-taken locals on the stack. Compare runtime, compile time and file size across the complete benchmark suite.
+Integrated CTest: 10/10 passed (`integration`: 118 passed, `windows_runtime=yes`; `applications` both targets; `libraries`, `window`, `engine` passed).
+
+Clean 52-case benchmark comparison (`/tmp/opencode/nife-loop-bench.py pass49-clean p48 pass49 --runs 11 --warmup 3`; each compiler used its own staged libraries):
+
+| Metric | Pass 48 | Pass 49 | Change |
+| --- | ---: | ---: | ---: |
+| Sum of median run times (52 cases) | 899.435 ms | 713.501 ms | -20.7% |
+| Sum of median compile times | 97.722 ms | 96.173 ms | -1.6% |
+| Total executable bytes | 241,152 B | 225,032 B | -6.7% |
+
+Selected case medians (all fixture outputs matched byte-for-byte):
+
+| Case | Pass 48 | Pass 49 | Change |
+| --- | ---: | ---: | ---: |
+| `add` (50M calls to tiny pure helper) | 104.466 ms | 17.530 ms | -83.2% |
+| `fillrect` (10x 800x600 FillRect) | 5.268 ms | 3.224 ms | -38.8% |
+| `path` (100k long path operations) | 34.734 ms | 22.245 ms | -36.0% |
+| `sort` (10x sort 50k packed i32s) | 14.095 ms | 10.534 ms | -25.3% |
+| `loop` (20M integer loop) | 20.040 ms | 15.160 ms | -24.4% |
+| `strlen` (20M Str.Length loop) | 90.537 ms | 68.889 ms | -23.9% |
+| `cond` (guard-rich 20M loop) | 14.328 ms | 11.631 ms | -18.8% |
+| `jsonlit` (JSON literal validation) | 23.044 ms | 18.765 ms | -18.6% |
+| `json` (5x JSON array validation) | 23.676 ms | 19.600 ms | -17.2% |
+| `url` (200x URL encode/decode) | 4.596 ms | 3.811 ms | -17.1% |
+| `jsonstr` (10x string/number JSON validation) | 5.677 ms | 4.719 ms | -16.9% |
+| `divpow` (20M power-of-two div/mod) | 29.855 ms | 24.926 ms | -16.5% |
+| `varint` (200k VarInt write/read cycles) | 7.850 ms | 6.576 ms | -16.2% |
+| `audio` (volume/mix/square workload) | 7.236 ms | 6.137 ms | -15.2% |
+| `ini` (400x 6 KiB INI lookup) | 4.709 ms | 3.998 ms | -15.1% |
+| `hex` (Hex encode + 3 decodes) | 31.537 ms | 26.890 ms | -14.7% |
+| `jsonlookup` (5000 key lookups) | 11.421 ms | 9.774 ms | -14.4% |
+| `line` (20x50 diagonal lines) | 2.978 ms | 2.563 ms | -13.9% |
+| `crc32` (5x 1MB CRC-32) | 7.869 ms | 6.939 ms | -11.8% |
+| `image` (Crop/Flip/Resize workload) | 4.832 ms | 4.283 ms | -11.4% |
+| `base64` (Base64 encode + 3 decodes) | 40.164 ms | 36.229 ms | -9.8% |
+| `endian` (200k mixed endian ops) | 9.926 ms | 8.951 ms | -9.8% |
+| `ppm` (PPM encode/decode) | 9.619 ms | 8.739 ms | -9.1% |
+| `utf8` (5x 4MB UTF-8 ASCII validation) | 11.734 ms | 10.445 ms | -11.0% |
+| `bytescompare` (100 1MB comparisons) | 9.563 ms | 8.595 ms | -10.1% |
+| `stats` (10x MinMax+Mean+Variance) | 65.650 ms | 62.219 ms | -5.2% |
+| `csv` (200k count+field calls) | 51.803 ms | 49.409 ms | -4.6% |
+
+Small-fixture noise/minor regressions in the batch (stable 31-run recheck where noted): `alloc` ~1.97 → 2.18 ms (+10.3%), `resize` ~2.44 → 2.52 ms (+3.3%), `wav` ~2.89 → 2.97 ms (+2.9%), `strtobuf` ~5.11 → 5.19 ms (+1.6%). Aggregate runtime and size wins are broad; no output regressions.
+
+Pass 49 changes:
+
+- `src/codegen/codegen.cpp`: added function-wide register placement for up to four hot integer/value local slots (RBX, R12, R13, R14; R15 remains reserved for process arguments). `countLoopUses` counts vector/pointer uses inside `while` statements; indirect non-buffer slots and reference-mode/taken slots are excluded, while buffer pointer slots remain eligible. Selected registers are saved to their stack slots at entry and restored at a shared epilogue before `leaveFrame`; explicit returns jump to the epilogue. `loadSlot`/`storeSlotTyped` transparently resolve register-resident slots.
+- `src/codegen/codegen.cpp`: bounded inlining (`emitInlineCall`) for non-external, non-unsafe, non-export user functions with a single pure `Return` expression, at most four value parameters, no buffer/void/take return, and an AST budget of 16. Leaf arguments substitute directly; non-leaf arguments evaluate left-to-right once into consecutive spill slots before the inlined expression. Recursive/non-pure bodies remain calls.
+- `src/codegen/codegen.cpp`: direct register/immediate integer comparisons (`emitIntComparison`), direct register `+=`/`-=` immediate updates, boolean binary comparisons emitted via setcc, ternary conditions via `emitConditionJumpFalse`, inline buffer accesses using `cmpRrMem` against the length header at `[buffer-8]` and one shared cold `boundsFail_` stub per function (emitted after `leaveFrame`), and `emitLeaf`/`emitRawLeaf` inlining-aware parameter resolution.
+- Excluding buffer handles from register placement was measured in isolation and rejected: it regressed `strtobuf` ~17% and `fillrect` ~11% and changed no tested result semantics; owned buffer handles remain register-eligible while their heap contents do not move.
+- `tests/cases/inline_values.nife`, `tests/cases/loop_registers.nife`: integration coverage for inlining semantics (recursive functions not inlined, side-effecting `ref` arguments evaluated once left-to-right, mixed 64/32-bit, f32/f64, buffers, indirect argument reading) and register-allocated loop locals with references, nested calls, buffers and early returns (expected exit 42).
+- `tests/applications.py`, `tests/apps/bounds.nife`: added out-of-range bounds checks for wide 32-bit accesses, negative offsets and `2147483647` offsets on byte and 32-bit reads/writes (status 101 with exact diagnostic on both targets).
+- `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md`: documented register placement, bounded inlining, shared bounds-failure stub, updated codegen limits, bounds coverage, and new integration cases.
+- Verified with the pass-49 CTest run (10/10), full clean 52-case benchmarks above, and integrated codegen review (no issues).
+
+## Next targets (pass 50)
+
+- Evaluate the isolated runtime/library prototypes accumulated for the next batch (inspect `/tmp/opencode/nife-loop-*-src` prototypes): native SSE2 Adler-32, bounded SSE2 ASCII-end scan and codec alphabet validation, ordered SSE2 `Statistics.Variance`, bounded large-buffer reuse, short CSV pair scanning and word-wise `Text.Trim`. Measure each against pass 49, guard-check buffer boundaries, verify exact numeric outputs, and integrate only reproducible wins with full docs/tests/review/packaging.
+- Continue the ranked `plans/massive-improvements.md` work not yet landed: JSON/CSV scanning helpers, allocator uninitialized/large-buffer reuse, and bounds-check/inline-access refinement. Re-evaluate small-fixture regressions (`alloc`, `resize`) with stable measurements before/after any codegen refinement.
+- Continue benchmark, full tests, package, review, publish.

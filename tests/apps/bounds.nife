@@ -5,7 +5,16 @@ public i32 Main() {
     str op = Args.Get(0);
     if (op == "read") { return data[-1]; }
     if (op == "write") { data[4] = 1; }
-    if (op == "wide") { return Buffer.Read32(in data, 1); }
+    if (op == "read-negative") { return Buffer.Read32(in data, -1); }
+    if (op == "write-negative") { Buffer.Write32(ref data, -1, 1); }
+    if (op == "read-max") { return Buffer.Read32(in data, 2147483647); }
+    if (op == "write-max") { Buffer.Write32(ref data, 2147483647, 1); }
+    mut i32 i = 0;
+    while (i < 2) {
+        if (op == "wide") { if (Buffer.Read32(in data, i) != 0) { return 1; } }
+        if (op == "write-wide") { Buffer.Write32(ref data, i, i); }
+        i += 1;
+    }
     if (op == "string") { return Str.ByteAt(op, Str.Length(op)); }
     return 0;
 }

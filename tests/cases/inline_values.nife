@@ -1,0 +1,37 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+private i32 Mix(i32 a, i32 unused, i32 b) => b * 10 + a + a;
+private i32 Sum(i32 n) => n == 0 ? 0 : n + Sum(n - 1);
+private i32 First(in buffer data) => data[0];
+private i64 Wide(i64 x, u32 y) => (y as i64) + x;
+private f32 Twice(f32 x) => x + x;
+private f64 Add(f32 x, f64 y) => y + (x as f64);
+private bool Positive(i32 n) => n > 0;
+
+private i32 Mark(ref i32 trace, i32 digit) {
+    trace = trace * 10 + digit;
+    return trace;
+}
+
+public i32 Main() {
+    mut i32 i = 0;
+    while (i < 3) {
+        if (!Positive(7) || Positive(i - 3)) { return 8; }
+        i += 1;
+    }
+    mut i32 trace = 0;
+    i32 result = Mix(Mark(ref trace, 1), Mark(ref trace, 2), Mark(ref trace, 3));
+    if (trace != 123 || result != 1232) { return 1; }
+    if (Mix(Mix(1, 0, 2), 0, Mix(3, 0, 4)) != 504) { return 2; }
+    if (Sum(5) != 15) { return 3; }
+    mut buffer data = Buffer.New(1);
+    data[0] = 7;
+    if (Mix(First(in data), 0, 1) != 24) { return 4; }
+    data[0] = data[0] + 1;
+    if (First(in data) != 8) { return 5; }
+    if (Wide(-9000000000, 4294967295) != -4705032705) { return 6; }
+    if (Add(Twice(1.25), 16777216.25) != 16777218.75) { return 7; }
+    return 42;
+}
