@@ -120,6 +120,7 @@ public:
     void pcmpeqbXmm(unsigned dst, unsigned src);
     void pmovmskb(Reg dst, unsigned xmm);
     void bsfRr(Reg dst, Reg src);
+    void bsrRr(Reg dst, Reg src);
 
 private:
     struct LabelFixup {

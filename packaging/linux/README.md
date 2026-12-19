@@ -1,6 +1,6 @@
 # Linux packaging
 
-`0.6.0` is an unpublished development build. Run these commands from the
+`0.6.0` is the current version. Run these commands from the
 repository root. Linux binary packages include the full library catalog.
 
 ## Install selected libraries from source

@@ -1,0 +1,80 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 RefLastByte(str text, i32 start, i32 end, i32 byteA, i32 byteB) {
+    i32 length = Str.Length(text);
+    if (start < 0 || start > end || end > length) { return -1; }
+    i32 a = byteA & 255;
+    i32 b = byteB & 255;
+    mut i32 i = end - 1;
+    while (i >= start) {
+        i32 c = text[i];
+        if (c == a || c == b) { return i; }
+        i -= 1;
+    }
+    return -1;
+}
+
+private i32 RefLastNotByte(str text, i32 start, i32 end, i32 byteA, i32 byteB) {
+    i32 length = Str.Length(text);
+    if (start < 0 || start > end || end > length) { return -1; }
+    i32 a = byteA & 255;
+    i32 b = byteB & 255;
+    mut i32 i = end - 1;
+    while (i >= start) {
+        i32 c = text[i];
+        if (c != a && c != b) { return i; }
+        i -= 1;
+    }
+    return -1;
+}
+
+private bool CheckPair(str text, i32 byteA, i32 byteB) {
+    i32 length = Str.Length(text);
+    mut i32 start = -2;
+    while (start <= length + 2) {
+        mut i32 end = -2;
+        while (end <= length + 2) {
+            if (Str.LastByte(text, start, end, byteA, byteB) !=
+                RefLastByte(text, start, end, byteA, byteB)) { return false; }
+            if (Str.LastNotByte(text, start, end, byteA, byteB) !=
+                RefLastNotByte(text, start, end, byteA, byteB)) { return false; }
+            end += 1;
+        }
+        start += 1;
+    }
+    return true;
+}
+
+public i32 Main() {
+    if (!CheckPair("", 0, 0) || !CheckPair("", 255, 1)) { return 1; }
+    if (!CheckPair("a", 97, 97) || !CheckPair("a", 0, 255)) { return 2; }
+    if (!CheckPair("ab", 97, 97) || !CheckPair("abc", 99, 99) ||
+        !CheckPair("abc", 97, 98) || !CheckPair("abc", 0, 255)) { return 3; }
+    if (!CheckPair("0123456789abcdef", 48, 102) || !CheckPair("0123456789abcdef", 102, 102) ||
+        !CheckPair("0123456789abcdef", 0, 255) || !CheckPair("0123456789abcdef", 127, 128)) { return 4; }
+    str longText = "0123456789abcdef0123456789abcdefXYZ";
+    if (!CheckPair(longText, 90, 97) || !CheckPair(longText, 90, 90) ||
+        !CheckPair(longText, 0, 255)) { return 5; }
+    str utf = "aé雪🙂z";
+    if (Str.Length(utf) != 11) { return 12; }
+    if (!CheckPair(utf, 195, 130) || !CheckPair(utf, 233, 233) ||
+        !CheckPair(utf, 159, 159) || !CheckPair(utf, -61, 451)) { return 6; }
+    if (!CheckPair("a\tb\nc\rd\\e\"f", 9, 92) || !CheckPair("a\tb\nc\rd\\e\"f", 10, 34) ||
+        !CheckPair("abc", 256, -1)) { return 7; }
+    if (Str.LastByte("abc", 0, 3, 0, 0) != -1 || Str.LastByte("abc", 0, 4, 0, 0) != -1 ||
+        Str.LastByte("", 0, 1, 0, 0) != -1) { return 8; }
+    if (Str.LastNotByte("abc", 0, 4, 0, 0) != -1 ||
+        Str.LastNotByte("abc", 0, 4, 97, 98) != -1) { return 9; }
+    if (Str.LastByte("abc", 0, 3, 99, 99) != 2 || Str.LastByte("abc", 0, 3, 97, 99) != 2 ||
+        Str.LastNotByte("abc", 0, 3, 97, 98) != 2 ||
+        Str.LastNotByte("abc", 0, 3, 97, 99) != 1) { return 10; }
+    if (Str.LastByte(utf, 0, 11, 195, 240) != 6 ||
+        Str.LastByte(utf, 0, 11, -61, 451) != 1 ||
+        Str.LastByte(utf, 0, 11, 153, 153) != 8 ||
+        Str.LastByte(utf, 0, 11, 0, 255) != -1 ||
+        Str.LastNotByte(utf, 0, 11, 233, 170) != 10 ||
+        Str.LastNotByte(utf, 0, 11, 122, 122) != 9) { return 11; }
+    return 0;
+}

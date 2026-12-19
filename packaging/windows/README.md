@@ -1,7 +1,7 @@
 # Nife Windows installer
 
 `NifeInstaller.exe` is an offline Windows x64 component manager. It embeds
-the catalog and all payloads. **0.6.0 is an unpublished development build.**
+the catalog and all payloads. **0.6.0 is the current version.**
 “Latest” refers to the newest version in the locally built installer.
 
 | Version | Source | Components in `--list` order |

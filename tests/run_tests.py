@@ -761,6 +761,179 @@ def check_prefix_suffix_page_guard(nifec: Path, temp_root: Path):
             libc.munmap(addr, size)
 
 
+def check_reverse_scan_page_guard(nifec: Path, temp_root: Path):
+    if platform.system() != "Linux":
+        return 0, None
+    import ctypes
+
+    source = temp_root / "guard_reverse.nife"
+    source.write_text(
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    str a = Args.Count() > 0 ? Args.Get(0) : \"abc\";\n"
+        "    return Str.LastByte(a, 0, Str.Length(a), 97, 98) + "
+        "Str.LastNotByte(a, 0, Str.Length(a), 97, 98);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    exe = temp_root / "guard_reverse"
+    comp = compile_case(nifec, "linux-x64", source, exe)
+    if comp.returncode != 0:
+        return 0, f"reverse scan guard page test: compile failed: {comp.stderr[:500]}"
+    data = exe.read_bytes()
+    helper_sig = bytes.fromhex("4d89c2554889e54883ec30")
+    helper_end = bytes.fromhex("4889ec5dc3")
+    len_sig = bytes.fromhex("4989f94989fa4983e2f04989f84183e00f660fefc966410f6f02660f74c1")
+    len_end_marker = bytes.fromhex("4c29c8c3")
+    len_start = data.find(len_sig)
+    len_end = data.find(len_end_marker, len_start) + len(len_end_marker) if len_start >= 0 else -1
+    if len_start < 0 or len_end < len(len_end_marker) or len_end - len_start > 256:
+        return 0, "reverse scan guard page test: emitted Str.Length helper not found"
+    len_code = bytearray(data[len_start:len_end])
+    helpers = []
+    idx = 0
+    while True:
+        start = data.find(helper_sig, idx)
+        if start < 0:
+            break
+        end = data.find(helper_end, start)
+        if end < 0:
+            return 0, "reverse scan guard page test: emitted helper terminator not found"
+        helpers.append((start, bytearray(data[start:end + len(helper_end)])))
+        idx = start + 1
+    if len(helpers) != 2:
+        return 0, f"reverse scan guard page test: expected 2 helpers, found {len(helpers)}"
+    last_code = not_code = None
+    last_start = not_start = 0
+    for start, code in helpers:
+        if b"\x35\xff\xff\x00\x00" in code:
+            not_start, not_code = start, code
+        else:
+            last_start, last_code = start, code
+    if last_code is None or not_code is None:
+        return 0, "reverse scan guard page test: helper polarity signatures not found"
+    last_off = 0
+    not_off = (len(last_code) + 15) & ~15
+    len_off = (not_off + len(not_code) + 15) & ~15
+    code_size = len_off + len(len_code)
+    if code_size > 4096:
+        return 0, "reverse scan guard page test: extracted helper code too large"
+
+    def patch_len_calls(code, old_start, new_off):
+        patched = 0
+        for i in range(len(code) - 4):
+            if code[i] == 0xE8:
+                rel = int.from_bytes(code[i + 1:i + 5], "little", signed=True)
+                if old_start + i + 5 + rel == len_start:
+                    new_rel = len_off - (new_off + i + 5)
+                    code[i + 1:i + 5] = (new_rel & 0xFFFFFFFF).to_bytes(4, "little")
+                    patched += 1
+        return patched
+
+    if patch_len_calls(last_code, last_start, last_off) != 1 or patch_len_calls(not_code, not_start, not_off) != 1:
+        return 0, "reverse scan guard page test: expected one length call per helper"
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    void_p = ctypes.c_void_p
+    libc.mmap.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    libc.mmap.restype = void_p
+    libc.mprotect.argtypes = [void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mprotect.restype = ctypes.c_int
+    libc.munmap.argtypes = [void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+    page = 4096
+    mappings = []
+    try:
+        def allocate(size, prot):
+            addr = libc.mmap(None, size, prot, 2 | 0x20, -1, 0)
+            if addr is None or addr == void_p(-1).value:
+                raise OSError(ctypes.get_errno(), "mmap failed")
+            mappings.append((addr, size))
+            return addr
+
+        code_addr = allocate(page, 1 | 2)
+        blob = bytearray(page)
+        blob[last_off:last_off + len(last_code)] = last_code
+        blob[not_off:not_off + len(not_code)] = not_code
+        blob[len_off:len_off + len(len_code)] = len_code
+        ctypes.memmove(code_addr, bytes(blob), page)
+        if libc.mprotect(code_addr, page, 1 | 4) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect code failed")
+        fn_type = ctypes.CFUNCTYPE(
+            ctypes.c_int, void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        last_byte = fn_type(code_addr + last_off)
+        last_not_byte = fn_type(code_addr + not_off)
+        guard = allocate(page * 2, 1 | 2)
+        if libc.mprotect(guard + page, page, 0) != 0:
+            raise OSError(ctypes.get_errno(), "mprotect guard failed")
+
+        def ref_last(raw, start, end, a, b):
+            if start < 0 or start > end or end > len(raw):
+                return -1
+            a &= 255
+            b &= 255
+            for i in range(end - 1, start - 1, -1):
+                if raw[i] == a or raw[i] == b:
+                    return i
+            return -1
+
+        def ref_last_not(raw, start, end, a, b):
+            if start < 0 or start > end or end > len(raw):
+                return -1
+            a &= 255
+            b &= 255
+            for i in range(end - 1, start - 1, -1):
+                if raw[i] != a and raw[i] != b:
+                    return i
+            return -1
+
+        def check_ranges(base, raw, a, b, label):
+            n = len(raw)
+            ranges = [
+                (0, n), (0, 0), (n, n), (n // 2, n),
+                (-1, n), (-2, 0), (n + 1, n), (0, n + 1),
+                (n, n + 1), (n + 2, n + 2), (1, 0), (n, n - 1),
+            ]
+            for start, end in ranges:
+                if last_byte(base, start, end, a, b) != ref_last(raw, start, end, a, b):
+                    return f"reverse scan guard page test: LastByte {label} range ({start}, {end}) bytes ({a}, {b})"
+                if last_not_byte(base, start, end, a, b) != ref_last_not(raw, start, end, a, b):
+                    return f"reverse scan guard page test: LastNotByte {label} range ({start}, {end}) bytes ({a}, {b})"
+            return None
+
+        for offset in range(4080, page):
+            n = page - offset - 1
+            raw = bytearray((((i * 37 + offset) % 255) + 1) for i in range(n))
+            if n > 0:
+                raw[-1] = 200
+            ctypes.memmove(guard + offset, bytes(raw) + b"\0", n + 1)
+            pairs = [(200, 200), (65, 66), (0, 255)]
+            if n > 0:
+                pairs.append((raw[0], raw[n - 1]))
+            for a, b in pairs:
+                failure = check_ranges(guard + offset, bytes(raw), a, b, f"offset {offset}")
+                if failure is not None:
+                    return 0, failure
+
+        for n in (16, 17, 31, 32, 33, 47, 64, 95, 96):
+            offset = page - n - 1
+            raw = bytearray((((i * 53 + n) % 255) + 1) for i in range(n))
+            raw[0] = 202
+            raw[n - 2] = 201
+            raw[n - 1] = 200
+            ctypes.memmove(guard + offset, bytes(raw) + b"\0", n + 1)
+            for a, b in ((200, 200), (65, 66), (202, 201), (0, 255)):
+                failure = check_ranges(guard + offset, bytes(raw), a, b, f"multi-block {n}")
+                if failure is not None:
+                    return 0, failure
+        return 1, None
+    except OSError as exc:
+        return 0, f"reverse scan guard page test setup failed: {exc}"
+    finally:
+        for addr, size in reversed(mappings):
+            libc.munmap(addr, size)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -880,6 +1053,7 @@ def main() -> int:
         check_ascii_end_page_guard,
         check_casefold_page_guard,
         check_prefix_suffix_page_guard,
+        check_reverse_scan_page_guard,
     ):
         guard_passed, guard_failure = guard_check(nifec, temp_root)
         if guard_failure is not None:

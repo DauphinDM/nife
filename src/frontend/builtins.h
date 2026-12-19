@@ -33,6 +33,8 @@ inline const Builtin* findBuiltin(std::string_view name) {
         {"Buffer.Write32", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::I32}}},
         {"Str.Length", Type::I32, {{Type::Str}}},
         {"Str.ByteAt", Type::I32, {{Type::Str}, {Type::I32}}},
+        {"Str.LastByte", Type::I32, {{Type::Str}, {Type::I32}, {Type::I32}, {Type::I32}, {Type::I32}}},
+        {"Str.LastNotByte", Type::I32, {{Type::Str}, {Type::I32}, {Type::I32}, {Type::I32}, {Type::I32}}},
         {"Str.ToBuffer", Type::Buffer, {{Type::Str}}},
         {"Str.StartsWith", Type::Bool, {{Type::Str}, {Type::Str}}},
         {"Str.EqualIgnoreCase", Type::Bool, {{Type::Str}, {Type::Str}}},

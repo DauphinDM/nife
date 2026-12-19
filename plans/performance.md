@@ -1371,3 +1371,17 @@ Pass 51 changes:
 ## Next targets (pass 52)
 
 Evaluate zero-copy Path string scans via bounded reverse-match helpers, canonical loop bounds-check elimination or one-buffer length caching in codegen, Base64/Hex decode paths, CSV/INI delimiter classification, and broader allocator/media reuse or vectorization recorded in `plans/massive-improvements.md`. Record rejected experiments and keep publishing each accepted batch to both branches.
+
+## Pass 52 results (zero-copy Path reverse scans)
+
+Controlled 53-fixture comparison of pass 51 baseline `p52-base` vs candidate `p52-cand` (each compiler with its own staged libraries, 7 runs after 2 warmups): all outputs matched, `path` fell from 20.310 to 18.338 ms (-9.7%) and its executable shrank 624 B (4,128 -> 3,504 B). A focused 15-run recheck measured `path` 20.253 -> 17.992 ms (-11.2%). Full-suite aggregate median runtime moved 631.918 -> 626.477 ms (-0.86%, effectively the `path` delta plus run noise) and total executable bytes 223,032 -> 222,408 B; unrelated fixtures have +0 B changes.
+
+Pass 52 changes:
+
+- `src/frontend/builtins.h`, `src/codegen/x64.{h,cpp}`, `src/codegen/runtime_memory.cpp`: add `Str.LastByte(str, start, end, byteA, byteB)` and `Str.LastNotByte(...)`. Both validate `0 <= start <= end <= Str.Length(str)` (else `-1` without reading), scan backward in safe 16-byte blocks only while remaining >= 16 with broadcast low-byte patterns, `pcmpeqb`/`por`/`pmovmskb`, `bsr` highest match for equal or complemented mask for not-equal, and scalar byte tail; frames preserve SysV/Windows alignment/shadow space and the Windows fifth argument at `[rsp+40]`. New `bsrRr` encoder (`0F BD /r`). Only volatile GPRs and XMM0-3 used.
+- `lib/Path.nife`: remove private `Str.ToBuffer` conversions; `IsAbsolute`/`HasDrive`/`FileNameStart`/`DirectoryLength`/`ExtensionStart` compute one `Str.Length` and direct drive/root bytes, delegating reverse separator/dot searches to the new builtins. Edge behavior for empty/trailing/root/UNC/mixed-separator paths preserved.
+- `tests/libraries/text.nife`, `tests/cases/reverse_scan.nife`, `tests/run_tests.py`: add exact edge-path checks, exhaustive range oracle for both helpers (same bytes, masked args, NUL/non-ASCII boundaries), and a Linux page-guard probe across page-edge string offsets and multi-block scans. `RELEASE_GUIDE.md` added for versioned release procedure.
+
+## Next targets (pass 53)
+
+Evaluate native large-path Base64/Hex encode/decode kernels or native CSV count/field scanners (both preserve existing small paths, validation order, exact destinations and bounds), then canonical loop bounds-check elimination or length caching in codegen and broader allocator/media reuse. Record rejected experiments and keep publishing each accepted batch to both branches.

@@ -88,7 +88,7 @@ Example medians on the development x86-64 Linux machine (Release build, `0328cf6
 | 50k `DateTime` round trips (11 runs after 3 warmups; `9c667d3`: 11.088 ms) | 25.704 ms | 2.12 ms | -92% |
 | 16x `Text.Trim` on 3x1 MiB mixed whitespace (pass-49 baseline) | 76.92 ms | 29.19 ms | -62% |
 | 200k mixed 16/32/64-bit endian ops | 30.69 ms | 8.95 ms | -71% |
-| 100k long path operations | 729.52 ms | 22.25 ms | -97% |
+| 100k long path operations | 729.52 ms | 18.34 ms | -97.5% |
 | 10x string/number JSON validation | 63.67 ms | 4.32 ms | -93% |
 | JSON key lookup (`TryGetValidBytes`, pass-45 baseline) | 14.97 ms | 8.84 ms | -41% |
 | 200x URL encode + decode of 2 KiB | 19.37 ms | 3.81 ms | -80% |
@@ -124,7 +124,7 @@ Compile times for small programs stay around 1-2 ms. Static ELF runtime state is
 
 ## Install and packages
 
-The public release is **0.5.0**. For the library catalog and commands below, build from this checkout. The [packaging scripts](packaging/README.md) write local **0.6.0** artifacts under the ignored `dist/` directory; they do not publish a release or upload to AUR.
+This checkout and the [packaging scripts](packaging/README.md) target **0.6.0**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.6.0** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
 
 | Format | Build / artifact |
 | --- | --- |

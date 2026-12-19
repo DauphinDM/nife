@@ -564,4 +564,11 @@ void Assembler::bsfRr(Reg dst, Reg src) {
     u8(0xBC);
     modrmReg(regNum(dst), regNum(src));
 }
+
+void Assembler::bsrRr(Reg dst, Reg src) {
+    rex(false, (static_cast<unsigned>(dst) & 8) != 0, false, (static_cast<unsigned>(src) & 8) != 0);
+    u8(0x0F);
+    u8(0xBD);
+    modrmReg(regNum(dst), regNum(src));
+}
 }

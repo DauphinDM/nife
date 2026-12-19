@@ -1,9 +1,9 @@
 # Packaging and installation
 
-The root `VERSION` file sets the local development version to `0.6.0`.
-**This build is unpublished.** Build it from the repository root rather than
-using the [published 0.5.0 source archive](https://github.com/DauphinDM/nife/releases/download/v0.5.0/nife-0.5.0.tar.gz)
-or existing package indexes.
+The root `VERSION` file sets the version to `0.6.0`.
+Published artifacts and source archives for each tagged version are listed on
+the [GitHub releases page](https://github.com/DauphinDM/nife/releases).
+Build from a checkout when testing changes not yet tagged.
 
 ## Local builds
 

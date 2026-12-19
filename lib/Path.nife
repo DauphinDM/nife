@@ -3,24 +3,6 @@ using std;
 
 public bool IsSeparator(i32 c) => c == 47 || c == 92;
 
-private bool HasDriveBytes(in buffer path, i32 length) {
-    if (length < 2 || path[1] != 58) { return false; }
-    i32 letter = path[0] | 32;
-    return letter >= 97 && letter <= 122;
-}
-
-private bool IsAbsoluteBytes(in buffer path, i32 length) {
-    i32 start = HasDriveBytes(in path, length) ? 2 : 0;
-    return length > start && IsSeparator(path[start]);
-}
-
-private i32 FileNameStartBytes(in buffer path, i32 length) {
-    i32 start = HasDriveBytes(in path, length) ? 2 : 0;
-    mut i32 pos = length;
-    while (pos > start && !IsSeparator(path[pos - 1])) { pos -= 1; }
-    return pos;
-}
-
 public bool HasDrive(str path) {
     if (Str.Length(path) < 2 || path[1] != 58) { return false; }
     i32 letter = path[0] | 32;
@@ -29,34 +11,50 @@ public bool HasDrive(str path) {
 
 public bool IsAbsolute(str path) {
     i32 length = Str.Length(path);
-    i32 start = HasDrive(path) ? 2 : 0;
+    mut i32 start = 0;
+    if (length >= 2 && path[1] == 58) {
+        i32 letter = path[0] | 32;
+        if (letter >= 97 && letter <= 122) { start = 2; }
+    }
     return length > start && IsSeparator(path[start]);
 }
 
 public i32 FileNameStart(str path) {
-    buffer bytes = Str.ToBuffer(path);
-    return FileNameStartBytes(in bytes, Buffer.Length(in bytes));
+    i32 length = Str.Length(path);
+    mut i32 start = 0;
+    if (length >= 2 && path[1] == 58) {
+        i32 letter = path[0] | 32;
+        if (letter >= 97 && letter <= 122) { start = 2; }
+    }
+    i32 separator = Str.LastByte(path, start, length, 47, 92);
+    return separator >= 0 ? separator + 1 : start;
 }
 
 public i32 DirectoryLength(str path) {
-    buffer bytes = Str.ToBuffer(path);
-    i32 length = Buffer.Length(in bytes);
-    mut i32 root = HasDriveBytes(in bytes, length) ? 2 : 0;
-    if (IsAbsoluteBytes(in bytes, length)) { root += 1; }
-    mut i32 end = FileNameStartBytes(in bytes, length);
-    while (end > root && IsSeparator(bytes[end - 1])) { end -= 1; }
-    return end;
+    i32 length = Str.Length(path);
+    mut i32 driveStart = 0;
+    if (length >= 2 && path[1] == 58) {
+        i32 letter = path[0] | 32;
+        if (letter >= 97 && letter <= 122) { driveStart = 2; }
+    }
+    mut i32 root = driveStart;
+    if (length > driveStart && IsSeparator(path[driveStart])) { root = driveStart + 1; }
+    i32 separator = Str.LastByte(path, driveStart, length, 47, 92);
+    i32 fileNameStart = separator >= 0 ? separator + 1 : driveStart;
+    i32 last = Str.LastNotByte(path, root, fileNameStart, 47, 92);
+    return last >= 0 ? last + 1 : root;
 }
 
 public i32 ExtensionStart(str path) {
-    buffer bytes = Str.ToBuffer(path);
-    i32 length = Buffer.Length(in bytes);
-    i32 start = FileNameStartBytes(in bytes, length);
-    if (length == start || bytes[length - 1] == 46) { return -1; }
-    mut i32 pos = length - 1;
-    while (pos - start > 1) {
-        pos -= 1;
-        if (bytes[pos] == 46) { return pos; }
+    i32 length = Str.Length(path);
+    mut i32 driveStart = 0;
+    if (length >= 2 && path[1] == 58) {
+        i32 letter = path[0] | 32;
+        if (letter >= 97 && letter <= 122) { driveStart = 2; }
     }
-    return -1;
+    i32 separator = Str.LastByte(path, driveStart, length, 47, 92);
+    i32 start = separator >= 0 ? separator + 1 : driveStart;
+    if (length == start || path[length - 1] == 46) { return -1; }
+    if (start + 1 >= length - 1) { return -1; }
+    return Str.LastByte(path, start + 1, length - 1, 46, 46);
 }

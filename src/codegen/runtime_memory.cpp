@@ -283,6 +283,104 @@ void scanString(x64::Assembler& a, Target target, bool byteAt) {
     a.ret();
 }
 
+void reverseScanString(x64::Assembler& a, Target target, bool notByte) {
+    const auto loop = a.newLabel();
+    const auto tail = a.newLabel();
+    const auto nextBlock = a.newLabel();
+    const auto foundTail = a.newLabel();
+    const auto notFound = a.newLabel();
+    const auto done = a.newLabel();
+    if (target == Target::WindowsX64) a.movLoad(R10, RSP, 40, true);
+    else a.movRr(R10, argReg(target, 4), true);
+    enterFrame(a, target == Target::WindowsX64 ? 80 : 48);
+    a.movStore(argReg(target, 0), RBP, -8, true);
+    a.movsxd(RAX, argReg(target, 1));
+    a.movStore(RAX, RBP, -16, true);
+    a.movsxd(RAX, argReg(target, 2));
+    a.movStore(RAX, RBP, -24, true);
+    a.movRr(RAX, argReg(target, 3), false);
+    a.andImm(RAX, 255, false);
+    a.movStore(RAX, RBP, -32, true);
+    a.andImm(R10, 255, false);
+    a.movStore(R10, RBP, -40, true);
+    a.movLoad(argReg(target, 0), RBP, -8, true);
+    a.callSymbol("$Str.Length");
+    a.movLoad(R8, RBP, -16, true);
+    a.movLoad(R9, RBP, -24, true);
+    a.testRr(R8, true);
+    a.jccLabel(Cond::L, notFound);
+    a.cmpRr(R9, R8, true);
+    a.jccLabel(Cond::L, notFound);
+    a.movsxd(RAX, RAX);
+    a.cmpRr(R9, RAX, true);
+    a.jccLabel(Cond::G, notFound);
+    a.cmpRr(R8, R9, true);
+    a.jccLabel(Cond::E, notFound);
+    a.movRr(R11, R9, true);
+    a.subRr(R11, R8, true);
+    a.movLoad(R10, RBP, -8, true);
+    a.movLoad(RCX, RBP, -32, true);
+    a.movLoad(R8, RBP, -40, true);
+    a.movRr(RAX, RCX, false);
+    a.imulImm(RAX, RAX, 0x01010101, false);
+    a.movdXmm(RAX, 1);
+    a.pshufdXmm(1, 1, 0);
+    a.movRr(RAX, R8, false);
+    a.imulImm(RAX, RAX, 0x01010101, false);
+    a.movdXmm(RAX, 2);
+    a.pshufdXmm(2, 2, 0);
+    a.bind(loop);
+    a.cmpImm(R11, 16, true);
+    a.jccLabel(Cond::L, tail);
+    a.movRr(RDX, R10, true);
+    a.addRr(RDX, R9, true);
+    a.subImm(RDX, 16, true);
+    a.movdquXmmLoad(0, RDX);
+    a.movdqaXmm(3, 0);
+    a.pcmpeqbXmm(3, 1);
+    a.pcmpeqbXmm(0, 2);
+    a.porXmm(3, 0);
+    a.pmovmskb(RAX, 3);
+    if (notByte) a.xorEaxImm32(0xFFFF);
+    a.testRr(RAX, false);
+    a.jzLabel(nextBlock);
+    a.bsrRr(RAX, RAX);
+    a.addRr(RAX, R9, true);
+    a.subImm(RAX, 16, true);
+    a.jmpLabel(done);
+    a.bind(nextBlock);
+    a.subImm(R9, 16, true);
+    a.subImm(R11, 16, true);
+    a.jmpLabel(loop);
+    a.bind(tail);
+    a.testRr(R11, true);
+    a.jzLabel(notFound);
+    a.subImm(R9, 1, true);
+    a.subImm(R11, 1, true);
+    a.movRr(RDX, R10, true);
+    a.addRr(RDX, R9, true);
+    a.movLoad8(RAX, RDX, 0);
+    if (notByte) {
+        a.cmpRr(RAX, RCX, false);
+        a.jccLabel(Cond::E, tail);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::NE, foundTail);
+    } else {
+        a.cmpRr(RAX, RCX, false);
+        a.jccLabel(Cond::E, foundTail);
+        a.cmpRr(RAX, R8, false);
+        a.jccLabel(Cond::E, foundTail);
+    }
+    a.jmpLabel(tail);
+    a.bind(foundTail);
+    a.movRr(RAX, R9, true);
+    a.jmpLabel(done);
+    a.bind(notFound);
+    a.movRi(RAX, 0xFFFFFFFFULL, false);
+    a.bind(done);
+    leaveFrame(a);
+}
+
 void stringToBuffer(x64::Assembler& a, Target target) {
     const auto arg = argReg(target, 0);
     const auto invalid = a.newLabel();
@@ -1674,6 +1772,8 @@ bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool 
         a.ret();
     } else if (symbol == "$Str.Length" || symbol == "$Str.ByteAt") {
         scanString(a, target, symbol == "$Str.ByteAt");
+    } else if (symbol == "$Str.LastByte" || symbol == "$Str.LastNotByte") {
+        reverseScanString(a, target, symbol == "$Str.LastNotByte");
     } else if (symbol == "$Str.ToBuffer") {
         stringToBuffer(a, target);
     } else if (symbol == "$Str.StartsWith") {
