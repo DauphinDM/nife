@@ -862,3 +862,24 @@ Pass 31 changes:
 - Optimize the Adler-32 16-byte inner loop with independent accumulators or a weighted byte-sum formula to shorten the serial `a`/`b` dependency chain (`adler` ~18.4 ms).
 - Investigate `Csv` unquoted field span scanning/copy and SSE2 delimiter scanning helpers for `Csv`/`strlen` residual costs.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 32 results (single-read CSV field scanning)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `csv` (200k CountBytes + FieldBytes on a 56-byte row) | 1143.731 ms | 61.526 ms | -94.6% |
+
+Pass 32 changes:
+
+- `lib/Csv.nife`: `CountBytes` and `Parse` now read the field-start byte once and carry the current byte through the unquoted loop instead of re-reading `row[i]` for the outer quote test, inner special-byte checks, and post-field comma check. Empty rows, empty/trailing fields, quoted doubled quotes, quoted newlines, capacity errors, and field-count overflow checks keep their original results; the field-index write check remains inside the loop.
+- `tests/libraries/formats.nife`: added CSV checks for an empty leading field, field 2 (`end`), a trailing empty field, field index past the end, and a quoted field with a doubled quote.
+- `README.md`, `lib/README.md`, `tests/README.md`: documented the single-read CSV loops, extra field checks, and updated benchmark numbers.
+- Verified `formats` and `binary` library tests on Linux and Windows under Wine. Same-compiler before/after on the `csv` fixture measured ~76.1 → ~62.0 ms (-18.5%); fresh `bench.py` baseline/current: 1143.73 → 61.53 ms (-94.6%).
+
+## Next targets (pass 33)
+
+- Test a 32-byte serial unroll for `Adler32` (the weighted 16-byte formula prototype was slower at ~20.5 ms vs ~18.4 ms and was rejected).
+- Evaluate remaining `Graphics`/`Ppm`/`Wav` and example hot paths; consider compiler bounds-check elimination for guarded `row[i]` reads.
+- Continue benchmark, full tests, package, review, publish.

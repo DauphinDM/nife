@@ -65,6 +65,11 @@ public i32 Main() {
     size = Csv.Field(row, 1, ref data);
     if (!Same(in data, size, "a,\"b\"\nc")) { return 10; }
     if (Csv.Field(row, 3, ref data) != 0 || Csv.Field(row, 4, ref data) != -1) { return 11; }
+    if (Csv.Field(row, 0, ref data) != 0) { return 62; }
+    size = Csv.Field(row, 2, ref data);
+    if (!Same(in data, size, "end")) { return 63; }
+    if (Csv.Field("a,b,", 2, ref data) != 0 || Csv.Field("a,b,", 3, ref data) != -1) { return 64; }
+    if (Csv.Field("\"a\"\"b\",c", 0, ref data) != 3 || !Same(in data, 3, "a\"b")) { return 65; }
     if (Csv.Count("\"x\"x") != -1 || Csv.Count("a\"") != -1 || Csv.Count("a\nb") != -1) { return 12; }
     if (Csv.Field("ok,\"oops", 0, ref data) != -1 || Csv.Field(row, 1, ref tiny) != -1) { return 13; }
     buffer record = Str.ToBuffer(row);
