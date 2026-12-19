@@ -546,3 +546,29 @@ Pass 18 changes:
 - Explore SSE2 `Str.Find`/first-byte scanning and page-safe SSE2 `Buffer.Compare` for large buffers.
 - Investigate `Graphics.SetPixel` validation overhead in example loops and `Console` integer formatting throughput.
 - Continue benchmark, full tests, package, review, publish.
+
+## Pass 19 results (grouped large codec decode and JSON word literals)
+
+Medians of 5 runs after 1 warmup; baseline is `0328cf6` with its bundled libraries. Outputs matched baseline byte-for-byte.
+
+| Case | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| `base64` (3 MiB encode + 3 decodes, grouped map path) | 355.917 ms | 47.776 ms | -87% |
+| `hex` (2 MiB encode + 3 decodes, grouped map path) | 221.479 ms | 40.376 ms | -82% |
+| `jsonlit` (100k true/null literals x20 validation) | 194.281 ms | 28.464 ms | -85% |
+
+Pass 19 changes:
+
+- `lib/Base64.nife`: large `TryDecode` inputs (over 64 characters) now read 4 input characters with `Buffer.Read32` in both the validation pass and the 4-character decode loop, extracting masked bytes before map lookups; tail length/padding handling and pre-write validation remain unchanged.
+- `lib/Hex.nife`: large `TryDecode` inputs now validate 4 characters per 32-bit read and decode 8 characters (two 32-bit reads) into one 4-byte `Buffer.Write32`, with the existing pair loop handling the tail; destination-unchanged-on-failure is preserved by the full validation pass.
+- `lib/Json.nife`: `Value` matches `true`/`null` with one 32-bit read and `false` with one 32-bit read of `"alse"` plus the final byte, replacing per-byte bounds-checked comparisons while preserving short-input rejection. The `jsonlit` fixture exercises true/null; the false-literal branch is covered by the valid mixed-value document in `tests/libraries/formats.nife`.
+- `lib/README.md`, `README.md`, `tests/README.md`: documented grouped decode reads and word-wise literal validation.
+- `tests/libraries/binary.nife`: added an 80-character map-path Hex input with an invalid character inside an early 4-byte group into a 40-byte destination that satisfies the capacity guard, verifying grouped validation rejection and unchanged destination.
+- Verified `binary` and `formats` library tests on Linux and Windows under Wine.
+
+## Next targets (pass 20)
+
+- Optimize `Csv.CountBytes`/`FieldBytes` scan loops (grouped byte checks or reusable buffer scanning).
+- Investigate SSE2 `Str.Find`/first-byte scanning and `Buffer.Compare` for large buffers.
+- Reduce `Graphics.SetPixel` validation overhead in example loops; investigate console integer formatting throughput.
+- Continue benchmark, full tests, package, review, publish.

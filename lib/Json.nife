@@ -97,20 +97,19 @@ private i32 Value(in buffer text, i32 start, i32 n, i32 depth) {
     i32 c = text[start];
     if (c == 34) { return StringEnd(in text, start, n); }
     if (c == 116) {
-        if (n - start >= 4 && text[start + 1] == 114 && text[start + 2] == 117 && text[start + 3] == 101) {
+        if (n - start >= 4 && Buffer.Read32(in text, start) == 0x65757274) {
             return start + 4;
         }
         return -1;
     }
     if (c == 102) {
-        if (n - start >= 5 && text[start + 1] == 97 && text[start + 2] == 108 &&
-            text[start + 3] == 115 && text[start + 4] == 101) {
+        if (n - start >= 5 && Buffer.Read32(in text, start + 1) == 0x65736C61 && text[start + 4] == 101) {
             return start + 5;
         }
         return -1;
     }
     if (c == 110) {
-        if (n - start >= 4 && text[start + 1] == 117 && text[start + 2] == 108 && text[start + 3] == 108) {
+        if (n - start >= 4 && Buffer.Read32(in text, start) == 0x6C6C756E) {
             return start + 4;
         }
         return -1;

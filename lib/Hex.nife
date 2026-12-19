@@ -64,12 +64,29 @@ public i32 TryDecode(in buffer text, ref buffer dest) {
         k += 1;
     }
     mut i32 i = 0;
+    while (i + 4 <= length) {
+        i32 w = Buffer.Read32(in text, i);
+        if (map[w & 255] == 0 || map[(w >> 8) & 255] == 0 ||
+            map[(w >> 16) & 255] == 0 || map[(w >> 24) & 255] == 0) { return -1; }
+        i += 4;
+    }
     while (i < length) {
         if (map[text[i]] == 0) { return -1; }
         i += 1;
     }
     i = 0;
     mut i32 j = 0;
+    while (i + 8 <= length) {
+        i32 w0 = Buffer.Read32(in text, i);
+        i32 w1 = Buffer.Read32(in text, i + 4);
+        i32 b0 = ((map[w0 & 255] - 1) << 4) | (map[(w0 >> 8) & 255] - 1);
+        i32 b1 = ((map[(w0 >> 16) & 255] - 1) << 4) | (map[(w0 >> 24) & 255] - 1);
+        i32 b2 = ((map[w1 & 255] - 1) << 4) | (map[(w1 >> 8) & 255] - 1);
+        i32 b3 = ((map[(w1 >> 16) & 255] - 1) << 4) | (map[(w1 >> 24) & 255] - 1);
+        Buffer.Write32(ref dest, j, b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
+        i += 8;
+        j += 4;
+    }
     while (i < length) {
         i32 high = map[text[i]] - 1;
         i32 low = map[text[i + 1]] - 1;

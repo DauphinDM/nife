@@ -8,6 +8,6 @@ pkgbase = nife
 	makedepends = cmake
 	depends = gcc-libs
 	source = nife-0.6.0.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.6.0/nife-0.6.0.tar.gz
-	sha256sums = 420d6041e4dfe25160d6da91a26d18b73425838a629f3c3d8e67edb0067143c1
+	sha256sums = 319de6f2eabab0c0230a7a8022c5e9a0034164f92a3171395cadc8166c50d40a
 
 pkgname = nife

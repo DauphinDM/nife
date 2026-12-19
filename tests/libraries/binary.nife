@@ -290,5 +290,9 @@ public i32 Main() {
     longBase64Dest[0] = 81;
     if (Base64.TryDecode(in longBase64Invalid, ref longBase64Dest) != -1 || longBase64Dest[0] != 81) { return 55; }
     if (!Base64Roundtrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS") || !Base64Roundtrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST")) { return 56; }
+    buffer longHexBadGroup = Bytes.FromString("0011z233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011223344556677");
+    mut buffer longHexDest = Buffer.New(40);
+    longHexDest[0] = 81;
+    if (Hex.TryDecode(in longHexBadGroup, ref longHexDest) != -1 || longHexDest[0] != 81) { return 57; }
     return 0;
 }
