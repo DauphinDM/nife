@@ -1,0 +1,29 @@
+using std;
+
+public i32 Main() {
+    mut u32 total = 0;
+    mut i32 frame = 0;
+    while (frame < 50000) {
+        mut i32 block = 0;
+        while (block < 8) {
+            i32 size = 32 + ((block & 7) << 3);
+            mut buffer scratch = Buffer.New(size);
+            mut i32 i = 0;
+            while (i < size) {
+                Buffer.WriteByte(ref scratch, i, (frame * 31 + block * 17 + i * 7 + 3) & 255);
+                i += 1;
+            }
+            mut u32 blockSum = 0;
+            i = 0;
+            while (i < size) {
+                blockSum += Buffer.ReadByte(in scratch, i) as u32;
+                i += 1;
+            }
+            total = total * 33 + blockSum + (size as u32);
+            block += 1;
+        }
+        frame += 1;
+    }
+    Console.WriteLine(total);
+    return 0;
+}

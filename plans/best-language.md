@@ -1,0 +1,45 @@
+# Goal: make Nife the best native application language
+
+## Standard
+
+Nife does not claim to be best until measurable scoreboards show it beating Rust, C, C++, and C# in Nife's target domains: native CLI tools, codecs/media, desktop applications, game/engine plugins, and native services.
+
+"Best" means winning on the axes users actually feel:
+
+1. **Compile speed and iteration** — fastest full rebuilds and smallest compiler binary; currently ~70x faster than `rustc -O`.
+2. **Binary size and startup** — smallest standalone native output and fastest cold start; currently hundreds of times smaller than default Rust.
+3. **Runtime performance** — win the full head-to-head Rust suite on geomean, not just codecs; close `fib`, vector-loop, and memory-copy gaps with general optimizations only.
+4. **Memory and safety** — deterministic no-GC ownership, borrow/move correctness, zeroed buffers, bounds checks, no hidden runtime, safe FFI boundary.
+5. **Language completeness** — generics, traits/interfaces, classes/refcount, owned fields/RAII, arrays/slices, closures, `Option`/`Result`, exhaustive pattern matching (payload enums/bindings/match expressions), methods, enums, full modules.
+6. **Tooling** — package manager/registry, build/run/test/bundle, formatter, linter, LSP, debugger, stack traces/DWARF, profiler, docs generator, test framework.
+7. **Platform and interop** — native Linux and Windows verification, C ABI both directions, shared libraries, OS/network/threading/process APIs, WebFrame OS-WebView desktop stack, native widgets fallback.
+8. **Standard library and ecosystem** — batteries included for JSON, codecs, compression, TLS/crypto, HTTP, SQLite, regex, XML/YAML/TOML, logging, CLI, GUI, audio/graphics; real applications and third-party packages.
+9. **Developer experience** — clear diagnostics, fast tests, stable syntax/semantics, readable docs, low ceremony, C#-like ergonomics without lifetime annotation friction.
+
+## Scoreboard gates
+
+Every milestone updates `tests/rust_parity.py`, `tests/bench.py`, packaging checks, and docs. No "better than X" claim without:
+
+- exact output/artifact parity on all benchmark fixtures;
+- reproducible paired medians vs `rustc -O` (and comparable C/C++/C# baselines where relevant);
+- full CTest, `run_tests.py`, applications, C interop, and Linux/Wine checks;
+- fresh compile-time and binary-size totals;
+- review findings fixed;
+- honest remaining-gap list.
+
+## Execution order
+
+1. **Finish M3.3** payload enums, binding patterns, match expressions; land tests/review/docs.
+2. **Land pass 73** vector loop hoist/end precompute, pre-prologue early-return fast path, fair `bytescopy` oracle; flip Rust runtime geomean and document residual gaps.
+3. **Generics G1/G2** per `plans/generics.md`, then traits/interfaces/impl, arrays/slices, closures/delegates, error types, classes/refcount, owned fields/RAII.
+4. **Backend**: optimizing IR/register allocator, loop/branch/vectorization depth, debug symbols/backtraces, sanitizer/fuzz harness; no benchmark-specific hacks or semantic shortcuts.
+5. **Platform/runtime**: native Windows CI/hardware validation, complete C ABI, threading/network/process/filesystem APIs, WebFrame phase 1-2, GUI/widget path.
+6. **Tooling/ecosystem**: package manager/registry, formatter/linter/LSP/debugger, docs generator, framework/library breadth, real app ports and third-party packages.
+7. **Hardening**: long-run fuzzing, compatibility corpus, security audit, license clarity, release discipline without moving published tags; AUR publish remains on hold until credentials exist.
+
+## Guardrails
+
+- Prefer general compiler/runtime/library mechanisms over fixture-specific shortcuts.
+- Keep only benchmark-proven wins; record rejected prototypes with measurements.
+- Preserve outputs, ABI, bounds-failure status `101`, zero-init contract, and published tags.
+- Be honest about native Windows (Wine-only locally) and ecosystem maturity until proven otherwise.

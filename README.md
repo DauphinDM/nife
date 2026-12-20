@@ -10,7 +10,7 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
 
-This checkout builds **0.8.0** for local development. It includes 42 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
+This checkout builds **0.8.0** for local development. It includes 43 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
 
 ## Examples
 
@@ -159,7 +159,7 @@ The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; 
 
 ### Selecting libraries
 
-Full Linux installs and the portable Windows ZIP include all 42 modules. For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
+Full Linux installs and the portable Windows ZIP include all 43 modules. For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
 
 ```sh
 cmake --install build --prefix "$PWD/build/minimal" --component compiler
