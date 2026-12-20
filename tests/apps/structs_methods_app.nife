@@ -1,0 +1,126 @@
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => this.X + this.Y;
+    public mut void Shift(i32 dx) { X = X + dx; Y = Y + dx; }
+    public mut void Grow(ref Point other, i32 d) {
+        other.Shift(d);
+        this.Shift(d);
+    }
+}
+
+public struct Accum {
+    public i32 Total;
+    public mut void Add(i32 v) { Total = Total + v; }
+    public mut i32 SumLoop(i32 n) {
+        mut i32 i = 0;
+        while (i < n) {
+            this.Add(i);
+            i = i + 1;
+        }
+        return Total;
+    }
+}
+
+public struct Reader {
+    public i32 Offset;
+    public i32 Read(in buffer data) => Buffer.ReadByte(in data, Offset);
+    public i32 ReadAt(in buffer data, i32 index) => Buffer.ReadByte(in data, Offset + index);
+    public i32 LoopOffset(in buffer data) {
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < 2) {
+            total = total + Buffer.ReadByte(in data, Offset + i);
+            i = i + 1;
+        }
+        return total;
+    }
+    public i32 SumLocal() {
+        mut buffer four = Buffer.New(4);
+        four[0] = 1; four[1] = 2; four[2] = 3; four[3] = 4;
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < 4) {
+            total = total + Buffer.ReadByte(in four, i);
+            i = i + 1;
+        }
+        return total;
+    }
+}
+
+public struct Probe { public u64 Ptr; public i32 Value; public str Label; }
+public struct Owner {
+    public i32 Value;
+    public Probe AllocLocal() {
+        mut buffer temp = Buffer.New(64);
+        temp[0] = 9;
+        return Probe(Buffer.Pointer(in temp), temp[0], "app-local");
+    }
+    public mut void WriteBuffer(ref buffer data, i32 index, i32 value) {
+        data[index] = value;
+        Value = Value + 1;
+    }
+}
+
+public struct Holder { public Point Min; public i32 Tag; public i32 Total() => Min.Sum() + Tag; }
+
+export i32 ExportedMethod(i32 seed) {
+    mut Accum a = Accum(seed);
+    a.Add(5);
+    return a.SumLoop(4) + a.Total;
+}
+
+private i32 RunNormal() {
+    Point p = Point(3, 4);
+    if (p.Sum() != 7) { return 1; }
+    mut Point m = Point(2, 5);
+    m.Shift(3);
+    if (m.X != 5 || m.Y != 8 || m.Sum() != 13) { return 2; }
+    mut Point other = Point(1, 1);
+    m.Grow(ref other, 2);
+    if (other.X != 3 || other.Y != 3 || m.X != 7 || m.Y != 10) { return 3; }
+    mut Holder h = Holder(Point(4, 6), 10);
+    h.Min.Shift(1);
+    if (h.Min.X != 5 || h.Min.Y != 7 || h.Total() != 22) { return 4; }
+    mut Accum acc = Accum(0);
+    if (acc.SumLoop(10) != 45 || acc.Total != 45) { return 5; }
+    mut buffer data = Buffer.New(8);
+    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40;
+    Reader r = Reader(1);
+    if (r.Read(in data) != 20 || r.ReadAt(in data, 2) != 40) { return 6; }
+    if (r.LoopOffset(in data) != 50 || r.SumLocal() != 10) { return 7; }
+    mut Owner owner = Owner(5);
+    Probe probe = owner.AllocLocal();
+    if (probe.Value != 9 || probe.Ptr == 0 || probe.Label != "app-local") { return 8; }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != probe.Ptr || reused[0] != 0) { return 9; }
+    reused[0] = 77;
+    owner.WriteBuffer(ref data, 2, 55);
+    if (data[2] != 55 || owner.Value != 6) { return 10; }
+    if (reused[0] != 77 || probe.Label != "app-local") { return 11; }
+    if (ExportedMethod(7) != 36) { return 12; }
+    return 0;
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    if (op == "bounds-method") {
+        mut buffer small = Buffer.New(4);
+        small[0] = 1;
+        Reader r = Reader(9);
+        return r.Read(in small);
+    }
+    if (op == "bounds-method-param") {
+        mut buffer small = Buffer.New(4);
+        Reader r = Reader(3);
+        return r.ReadAt(in small, 1);
+    }
+    if (op == "bounds-loop-method") {
+        mut buffer small = Buffer.New(4);
+        Reader r = Reader(3);
+        return r.LoopOffset(in small);
+    }
+    return RunNormal();
+}

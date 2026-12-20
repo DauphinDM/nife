@@ -1,0 +1,264 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+
+    public i32 Sum() => this.X + this.Y;
+    public i32 SumImplicit() => X + Y;
+    public i32 First() { return X; }
+    public mut void Shift(i32 dx) {
+        this.X = this.X + dx;
+        Y = Y + dx;
+    }
+    public mut void Reset(i32 v) { this = Point(v, v); }
+    public mut Point Bump(Point other, i32 d) =>
+        Point(X + other.X + d, Y + other.Y + d);
+    public Point CopyThis() => this;
+    public mut void Grow(ref Point other, i32 d) {
+        other.Shift(d);
+        this.Shift(d);
+    }
+    public i32 AddIn(in Point other) => this.Sum() + other.Sum();
+    public mut void SetX(i32 v) { X = v; }
+    public i32 ViaFree() => SumFree(in this);
+    public Point Lift() => LiftFree(this);
+}
+
+public struct ShadowBox {
+    public i32 Value;
+    public i32 Add(i32 Value) => Value + 1;
+    public i32 Local() {
+        i32 Value = 200;
+        return Value + this.Value;
+    }
+    public mut void Set(i32 Value) { this.Value = Value; }
+    public mut void SetImplicit(i32 next) { Value = next; }
+    public i32 ExplicitMix(i32 Value) => this.Add(Value) + this.Value;
+}
+
+public struct Inner { public i32 X; public i32 GetX() => X; public mut void AddX(i32 d) { X = X + d; } }
+public struct Outer {
+    public i32 Y;
+    public Inner Min;
+    public Inner Inner;
+    public i32 Sum() => Min.GetX() + this.Y;
+    public i32 SumNested() => this.Min.GetX() + Y;
+    public i32 SumImplicitField() => Inner.GetX() + Y;
+    public mut void BumpInner(i32 d) { this.Min.AddX(d); }
+}
+public struct Rect {
+    public Point Min;
+    public Point Max;
+    public i32 Width() => Max.X - Min.X;
+    public mut void MoveMin(i32 dx, i32 dy) { Min.Shift(dx); Min.Shift(dy); }
+}
+
+public struct Vec3 {
+    public i32 X;
+    public i32 Y;
+    public i32 Z;
+    public Vec3 Add(Vec3 o) => Vec3(X + o.X, Y + o.Y, Z + o.Z);
+    public i32 Sum() => X + Y + Z;
+    public i32 SumWith(in Vec3 o) => this.Sum() + o.Sum();
+    public mut void ReplaceFrom(ref Vec3 o) { o = Vec3(X + 1, Y + 2, Z + 3); }
+    public mut void Scale(i32 k) { X = X * k; Y = Y * k; Z = Z * k; }
+}
+
+public struct MathBox {
+    public i32 Seed;
+    public i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    public i32 FactPlus(i32 n) => n <= 1 ? Seed : n + this.FactPlus(n - 1);
+    public bool Even(i32 n) { if (n == 0) { return true; } return this.Odd(n - 1); }
+    private bool Odd(i32 n) { if (n == 0) { return false; } return this.Even(n - 1); }
+}
+
+public struct Labeled {
+    public i32 Id;
+    public str Text;
+    public i32 TextLen() => Str.Length(Text);
+    public str GetText() => Text;
+    public Labeled Copy() => this;
+    public mut void SetText(str t) { Text = t; }
+    public mut void SetId(i32 v) { Id = v; }
+}
+
+public struct BufProbe { public u64 Ptr; public i32 Value; public str Label; }
+public struct BufOwner {
+    public i32 Value;
+    public BufProbe MakeProbe() {
+        mut buffer temp = Buffer.New(64);
+        temp[0] = 9;
+        return BufProbe(Buffer.Pointer(in temp), temp[0], "method-local");
+    }
+    public i32 UseBuffer(in buffer data, i32 index) => Buffer.ReadByte(in data, index) + Value;
+    public mut void WriteBuffer(ref buffer data, i32 index, i32 value) {
+        data[index] = value;
+        Value = Value + 1;
+    }
+    public i32 ScopedDrop() {
+        mut i32 total = 0;
+        {
+            mut buffer local = Buffer.New(48);
+            local[0] = 7;
+            total = total + local[0];
+        }
+        mut buffer reuse = Buffer.New(48);
+        if (reuse[0] != 0) { return -1; }
+        return total;
+    }
+    public i32 LocalLoopRead() {
+        mut buffer four = Buffer.New(4);
+        four[0] = 1; four[1] = 2; four[2] = 3; four[3] = 4;
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < 4) {
+            total = total + Buffer.ReadByte(in four, i);
+            i = i + 1;
+        }
+        return total;
+    }
+}
+
+public struct Accum {
+    public i32 Total;
+    public mut void Add(i32 v) { Total = Total + v; }
+    public mut i32 SumLoop(i32 n) {
+        mut i32 i = 0;
+        while (i < n) {
+            this.Add(i);
+            i = i + 1;
+        }
+        return Total;
+    }
+}
+
+public struct Reader {
+    public i32 Offset;
+    public i32 Read(in buffer data) => Buffer.ReadByte(in data, Offset);
+    public i32 ReadLoop(in buffer data, i32 len) {
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < len) {
+            total = total + Buffer.ReadByte(in data, Offset + i);
+            i = i + 1;
+        }
+        return total;
+    }
+}
+
+private i32 SumFree(in Point p) => p.X + p.Y;
+private Point LiftFree(Point p) => Point(p.X + 1, p.Y + 2);
+
+private i32 ReadViaIn(in Point p) => p.Sum();
+private i32 ReadViaRef(ref Point p) => p.Sum() + p.SumImplicit();
+private void ShiftViaRef(ref Point p, i32 d) { p.Shift(d); }
+
+public struct PairBox { public Point P; public i32 Tag; }
+
+public i32 Main() {
+    Point p = Point(3, 4);
+    if (p.Sum() != 7) { return 1; }
+    if (p.SumImplicit() != 7) { return 2; }
+    if (p.First() != 3) { return 3; }
+    mut Point m = Point(2, 5);
+    if (m.Sum() != 7) { return 4; }
+    m.Shift(3);
+    if (m.X != 5 || m.Y != 8) { return 5; }
+    m.Reset(9);
+    if (m.X != 9 || m.Y != 9) { return 6; }
+    mut Point q = m.Bump(Point(1, 2), 4);
+    if (q.X != 14 || q.Y != 15 || m.X != 9 || m.Y != 9) { return 7; }
+    Point copy = p.CopyThis();
+    if (copy.X != 3 || copy.Y != 4) { return 8; }
+    mut Point r = Point(1, 1);
+    q.Grow(ref r, 2);
+    if (r.X != 3 || r.Y != 3) { return 9; }
+    if (q.X != 16 || q.Y != 17 || q.AddIn(in p) != 33 + 7) { return 10; }
+    q.SetX(77);
+    if (q.X != 77 || q.Y != 17) { return 11; }
+
+    mut ShadowBox s = ShadowBox(10);
+    if (s.Add(5) != 6) { return 12; }
+    if (s.Local() != 210) { return 13; }
+    s.Set(40);
+    if (s.Value != 40) { return 14; }
+    s.SetImplicit(55);
+    if (s.Value != 55) { return 15; }
+    if (s.ExplicitMix(7) != 8 + 55) { return 16; }
+
+    Outer o = Outer(100, Inner(23), Inner(11));
+    if (o.Sum() != 123 || o.SumNested() != 123 || o.SumImplicitField() != 111) { return 17; }
+    mut Outer mo = Outer(5, Inner(8), Inner(6));
+    mo.BumpInner(4);
+    if (mo.Min.X != 12 || mo.Sum() != 17 || mo.SumImplicitField() != 11) { return 18; }
+    mut Rect rect = Rect(Point(10, 20), Point(50, 60));
+    if (rect.Min.Sum() != 30 || rect.Width() != 40) { return 19; }
+    rect.MoveMin(2, 3);
+    if (rect.Min.X != 15 || rect.Min.Y != 25 || rect.Min.Sum() != 40 || rect.Width() != 35) { return 20; }
+    Point nestedCopy = rect.Max.CopyThis();
+    if (nestedCopy.X != 50 || nestedCopy.Y != 60) { return 21; }
+
+    mut Vec3 a = Vec3(1, 2, 3);
+    Vec3 b = Vec3(10, 20, 30);
+    Vec3 c = a.Add(b);
+    if (c.X != 11 || c.Y != 22 || c.Z != 33 || a.Sum() != 6) { return 22; }
+    if (a.SumWith(in b) != 66) { return 23; }
+    mut Vec3 from = Vec3(4, 5, 6);
+    a.ReplaceFrom(ref from);
+    if (from.X != 2 || from.Y != 4 || from.Z != 6 || a.Sum() != 6) { return 24; }
+    from.Scale(3);
+    if (from.Sum() != 36) { return 25; }
+
+    MathBox mb = MathBox(99);
+    if (mb.Fact(5) != 120 || mb.FactPlus(4) != 108) { return 26; }
+    if (!mb.Even(10) || mb.Even(7) || !mb.Odd(9) || mb.Odd(4)) { return 27; }
+
+    mut Labeled l = Labeled(1, "alpha");
+    Labeled lc = l.Copy();
+    l.SetText("beta");
+    l.SetId(2);
+    if (lc.Text != "alpha" || lc.Id != 1 || lc.TextLen() != 5) { return 28; }
+    if (l.Text != "beta" || l.TextLen() != 4 || l.GetText() != "beta") { return 29; }
+    if (lc.Text[1] != 108 || l.Text[2] != 116) { return 30; }
+
+    mut BufOwner owner = BufOwner(5);
+    BufProbe probe = owner.MakeProbe();
+    if (probe.Value != 9 || probe.Ptr == 0 || probe.Label != "method-local") { return 31; }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != probe.Ptr || reused[0] != 0) { return 32; }
+    reused[0] = 44;
+    if (probe.Label != "method-local" || Str.Length(probe.Label) != 12) { return 33; }
+    mut buffer data = Buffer.New(16);
+    data[0] = 10; data[1] = 20; data[2] = 30;
+    if (owner.UseBuffer(in data, 2) != 35) { return 34; }
+    owner.WriteBuffer(ref data, 1, 99);
+    if (data[1] != 99 || owner.Value != 6) { return 35; }
+    if (owner.ScopedDrop() != 7) { return 36; }
+    if (owner.LocalLoopRead() != 10) { return 37; }
+
+    mut Accum acc = Accum(0);
+    if (acc.SumLoop(6) != 15 || acc.Total != 15) { return 38; }
+    Reader reader = Reader(1);
+    if (reader.Read(in data) != 99) { return 39; }
+    if (reader.ReadLoop(in data, 3) != 99 + 30 + 0) { return 40; }
+
+    if (ReadViaIn(in p) != 7) { return 41; }
+    mut Point via = Point(4, 6);
+    if (ReadViaRef(ref via) != 20) { return 42; }
+    ShiftViaRef(ref via, 5);
+    if (via.X != 9 || via.Y != 11) { return 43; }
+    Point ext = Point(8, 3);
+    if (ext.ViaFree() != 11) { return 44; }
+    Point lifted = ext.Lift();
+    if (lifted.X != 9 || lifted.Y != 5) { return 45; }
+    if (p.ViaFree() != 7) { return 46; }
+    mut PairBox box = PairBox(Point(1, 2), 50);
+    box.P.Shift(4);
+    if (box.P.X != 5 || box.P.Y != 6 || box.Tag != 50) { return 47; }
+    if (box.P.Sum() != 11) { return 48; }
+    if (p.Sum() != 7) { return 49; }
+    return 42;
+}

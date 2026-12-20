@@ -89,6 +89,28 @@ def check_rejections(compiler, cwd, env):
     check(b"error[E0380]" in result.stderr and uninit_source.name.encode() in result.stderr,
           f"E0380: Buffer.NewUninitialized outside unsafe was accepted: {result.stderr!r}")
 
+    method_lib = cwd / "private_method_lib.nife"
+    method_lib.write_text(
+        "namespace PrivateMethods;\n"
+        "using std;\n"
+        "public struct Point {\n"
+        "    public i32 X;\n"
+        "    private i32 Secret() => X + 1;\n"
+        "}\n"
+        "public i32 Make() => 1;\n", encoding="utf-8")
+    private_source = cwd / "method_private.nife"
+    private_source.write_text(
+        "namespace PrivateClient;\n"
+        "using PrivateMethods;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Point p = Point(1);\n"
+        "    return p.Secret();\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", method_lib, private_source], cwd, env, status=1)
+    check(private_source.name.encode() in result.stderr and b"error[E0404]" in result.stderr,
+          f"E0404: private method call was accepted: {result.stderr!r}")
+
 
 def check_io_failures(target, cwd, env):
     def closed_stdout(exe, prefix=()):
@@ -195,6 +217,7 @@ def suite(nifec, target, cwd, env, runner):
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
+        "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -207,6 +230,79 @@ def suite(nifec, target, cwd, env, runner):
     suffix = ".exe" if target == "windows-x64" else ""
     for name, sources in programs.items():
         run([*compiler, "-o", name + suffix, *sources], cwd, env)
+    methods_lib = cwd / "methods_lib.nife"
+    methods_lib.write_text(
+        "namespace MethodsLib;\n"
+        "using std;\n"
+        "public struct Point {\n"
+        "    public i32 X;\n"
+        "    public i32 Y;\n"
+        "    public i32 Sum() => X + Y;\n"
+        "    private i32 Secret() => X * 100 + Y;\n"
+        "    public mut void Shift(i32 d) { X = X + d; Y = Y + d; }\n"
+        "    public i32 ViaSecret() => this.Secret();\n"
+        "    private i32 Hidden() => X + 1;\n"
+        "}\n"
+        "private i32 SameNsPrivate(Point p) => p.Hidden() + p.Sum();\n"
+        "public i32 Exposed(Point p) => SameNsPrivate(p) + p.ViaSecret();\n", encoding="utf-8")
+    methods_client = cwd / "methods_client.nife"
+    methods_client.write_text(
+        "namespace MethodsClient;\n"
+        "using MethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    mut Point p = Point(3, 4);\n"
+        "    if (p.Sum() != 7) { return 1; }\n"
+        "    if (p.ViaSecret() != 304) { return 2; }\n"
+        "    if (Exposed(p) != 4 + 7 + 304) { return 3; }\n"
+        "    p.Shift(5);\n"
+        "    if (p.Sum() != 17) { return 4; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "methods_multi" + suffix, methods_lib, methods_client], cwd, env)
+    shared_lib = cwd / ("libmethods.so" if target == "linux-x64" else "methods.dll")
+    shared_client = cwd / ("methods_shared" + suffix)
+    shared_lib_source = cwd / "methods_shared_lib.nife"
+    shared_client_source = cwd / "methods_shared_client.nife"
+    shared_lib_source.write_text(
+        "namespace MethodsShared;\n"
+        "using std;\n"
+        "public struct Counter {\n"
+        "    public i32 N;\n"
+        "    public i32 Get() => N;\n"
+        "    private mut void AddRaw(i32 d) { N = N + d; }\n"
+        "    public mut void Add(i32 d) { this.AddRaw(d); }\n"
+        "    public mut i32 Bump(i32 d) { this.Add(d); return N; }\n"
+        "}\n"
+        "public struct Pair {\n"
+        "    public i32 A;\n"
+        "    public i32 B;\n"
+        "    public i32 Sum() => A + B;\n"
+        "}\n"
+        "export i32 MethodApi(i32 start, i32 delta) {\n"
+        "    mut Counter c = Counter(start);\n"
+        "    c.Add(delta);\n"
+        "    Counter copy = c;\n"
+        "    Pair pair = Pair(copy.Get(), c.Bump(delta));\n"
+        "    return pair.Sum();\n"
+        "}\n", encoding="utf-8")
+    shared_client_source.write_text(
+        "namespace MethodsSharedClient;\n"
+        "using std;\n"
+        'extern("libmethods.so", "methods.dll") i32 MethodApi(i32 start, i32 delta);\n'
+        "public i32 Main() {\n"
+        "    unsafe {\n"
+        "        if (MethodApi(10, 3) != 29) { return 1; }\n"
+        "        if (MethodApi(0, 4) != 12) { return 2; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "--shared", "-o", shared_lib, shared_lib_source], cwd, env)
+    run([*compiler, "-o", shared_client, shared_client_source], cwd, env)
+    shared_data = shared_lib.read_bytes()
+    check(b"MethodApi" in shared_data, f"{target}: shared method library missing MethodApi export")
+    check(b"MethodsShared.Counter$" not in shared_data and b"MethodsShared.Pair$" not in shared_data,
+          f"{target}: methods leaked into shared library symbols")
     check_rejections(compiler, cwd, env)
     if runner is None:
         print(f"{target}: compile checks passed, execution skipped")
@@ -224,6 +320,15 @@ def suite(nifec, target, cwd, env, runner):
     app("struct_values_app")
     for op in ("bounds-param", "bounds-return", "bounds-loop"):
         app("struct_values_app", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("structs_methods_app")
+    for op in ("bounds-method", "bounds-method-param", "bounds-loop-method"):
+        app("structs_methods_app", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("methods_multi")
+    shared_env = env.copy()
+    if target == "linux-x64":
+        shared_env["LD_LIBRARY_PATH"] = str(cwd) + (
+            ":" + shared_env["LD_LIBRARY_PATH"] if shared_env.get("LD_LIBRARY_PATH") else "")
+    run([*runner, shared_client], cwd, shared_env)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"

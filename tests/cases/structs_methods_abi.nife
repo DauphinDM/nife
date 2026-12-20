@@ -1,0 +1,179 @@
+// expect-exit: 42
+namespace TestsAbi;
+using std;
+
+public struct Small8 { public i32 A; public i32 B; }
+public struct Pad12 { public bool B; public i32 I; public bool C; }
+public struct Pair16 {
+    public i64 A;
+    public i64 B;
+    public Pair16 Make(i64 a, i64 b) => Pair16(a, b);
+    public Pair16 Add(i64 d) => Pair16(A + d, B + d);
+    public Pair16 AddOther(Pair16 o) => Pair16(A + o.A, B + o.B);
+    public Pair16 AddIn(in Pair16 o) => Pair16(A + o.A, B + o.B);
+    public Pair16 AddRef(ref Pair16 o) {
+        o = Pair16(o.A + 1, o.B + 2);
+        return Pair16(A + o.A, B + o.B);
+    }
+    public mut void Bump(i64 d) { A = A + d; B = B + d; }
+    public mut Pair16 BumpReturn(i64 d) { A = A + d; B = B + d; return Pair16(A, B); }
+    public i64 Mix(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, i32 tail) =>
+        (A + B) + (a as i64) + (b as i64) * 2 + (c as i64) * 3 + (d as i64) * 4 +
+        (e as i64) * 5 + (f as i64) * 6 + (tail as i64) * 7;
+    public i64 Sum() => A + B;
+}
+
+public struct Triple24 {
+    public i64 X;
+    public i64 Y;
+    public i64 Z;
+    public Triple24 Make(i64 x, i64 y, i64 z) => Triple24(x, y, z);
+    public Triple24 Shift(i64 d) => Triple24(X + d, Y + d, Z + d);
+    public Triple24 AddOther(Triple24 o) => Triple24(X + o.X, Y + o.Y, Z + o.Z);
+    public Triple24 AddIn(in Triple24 o) => Triple24(X + o.X, Y + o.Y, Z + o.Z);
+    public mut void Bump(i64 d) { X = X + d; Y = Y + d; Z = Z + d; }
+    public mut Triple24 BumpReturn(i64 d) { this.Bump(d); return Triple24(X, Y, Z); }
+    public i64 Sum() => X + Y + Z;
+}
+
+public struct PairF64 { public f64 A; public f64 B; }
+public struct MixF32I32 { public f32 F; public i32 I; }
+public struct Pack { public i32 Tag; public Pair16 P; public Triple24 T; }
+public struct Tagged { public i32 Id; public str Text; public i64 Stamp; }
+
+public struct Maker {
+    public i32 Seed;
+    public Pair16 MakePair(i32 a, i32 b) => Pair16(a as i64, b as i64);
+    public Pair16 EchoPair(Pair16 p) => p;
+    public Triple24 MakeTriple(i32 a, i32 b, i32 c) => Triple24(a as i64, b as i64, c as i64);
+    public Triple24 EchoTriple(Triple24 t) => t;
+    public Small8 Split(i32 a, i32 b) => Small8(a + b, a - b);
+    public Pad12 EchoPad(Pad12 p) => p;
+    public Pad12 MakePad(i32 i) => Pad12((i & 1) != 0, i, (i & 2) != 0);
+    public i32 CheckPad(Pad12 p) => (p.B ? 1000 : 0) + p.I + (p.C ? 100000 : 0);
+    public PairF64 MakeF64(f64 a, f64 b, f64 c) => PairF64(a + b, b + c);
+    public PairF64 EchoF64(PairF64 p) => p;
+    public f64 XmmMix(f64 a0, f64 a1, f64 a2, f64 a3, f64 a4, f64 a5, f64 a6, f64 a7,
+                     PairF64 p, f64 tail) =>
+        a0 + a1 * 2.0 + a2 * 3.0 + a3 * 4.0 + a4 * 5.0 + a5 * 6.0 +
+        a6 * 7.0 + a7 * 8.0 + p.A * 9.0 + p.B * 10.0 + tail * 11.0;
+    public Triple24 Combine(i32 x, Pair16 p, f64 f, i32 tail) =>
+        Triple24((x as i64) + p.A, p.B + (tail as i64), (f * 4.0) as i64);
+    public Triple24 CombineIn(i32 x, in Pair16 p, in Triple24 t, i32 tail) =>
+        Triple24((x as i64) + p.A + t.X, p.B + (tail as i64), t.Z + 100);
+    public i32 SumPack(Pack pk, Pair16 p) =>
+        pk.Tag + (pk.P.A as i32) + (pk.T.Z as i32) + (p.B as i32);
+    public i64 MixArgs(i32 a, i32 b, i32 c, i32 d, i32 e, i64 base, in Pair16 ro,
+                       ref i64 counter, Pair16 byval, f64 f, i32 tail) {
+        counter = counter + base;
+        return (a as i64) + (b as i64) * 10 + (c as i64) * 100 + (d as i64) * 1000 +
+               (e as i64) * 10000 + base * 100000 + ro.A * 1000000 + ro.B * 10000000 +
+               counter * 100000000 + byval.A * 1000000000 + byval.B * 10000000000 +
+               ((f * 2.0) as i64) * 100000000000 + (tail as i64) * 1000000000000;
+    }
+    public Tagged EchoTagged(Tagged t, i32 bump) => Tagged(t.Id + bump, t.Text, t.Stamp + 1);
+}
+
+public struct F32Tools {
+    public f32 F;
+    public i32 I;
+    public MixF32I32 Make(f32 f, i32 i) => MixF32I32(f, i);
+    public MixF32I32 Echo(MixF32I32 v) => v;
+    public f32 Weight(MixF32I32 v) => v.F + v.F + (v.I as f32);
+}
+
+public i32 Main() {
+    Pair16 p = Pair16(1, 2);
+    if (p.Sum() != 3) { return 1; }
+    Pair16 q = p.Add(10);
+    if (q.A != 11 || q.B != 12 || p.A != 1 || p.B != 2) { return 2; }
+    Pair16 made = p.Make(3, 4);
+    if (made.A != 3 || made.B != 4) { return 3; }
+    Pair16 added = p.AddOther(made);
+    if (added.A != 4 || added.B != 6) { return 4; }
+    Pair16 inAdded = p.AddIn(in made);
+    if (inAdded.A != 4 || inAdded.B != 6) { return 5; }
+    mut Pair16 target = Pair16(10, 20);
+    Pair16 refAdded = p.AddRef(ref target);
+    if (target.A != 11 || target.B != 22 || refAdded.A != 12 || refAdded.B != 24) { return 6; }
+    mut Pair16 mutp = Pair16(20, 30);
+    mutp.Bump(5);
+    if (mutp.A != 25 || mutp.B != 35) { return 7; }
+    Pair16 br = mutp.BumpReturn(2);
+    if (br.A != 27 || br.B != 37 || mutp.A != 27 || mutp.B != 37) { return 8; }
+    if (p.Mix(1, 2, 3, 4, 5, 6, 7) != 143) { return 9; }
+
+    Triple24 t = Triple24(1, 2, 3);
+    Triple24 t2 = t.Shift(5);
+    if (t2.X != 6 || t2.Y != 7 || t2.Z != 8 || t.Sum() != 6) { return 10; }
+    Triple24 tmade = t.Make(4, 5, 6);
+    Triple24 tadded = t.AddOther(tmade);
+    if (tadded.X != 5 || tadded.Y != 7 || tadded.Z != 9) { return 11; }
+    Triple24 tin = t.AddIn(in tmade);
+    if (tin.X != 5 || tin.Y != 7 || tin.Z != 9) { return 12; }
+    mut Triple24 mt = Triple24(10, 20, 30);
+    Triple24 mtr = mt.BumpReturn(3);
+    if (mtr.X != 13 || mtr.Y != 23 || mtr.Z != 33 ||
+        mt.X != 13 || mt.Y != 23 || mt.Z != 33) { return 13; }
+
+    mut Maker m = Maker(100);
+    Pair16 mp = m.MakePair(7, 8);
+    if (mp.A != 7 || mp.B != 8) { return 14; }
+    Pair16 ep = m.EchoPair(mp);
+    if (ep.A != 7 || ep.B != 8) { return 15; }
+    Triple24 mt3 = m.MakeTriple(9, 10, 11);
+    if (mt3.X != 9 || mt3.Y != 10 || mt3.Z != 11) { return 16; }
+    Triple24 et = m.EchoTriple(mt3);
+    if (et.X != 9 || et.Y != 10 || et.Z != 11) { return 17; }
+    Small8 split = m.Split(9, 4);
+    if (split.A != 13 || split.B != 5) { return 18; }
+    Pad12 pad = m.MakePad(5);
+    if (!pad.B || pad.I != 5 || pad.C || m.CheckPad(pad) != 1005) { return 19; }
+    Pad12 padEcho = m.EchoPad(m.MakePad(7));
+    if (!padEcho.B || padEcho.I != 7 || !padEcho.C || m.CheckPad(padEcho) != 101007) { return 20; }
+    if (m.CheckPad(m.MakePad(2)) != 100002) { return 21; }
+    PairF64 f = m.MakeF64(1.0, 2.5, 4.5);
+    if (f.A != 3.5 || f.B != 7.0) { return 22; }
+    PairF64 fe = m.EchoF64(f);
+    if (fe.A != 3.5 || fe.B != 7.0) { return 23; }
+    if (m.XmmMix(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, f, 9.0) != 404.5) { return 24; }
+    Triple24 c = m.Combine(3, mp, 2.5, 40);
+    if (c.X != 10 || c.Y != 48 || c.Z != 10) { return 25; }
+    Triple24 ci = m.CombineIn(3, in mp, in mt3, 40);
+    if (ci.X != 19 || ci.Y != 48 || ci.Z != 111) { return 26; }
+    Pack pk = Pack(20, Pair16(30, 40), Triple24(50, 60, 70));
+    if (m.SumPack(pk, q) != 132) { return 27; }
+    mut i64 counter = 100;
+    i64 mixed = m.MixArgs(1, 2, 3, 4, 5, 6, in p, ref counter, mp, 2.5, 9);
+    if (mixed != 9597621654321 || counter != 106) { return 28; }
+    if (p.A != 1 || p.B != 2 || mp.A != 7 || mp.B != 8) { return 29; }
+    Tagged tg = Tagged(7, "tagged-label", 10000000000);
+    Tagged te = m.EchoTagged(tg, 5);
+    if (te.Id != 12 || te.Text != "tagged-label" || te.Stamp != 10000000001) { return 30; }
+    if (tg.Id != 7 || tg.Stamp != 10000000000) { return 31; }
+
+    F32Tools f32t = F32Tools(0.0, 0);
+    MixF32I32 mixed32 = f32t.Make(1.5, 5);
+    if (mixed32.F != 1.5 || mixed32.I != 5) { return 32; }
+    MixF32I32 echo32 = f32t.Echo(mixed32);
+    if (echo32.F != 1.5 || echo32.I != 5) { return 33; }
+    if (f32t.Weight(echo32) != 8.0) { return 34; }
+
+    mut Pack pack = Pack(1, Pair16(2, 3), Triple24(4, 5, 6));
+    if (pack.P.Sum() != 5 || pack.T.Sum() != 15) { return 35; }
+    Triple24 nested = pack.T.BumpReturn(10);
+    if (nested.X != 14 || nested.Y != 15 || nested.Z != 16 ||
+        pack.T.X != 14 || pack.T.Y != 15 || pack.T.Z != 16) { return 36; }
+    Pair16 nret = pack.P.BumpReturn(5);
+    if (nret.A != 7 || nret.B != 8 || pack.P.A != 7 || pack.P.B != 8) { return 37; }
+    pack.P.Bump(2);
+    if (pack.P.A != 9 || pack.P.B != 10) { return 38; }
+    Pair16 ncopy = pack.P.Add(1);
+    if (ncopy.A != 10 || ncopy.B != 11 || pack.P.A != 9 || pack.P.B != 10) { return 39; }
+    Triple24 nadd = pack.T.AddOther(Triple24(1, 1, 1));
+    if (nadd.X != 15 || nadd.Y != 16 || nadd.Z != 17) { return 40; }
+    Pair16 echoedP = m.EchoPair(pack.P);
+    Triple24 echoedT = m.EchoTriple(pack.T);
+    if (echoedP.A != 9 || echoedT.Z != 16) { return 41; }
+    return 42;
+}

@@ -1,0 +1,4 @@
+// expect-error: E0408
+namespace Bad;
+public struct P { public i32 X; extern("libc.so.6", "msvcrt.dll") i32 Get() => X; }
+public i32 Main() { return 0; }

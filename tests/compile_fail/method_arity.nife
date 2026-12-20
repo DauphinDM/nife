@@ -1,0 +1,4 @@
+// expect-error: E0331
+namespace Bad;
+public struct P { public i32 X; public i32 Add(i32 d) => X + d; }
+public i32 Main() { P p = P(1); return p.Add(1, 2); }

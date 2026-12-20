@@ -1,0 +1,4 @@
+// expect-error: E0363
+namespace Bad;
+public struct P { public i32 X; public mut void Combine(ref P o) { X = X + o.X; } }
+public i32 Main() { mut P p = P(1); p.Combine(ref p); return p.X; }

@@ -1,0 +1,8 @@
+// expect-error: E0402
+namespace Bad;
+public struct P {
+    public i32 X;
+    public i32 Get() => X;
+    private i32 Get() => X + 1;
+}
+public i32 Main() { return 0; }

@@ -1,0 +1,5 @@
+// expect-error: E0406
+namespace Bad;
+public struct P { public i32 X; public i32 Get() => X; }
+private P Make() => P(1);
+public i32 Main() { return Make().Get(); }

@@ -1,0 +1,5 @@
+// expect-error: E0405
+namespace Bad;
+public struct P { public i32 X; public mut void Set(i32 v) { X = v; } }
+private i32 Read(in P p) { p.Set(2); return p.X; }
+public i32 Main() { P p = P(1); return Read(in p); }
