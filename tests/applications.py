@@ -119,7 +119,7 @@ def shared_export_names(data, target):
 def check_rejections(compiler, cwd, env):
     cases = {
         "E0362": "public void Main() { buffer b = Buffer.New(1); Console.Read(ref b); }",
-        "E0360": "public i32 Main() { buffer b = Buffer.New(1); return Buffer.Length(b); }",
+        "E0360": "public i32 Main() { mut buffer b = Buffer.New(1); return Buffer.Length(ref b); }",
         "E0361": "public void Main() { Console.Read(ref Buffer.New(1)); }",
         "E0363": "private void F(ref buffer a, in buffer b) {} "
                  "public void Main() { mut buffer b = Buffer.New(1); F(ref b, in b); }",

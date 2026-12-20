@@ -898,6 +898,26 @@ void Sema::checkBorrow(const Expr& arg) {
     }
 }
 
+void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
+                         const std::string& callee,
+                         std::unordered_map<int, Mode>& borrows) {
+    checkExpr(arg, hasParam ? paramType : Type::Error);
+    if (hasParam) {
+        if (arg.mode == Mode::Value && paramMode != Mode::Value) {
+            arg.mode = paramMode;
+        } else if (arg.mode != paramMode) {
+            diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + callee + "'");
+        }
+    }
+    if (arg.mode == Mode::Value) return;
+    checkBorrow(arg);
+    if (arg.kind != Expr::Kind::Var || arg.symbol < 0) return;
+    const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
+    if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
+        diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
+    }
+}
+
 void Sema::checkOwner(Expr& e, bool returning) {
     if (checkExpr(e, Type::Buffer) != Type::Buffer || e.kind == Expr::Kind::Call) return;
     if (e.kind != Expr::Kind::Var || findLocal(e.name)->mode != Mode::Value) {
@@ -1049,17 +1069,9 @@ Type Sema::checkCall(Expr& e) {
         std::unordered_map<int, Mode> borrows;
         for (std::size_t i = 0; i < e.args.size(); ++i) {
             Expr& arg = *e.args[i];
-            checkExpr(arg, i < params.size() ? params[i].type : Type::Error);
-            if (i < params.size() && arg.mode != params[i].mode) {
-                diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + e.name + "'");
-            }
-            if (arg.mode == Mode::Value) continue;
-            checkBorrow(arg);
-            if (arg.kind != Expr::Kind::Var || arg.symbol < 0) continue;
-            const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
-            if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
-                diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
-            }
+            const bool hasParam = i < params.size();
+            checkArgument(arg, hasParam, hasParam ? params[i].type : Type::Error,
+                          hasParam ? params[i].mode : Mode::Value, e.name, borrows);
         }
     };
     auto it = functions_.find(target);
@@ -1337,17 +1349,8 @@ Type Sema::checkMethodCall(Expr& e) {
         Expr& arg = *e.args[i];
         const std::size_t paramIndex = i + 1;
         const bool hasParam = paramIndex < method.params.size();
-        checkExpr(arg, hasParam ? method.params[paramIndex].type : Type::Error);
-        if (hasParam && arg.mode != method.params[paramIndex].mode) {
-            diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + e.name + "'");
-        }
-        if (arg.mode == Mode::Value) continue;
-        checkBorrow(arg);
-        if (arg.kind != Expr::Kind::Var || arg.symbol < 0) continue;
-        const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
-        if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
-            diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
-        }
+        checkArgument(arg, hasParam, hasParam ? method.params[paramIndex].type : Type::Error,
+                      hasParam ? method.params[paramIndex].mode : Mode::Value, e.name, borrows);
     }
     std::vector<std::unique_ptr<Expr>> forwarded;
     forwarded.reserve(e.args.size() + 1);

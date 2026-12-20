@@ -1,0 +1,104 @@
+// expect-exit: 42
+namespace CallModes;
+using std;
+
+public struct Counter {
+    public i32 Value;
+    public i32 Read(in Counter other) => this.Value + other.Value;
+    public mut void Add(in Counter other, i32 delta) {
+        this.Value = this.Value + other.Value + delta;
+    }
+    public mut void Bump(ref i32 target) { target = target + 1; }
+}
+
+private i32 ReadValue(in i32 v) => v;
+private void WriteValue(ref i32 v, i32 next) { v = next; }
+private i32 TakeValue(i32 v) => v + 1;
+private i32 SumSame(in i32 a, in i32 b) => a + b;
+private i32 Combine(in i32 a, ref i32 b, i32 k) {
+    b = b + a + k;
+    return b;
+}
+private void WriteTwo(ref i32 a, ref i32 b) {
+    a = a + 10;
+    b = b + 20;
+}
+private i32 ReadCounter(in Counter c) => c.Value;
+private void AddCounter(ref Counter c, i32 d) { c.Value = c.Value + d; }
+private i32 ReadBuffer(in buffer data) => Buffer.Length(data);
+private void WriteBuffer(ref buffer data, i32 index, i32 value) {
+    Buffer.Write32(data, index, value);
+}
+private i32 WriteAndRead(ref buffer data, i32 offset, i32 value) {
+    Buffer.Write32(data, offset, value);
+    return Buffer.Read32(data, offset);
+}
+private i32 MixBuffer(in buffer data, ref i32 out, i32 index) {
+    out = Buffer.Read32(data, index);
+    return Buffer.Length(data);
+}
+
+public i32 Main() {
+    mut i32 x = 1;
+    if (ReadValue(x) != 1) { return 1; }
+    if (ReadValue(in x) != 1) { return 2; }
+    WriteValue(x, 7);
+    if (x != 7) { return 3; }
+    WriteValue(ref x, 9);
+    if (x != 9) { return 4; }
+    if (ReadValue(x) + ReadValue(x) != 18) { return 5; }
+    if (TakeValue(ReadValue(x)) != 10) { return 6; }
+    WriteValue(x, ReadValue(x) + ReadValue(in x));
+    if (x != 18) { return 7; }
+    if (SumSame(x, x) != 36) { return 8; }
+    if (SumSame(in x, x) != 36) { return 9; }
+    mut i32 y = 3;
+    if (Combine(x, y, 2) != 23) { return 10; }
+    if (x != 18 || y != 23) { return 11; }
+    if (Combine(in x, y, 4) != 45) { return 12; }
+    if (y != 45) { return 13; }
+    WriteTwo(x, y);
+    if (x != 28 || y != 65) { return 14; }
+
+    mut Counter p = Counter(10);
+    Counter q = Counter(5);
+    if (p.Read(q) != 15) { return 15; }
+    if (p.Read(in q) != 15) { return 16; }
+    if (ReadCounter(q) != 5) { return 17; }
+    p.Add(q, 2);
+    if (p.Value != 17) { return 18; }
+    p.Add(in q, 1);
+    if (p.Value != 23) { return 19; }
+    mut Counter r = Counter(1);
+    AddCounter(r, 6);
+    if (r.Value != 7) { return 20; }
+    p.Bump(x);
+    if (x != 29) { return 21; }
+    r.Bump(x);
+    if (x != 30 || r.Value != 7) { return 22; }
+
+    mut buffer data = Buffer.New(16);
+    u64 ptr = Buffer.Pointer(data);
+    Buffer.Write32(data, 0, 100);
+    Buffer.Write32(data, 4, Buffer.Read32(data, 0) + 5);
+    if (Buffer.Read32(data, 0) != 100 || Buffer.Read32(in data, 4) != 105) { return 23; }
+    if (Buffer.Length(data) != 16 || Buffer.Length(in data) != 16) { return 24; }
+    if (Buffer.Pointer(data) != ptr) { return 25; }
+    if (Buffer.Compare(data, data) != 0) { return 26; }
+    mut i32 out = 0;
+    if (MixBuffer(data, out, 4) != 16 || out != 105) { return 27; }
+    WriteBuffer(data, 8, 777);
+    if (Buffer.Read32(data, 8) != 777) { return 28; }
+    if (ReadBuffer(data) != 16) { return 29; }
+    if (WriteAndRead(data, 12, 4242) != 4242) { return 30; }
+    if (Buffer.Read32(data, 12) != 4242) { return 31; }
+    if (Buffer.Length(data) != 16 || Buffer.Pointer(data) != ptr) { return 32; }
+
+    if (TakeValue(x) != 31) { return 33; }
+    Counter copy = Counter(p.Value);
+    if (copy.Value != 23) { return 34; }
+    if (Buffer.Read32(data, 0) != 100 || Buffer.Read32(data, 4) != 105 ||
+        Buffer.Read32(data, 8) != 777 || Buffer.Read32(data, 12) != 4242) { return 35; }
+    if (data[0] != 100) { return 36; }
+    return 42;
+}

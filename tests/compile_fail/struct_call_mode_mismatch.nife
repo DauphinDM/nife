@@ -6,6 +6,6 @@ private i32 TakeRef(in P p) => p.X;
 public i32 Main() {
     mut P p = P(1);
     i32 a = TakeValue(in p);
-    i32 b = TakeRef(p);
+    i32 b = TakeRef(ref p);
     return a + b;
 }

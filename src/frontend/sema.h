@@ -90,6 +90,8 @@ private:
                                   std::string& reason) const;
     bool checkNumericStruct(const Type& type, std::string& reason) const;
     void checkBorrow(const Expr& arg);
+    void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
+                       const std::string& callee, std::unordered_map<int, Mode>& borrows);
     void checkOwner(Expr& expr, bool returning);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
     Type checkPair(Expr& a, Expr& b, Type expected);
