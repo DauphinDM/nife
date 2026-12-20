@@ -249,7 +249,7 @@ public i32 Main() {
 
     if (ReadViaIn(in p) != 7) { return 41; }
     mut Point via = Point(4, 6);
-    if (ReadViaRef(ref via) != 20) { return 42; }
+    if (ReadViaRef(ref via) != 20) { return 51; }
     ShiftViaRef(ref via, 5);
     if (via.X != 9 || via.Y != 11) { return 43; }
     Point ext = Point(8, 3);

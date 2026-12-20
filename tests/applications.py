@@ -35,6 +35,87 @@ def run(cmd, cwd, env, stdin=b"", status=0, preexec_fn=None):
     return result
 
 
+def _le16(data, offset):
+    return struct.unpack_from("<H", data, offset)[0]
+
+
+def _le32(data, offset):
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def _le64(data, offset):
+    return struct.unpack_from("<Q", data, offset)[0]
+
+
+def _cstring(data, offset):
+    end = data.find(b"\0", offset)
+    check(end >= 0, f"unterminated string at {offset}")
+    return data[offset:end].decode("utf-8", errors="replace")
+
+
+def shared_export_names(data, target):
+    """Read the actual ELF .dynsym or PE export directory symbol names."""
+    if target == "linux-x64":
+        check(data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1,
+              "shared library is not ELF64 little-endian")
+        shoff = _le64(data, 40)
+        shentsize = _le16(data, 58)
+        shnum = _le16(data, 60)
+        shstrndx = _le16(data, 62)
+        check(shentsize == 64 and shstrndx < shnum, "invalid ELF section geometry")
+        names_off = _le64(data, shoff + shstrndx * shentsize + 24)
+        sections = {}
+        for i in range(shnum):
+            header = shoff + i * shentsize
+            sections[_cstring(data, names_off + _le32(data, header))] = {
+                "offset": _le64(data, header + 24),
+                "size": _le64(data, header + 32),
+                "entry_size": _le64(data, header + 56),
+            }
+        check(".dynsym" in sections and ".dynstr" in sections,
+              "shared ELF library missing dynamic symbol sections")
+        dynsym = sections[".dynsym"]
+        dynstr = sections[".dynstr"]
+        check(dynsym["entry_size"] == 24, "unexpected ELF .dynsym entry size")
+        exported = set()
+        for pos in range(dynsym["offset"], dynsym["offset"] + dynsym["size"], 24):
+            name = _cstring(data, dynstr["offset"] + _le32(data, pos))
+            bind_type = data[pos + 4]
+            shndx = _le16(data, pos + 6)
+            if name and shndx != 0 and bind_type in (0x12, 0x22):
+                exported.add(name)
+        return exported
+
+    check(data[:2] == b"MZ", "shared library is not a PE image")
+    pe = _le32(data, 0x3C)
+    check(data[pe:pe + 4] == b"PE\0\0", "shared Dll missing PE signature")
+    check(_le16(data, pe + 4) == 0x8664, "shared Dll machine must be x86-64")
+    optional_size = _le16(data, pe + 20)
+    optional = pe + 24
+    check(_le16(data, optional) == 0x20B, "shared Dll must be PE32+")
+    directories = optional + 112
+    export_rva = _le32(data, directories)
+    export_size = _le32(data, directories + 4)
+    check(export_rva != 0 and export_size >= 40, "shared Dll has no export directory")
+    sections = []
+    section_table = optional + optional_size
+    for i in range(_le16(data, pe + 6)):
+        base = section_table + i * 40
+        sections.append((_le32(data, base + 12), _le32(data, base + 16), _le32(data, base + 20)))
+
+    def rva_offset(rva):
+        for address, raw_size, raw_offset in sections:
+            if address <= rva < address + raw_size:
+                return raw_offset + (rva - address)
+        raise AssertionError(f"PE RVA {rva:#x} not mapped")
+
+    raw = rva_offset(export_rva)
+    name_count = _le32(data, raw + 24)
+    names_rva = _le32(data, raw + 32)
+    names_raw = rva_offset(names_rva)
+    return {_cstring(data, rva_offset(_le32(data, names_raw + i * 4))) for i in range(name_count)}
+
+
 def check_rejections(compiler, cwd, env):
     cases = {
         "E0362": "public void Main() { buffer b = Buffer.New(1); Console.Read(ref b); }",
@@ -300,9 +381,9 @@ def suite(nifec, target, cwd, env, runner):
     run([*compiler, "--shared", "-o", shared_lib, shared_lib_source], cwd, env)
     run([*compiler, "-o", shared_client, shared_client_source], cwd, env)
     shared_data = shared_lib.read_bytes()
-    check(b"MethodApi" in shared_data, f"{target}: shared method library missing MethodApi export")
-    check(b"MethodsShared.Counter$" not in shared_data and b"MethodsShared.Pair$" not in shared_data,
-          f"{target}: methods leaked into shared library symbols")
+    exported = shared_export_names(shared_data, target)
+    check(exported == {"MethodApi"},
+          f"{target}: expected only MethodApi export, got {sorted(exported)}")
     check_rejections(compiler, cwd, env)
     if runner is None:
         print(f"{target}: compile checks passed, execution skipped")
