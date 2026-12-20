@@ -5004,9 +5004,20 @@ private:
                 std::vector<const Expr*> subst;
                 subst.reserve(args.size());
                 for (const auto& arg : args) subst.push_back(arg.get());
+                std::vector<bool> used(args.size(), false);
                 st.active.push_back(call.symbol);
-                out = vecResolveExpr(*stmt.expr, st, &subst);
+                out = vecResolveExpr(*stmt.expr, st, &subst, &used);
                 st.active.pop_back();
+                if (out) {
+                    for (std::size_t i = 0; i < used.size(); ++i) {
+                        if (used[i]) continue;
+                        const Expr& arg = *call.args[i];
+                        if (!isLeaf(arg) || arg.indirect || arg.take) {
+                            out.reset();
+                            break;
+                        }
+                    }
+                }
             }
         }
         --st.depth;
@@ -5014,7 +5025,8 @@ private:
     }
 
     std::unique_ptr<Expr> vecResolveExpr(const Expr& e, VecResolveState& st,
-                                         const std::vector<const Expr*>* params) const {
+                                         const std::vector<const Expr*>* params,
+                                         std::vector<bool>* usedParams = nullptr) const {
         switch (e.kind) {
             case Expr::Kind::IntLit:
             case Expr::Kind::BoolLit:
@@ -5029,6 +5041,9 @@ private:
                         e.mode != Mode::Value || e.indirect || e.take || e.type != Type::I32) {
                         return nullptr;
                     }
+                    if (usedParams) {
+                        (*usedParams)[static_cast<std::size_t>(e.symbol)] = true;
+                    }
                     return vecCloneResolvedExpr(*(*params)[static_cast<std::size_t>(e.symbol)], st);
                 }
                 if (!vecResolveAccount(st)) return nullptr;
@@ -5037,15 +5052,15 @@ private:
             case Expr::Kind::Unary: {
                 if (!e.a || !vecResolveAccount(st)) return nullptr;
                 auto out = vecCloneExprShape(e);
-                out->a = vecResolveExpr(*e.a, st, params);
+                out->a = vecResolveExpr(*e.a, st, params, usedParams);
                 return out->a ? std::move(out) : nullptr;
             }
             case Expr::Kind::Binary: {
                 if (!e.a || !e.b || !vecResolveAccount(st)) return nullptr;
                 auto out = vecCloneExprShape(e);
-                out->a = vecResolveExpr(*e.a, st, params);
+                out->a = vecResolveExpr(*e.a, st, params, usedParams);
                 if (!out->a) return nullptr;
-                out->b = vecResolveExpr(*e.b, st, params);
+                out->b = vecResolveExpr(*e.b, st, params, usedParams);
                 return out->b ? std::move(out) : nullptr;
             }
             case Expr::Kind::Call: {

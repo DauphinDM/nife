@@ -18,6 +18,8 @@ private i32 ModPow(i32 x, i32 d) => x % d;
 private i32 Identity(i32 x) => x;
 private i32 Seven() => 7;
 private i32 Quad(i32 a, i32 b, i32 c, i32 d) => a * 2 + b * 3 + c * 4 + d;
+private i32 IgnoreSecond(i32 x, i32 unused) => x;
+private i32 KeepThird(i32 a, i32 b, i32 c) => c;
 
 private i32 Touch(ref i32 log, i32 v) {
     log += 1;
@@ -28,8 +30,20 @@ private i32 ReadRef(ref i32 value) => value;
 
 private Pair MakePair(i32 x) => Pair(x, x + 1);
 private i32 PairSum(Pair p) => p.A + p.B;
+private i32 IgnoreBuffer(in buffer data, i32 x) => x;
+private i32 IgnorePair(Pair p, i32 x) => x;
 private i32 FirstByte(in buffer data) => Buffer.ReadByte(in data, 0);
 private i32 BufferLen(ref buffer data) => Buffer.Length(in data);
+
+private i32 IndirectArgSum(ref i32 value) {
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < 13) {
+        sum += Add(value, i);
+        i += 1;
+    }
+    return sum;
+}
 
 private i32 ClearFacts(ref i32 log) {
     log += 1;
@@ -405,6 +419,8 @@ private i32 CheckNegativeInvalidation() {
     }
     if (i != 12 || sum != 108) { return 4; }
 
+    if (IndirectArgSum(ref shared) != 195) { return 15; }
+
     i = 0;
     sum = 0;
     while (i < 13) {
@@ -432,9 +448,57 @@ private i32 CheckNegativeInvalidation() {
     }
     if (i != 7 || sum != 21) { return 7; }
 
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += IgnoreSecond(i, i * 2 + 1);
+        i += 1;
+    }
+    if (i != 17 || sum != 136) { return 16; }
+
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += KeepThird(i + 1, i * 2, i);
+        i += 1;
+    }
+    if (i != 17 || sum != 136) { return 17; }
+
+    mut i32 spare = 11;
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += IgnoreSecond(i, spare);
+        i += 1;
+    }
+    if (i != 17 || sum != 136) { return 18; }
+
+    i = 0;
+    sum = 0;
+    while (i < 9) {
+        sum += IgnoreBuffer(in data, i);
+        i += 1;
+    }
+    if (i != 9 || sum != 36) { return 19; }
+
+    i = 0;
+    sum = 0;
+    while (i < 11) {
+        sum += IgnorePair(MakePair(i), i);
+        i += 1;
+    }
+    if (i != 11 || sum != 55) { return 20; }
+
     str cleared = "abcdef";
     mut i32 calls = 0;
-    if (ClearFacts(ref calls) != 1 || calls != 1) { return 8; }
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Str.Length(cleared);
+        i += 1;
+    }
+    if (i != 17 || sum != 102) { return 8; }
+    if (ClearFacts(ref calls) != 1 || calls != 1) { return 21; }
     i = 0;
     sum = 0;
     while (i < 17) {
@@ -442,6 +506,14 @@ private i32 CheckNegativeInvalidation() {
         i += 1;
     }
     if (i != 17 || sum != 102) { return 9; }
+    str fresh = "wxyz";
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Str.Length(fresh);
+        i += 1;
+    }
+    if (i != 17 || sum != 68) { return 22; }
     return 0;
 }
 
