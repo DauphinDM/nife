@@ -1,0 +1,103 @@
+namespace WebFrameApp;
+using std;
+using WebFrame;
+
+private bool TestMode() {
+    mut i32 i = 0;
+    while (i < Args.Count()) {
+        if (Args.Get(i) == "--test") { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+private str PackPath() {
+    mut i32 i = 0;
+    while (i < Args.Count()) {
+        str arg = Args.Get(i);
+        if (arg != "--test") { return arg; }
+        i += 1;
+    }
+    return "app.nwap";
+}
+
+private i32 RunSession(u64 host, bool test) {
+    mut buffer event = Buffer.New(WebFrame.EventMaxSize());
+    mut i32 status = 0;
+    mut bool running = true;
+    mut i32 remaining = 50;
+    while (running) {
+        i32 slice = test ? 200 : 1000;
+        i32 waited = WebFrame.Wait(host, slice);
+        if (waited < 0) { status = 5; break; }
+        if (test) {
+            remaining -= 1;
+            if (remaining <= 0) { status = 3; break; }
+        }
+        if (waited == 0) { continue; }
+        mut bool draining = true;
+        while (draining) {
+            i32 written = WebFrame.Poll(host, ref event, WebFrame.EventMaxSize());
+            if (written < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (written == 0) {
+                draining = false;
+                continue;
+            }
+            i32 size = WebFrame.EventSize(in event);
+            i32 kind = WebFrame.EventKind(in event);
+            if (size < WebFrame.EventHeaderSize() || size > written || kind < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (kind == WebFrame.EventLoadFinished()) {
+                if (test) {
+                    status = 0;
+                    draining = false;
+                    running = false;
+                }
+            } else if (kind == WebFrame.EventLoadFailed()) {
+                status = 2;
+                draining = false;
+                running = false;
+            } else if (kind == WebFrame.EventCloseRequested()) {
+                status = 0;
+                draining = false;
+                running = false;
+            } else if (kind == WebFrame.EventHostError()) {
+                status = 5;
+                draining = false;
+                running = false;
+            }
+        }
+    }
+    WebFrame.Close(host);
+    return status;
+}
+
+public i32 Main() {
+    bool test = TestMode();
+    str packPath = PackPath();
+    str title = "Welcome to WebFrame";
+    u64 host = WebFrame.Open(title, 800, 600, packPath);
+    if (host == 0) {
+        Console.Error("app: failed to open window or pack\n");
+        return 4;
+    }
+    if (WebFrame.Load(host, "index.html") != 0) {
+        WebFrame.Close(host);
+        Console.Error("app: failed to load entry asset\n");
+        return 2;
+    }
+    i32 status = RunSession(host, test);
+    if (status == 2) { Console.Error("app: load failed\n"); }
+    else if (status == 3) { Console.Error("app: timed out waiting for load\n"); }
+    else if (status == 5) { Console.Error("app: host error\n"); }
+    return status;
+}
