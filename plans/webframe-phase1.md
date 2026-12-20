@@ -280,27 +280,19 @@ The benchmark harness is `tests/webframe.py --bench` (owned by WP5), with a comm
 
 ## Phase 1 review follow-up
 
-Ninja Multi-Config generates a Release helper copy into `build/share` while
-`Release/nifec` searches `build/Release/share`. The build specialist owns
-`cmake/WebFrame.cmake` and `CMakeLists.txt`: align both helper destinations
-and test arguments with the compiler directory, and register Linux-specific
-checks only on supported hosts. Verify single-config and multi-config Release
-staging and run the pack and ABI tests.
+Landed:
 
-In parallel, the runtime test specialist owns `tests/webframe.py`. Exercise
-scheme rejection, CSP, remote navigation and new-window denial under isolated
-Xvfb. Require observable results with a successful local load as a control.
-Assume no external network or live desktop access. Preserve the native ABI.
-
-### Run entry asset
-
-`Run` currently goes directly from `Open` to `Wait`. The Linux host only
-starts navigation in `nifeweb_host_load`. The wrapper specialist will test
-this path and update `lib/WebFrame.nife` to load the scaffold default
-`index.html`, closing the host and returning 2 on immediate failure.
-Assume the four-argument shortcut uses the default entry; custom entries
-use `Open` and `Load`. Keep the helper ABI and pack format unchanged.
-Verify load, failure and cleanup with an isolated harness.
+- `4ff8fd3` aligned `cmake/WebFrame.cmake` and `CMakeLists.txt` helper/stub
+  staging and test arguments with the `nifec` target directory for single- and
+  multi-config generators, and registered WebFrame CTest checks only on Linux
+  hosts.
+- `b69b8c9` added isolated runtime security probes to `tests/webframe.py`:
+  invalid `nife://` scheme requests, CSP enforcement for inline/remote scripts
+  and `connect-src`, remote navigation and new-window denial with zero loopback
+  hits, and a successful local `ok.html` control load.
+- `09c045e` updated `lib/WebFrame.nife` so `Run` loads the default `index.html`
+  entry, closing the host and returning `2` on immediate `Load` failure; custom
+  entries use `Open` and `Load`. The helper ABI and pack format are unchanged.
 
 ## Assumptions and deferred work
 

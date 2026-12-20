@@ -45,13 +45,12 @@ extracted by `packaging/release_notes.py`.
   checking without bounds, `E0501`–`E0508` diagnostics, generic `Main`
   exclusion, and `E0507` rejection of generic/generic-derived types at
   export/extern boundaries; non-generic syntax and ABI remain unchanged.
-- Generics G2a: generic payload-enum templates (`Option<T>`, `Result<T, E>`),
+- Generics G2: generic payload-enum templates (`Option<T>`, `Result<T, E>`),
   payload substitution, explicit `Enum::<...>.Variant` construction,
   payload-driven inference, explicit-required payloadless variants (`E0504`),
   scrutinee-driven `match` binding substitution, and reuse of M3.3 payload
   layout/match/internal ABI paths; the interim generic-enum guard is removed.
-  WP-G2b codegen/ABI audit completed with no codegen changes; WP-G2c
-  generic-enum tests remain pending.
+  Codegen and ABI handling required no generic-specific changes.
 - `examples/generics.nife` (`example_generics` CMake target) demonstrates
   `Box<T>`, `Pair<A, B>`, generic helpers, explicit/inferred arguments, and
   methods on generic structs; it prints `generics: ok` on Linux and
@@ -73,15 +72,27 @@ extracted by `packaging/release_notes.py`.
 - Linux `nife://` scheme responses now send the pack-declared `Content-Type`
   header for HTML/CSS/JS/JSON/SVG/image assets, so WebKitGTK applies external
   stylesheets and scripts; the runtime Content-Type regression probe guards it.
+- WebFrame build-tree helper and Windows stub staging now follows the compiler
+  target directory (`<nifec-dir>/share/nife/native/<target>/`) in both single-
+  and multi-config generators, and WebFrame CTest checks are registered only on
+  Linux hosts.
+- `WebFrame.Run` now loads the default `index.html` entry and closes the host
+  with status `2` on immediate `Load` failure; custom entry paths use `Open`
+  and `Load` directly.
 
 ### Tests
 
-- Added `webframe_pack`, `webframe_abi`, and `webframe` CTest targets (20
-  default targets: 10 C++ unit targets and 10 Python-driven targets) covering
-  deterministic scaffold/pack/inspect, event framing on Linux and Wine, helper
-  ABI/staging and `DT_RUNPATH`, Windows stub exports/imports under Wine, real
-  WebKitGTK runtime under isolated Xvfb with skip `77` when unavailable, and
-  optional `--bench` JSON metrics.
+- Added `webframe_pack`, `webframe_abi`, and `webframe` CTest targets on Linux
+  hosts (21 default targets including `generics_unit`: 11 C++ unit targets and
+  10 Python-driven targets) covering deterministic scaffold/pack/inspect, event
+  framing on Linux and Wine, helper ABI/staging and `DT_RUNPATH`,
+  config-relative build-tree staging, Windows stub exports/imports under Wine,
+  real WebKitGTK runtime under isolated Xvfb with skip `77` when unavailable,
+  and optional `--bench` JSON metrics. The runtime check adds isolated security
+  regressions: invalid `nife://` assets are rejected (`asset_rejects`), CSP
+  blocks inline/remote scripts and network fetches, remote navigation and new
+  windows are denied with zero loopback hits, and a local `ok.html` control
+  loads.
 - Extended Windows installer/portable checks for latest `compiler` payload
   `bin/nifeweb-pack.exe` + `share/nife/native/windows-x64/nifeweb.dll` and
   legacy-release absence, library-driver `--native-dir`/installed staging
@@ -89,18 +100,20 @@ extracted by `packaging/release_notes.py`.
 - Added `ownership_unit`, `vector_call_fold.nife`, `str_equal_masks.nife`, and
   `check_vector_call_fallback` opcode probes for vector fallback/trap parity
   and string-fact clearing.
-- Generics G1 coverage: new `generics_unit` CTest target; 7 positive
-  `generics_*.nife` cases; 48 compile-fail `generic_*.nife` cases for
-  `E0501`–`E0508` plus existing constructor/operator/mismatch/field/entry
-  diagnostics; multi-file `generics_lib`/`generics_app` privacy/ambiguity
-  checks and shared `GenericApi` wrapper export-symbol validation; and
-  `tests/libraries.py` compile/run of `examples/generics.nife`. CTest now
-  registers 21 default targets (11 C++ unit and 10 Python-driven); focused
-  G1 verification passed `generics_unit`, `run_tests.py --filter generic
-  --require-windows` (`passed=133 failures=0 windows_runtime=yes`),
-  `applications.py --require-windows`, and `libraries.py --require-windows`
-  on Linux and Windows/Wine. WP-G2c generic-enum tests and the full
-  post-G2a 21-target CTest run are still pending.
+- Generics G1/G2 coverage (`b419d66` G2c): new `generics_unit` CTest target;
+  7 positive `generics_*.nife` cases including expanded `generics_enums.nife`
+  for `Option`/`Result`/tagged/unit/nested/container payload enums; 76
+  `generic_*.nife` compile-fail cases (48 G1 plus 28 new `generic_enum_*`);
+  generic clone/layout/match/ABI unit checks; multi-file
+  `generics_lib`/`generics_app` privacy/ambiguity checks and shared
+  `GenericApi` wrapper using generic `Option`/`Result` enums with only the
+  plain export in ELF `.dynsym`/PE `.edata`; and `tests/libraries.py`
+  compile/run of `examples/generics.nife`. Focused G2c `--require-windows`
+  runs reported `generic` 189, `payload` 103, and `enum` 223 checks;
+  applications and libraries passed Linux and Windows/Wine. Clean integrated
+  Release at `09c045e` passed 20/21 default CTest targets with Wine disabled
+  (`integration` 630 checks), and `struct_interop` passed separately with
+  Wine. Final frontend review is pending.
 
 ## [0.8.1] - 2026-12-20
 

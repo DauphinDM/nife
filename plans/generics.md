@@ -7,7 +7,7 @@ Add compile-time generic declarations for functions and value structs, with expl
 The milestone is staged:
 
 1. **G1 (generic functions, value structs, and methods on generic structs) — landed with tests.** This stage did not depend on M3.3. It adds generic declarations, type substitution, inference, instantiation caching, collision-free internal names, cycle and non-termination diagnostics, generic-owner method instantiation, and C ABI rejection (`E0501`–`E0508`). Commits: `6814c0f`, `ef62ae5`, `6324667`, `87e36de`, `5738222`, `4d6b672`, `44306ae`.
-2. **G2 (generic enums).** G2 was gated on M3.3 payload enums and binding patterns landing first. It extends the same template store, substitution, inference, cache, and cycle checks to payload-carrying enums such as `Option<T>` and `Result<T, E>`, reusing M3.3's concrete enum layout and match lowering. Status: **G2a landed at `58c724b`** (generic payload-enum templates, substitution, explicit/inferred construction, scrutinee-driven `match` binding resolution, and removal of the interim generic-enum guard); **WP-G2b codegen/ABI audit complete with no codegen changes**; **WP-G2c dedicated generic-enum tests pending**; full G2 verification pending.
+2. **G2 (generic enums).** G2 was gated on M3.3 payload enums and binding patterns landing first. It extends the same template store, substitution, inference, cache, and cycle checks to payload-carrying enums such as `Option<T>` and `Result<T, E>`, reusing M3.3's concrete enum layout and match lowering. Status: **G2 landed and tested.** G2a landed at `58c724b` (generic payload-enum templates, substitution, explicit/inferred construction, scrutinee-driven `match` binding resolution, and removal of the interim generic-enum guard); **WP-G2b codegen/ABI audit complete with no codegen changes**; **WP-G2c tests landed at `b419d66`**; G2c verification passed targeted `--require-windows` runs and the integrated Release check, with the final frontend review still pending.
 3. **Documentation and example — landed and synced.** Add one example using `Box<T>`, `Pair<A, B>`, generic functions, and methods on generic structs; `examples/generics.nife` and its CMake target/check are in place, and this documentation sync updates README, library/source/test/example references, roadmap plans, this plan, and the Unreleased changelog. Do not pretend a general `Stack<T>` exists yet: a reusable stack needs owned buffer fields, arrays or slices, and drop/ownership rules, none of which exist in the current language.
 
 No third-party dependency and no IR are introduced. The generic implementation is a frontend pass plus small AST/parser/sema changes. G1 codegen only needed the generic-`Main` entry-point exclusion in `87e36de`; WP-G2b's audit found no G2-specific codegen/ABI changes needed because all concrete clones use existing concrete paths.
@@ -49,7 +49,7 @@ No third-party dependency and no IR are introduced. The generic implementation i
 
 - Unit targets are registered explicitly in `CMakeLists.txt`, with `method_unit`, `enum_match_unit`, and `generics_unit` as the closest patterns. New positive cases are auto-discovered from `tests/cases/*.nife` by `tests/run_tests.py`, compile-fail cases from `tests/compile_fail/*.nife`, and both targets are compiled/run by default (`tests/README.md` documents the layout). CTest now registers 21 default targets (11 C++ unit targets including `generics_unit`, and 10 Python-driven targets).
 - Application harness behavior is multi-file and shared-library aware (`tests/applications.py:316-402`, `:480-496`), and library/example checks compile and run selected examples (`tests/libraries.py:89-130`). These are the right places for multi-file generic lookup, shared wrapper symbol checks, and the example smoke run.
-- The language reference, README, source/test/example guides, language-completeness/rust-parity roadmaps, and Unreleased changelog now document G1, G2a, the pending G2c verification, and the remaining ownership/container limits as updated by WP-D1.
+- The language reference, README, source/test/example guides, language-completeness/rust-parity roadmaps, and Unreleased changelog now document G1 and G2, the G2c coverage, and the remaining ownership/container limits as updated by WP-D1.
 - The reusable libraries store collections in `buffer` allocations and manipulate them with offsets (`lib/IntList.nife:1-55`, `lib/Queue.nife:1-60`). A generic value container such as `Stack<T>` cannot safely own storage until owned buffer fields, arrays/slices, and drop rules exist; adding one now would be a fake or buffer-leaking API. G1/G2a therefore add an example and tests, not a new library module.
 
 ## Scope and concrete language rules
@@ -180,7 +180,7 @@ Owned files: new `tests/unit/generics_tests.cpp`, new `tests/cases/generics_*.ni
 - Compile-fail coverage for every final G1 diagnostic: duplicate/invalid type parameter (`E0501`), wrong/missing/unexpected type arguments (`E0502`), `void`/`buffer` type argument (`E0503`), incomplete inference (`E0504`), conflicting inference (`E0505`), layout cycle and growing polymorphic recursion (`E0506`), generic function `export`/`extern` and generic-derived export/extern signatures (`E0507`), generic method with own type parameters (`E0508`). Also cover generic constructor arity/type mismatch using existing `E0335`/`E0310` where appropriate, assigning `Box<i64>` to `Box<i32>` (`E0310`), a generic body operation that is invalid after a particular substitution (such as `T AddOne<T>(T x) => x + 1` instantiated with a struct, existing operator diagnostic), and a generic struct with a direct `buffer` field rejected by the existing field rule in addition to `Holder<buffer>` (`E0503`). No test expects an interim generic-enum rejection; G2a removes that guard.
 - Add `examples/generics.nife` using `Box<T>`, `Pair<A, B>`, generic helpers, and methods on generic structs; wire it into `tests/libraries.py` compile/run checks and CMake's example target. Extend `tests/applications.py` for multi-file generic lookup and the shared-wrapper symbol check. Unit tests must also confirm that an instance referenced only from a non-generic function unreachable from `Main`/exports is not emitted as a codegen symbol. Keep `tests/README.md` for the documentation package.
 
-### Wave 4 — G2 generic enums (after M3.3; G2a landed, G2c pending)
+### Wave 4 — G2 generic enums (G2a landed at `58c724b`)
 
 **WP-G2a: G2 generic payload enums — landed at `58c724b`** — specialist: `orchestra-implementer` (frontend generics/enums).
 
@@ -188,9 +188,9 @@ Owned files: `src/frontend/ast.h`, `src/frontend/parser.h`, `src/frontend/parser
 
 - Rebase on the integrated M3.3 enum AST/layout/match/binding implementation. Enable enum type-parameter templates, substitute payload variant types and discriminants, instantiate concrete payload enums into `Program.enums`, and reuse M3.3 layout/ABI/match/exhaustiveness paths.
 - Support `Enum::<T>.Variant(args)` explicit construction, payload-driven inference when all parameters bind, explicit-required failure for payloadless/unbound variants, and scrutinee-driven variant/binding resolution in `match`. Reject generic enum derived types at export/extern boundaries with `E0507`; reject recursive/growing instantiations with `E0506`; keep enum methods deferred.
-- The interim generic-enum guard is removed. G2a landed at `58c724b` with concrete enum instances appended to `program_.enums`; substitution points are variant payload types and discriminants. Report any M3.3 assumptions that require adjustment during WP-G2c, which remains pending before full G2 acceptance.
+- The interim generic-enum guard is removed. G2a landed at `58c724b` with concrete enum instances appended to `program_.enums`; substitution points are variant payload types and discriminants. No M3.3 assumptions required adjustment in G2c.
 
-### Wave 5 — G2 codegen audit and tests (G2b complete, G2c pending)
+### Wave 5 — G2 codegen audit and tests (G2b and G2c complete)
 
 These packages run in parallel; their owned files are disjoint.
 
@@ -198,18 +198,18 @@ These packages run in parallel; their owned files are disjoint.
 
 Owned files: `src/codegen/codegen.cpp`, `src/codegen/abi.h`. Do not edit frontend, tests, CMake, or docs.
 
-- Completed audit: no changes to `src/codegen/codegen.cpp` or `src/codegen/abi.h`; concrete generic enum clones use M3.3's payload tag/payload layout, internal memory/sret/reference passing, nested generic enum fields, and match lowering exactly like non-generic payload enums. No generic template reaches codegen and no export symbol is generated for generic enum instances. WP-G2c tests remain pending.
+- Completed audit: no changes to `src/codegen/codegen.cpp` or `src/codegen/abi.h`; concrete generic enum clones use M3.3's payload tag/payload layout, internal memory/sret/reference passing, nested generic enum fields, and match lowering exactly like non-generic payload enums. No generic template reaches codegen and no export symbol is generated for generic enum instances; WP-G2c unit and runtime tests cover these invariants.
 
-**WP-G2c: G2 generic enum tests — pending** — specialist: `orchestra-implementer` (tests).
+**WP-G2c: G2 generic enum tests — landed at `b419d66`** — specialist: `orchestra-implementer` (tests).
 
 Owned files: new `tests/cases/generics_enums.nife`, new `tests/compile_fail/generic_enum_*.nife`, `tests/unit/generics_tests.cpp` (append G2 cases), and `tests/applications.py` only if a shared enum-wrapper runtime check is needed. Do not edit frontend/codegen/docs or G1-owned source files already in the repository unless adding only new test files.
 
-- Pending at `58c724b` (the existing `tests/cases/generics_enums.nife` is G1 enum type-argument coverage). Add positive coverage for `Option<T>`, `Result<T, E>`, payload substitution with primitives/str/enums/structs and nested generic structs, explicit and inferred variant construction, payloadless explicit construction, exhaustive/payload-binding match, internal payload aggregate returns/ABI on Linux and Windows/Wine, and recursive-instantiation rejection.
-- Add compile-fail coverage for generic enum missing/extra arguments (`E0502`), unbound payloadless inference (`E0504`), recursive payload layout/growing recursion (`E0506`), and generic-enum export/extern boundary rejection (`E0507`). Preserve all existing M3.2/M3.3 tests; do not repurpose `enum_unsupported.nife` or `match_payload_pattern.nife`.
+- Landed at `b419d66`: expanded `tests/cases/generics_enums.nife` covers `Option<T>`, `Result<T, E>`, `Tagged<T>`, `Unit<T>`, `Holder<T>`, `PairResult<A, B>`, `Wrap`, nested `Option<Option<i32>>`, `Box`/`Pair` payloads, payload substitution, explicit/inferred construction, payloadless explicit construction, exhaustive/payload-binding match, statement and expression match, and internal payload aggregate ABI through Linux and Windows/Wine runtime checks.
+- Added 28 `generic_enum_*` compile-fail cases (76 generic compile-fail files total) covering generic enum arguments (`E0502`), payloads/type args (`E0426`/`E0503`), inference (`E0504`/`E0505`), layout/growing/mutual/wrapper cycles (`E0506`), export/extern/transitive boundaries (`E0507`), type parameters (`E0501`), direct calls (`E0416`), match binding arity/exhaustiveness (`E0429`/`E0423`), and unsupported enum method access (`E0412`). Preserved all existing M3.2/M3.3 tests and expectations, including `enum_unsupported.nife` and `match_payload_pattern.nife`. `tests/unit/generics_tests.cpp` adds G2 template/instance substitution, clone/cache/id/display-name, payload layout/alignment/discriminant/offset, match binding types, ABI classifier (System V `MEMORY` and Windows non-direct), shared-wrapper export, and codegen symbol checks; `tests/applications.py` shared `GenericApi` wrapper now builds and matches `Option`/`Result` enums.
 
-### Wave 6 — documentation (G1/G2a/G2b sync in this pass; G2c follow-up pending)
+### Wave 6 — documentation (G1/G2 finalized and synced)
 
-**WP-D1: Generics documentation and status updates — synced for G1/G2a/G2b** — specialist: `orchestra-scribe`.
+**WP-D1: Generics documentation and status updates — synced for G1/G2** — specialist: `orchestra-scribe`.
 
 Owned files: `README.md`, `lib/README.md`, `tests/README.md`, `src/README.md`, `examples/README.md`, `plans/language-completeness.md`, `plans/rust-parity.md`, `plans/README.md` (add/link the generics plan if that index is maintained). Do not edit source, tests, examples code, or CMake.
 
@@ -217,9 +217,9 @@ Owned files: `README.md`, `lib/README.md`, `tests/README.md`, `src/README.md`, `
 - Update test tables/counts and the example list only with observed results from the integrated run. Update language-completeness/rust-parity status to say generics G1 and G2 are supported only when the corresponding tests passed on both targets; leave future owning/generic-container work in the roadmap.
 - Mention that existing user-visible struct/enum/function syntax and non-generic ABI remain unchanged.
 
-### Wave 7 — verification and review (G1 focused checks passed; G2c/final CTest pending)
+### Wave 7 — verification and review (verification passed; final frontend review pending)
 
-**WP-V1: Integrated verification** — specialist: `orchestra-verifier`; no file ownership.
+**WP-V1: Integrated verification — completed at `09c045e`** — specialist: `orchestra-verifier`; no file ownership.
 
 Run the commands below after all code/tests/docs are integrated, record exact outputs and test counts, and report failures with the first failing command and artifact. Do not modify source.
 
@@ -248,7 +248,7 @@ Run the generated Linux example directly and the Windows example through Wine as
 ctest --test-dir build --output-on-failure
 ```
 
-Focused verification for G1 uses `tests/run_tests.py --nifec build/nifec --filter generic --require-windows`; after WP-G2c lands the filter must include both `generics_*` and `generic_enum_*` cases. G1 observed at `58c724b`: `generics_unit` passes; `python3 tests/run_tests.py --nifec build/nifec --filter generic --require-windows` reported `passed=133 failures=0 windows_runtime=yes`; `tests/applications.py --nifec build/nifec --require-windows` and `tests/libraries.py --nifec build/nifec --require-windows` passed Linux and Windows/Wine (44 libraries, 8 groups, examples including `generics`), and `example_generics` built and ran with `generics: ok` on Linux and under Wine. A manual payload-enum smoke snippet (`Option<i32>`/`Result<i64, str>` construction, inference, and match) compiled and ran on Linux and Wine, but it is not a substitute for WP-G2c; G2c tests and the full 21-target CTest suite remain pending. When Wine or MinGW is unavailable, use `--no-windows` only for local compile checks and record Windows/Wine execution as unverified; do not claim both-target completion.
+WP-G2c verification passed with `--require-windows`: `run_tests.py --filter generic --require-windows` reported 189 checks, `--filter payload` 103, and `--filter enum` 223; `tests/applications.py --require-windows` and `tests/libraries.py --require-windows` passed Linux and Windows/Wine. The clean integrated Release build at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks), and `struct_interop` passed separately with Wine. The final frontend review remains pending. When Wine or MinGW is unavailable, use `--no-windows` only for local compile checks and record Windows/Wine execution as unverified; do not claim both-target completion.
 
 ## Acceptance criteria
 
@@ -259,15 +259,15 @@ Focused verification for G1 uses `tests/run_tests.py --nifec build/nifec --filte
 5. **Layout, copies, and ABI are inherited.** Concrete generic struct instances preserve C-like layout, zeroed padding, value copies, `in`/`ref` modes, and by-value parameter/return ABI on Linux and Windows/Wine, including nested generic structs and System V/Windows aggregate classification. Generic payload enum instances in G2 preserve M3.3 layout and internal ABI. Existing M2b/M3 tests still pass.
 6. **Methods and optimization rules stay concrete.** Methods on generic structs work with `this`, implicit fields, mutability, borrows, recursion, visibility, and generic return types; methods with own type parameters are rejected with `E0508`. Generic scalar/aggregate instances obey existing inliner, loop-register, bounds/proof, vector, and mutation rules without generic special cases.
 7. **C boundaries are safe.** Generic `export`/`extern` declarations and generic-derived values in export/extern signatures fail with `E0507`; generic instances remain internal to shared wrappers, with only explicit non-generic wrappers in ELF `.dynsym`/PE `.edata`. Generic `Main` is never selected. `--shared` behavior and imports remain intact.
-8. **Tests cover both targets and all diagnostics.** New unit tests, positive `generics_*` cases (G1; G2c generic-enum cases pending), compile-fail `generic_*`/`generic_enum_*` cases, multi-file application checks, shared-wrapper checks, and the example compile/run pass on Linux and Windows/Wine. Every code in the diagnostic table for the landed stage has a compile-fail or unit test; no test expects an interim generic-enum rejection. WP-G2c remains pending before final G2 acceptance.
-9. **No unsupported claim.** Documentation states that generic buffers/owned fields and a real `Stack<T>` are deferred to the owned-fields/array/drop milestone, generic payload enums reuse M3.3 layout/match rules, G2c tests are pending, and traits/bounds/interfaces are absent. The example uses only supported value types and compiles/runs on both targets.
-10. **Regression gate.** `ctest --test-dir build --output-on-failure` passes all registered default targets (expected 21/21 after adding `generics_unit`: 11 C++ unit targets and 10 Python-driven targets; optional opengl/vulkan remain separate), the focused Python suites pass with `--require-windows` where Wine is present, and the integrated review has no open high-severity findings.
+8. **Tests cover both targets and all diagnostics.** Unit tests, 7 positive `generics_*` cases (including the expanded `generics_enums.nife`), 76 compile-fail `generic_*` cases (including 28 `generic_enum_*`), multi-file application checks (including the shared `Option`/`Result` wrapper), shared-wrapper symbol checks, and the example compile/run pass cover G1 and G2. Every code in the diagnostic table has a compile-fail or unit test; no test expects an interim generic-enum rejection.
+9. **No unsupported claim.** Documentation states that generic buffers/owned fields and a real `Stack<T>` are deferred to the owned-fields/array/drop milestone, generic payload enums reuse M3.3 layout/match rules, and traits/bounds/interfaces are absent. The example uses only supported value types and compiles/runs on both targets.
+10. **Regression gate.** The clean integrated Release run at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks; 11 C++ unit targets and 10 Python-driven targets; optional opengl/vulkan remain separate), and `struct_interop` passed separately with Wine. The focused Python suites pass with `--require-windows`, and the final frontend review remains pending before closing the milestone.
 
 ## Assumptions and risks
 
 ### Assumptions
 
-- M3.3 payload enums landed before G2. G1 was intentionally independent and landed while M3.3 was pending; G2a at `58c724b` rebased on the integrated M3.3 enum paths and removed the interim generic-enum guard.
+- M3.3 payload enums landed before G2. G1 was intentionally independent and landed before M3.3 integration; G2a at `58c724b` rebased on the integrated M3.3 enum paths and removed the interim generic-enum guard.
 - Turbofish `::<...>` is the safe default for explicit expression type arguments because it avoids every comparison ambiguity; adding `ColonColon` is backward compatible because `::` was not previously valid input.
 - Type arguments exclude `buffer` and `void` until owned fields/arrays/drop semantics exist. `str` remains permitted because it is non-owning and its copy semantics already exist. A general `Stack<T>` is therefore out of scope, and the example demonstrates `Box`/`Pair` and generic helpers instead.
 - Body checking per concrete instantiation is intentional in the absence of traits/bounds. This gives template-like flexibility with deterministic concrete diagnostics; it is not overload resolution or specialization. Structural declaration errors are diagnosed at declaration time, while type/body errors in a generic template are diagnosed only when that template is instantiated; an unused generic body with an invalid operation is therefore accepted until it is instantiated.
@@ -288,6 +288,6 @@ Focused verification for G1 uses `tests/run_tests.py --nifec build/nifec --filte
 - **ABI regressions hidden by small tests.** Reuse concrete aggregate lowering, add mixed integer/float/16/24-byte/nested generic ABI cases, and rerun `struct_abi.py` and existing M2/M3 tests on Linux and Windows/Wine.
 - **Optimization assumptions across substituted types.** Concrete clones are ordinary typed nodes, but add generic scalar loop/register/inliner cases and generic aggregate bounds/call invalidation cases. Do not add proof shortcuts based on template syntax.
 - **Shared-library symbol leakage.** Reject generic export/extern signatures before codegen; use generated shared-wrapper tests that inspect `.dynsym`/`.edata` and confirm only the plain wrapper name is exported.
-- **M3.3 interface drift.** G2a was rebased on the integrated M3.3 enum AST/layout/match code; WP-G2c must rerun all enum/payload tests after G2a and report any assumptions that require adjustment.
+- **M3.3 interface drift.** G2a was rebased on the integrated M3.3 enum AST/layout/match code, and WP-G2c reran enum/payload coverage; no M3.3 assumptions required adjustment.
 - **Diagnostic/reporting confusion from clones.** Preserve template source locations, avoid duplicate checking via the cache, include concrete instantiation context in messages, and ensure a failed instantiation does not leak a half-created clone into concrete vectors used by codegen.
 - **Scope creep into traits, owned generics, or optimization work.** Keep G1/G2 limited to value types and existing concrete machinery; defer bounds/traits/interfaces, generic methods with own parameters, generic enum methods, generic buffers/arrays, and generic `Stack<T>` to later plans.
