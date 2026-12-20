@@ -1,0 +1,36 @@
+#pragma once
+
+#include "frontend/ast.h"
+
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace nife {
+
+// Type substitution and inspection helpers used by the G1 template engine.
+bool typeContainsTypeParam(const Type& type);
+Type substituteTypeParams(const Type& type, const std::unordered_map<std::string, Type>& bindings);
+
+// Structural, collision-free internal encoding and link names.
+std::string encodeConcreteTypeMangle(const Type& type, const Program& program);
+std::string encodeTypeArgsMangle(const std::vector<Type>& args, const Program& program);
+std::string genericArgsKey(const std::vector<Type>& args, const Program& program);
+std::string genericFunctionLinkName(const Function& tmpl, const std::vector<Type>& args,
+                                    const Program& program);
+std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vector<Type>& args,
+                                  const std::string& methodName, const Program& program);
+std::string genericTemplateDisplayName(const std::string& name,
+                                       const std::vector<TypeParam>& params);
+std::string genericInstanceDisplayName(const std::string& name, const std::vector<Type>& args);
+
+// Deep clone helpers: substitute all type parameters and reset sema-derived fields.
+std::unique_ptr<StructDef> cloneStructTemplateForInstance(
+    const StructDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs);
+std::unique_ptr<Function> cloneFunctionTemplateForInstance(
+    const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
+    int ownerId);
+
+} // namespace nife

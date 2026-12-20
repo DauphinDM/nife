@@ -4,6 +4,8 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace nife {
@@ -26,6 +28,9 @@ private:
     struct CallLookup {
         int ctorId = -1;
         int enumId = -1;
+        int structTemplateId = -1;
+        int enumTemplateId = -1;
+        int functionTemplateId = -1;
         std::string target;
         bool inaccessible = false;
         bool ctorPrivate = false;
@@ -48,6 +53,78 @@ private:
         std::string enumName;
         std::string variantName;
     };
+
+    enum class InstanceState { InProgress, Complete, Failed };
+
+    struct GenericIdentity {
+        enum class Kind { Function, Method };
+        Kind kind = Kind::Function;
+        int templateIndex = -1;
+        std::string methodName;
+        std::string argsKey;
+        std::string display;
+
+        bool sameTemplate(const GenericIdentity& other) const {
+            return kind == other.kind && templateIndex == other.templateIndex &&
+                   methodName == other.methodName;
+        }
+    };
+
+    struct StructInstance {
+        InstanceState state = InstanceState::InProgress;
+        int structId = -1;
+    };
+
+    struct FunctionInstance {
+        InstanceState state = InstanceState::InProgress;
+        int functionIndex = -1;
+    };
+
+    struct MethodInstance {
+        InstanceState state = InstanceState::InProgress;
+        int functionIndex = -1;
+    };
+
+    struct PendingFunctionCheck {
+        int functionIndex = -1;
+        std::vector<GenericIdentity> chain;
+        std::string display;
+        bool isMethod = false;
+        std::string instanceKey;
+    };
+
+    void reportError(SourceLoc loc, std::string code, std::string message);
+    Type concreteStructType(int structId) const;
+    bool isValidTypeArgument(const Type& type) const;
+    bool validateTypeParams(const std::vector<TypeParam>& params, const std::string& declName);
+    void validateAndRegisterTemplates();
+    void validateStructTemplate(int index);
+    void validateFunctionTemplate(int index);
+    void validateEnumTemplate(int index);
+    int findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
+                                const std::vector<std::string>& usings) const;
+    bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
+                                 const std::string& targetKind, const std::string& namespaceName,
+                                 const std::vector<std::string>& usings, SourceLoc loc,
+                                 std::vector<Type>& resolved);
+    int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
+    int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
+    int instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc);
+    bool validateMethodClone(Function& clone, const StructDef& owner);
+    bool checkGenericChain(const GenericIdentity& identity, SourceLoc loc);
+    std::vector<GenericIdentity> extendChain(const GenericIdentity& identity) const;
+    void finishPendingInstance(const PendingFunctionCheck& entry, bool hadErrors);
+    bool containsGenericDerived(const Type& type, std::vector<int>& active) const;
+    void checkGenericABIBoundary(Function& fn);
+    bool unifyGenericPattern(const Type& pattern, const Type& actual,
+                             const std::string& namespaceName,
+                             const std::vector<std::string>& usings, SourceLoc loc,
+                             std::unordered_map<std::string, Type>& bindings, bool& conflict);
+    Type checkGenericFunctionCall(Expr& e, int templateIndex);
+    Type checkGenericConstruct(Expr& e, int templateIndex);
+    void validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode, const std::string& callee,
+                              std::unordered_map<int, Mode>& borrows);
+    bool isInvalidGenericMethod(const Function& fn) const;
 
     void checkFunction(Function& fn);
     void checkStmt(Stmt& stmt, Function& fn);
@@ -79,12 +156,10 @@ private:
     void resolveFunctionSignatures();
     std::uint32_t valueSize(const Type& type) const;
     int valueSlots(const Type& type) const;
-    bool computeStructLayout(StructDef& def, std::vector<int>& state,
-                             std::vector<std::pair<bool, int>>& active);
-    bool computeEnumLayout(EnumDef& def, std::vector<int>& state,
-                           std::vector<std::pair<bool, int>>& active);
-    bool cycleInvolvesEnum(const std::pair<bool, int>& target,
-                           const std::vector<std::pair<bool, int>>& active) const;
+    bool computeStructLayout(StructDef& def);
+    bool computeEnumLayout(EnumDef& def);
+    void ensureLayoutStates();
+    bool cycleInvolvesEnum(const std::pair<bool, int>& target) const;
     bool checkNumericStructFields(int structId, const std::string& prefix,
                                   std::vector<int>& active, std::vector<char>& valid,
                                   std::string& reason) const;
@@ -106,6 +181,23 @@ private:
     std::unordered_map<std::string, int> enums_;
     std::unordered_map<std::string, int> functions_;
     std::unordered_map<std::string, int> methods_;
+    std::unordered_map<std::string, int> structTemplateIndices_;
+    std::unordered_map<std::string, int> enumTemplateIndices_;
+    std::unordered_map<std::string, int> functionTemplateIndices_;
+    std::unordered_map<std::string, int> structTemplateMethods_;
+    std::unordered_set<int> invalidStructTemplates_;
+    std::unordered_set<int> invalidFunctionTemplates_;
+    std::unordered_map<std::string, StructInstance> structInstances_;
+    std::unordered_map<std::string, FunctionInstance> functionInstances_;
+    std::unordered_map<std::string, MethodInstance> methodInstances_;
+    std::unordered_map<int, std::string> activeStructTemplates_;
+    std::vector<GenericIdentity> currentChain_;
+    std::vector<PendingFunctionCheck> pendingChecks_;
+    bool deferGenericLayout_ = false;
+    std::string instantiationContext_;
+    std::vector<int> structLayoutState_;
+    std::vector<int> enumLayoutState_;
+    std::vector<std::pair<bool, int>> layoutActive_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;
@@ -114,4 +206,4 @@ private:
     bool shared_ = false;
 };
 
-}
+} // namespace nife

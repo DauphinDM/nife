@@ -1,0 +1,291 @@
+#include "frontend/generics.h"
+
+#include <utility>
+
+namespace nife {
+
+namespace {
+
+std::string qualifyName(const std::string& ns, const std::string& name) {
+    return ns.empty() ? name : ns + "." + name;
+}
+
+std::unique_ptr<Pattern> clonePattern(const Pattern& src) {
+    auto out = std::make_unique<Pattern>();
+    out->loc = src.loc;
+    out->path = src.path;
+    out->hasBindingList = src.hasBindingList;
+    out->malformed = src.malformed;
+    out->enumId = -1;
+    out->variant = -1;
+    out->discriminant = 0;
+    out->bindings.reserve(src.bindings.size());
+    for (const auto& binding : src.bindings) {
+        PatternBinding copy;
+        copy.name = binding.name;
+        copy.loc = binding.loc;
+        copy.type = Type::Error;
+        copy.slot = -1;
+        out->bindings.push_back(std::move(copy));
+    }
+    return out;
+}
+
+std::unique_ptr<Expr> cloneExpr(const Expr& src,
+                                const std::unordered_map<std::string, Type>& bindings);
+
+std::unique_ptr<Expr> cloneExpr(const Expr& src,
+                                const std::unordered_map<std::string, Type>& bindings) {
+    auto out = std::make_unique<Expr>();
+    out->kind = src.kind;
+    out->loc = src.loc;
+    out->type = Type::Error;
+    out->castType = substituteTypeParams(src.castType, bindings);
+    out->mode = src.mode;
+    out->indirect = false;
+    out->take = false;
+    out->builtin.clear();
+    out->intValue = src.intValue;
+    out->intOverflow = src.intOverflow;
+    out->boolValue = src.boolValue;
+    out->op = src.op;
+    out->name = src.name;
+    if (src.a) out->a = cloneExpr(*src.a, bindings);
+    if (src.b) out->b = cloneExpr(*src.b, bindings);
+    if (src.c) out->c = cloneExpr(*src.c, bindings);
+    out->args.reserve(src.args.size());
+    for (const auto& arg : src.args) {
+        if (arg) out->args.push_back(cloneExpr(*arg, bindings));
+    }
+    out->typeArgs.reserve(src.typeArgs.size());
+    for (const auto& arg : src.typeArgs) {
+        out->typeArgs.push_back(substituteTypeParams(arg, bindings));
+    }
+    out->hasExplicitTypeArgs = src.hasExplicitTypeArgs;
+    out->symbol = -1;
+    out->field = -1;
+    out->enumId = -1;
+    out->variant = -1;
+    out->discriminant = 0;
+    out->matchArms.reserve(src.matchArms.size());
+    for (const auto& arm : src.matchArms) {
+        MatchExprArm copy;
+        for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
+        if (arm.body) copy.body = cloneExpr(*arm.body, bindings);
+        copy.isElse = arm.isElse;
+        copy.loc = arm.loc;
+        out->matchArms.push_back(std::move(copy));
+    }
+    out->exhaustive = false;
+    return out;
+}
+
+std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
+                                const std::unordered_map<std::string, Type>& bindings) {
+    auto out = std::make_unique<Stmt>();
+    out->kind = src.kind;
+    out->loc = src.loc;
+    out->isMut = src.isMut;
+    out->unsafeBlock = src.unsafeBlock;
+    out->exhaustive = false;
+    out->declaredType = substituteTypeParams(src.declaredType, bindings);
+    out->name = src.name;
+    out->localSlot = -1;
+    if (src.expr) out->expr = cloneExpr(*src.expr, bindings);
+    if (src.thenBranch) out->thenBranch = cloneStmt(*src.thenBranch, bindings);
+    if (src.elseBranch) out->elseBranch = cloneStmt(*src.elseBranch, bindings);
+    out->stmts.reserve(src.stmts.size());
+    for (const auto& stmt : src.stmts) {
+        if (stmt) out->stmts.push_back(cloneStmt(*stmt, bindings));
+    }
+    out->arms.reserve(src.arms.size());
+    for (const auto& arm : src.arms) {
+        MatchArm copy;
+        for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
+        if (arm.body) copy.body = cloneStmt(*arm.body, bindings);
+        copy.isElse = arm.isElse;
+        copy.loc = arm.loc;
+        out->arms.push_back(std::move(copy));
+    }
+    return out;
+}
+
+std::string encodeAggregateMangle(char prefix, const std::string& ns, const std::string& name,
+                                  const std::vector<Type>& args, const Program& program) {
+    const std::string qualified = qualifyName(ns, name);
+    std::string out;
+    out += prefix;
+    out += std::to_string(qualified.size());
+    out += ':';
+    out += qualified;
+    out += std::to_string(args.size());
+    out += ':';
+    for (const auto& arg : args) out += encodeConcreteTypeMangle(arg, program);
+    return out;
+}
+
+} // namespace
+
+bool typeContainsTypeParam(const Type& type) {
+    if (type.isTypeParam()) return true;
+    for (const auto& arg : type.typeArgs) {
+        if (typeContainsTypeParam(arg)) return true;
+    }
+    return false;
+}
+
+Type substituteTypeParams(const Type& type, const std::unordered_map<std::string, Type>& bindings) {
+    if (type.isTypeParam()) {
+        const auto it = bindings.find(type.name);
+        if (it != bindings.end()) return it->second;
+        return type;
+    }
+    Type out = type;
+    for (auto& arg : out.typeArgs) arg = substituteTypeParams(arg, bindings);
+    return out;
+}
+
+std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
+    switch (type.kind) {
+        case Type::Kind::Bool: return "B";
+        case Type::Kind::I32: return "I";
+        case Type::Kind::U32: return "U";
+        case Type::Kind::I64: return "L";
+        case Type::Kind::U64: return "Q";
+        case Type::Kind::F32: return "F";
+        case Type::Kind::F64: return "D";
+        case Type::Kind::Str: return "S";
+        case Type::Kind::Struct: {
+            if (type.structId >= 0 && static_cast<std::size_t>(type.structId) < program.structs.size()) {
+                const StructDef& def = *program.structs[static_cast<std::size_t>(type.structId)];
+                return encodeAggregateMangle('T', def.namespaceName, def.name, def.typeArgs, program);
+            }
+            return encodeAggregateMangle('T', {}, type.name, type.typeArgs, program);
+        }
+        case Type::Kind::Enum:
+        case Type::Kind::PayloadEnum: {
+            if (type.enumId >= 0 && static_cast<std::size_t>(type.enumId) < program.enums.size()) {
+                const EnumDef& def = *program.enums[static_cast<std::size_t>(type.enumId)];
+                return encodeAggregateMangle('E', def.namespaceName, def.name, def.typeArgs, program);
+            }
+            return encodeAggregateMangle('E', {}, type.name, type.typeArgs, program);
+        }
+        default: return "?";
+    }
+}
+
+std::string encodeTypeArgsMangle(const std::vector<Type>& args, const Program& program) {
+    std::string out;
+    for (const auto& arg : args) out += encodeConcreteTypeMangle(arg, program);
+    return out;
+}
+
+std::string genericArgsKey(const std::vector<Type>& args, const Program& program) {
+    return std::to_string(args.size()) + ":" + encodeTypeArgsMangle(args, program);
+}
+
+std::string genericFunctionLinkName(const Function& tmpl, const std::vector<Type>& args,
+                                    const Program& program) {
+    const std::string qualified = qualifyName(tmpl.namespaceName, tmpl.name);
+    return qualified + "$g" + std::to_string(args.size()) + "$" +
+           encodeTypeArgsMangle(args, program);
+}
+
+std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vector<Type>& args,
+                                  const std::string& methodName, const Program& program) {
+    const std::string owner = qualifyName(ownerTemplate.namespaceName, ownerTemplate.name);
+    return owner + "$g" + std::to_string(args.size()) + "$" +
+           encodeTypeArgsMangle(args, program) + "$" + methodName;
+}
+
+std::string genericTemplateDisplayName(const std::string& name,
+                                       const std::vector<TypeParam>& params) {
+    std::string out = name + "<";
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (i != 0) out += ", ";
+        out += params[i].name;
+    }
+    out += ">";
+    return out;
+}
+
+std::string genericInstanceDisplayName(const std::string& name, const std::vector<Type>& args) {
+    if (args.empty()) return name;
+    std::string out = name + "<";
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (i != 0) out += ", ";
+        out += typeName(args[i]);
+    }
+    out += ">";
+    return out;
+}
+
+std::unique_ptr<StructDef> cloneStructTemplateForInstance(
+    const StructDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs) {
+    auto out = std::make_unique<StructDef>();
+    out->name = tmpl.name;
+    out->namespaceName = tmpl.namespaceName;
+    out->usings = tmpl.usings;
+    out->isPublic = tmpl.isPublic;
+    out->loc = tmpl.loc;
+    out->fields.reserve(tmpl.fields.size());
+    for (const auto& field : tmpl.fields) {
+        StructField copy;
+        copy.type = substituteTypeParams(field.type, bindings);
+        copy.name = field.name;
+        copy.isPublic = field.isPublic;
+        copy.loc = field.loc;
+        copy.offset = 0;
+        out->fields.push_back(std::move(copy));
+    }
+    out->size = 0;
+    out->align = 1;
+    out->id = -1;
+    out->typeParams.clear();
+    out->methods.clear();
+    out->templateOrigin = templateOrigin;
+    out->typeArgs = concreteArgs;
+    return out;
+}
+
+std::unique_ptr<Function> cloneFunctionTemplateForInstance(
+    const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
+    int ownerId) {
+    auto out = std::make_unique<Function>();
+    out->name = tmpl.name;
+    out->namespaceName = tmpl.namespaceName;
+    out->usings = tmpl.usings;
+    out->linuxLibrary.clear();
+    out->windowsLibrary.clear();
+    out->isPublic = tmpl.isPublic;
+    out->isUnsafe = tmpl.isUnsafe;
+    out->isExport = false;
+    out->isMethod = tmpl.isMethod;
+    out->mutatesReceiver = tmpl.mutatesReceiver;
+    out->ownerName = tmpl.ownerName;
+    out->ownerId = ownerId;
+    out->ownerTemplateIndex = tmpl.ownerTemplateIndex;
+    out->returnType = substituteTypeParams(tmpl.returnType, bindings);
+    out->params.reserve(tmpl.params.size());
+    for (const auto& param : tmpl.params) {
+        Param copy;
+        copy.type = substituteTypeParams(param.type, bindings);
+        copy.mode = param.mode;
+        copy.name = param.name;
+        copy.loc = param.loc;
+        copy.slot = -1;
+        out->params.push_back(std::move(copy));
+    }
+    if (tmpl.body) out->body = cloneStmt(*tmpl.body, bindings);
+    out->loc = tmpl.loc;
+    out->localCount = 0;
+    out->typeParams.clear();
+    out->templateOrigin = templateOrigin;
+    out->typeArgs = concreteArgs;
+    out->setLinkName(linkName);
+    return out;
+}
+
+} // namespace nife

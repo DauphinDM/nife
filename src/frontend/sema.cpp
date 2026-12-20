@@ -1,5 +1,6 @@
 #include "frontend/sema.h"
 #include "frontend/builtins.h"
+#include "frontend/generics.h"
 
 #include <algorithm>
 #include <bit>
@@ -70,6 +71,17 @@ std::string methodKey(int ownerId, const std::string& name) {
     return std::to_string(ownerId) + "$" + name;
 }
 
+std::string templateMethodKey(int templateIndex, const std::string& name) {
+    return std::to_string(templateIndex) + "$" + name;
+}
+
+bool isBuiltinTypeName(std::string_view name) {
+    return name == "i32" || name == "i64" || name == "u32" || name == "u64" ||
+           name == "f32" || name == "f64" || name == "bool" || name == "void" ||
+           name == "str" || name == "buffer" || name == "string" ||
+           name == "isize" || name == "usize";
+}
+
 std::string qualifiedPath(const Expr& expr) {
     if (expr.kind == Expr::Kind::Var) return expr.name;
     if (expr.kind == Expr::Kind::Member && expr.a && !expr.name.empty()) {
@@ -108,15 +120,87 @@ const char* opSpelling(TokenKind k) {
 Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
     : program_(program), diags_(diagnostics), shared_(shared) {}
 
+void Sema::reportError(SourceLoc loc, std::string code, std::string message) {
+    if (!instantiationContext_.empty()) {
+        message += " (in generic instantiation '" + instantiationContext_ + "')";
+    }
+    diags_.error(loc, std::move(code), std::move(message));
+}
+
+Type Sema::concreteStructType(int structId) const {
+    if (structId < 0 || static_cast<std::size_t>(structId) >= program_.structs.size()) {
+        return Type::Error;
+    }
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(structId)];
+    Type type = Type::structType(structId, def.name);
+    type.typeArgs = def.typeArgs;
+    type.hasExplicitTypeArgs = false;
+    return type;
+}
+
 Type Sema::enumTypeFor(int enumId) const {
     if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) return Type::Error;
     const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
-    return def.hasPayload ? Type::payloadEnumType(enumId, def.name)
-                          : Type::enumType(enumId, def.name);
+    Type type = def.hasPayload ? Type::payloadEnumType(enumId, def.name)
+                               : Type::enumType(enumId, def.name);
+    type.typeArgs = def.typeArgs;
+    type.hasExplicitTypeArgs = false;
+    return type;
+}
+
+bool Sema::isValidTypeArgument(const Type& type) const {
+    if (type == Type::Error || type == Type::Void || type == Type::Buffer || type.isTypeParam()) {
+        return false;
+    }
+    if (isNumeric(type) || type == Type::Bool || type == Type::Str) return true;
+    if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+        static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        return true;
+    }
+    if (type.isEnum() && type.enumId >= 0 &&
+        static_cast<std::size_t>(type.enumId) < program_.enums.size()) {
+        return true;
+    }
+    return false;
+}
+
+bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
+                                   const std::string& targetKind, const std::string& namespaceName,
+                                   const std::vector<std::string>& usings, SourceLoc loc,
+                                   std::vector<Type>& resolved) {
+    resolved.clear();
+    resolved.reserve(rawArgs.size());
+    bool ok = true;
+    for (const auto& raw : rawArgs) {
+        Type arg = resolveType(raw, namespaceName, usings, loc);
+        if (arg == Type::Error) {
+            ok = false;
+            resolved.push_back(Type::Error);
+            continue;
+        }
+        if (!isValidTypeArgument(arg)) {
+            reportError(loc, "E0503", "invalid type argument '" + typeName(arg) + "' for " +
+                                          targetKind + " '" + targetName + "'");
+            ok = false;
+            resolved.push_back(Type::Error);
+            continue;
+        }
+        resolved.push_back(std::move(arg));
+    }
+    return ok;
 }
 
 Type Sema::resolveType(Type type, const std::string& namespaceName,
                        const std::vector<std::string>& usings, SourceLoc loc) {
+    if (type.isTypeParam()) {
+        reportError(loc, "E0503", "type parameter '" + type.name +
+                                      "' cannot be used as a concrete type");
+        return Type::Error;
+    }
+    if (type.kind == Type::Kind::Struct && type.structId >= 0) return type;
+    if ((type.kind == Type::Kind::Enum || type.kind == Type::Kind::PayloadEnum) && type.enumId >= 0) {
+        return type;
+    }
     if (!type.isAggregate()) return type;
     if (type.structId >= 0 || type.enumId >= 0) return type;
     const std::string& name = type.name;
@@ -128,7 +212,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     const auto consider = [&](const std::string& key) {
         const auto check = [&](int kind, int id, bool isPublic, const std::string& ns) {
             if (!isPublic && ns != namespaceName) {
-                if (kind == 0) privateStruct = true;
+                if (kind == 0 || kind == 2) privateStruct = true;
                 else privateEnum = true;
                 return;
             }
@@ -149,6 +233,17 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
             check(1, eit->second, def.isPublic, def.namespaceName);
         }
+        const auto st = structTemplateIndices_.find(key);
+        if (st != structTemplateIndices_.end()) {
+            const StructDef& def =
+                *program_.structTemplates[static_cast<std::size_t>(st->second)];
+            check(2, st->second, def.isPublic, def.namespaceName);
+        }
+        const auto et = enumTemplateIndices_.find(key);
+        if (et != enumTemplateIndices_.end()) {
+            const EnumDef& def = *program_.enumTemplates[static_cast<std::size_t>(et->second)];
+            check(3, et->second, def.isPublic, def.namespaceName);
+        }
     };
     if (name.find('.') != std::string::npos) {
         consider(name);
@@ -159,30 +254,66 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
     }
     if (ambiguous) {
-        diags_.error(loc, "E0332", "ambiguous type '" + name + "'");
+        reportError(loc, "E0332", "ambiguous type '" + name + "'");
         return Type::Error;
     }
     if (foundKind == 0) {
-        const StructDef& def = *program_.structs[static_cast<std::size_t>(foundId)];
-        return Type::structType(foundId, def.name);
+        if (type.hasTypeArgs()) {
+            reportError(loc, "E0502", "struct '" + name + "' is not generic and does not take type arguments");
+            return Type::Error;
+        }
+        return concreteStructType(foundId);
     }
     if (foundKind == 1) {
+        if (type.hasTypeArgs()) {
+            reportError(loc, "E0502", "enum '" + name + "' is not generic and does not take type arguments");
+            return Type::Error;
+        }
         return enumTypeFor(foundId);
     }
+    if (foundKind == 2) {
+        const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(foundId)];
+        if (!type.hasTypeArgs()) {
+            reportError(loc, "E0502", "generic struct '" + name + "' requires " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s); supply them with '<...>'");
+            return Type::Error;
+        }
+        if (type.typeArgs.size() != tmpl.typeParams.size()) {
+            reportError(loc, "E0502", "generic struct '" + name + "' expects " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s), got " +
+                                          std::to_string(type.typeArgs.size()));
+            return Type::Error;
+        }
+        std::vector<Type> args;
+        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.name, "struct", namespaceName, usings,
+                                     loc, args)) {
+            return Type::Error;
+        }
+        const int id = instantiateStructTemplate(foundId, args, loc);
+        if (id < 0) return Type::Error;
+        return concreteStructType(id);
+    }
+    if (foundKind == 3) {
+        const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(foundId)];
+        reportError(loc, "E0509", "generic enum '" + tmpl.name +
+                                      "' is not supported until G2 payload enums land");
+        return Type::Error;
+    }
     if (privateEnum) {
-        diags_.error(loc, "E0413", "enum '" + name + "' is private");
+        reportError(loc, "E0413", "enum '" + name + "' is private");
     } else if (privateStruct) {
-        diags_.error(loc, "E0318", "struct '" + name + "' is private");
+        reportError(loc, "E0318", "struct '" + name + "' is private");
     } else {
-        diags_.error(loc, "E0205", "unknown type '" + name + "'");
+        reportError(loc, "E0205", "unknown type '" + name + "'");
     }
     return Type::Error;
 }
 
-bool Sema::cycleInvolvesEnum(const std::pair<bool, int>& target,
-                             const std::vector<std::pair<bool, int>>& active) const {
+bool Sema::cycleInvolvesEnum(const std::pair<bool, int>& target) const {
     bool started = false;
-    for (const auto& node : active) {
+    for (const auto& node : layoutActive_) {
         if (!started) {
             if (!(node == target)) continue;
             started = true;
@@ -192,16 +323,24 @@ bool Sema::cycleInvolvesEnum(const std::pair<bool, int>& target,
     return false;
 }
 
-bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
-                               std::vector<std::pair<bool, int>>& active) {
+void Sema::ensureLayoutStates() {
+    if (structLayoutState_.size() < program_.structs.size()) {
+        structLayoutState_.resize(program_.structs.size(), 0);
+    }
+    if (enumLayoutState_.size() < program_.enums.size()) {
+        enumLayoutState_.resize(program_.enums.size(), 0);
+    }
+}
+
+bool Sema::computeStructLayout(StructDef& def) {
     const int id = def.id;
+    ensureLayoutStates();
     if (id < 0 || static_cast<std::size_t>(id) >= program_.structs.size()) return false;
-    if (state[static_cast<std::size_t>(id)] == 2) return true;
-    if (state[static_cast<std::size_t>(id)] == 3) return false;
-    if (state[static_cast<std::size_t>(id)] == 1) return false;
-    state[static_cast<std::size_t>(id)] = 1;
-    active.push_back({false, id});
-    const std::uint32_t structCount = static_cast<std::uint32_t>(program_.structs.size());
+    if (structLayoutState_[static_cast<std::size_t>(id)] == 2) return true;
+    if (structLayoutState_[static_cast<std::size_t>(id)] == 3) return false;
+    if (structLayoutState_[static_cast<std::size_t>(id)] == 1) return false;
+    structLayoutState_[static_cast<std::size_t>(id)] = 1;
+    layoutActive_.push_back({false, id});
     std::uint64_t offset = 0;
     std::uint32_t maxAlign = 1;
     bool ok = true;
@@ -214,28 +353,35 @@ bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
         std::uint32_t align = 1;
         if (field.type.kind == Type::Kind::Struct) {
             const int nestedId = field.type.structId;
+            ensureLayoutStates();
             if (nestedId < 0 || static_cast<std::size_t>(nestedId) >= program_.structs.size()) {
                 ok = false;
                 continue;
             }
             StructDef& nested = *program_.structs[static_cast<std::size_t>(nestedId)];
-            if (state[static_cast<std::size_t>(nestedId)] == 1) {
-                if (cycleInvolvesEnum({false, nestedId}, active)) {
-                    diags_.error(field.loc, "E0428",
-                                 "struct '" + def.name + "' has a recursive layout involving a payload enum through field '" +
-                                     field.name + "'");
+            const int nestedState = structLayoutState_[static_cast<std::size_t>(nestedId)];
+            if (nestedState == 1) {
+                if (def.templateOrigin >= 0 || nested.templateOrigin >= 0) {
+                    reportError(field.loc, "E0506",
+                                "recursive generic instantiation of '" +
+                                    typeName(concreteStructType(id)) + "' through field '" +
+                                    field.name + "'");
+                } else if (cycleInvolvesEnum({false, nestedId})) {
+                    reportError(field.loc, "E0428",
+                                "struct '" + def.name + "' has a recursive layout involving a payload enum through field '" +
+                                    field.name + "'");
                 } else {
-                    diags_.error(field.loc, "E0317", "struct '" + def.name +
+                    reportError(field.loc, "E0317", "struct '" + def.name +
                                                           "' has a recursive layout through field '" + field.name + "'");
                 }
                 ok = false;
                 continue;
             }
-            if (state[static_cast<std::size_t>(nestedId)] == 3) {
+            if (nestedState == 3) {
                 ok = false;
                 continue;
             }
-            if (!computeStructLayout(nested, state, active)) {
+            if (!computeStructLayout(nested)) {
                 ok = false;
                 continue;
             }
@@ -243,24 +389,32 @@ bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
             align = nested.align;
         } else if (field.type.kind == Type::Kind::PayloadEnum) {
             const int enumId = field.type.enumId;
+            ensureLayoutStates();
             if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) {
                 ok = false;
                 continue;
             }
             EnumDef& nested = *program_.enums[static_cast<std::size_t>(enumId)];
-            const int node = static_cast<int>(structCount) + enumId;
-            if (state[static_cast<std::size_t>(node)] == 1) {
-                diags_.error(field.loc, "E0428",
-                             "struct '" + def.name + "' has a recursive layout involving payload enum '" +
-                                 nested.name + "' through field '" + field.name + "'");
+            const int nestedState = enumLayoutState_[static_cast<std::size_t>(enumId)];
+            if (nestedState == 1) {
+                if (def.templateOrigin >= 0 || nested.templateOrigin >= 0) {
+                    reportError(field.loc, "E0506",
+                                "recursive generic instantiation of '" +
+                                    typeName(concreteStructType(id)) + "' through field '" +
+                                    field.name + "'");
+                } else {
+                    reportError(field.loc, "E0428",
+                                "struct '" + def.name + "' has a recursive layout involving payload enum '" +
+                                    nested.name + "' through field '" + field.name + "'");
+                }
                 ok = false;
                 continue;
             }
-            if (state[static_cast<std::size_t>(node)] == 3) {
+            if (nestedState == 3) {
                 ok = false;
                 continue;
             }
-            if (!computeEnumLayout(nested, state, active)) {
+            if (!computeEnumLayout(nested)) {
                 ok = false;
                 continue;
             }
@@ -287,7 +441,7 @@ bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
         }
         offset = (offset + align - 1) & ~(static_cast<std::uint64_t>(align) - 1);
         if (offset + size > 0x7FFFFFFFULL) {
-            diags_.error(field.loc, "E0319", "struct field '" + field.name + "' overflows the supported layout size");
+            reportError(field.loc, "E0319", "struct field '" + field.name + "' overflows the supported layout size");
             ok = false;
             continue;
         }
@@ -298,7 +452,7 @@ bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
     if (ok) {
         const std::uint64_t total = (offset + maxAlign - 1) & ~(static_cast<std::uint64_t>(maxAlign) - 1);
         if (total > 0x7FFFFFFFULL) {
-            diags_.error(def.loc, "E0319", "struct '" + def.name + "' overflows the supported layout size");
+            reportError(def.loc, "E0319", "struct '" + def.name + "' overflows the supported layout size");
             ok = false;
         } else {
             def.align = maxAlign;
@@ -309,31 +463,36 @@ bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
         def.align = maxAlign;
         def.size = 0;
     }
-    active.pop_back();
-    state[static_cast<std::size_t>(id)] = ok ? 2 : 3;
+    layoutActive_.pop_back();
+    structLayoutState_[static_cast<std::size_t>(id)] = ok ? 2 : 3;
+    if (!ok && def.templateOrigin >= 0) {
+        for (auto& entry : structInstances_) {
+            if (entry.second.structId == id) {
+                entry.second.state = InstanceState::Failed;
+                break;
+            }
+        }
+    }
     return ok;
 }
 
-bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
-                             std::vector<std::pair<bool, int>>& active) {
+bool Sema::computeEnumLayout(EnumDef& def) {
     const int enumId = def.id;
+    ensureLayoutStates();
     if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) return false;
-    const int node = static_cast<int>(program_.structs.size()) + enumId;
-    if (static_cast<std::size_t>(node) >= state.size()) return false;
-    if (state[static_cast<std::size_t>(node)] == 2) return true;
-    if (state[static_cast<std::size_t>(node)] == 3) return false;
-    if (state[static_cast<std::size_t>(node)] == 1) return false;
+    if (enumLayoutState_[static_cast<std::size_t>(enumId)] == 2) return true;
+    if (enumLayoutState_[static_cast<std::size_t>(enumId)] == 3) return false;
+    if (enumLayoutState_[static_cast<std::size_t>(enumId)] == 1) return false;
     if (!def.hasPayload) {
         if (def.size == 0) {
             def.size = 4;
             def.align = 4;
         }
-        state[static_cast<std::size_t>(node)] = 2;
+        enumLayoutState_[static_cast<std::size_t>(enumId)] = 2;
         return true;
     }
-    state[static_cast<std::size_t>(node)] = 1;
-    active.push_back({true, enumId});
-    const std::uint32_t structCount = static_cast<std::uint32_t>(program_.structs.size());
+    enumLayoutState_[static_cast<std::size_t>(enumId)] = 1;
+    layoutActive_.push_back({true, enumId});
     std::uint32_t payloadAlign = 1;
     std::uint64_t unionEnd = 0;
     bool ok = true;
@@ -350,29 +509,35 @@ bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
             }
             if (payloadType.kind == Type::Kind::Struct) {
                 const int fieldStructId = payloadType.structId;
+                ensureLayoutStates();
                 if (fieldStructId < 0 || static_cast<std::size_t>(fieldStructId) >= program_.structs.size()) {
                     ok = false;
                     continue;
                 }
                 StructDef& nested = *program_.structs[static_cast<std::size_t>(fieldStructId)];
-                if (state[static_cast<std::size_t>(fieldStructId)] == 1) {
-                    if (cycleInvolvesEnum({false, fieldStructId}, active)) {
-                        diags_.error(variant.loc, "E0428",
-                                     "payload variant '" + def.name + "." + variant.name +
-                                         "' has a recursive layout involving a payload enum");
+                const int nestedState = structLayoutState_[static_cast<std::size_t>(fieldStructId)];
+                if (nestedState == 1) {
+                    if (def.templateOrigin >= 0 || nested.templateOrigin >= 0) {
+                        reportError(variant.loc, "E0506",
+                                    "recursive generic instantiation involving payload enum '" +
+                                        def.name + "'");
+                    } else if (cycleInvolvesEnum({false, fieldStructId})) {
+                        reportError(variant.loc, "E0428",
+                                    "payload variant '" + def.name + "." + variant.name +
+                                        "' has a recursive layout involving a payload enum");
                     } else {
-                        diags_.error(variant.loc, "E0428",
-                                     "payload variant '" + def.name + "." + variant.name +
-                                         "' has a recursive layout");
+                        reportError(variant.loc, "E0428",
+                                    "payload variant '" + def.name + "." + variant.name +
+                                        "' has a recursive layout");
                     }
                     ok = false;
                     continue;
                 }
-                if (state[static_cast<std::size_t>(fieldStructId)] == 3) {
+                if (nestedState == 3) {
                     ok = false;
                     continue;
                 }
-                if (!computeStructLayout(nested, state, active)) {
+                if (!computeStructLayout(nested)) {
                     ok = false;
                     continue;
                 }
@@ -380,24 +545,31 @@ bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
                 align = nested.align;
             } else if (payloadType.kind == Type::Kind::PayloadEnum) {
                 const int fieldEnumId = payloadType.enumId;
+                ensureLayoutStates();
                 if (fieldEnumId < 0 || static_cast<std::size_t>(fieldEnumId) >= program_.enums.size()) {
                     ok = false;
                     continue;
                 }
                 EnumDef& nested = *program_.enums[static_cast<std::size_t>(fieldEnumId)];
-                const int fieldNode = static_cast<int>(structCount) + fieldEnumId;
-                if (state[static_cast<std::size_t>(fieldNode)] == 1) {
-                    diags_.error(variant.loc, "E0428",
-                                 "payload variant '" + def.name + "." + variant.name +
-                                     "' has a recursive layout involving payload enum '" + nested.name + "'");
+                const int nestedState = enumLayoutState_[static_cast<std::size_t>(fieldEnumId)];
+                if (nestedState == 1) {
+                    if (def.templateOrigin >= 0 || nested.templateOrigin >= 0) {
+                        reportError(variant.loc, "E0506",
+                                    "recursive generic instantiation involving payload enum '" +
+                                        def.name + "'");
+                    } else {
+                        reportError(variant.loc, "E0428",
+                                    "payload variant '" + def.name + "." + variant.name +
+                                        "' has a recursive layout involving payload enum '" + nested.name + "'");
+                    }
                     ok = false;
                     continue;
                 }
-                if (state[static_cast<std::size_t>(fieldNode)] == 3) {
+                if (nestedState == 3) {
                     ok = false;
                     continue;
                 }
-                if (!computeEnumLayout(nested, state, active)) {
+                if (!computeEnumLayout(nested)) {
                     ok = false;
                     continue;
                 }
@@ -424,7 +596,7 @@ bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
             }
             relative = (relative + align - 1) & ~(static_cast<std::uint64_t>(align) - 1);
             if (relative + size > 0x7FFFFFFFULL) {
-                diags_.error(variant.loc, "E0427",
+                reportError(variant.loc, "E0427",
                              "payload variant '" + def.name + "." + variant.name +
                                  "' overflows the supported layout size");
                 ok = false;
@@ -445,7 +617,7 @@ bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
         const std::uint64_t total =
             (end + static_cast<std::uint64_t>(align) - 1) & ~(static_cast<std::uint64_t>(align) - 1);
         if (end > 0x7FFFFFFFULL || total > 0x7FFFFFFFULL) {
-            diags_.error(def.loc, "E0427", "payload enum '" + def.name + "' overflows the supported layout size");
+            reportError(def.loc, "E0427", "payload enum '" + def.name + "' overflows the supported layout size");
             ok = false;
         } else {
             def.payloadAlign = payloadAlign;
@@ -462,8 +634,8 @@ bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
         def.align = std::max<std::uint32_t>(4, payloadAlign);
         def.size = 0;
     }
-    active.pop_back();
-    state[static_cast<std::size_t>(node)] = ok ? 2 : 3;
+    layoutActive_.pop_back();
+    enumLayoutState_[static_cast<std::size_t>(enumId)] = ok ? 2 : 3;
     return ok;
 }
 
@@ -553,7 +725,7 @@ void Sema::resolveEnumPayloads() {
         EnumDef& def = *up;
         for (auto& variant : def.variants) {
             if (variant.hasPayloadList && variant.payloadTypes.empty()) {
-                diags_.error(variant.loc, "E0426", "payload variant '" + def.name + "." + variant.name +
+                reportError(variant.loc, "E0426", "payload variant '" + def.name + "." + variant.name +
                                                        "' must declare at least one payload type");
                 continue;
             }
@@ -561,12 +733,12 @@ void Sema::resolveEnumPayloads() {
                 payloadType = resolveType(payloadType, def.namespaceName, def.usings, variant.loc);
                 if (payloadType == Type::Error) continue;
                 if (payloadType == Type::Void || payloadType == Type::Buffer) {
-                    diags_.error(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
+                    reportError(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
                                                            "' payload field cannot have type '" +
                                                            typeName(payloadType) + "'");
                 } else if (!payloadType.isAggregate() && !payloadType.isEnum() &&
                            !(isNumeric(payloadType) || payloadType == Type::Bool || payloadType == Type::Str)) {
-                    diags_.error(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
+                    reportError(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
                                                            "' has disallowed payload type '" +
                                                            typeName(payloadType) + "'");
                 }
@@ -576,51 +748,633 @@ void Sema::resolveEnumPayloads() {
 }
 
 void Sema::resolveStructsAndLayout() {
-    for (auto& up : program_.structs) {
-        StructDef& def = *up;
+    std::vector<int> originalStructs;
+    originalStructs.reserve(program_.structs.size());
+    for (std::size_t i = 0; i < program_.structs.size(); ++i) {
+        if (program_.structs[i]->templateOrigin < 0) originalStructs.push_back(static_cast<int>(i));
+    }
+    deferGenericLayout_ = true;
+    for (const int index : originalStructs) {
+        StructDef& def = *program_.structs[static_cast<std::size_t>(index)];
         if (def.fields.empty()) {
-            diags_.error(def.loc, "E0326", "struct '" + def.name + "' must have at least one field");
+            reportError(def.loc, "E0326", "struct '" + def.name + "' must have at least one field");
         }
         std::unordered_map<std::string, int> fieldNames;
         for (auto& field : def.fields) {
             if (!fieldNames.emplace(field.name, 1).second) {
-                diags_.error(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + def.name + "'");
+                reportError(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + def.name + "'");
             }
             field.type = resolveType(field.type, def.namespaceName, def.usings, field.loc);
             if (field.type == Type::Error) continue;
             if (field.type == Type::Void || field.type == Type::Buffer) {
-                diags_.error(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
+                reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
                                                   typeName(field.type) + "'");
             } else if (!field.type.isAggregate() &&
                        !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str ||
                          field.type.isEnum())) {
-                diags_.error(field.loc, "E0319", "struct field '" + field.name +
+                reportError(field.loc, "E0319", "struct field '" + field.name +
                                                   "' must be a scalar or nested struct");
             }
         }
     }
-    std::vector<int> state(program_.structs.size() + program_.enums.size(), 0);
-    std::vector<std::pair<bool, int>> active;
-    for (auto& up : program_.structs) {
-        if (up->id >= 0 && state[static_cast<std::size_t>(up->id)] == 0) {
-            computeStructLayout(*up, state, active);
+    deferGenericLayout_ = false;
+    structLayoutState_.assign(program_.structs.size(), 0);
+    enumLayoutState_.assign(program_.enums.size(), 0);
+    layoutActive_.clear();
+    for (std::size_t i = 0; i < program_.structs.size(); ++i) {
+        ensureLayoutStates();
+        StructDef& def = *program_.structs[i];
+        if (def.id >= 0 && structLayoutState_[static_cast<std::size_t>(def.id)] == 0) {
+            computeStructLayout(def);
         }
     }
-    for (auto& up : program_.enums) {
-        if (up->id < 0) continue;
-        const std::size_t node = program_.structs.size() + static_cast<std::size_t>(up->id);
-        if (node < state.size() && state[node] == 0) computeEnumLayout(*up, state, active);
+    for (std::size_t i = 0; i < program_.enums.size(); ++i) {
+        ensureLayoutStates();
+        EnumDef& def = *program_.enums[i];
+        if (def.id >= 0 && enumLayoutState_[static_cast<std::size_t>(def.id)] == 0) {
+            computeEnumLayout(def);
+        }
     }
 }
 
 void Sema::resolveFunctionSignatures() {
     for (auto& up : program_.functions) {
         Function& fn = *up;
+        if (isInvalidGenericMethod(fn)) continue;
         fn.returnType = resolveType(fn.returnType, fn.namespaceName, fn.usings, fn.loc);
         for (auto& p : fn.params) {
             p.type = resolveType(p.type, fn.namespaceName, fn.usings, p.loc);
         }
     }
+}
+
+bool Sema::isInvalidGenericMethod(const Function& fn) const {
+    return fn.isMethod && !fn.typeParams.empty();
+}
+
+bool Sema::validateTypeParams(const std::vector<TypeParam>& params, const std::string& declName) {
+    bool ok = true;
+    std::unordered_map<std::string, int> names;
+    for (const auto& param : params) {
+        if (!names.emplace(param.name, 1).second) {
+            reportError(param.loc, "E0501", "duplicate type parameter '" + param.name +
+                                                "' in '" + declName + "'");
+            ok = false;
+        }
+        if (isBuiltinTypeName(param.name)) {
+            reportError(param.loc, "E0501", "type parameter '" + param.name +
+                                                "' conflicts with a builtin type name");
+            ok = false;
+        }
+        if (param.name == declName) {
+            reportError(param.loc, "E0501", "type parameter '" + param.name +
+                                                "' cannot shadow declaration '" + declName + "'");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+void Sema::validateAndRegisterTemplates() {
+    for (std::size_t i = 0; i < program_.structTemplates.size(); ++i) {
+        validateStructTemplate(static_cast<int>(i));
+    }
+    for (std::size_t i = 0; i < program_.enumTemplates.size(); ++i) {
+        validateEnumTemplate(static_cast<int>(i));
+    }
+    for (std::size_t i = 0; i < program_.functionTemplates.size(); ++i) {
+        validateFunctionTemplate(static_cast<int>(i));
+    }
+}
+
+void Sema::validateStructTemplate(int index) {
+    StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(index)];
+    bool invalid = !validateTypeParams(tmpl.typeParams, tmpl.name);
+    if (tmpl.fields.empty()) {
+        reportError(tmpl.loc, "E0326", "struct '" + tmpl.name + "' must have at least one field");
+        invalid = true;
+    }
+    std::unordered_map<std::string, int> fieldNames;
+    for (const auto& field : tmpl.fields) {
+        if (!fieldNames.emplace(field.name, 1).second) {
+            reportError(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + tmpl.name + "'");
+            invalid = true;
+        }
+        if (field.type == Type::Void || field.type == Type::Buffer) {
+            reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
+                                                typeName(field.type) + "'");
+            invalid = true;
+        } else if (field.type == Type::Error) {
+            invalid = true;
+        }
+    }
+    std::unordered_map<std::string, int> methodNames;
+    for (std::size_t m = 0; m < tmpl.methods.size(); ++m) {
+        Function& method = *tmpl.methods[m];
+        method.ownerTemplateIndex = index;
+        if (method.ownerName.empty()) method.ownerName = tmpl.name;
+        if (!method.typeParams.empty()) {
+            reportError(method.loc, "E0508", "method '" + method.name +
+                                                "' cannot declare its own type parameters; generic methods are not supported");
+            continue;
+        }
+        if (fieldNames.contains(method.name)) {
+            reportError(method.loc, "E0402", "method '" + method.name +
+                                                "' collides with a field in struct '" + tmpl.name + "'");
+        }
+        if (!methodNames.emplace(method.name, 1).second) {
+            reportError(method.loc, "E0402", "duplicate method '" + method.name +
+                                                "' in struct '" + tmpl.name + "'");
+            continue;
+        }
+        structTemplateMethods_[templateMethodKey(index, method.name)] = static_cast<int>(m);
+    }
+    if (invalid) invalidStructTemplates_.insert(index);
+    const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
+    bool conflict = false;
+    if (structs_.contains(key) || structTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0316", "duplicate struct '" + key + "'");
+        conflict = true;
+    } else if (enums_.contains(key) || enumTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0316", "struct '" + tmpl.name +
+                                           "' conflicts with a struct, enum, function, or builtin '" + key + "'");
+        conflict = true;
+    } else if (functions_.contains(key) || functionTemplateIndices_.contains(key) || isBuiltin(key)) {
+        reportError(tmpl.loc, "E0316", "struct '" + tmpl.name +
+                                           "' conflicts with function or builtin '" + key + "'");
+        conflict = true;
+    }
+    if (conflict) {
+        invalidStructTemplates_.insert(index);
+    } else {
+        structTemplateIndices_.emplace(key, index);
+    }
+}
+
+void Sema::validateEnumTemplate(int index) {
+    EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(index)];
+    (void)validateTypeParams(tmpl.typeParams, tmpl.name);
+    reportError(tmpl.loc, "E0509", "generic enum '" + tmpl.name +
+                                       "' is not supported until G2 payload enums land");
+    const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
+    if (enums_.contains(key) || enumTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0410", "duplicate enum or type name '" + key + "'");
+        return;
+    }
+    if (structs_.contains(key) || structTemplateIndices_.contains(key) ||
+        functions_.contains(key) || functionTemplateIndices_.contains(key) || isBuiltin(key)) {
+        reportError(tmpl.loc, "E0410", "enum '" + tmpl.name +
+                                           "' conflicts with a struct, function, or builtin '" + key + "'");
+        return;
+    }
+    enumTemplateIndices_.emplace(key, index);
+}
+
+void Sema::validateFunctionTemplate(int index) {
+    Function& tmpl = *program_.functionTemplates[static_cast<std::size_t>(index)];
+    bool invalid = !validateTypeParams(tmpl.typeParams, tmpl.name);
+    if (tmpl.isExport || tmpl.isExternal()) {
+        reportError(tmpl.loc, "E0507", "generic function '" + tmpl.name +
+                                           "' cannot be exported or declared extern");
+        invalid = true;
+    }
+    const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
+    bool conflict = false;
+    if (isBuiltin(key) || functions_.contains(key) || functionTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0306", "duplicate function '" + key + "'");
+        conflict = true;
+    } else if (structs_.contains(key) || structTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0316", "struct '" + key +
+                                           "' conflicts with function or builtin '" + key + "'");
+        conflict = true;
+    } else if (enums_.contains(key) || enumTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0410", "enum '" + key +
+                                           "' conflicts with a struct, function, or builtin '" + key + "'");
+        conflict = true;
+    }
+    if (invalid) invalidFunctionTemplates_.insert(index);
+    if (conflict) return;
+    functionTemplateIndices_.emplace(key, index);
+}
+
+int Sema::findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
+                                  const std::vector<std::string>& usings) const {
+    const auto find = [&](const std::string& key) -> int {
+        const auto it = structTemplateIndices_.find(key);
+        if (it == structTemplateIndices_.end()) return -1;
+        const StructDef& def = *program_.structTemplates[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != namespaceName) return -1;
+        return it->second;
+    };
+    if (name.find('.') != std::string::npos) return find(name);
+    const int local = find(qualifyName(namespaceName, name));
+    if (local >= 0) return local;
+    for (const auto& ns : usings) {
+        const int found = find(qualifyName(ns, name));
+        if (found >= 0) return found;
+    }
+    return -1;
+}
+
+bool Sema::checkGenericChain(const GenericIdentity& identity, SourceLoc loc) {
+    for (const auto& active : currentChain_) {
+        if (!active.sameTemplate(identity)) continue;
+        if (active.argsKey == identity.argsKey) continue;
+        std::string templateDisplay;
+        if (identity.kind == GenericIdentity::Kind::Function) {
+            const Function& tmpl =
+                *program_.functionTemplates[static_cast<std::size_t>(identity.templateIndex)];
+            templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+        } else {
+            const StructDef& tmpl =
+                *program_.structTemplates[static_cast<std::size_t>(identity.templateIndex)];
+            templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+        }
+        reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                      "' with different type arguments");
+        return false;
+    }
+    return true;
+}
+
+std::vector<Sema::GenericIdentity> Sema::extendChain(const GenericIdentity& identity) const {
+    std::vector<GenericIdentity> chain = currentChain_;
+    chain.push_back(identity);
+    return chain;
+}
+
+void Sema::finishPendingInstance(const PendingFunctionCheck& entry, bool hadErrors) {
+    const InstanceState state = hadErrors ? InstanceState::Failed : InstanceState::Complete;
+    if (entry.isMethod) {
+        const auto it = methodInstances_.find(entry.instanceKey);
+        if (it != methodInstances_.end()) it->second.state = state;
+    } else {
+        const auto it = functionInstances_.find(entry.instanceKey);
+        if (it != functionInstances_.end()) it->second.state = state;
+    }
+}
+
+int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc) {
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.structTemplates.size()) {
+        return -1;
+    }
+    if (invalidStructTemplates_.contains(templateIndex)) return -1;
+    const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(templateIndex)];
+    if (tmpl.typeParams.size() != args.size()) {
+        reportError(loc, "E0502", "generic struct '" + tmpl.name + "' expects " +
+                                      std::to_string(tmpl.typeParams.size()) +
+                                      " type argument(s), got " + std::to_string(args.size()));
+        return -1;
+    }
+    const std::string templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+    const std::string display = genericInstanceDisplayName(tmpl.name, args);
+    const std::string argsKey = genericArgsKey(args, program_);
+    const auto activeIt = activeStructTemplates_.find(templateIndex);
+    if (activeIt != activeStructTemplates_.end()) {
+        if (activeIt->second != argsKey) {
+            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                          "' with different type arguments");
+        } else {
+            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                          "' with type arguments '" + display + "'");
+        }
+        return -1;
+    }
+    const std::string cacheKey = std::to_string(templateIndex) + "#" + argsKey;
+    const auto cached = structInstances_.find(cacheKey);
+    if (cached != structInstances_.end()) {
+        if (cached->second.state == InstanceState::Complete && cached->second.structId >= 0) {
+            return cached->second.structId;
+        }
+        if (cached->second.state == InstanceState::InProgress) {
+            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                          "' with type arguments '" + display + "'");
+        }
+        return -1;
+    }
+    StructInstance pending;
+    pending.state = InstanceState::InProgress;
+    pending.structId = -1;
+    structInstances_[cacheKey] = pending;
+    activeStructTemplates_[templateIndex] = argsKey;
+
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < tmpl.typeParams.size(); ++i) {
+        bindings[tmpl.typeParams[i].name] = args[i];
+    }
+    auto clone = cloneStructTemplateForInstance(tmpl, bindings, templateIndex, args);
+
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
+    bool fieldsOk = true;
+    for (auto& field : clone->fields) {
+        field.type = resolveType(field.type, clone->namespaceName, clone->usings, field.loc);
+        if (field.type == Type::Error) {
+            fieldsOk = false;
+            continue;
+        }
+        if (field.type == Type::Void || field.type == Type::Buffer) {
+            reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
+                                                typeName(field.type) + "'");
+            fieldsOk = false;
+        } else if (!field.type.isAggregate() &&
+                   !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str ||
+                     field.type.isEnum())) {
+            reportError(field.loc, "E0319", "struct field '" + field.name +
+                                                "' must be a scalar or nested struct");
+            fieldsOk = false;
+        }
+    }
+    instantiationContext_ = savedContext;
+    if (!fieldsOk) {
+        const auto it = structInstances_.find(cacheKey);
+        if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
+        activeStructTemplates_.erase(templateIndex);
+        return -1;
+    }
+    const int id = static_cast<int>(program_.structs.size());
+    clone->id = id;
+    program_.structs.push_back(std::move(clone));
+    ensureLayoutStates();
+    {
+        const auto it = structInstances_.find(cacheKey);
+        if (it != structInstances_.end()) {
+            it->second.structId = id;
+            it->second.state = InstanceState::Complete;
+        }
+    }
+    if (!deferGenericLayout_) {
+        const std::string saved = instantiationContext_;
+        instantiationContext_ = saved.empty() ? display : saved + " -> " + display;
+        const bool ok = computeStructLayout(*program_.structs[static_cast<std::size_t>(id)]);
+        instantiationContext_ = saved;
+        if (!ok) {
+            const auto it = structInstances_.find(cacheKey);
+            if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
+            activeStructTemplates_.erase(templateIndex);
+            return -1;
+        }
+    }
+    activeStructTemplates_.erase(templateIndex);
+    return id;
+}
+
+int Sema::instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc) {
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.functionTemplates.size()) {
+        return -1;
+    }
+    if (invalidFunctionTemplates_.contains(templateIndex)) return -1;
+    const Function& tmpl = *program_.functionTemplates[static_cast<std::size_t>(templateIndex)];
+    if (tmpl.typeParams.size() != args.size()) {
+        reportError(loc, "E0502", "generic function '" + tmpl.name + "' expects " +
+                                      std::to_string(tmpl.typeParams.size()) +
+                                      " type argument(s), got " + std::to_string(args.size()));
+        return -1;
+    }
+    const std::string argsKey = genericArgsKey(args, program_);
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::Function;
+    identity.templateIndex = templateIndex;
+    identity.argsKey = argsKey;
+    identity.display = genericInstanceDisplayName(tmpl.name, args);
+    if (!checkGenericChain(identity, loc)) return -1;
+    const std::string cacheKey = std::to_string(templateIndex) + "#" + argsKey;
+    const auto cached = functionInstances_.find(cacheKey);
+    if (cached != functionInstances_.end()) {
+        return cached->second.functionIndex;
+    }
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < tmpl.typeParams.size(); ++i) {
+        bindings[tmpl.typeParams[i].name] = args[i];
+    }
+    const std::string linkName = genericFunctionLinkName(tmpl, args, program_);
+    auto clone = cloneFunctionTemplateForInstance(tmpl, bindings, templateIndex, args, linkName, -1);
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
+    clone->returnType = resolveType(clone->returnType, clone->namespaceName, clone->usings, clone->loc);
+    for (auto& param : clone->params) {
+        param.type = resolveType(param.type, clone->namespaceName, clone->usings, param.loc);
+    }
+    instantiationContext_ = savedContext;
+    const int index = static_cast<int>(program_.functions.size());
+    program_.functions.push_back(std::move(clone));
+    FunctionInstance instance;
+    instance.state = InstanceState::InProgress;
+    instance.functionIndex = index;
+    functionInstances_[cacheKey] = instance;
+    PendingFunctionCheck pending;
+    pending.functionIndex = index;
+    pending.chain = extendChain(identity);
+    pending.display = identity.display;
+    pending.isMethod = false;
+    pending.instanceKey = cacheKey;
+    pendingChecks_.push_back(std::move(pending));
+    return index;
+}
+
+bool Sema::validateMethodClone(Function& clone, const StructDef& owner) {
+    if (clone.params.empty() || clone.params.front().name != "this" ||
+        clone.params.front().type != concreteStructType(owner.id) ||
+        clone.params.front().mode != (clone.mutatesReceiver ? Mode::Ref : Mode::In)) {
+        reportError(clone.loc, "E0408", "method '" + clone.name + "' has an invalid receiver");
+        return false;
+    }
+    return true;
+}
+
+int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc) {
+    if (ownerStructId < 0 ||
+        static_cast<std::size_t>(ownerStructId) >= program_.structs.size()) {
+        return -1;
+    }
+    StructDef& owner = *program_.structs[static_cast<std::size_t>(ownerStructId)];
+    if (owner.templateOrigin < 0 ||
+        static_cast<std::size_t>(owner.templateOrigin) >= program_.structTemplates.size()) {
+        return -1;
+    }
+    const auto methodIt = structTemplateMethods_.find(templateMethodKey(owner.templateOrigin, methodName));
+    if (methodIt == structTemplateMethods_.end()) return -1;
+    const StructDef& ownerTmpl =
+        *program_.structTemplates[static_cast<std::size_t>(owner.templateOrigin)];
+    if (methodIt->second < 0 ||
+        static_cast<std::size_t>(methodIt->second) >= ownerTmpl.methods.size()) {
+        return -1;
+    }
+    const Function& methodTmpl = *ownerTmpl.methods[static_cast<std::size_t>(methodIt->second)];
+    if (!methodTmpl.typeParams.empty()) return -1;
+    const std::string argsKey = genericArgsKey(owner.typeArgs, program_);
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::Method;
+    identity.templateIndex = owner.templateOrigin;
+    identity.methodName = methodName;
+    identity.argsKey = argsKey;
+    const std::string ownerDisplay =
+        genericInstanceDisplayName(ownerTmpl.name, owner.typeArgs);
+    identity.display = ownerDisplay + "." + methodName;
+    if (!checkGenericChain(identity, loc)) return -1;
+    const std::string cacheKey = methodKey(ownerStructId, methodName);
+    const auto cached = methodInstances_.find(cacheKey);
+    if (cached != methodInstances_.end()) return cached->second.functionIndex;
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < ownerTmpl.typeParams.size() && i < owner.typeArgs.size(); ++i) {
+        bindings[ownerTmpl.typeParams[i].name] = owner.typeArgs[i];
+    }
+    const std::string linkName =
+        genericMethodLinkName(ownerTmpl, owner.typeArgs, methodName, program_);
+    auto clone = cloneFunctionTemplateForInstance(methodTmpl, bindings, owner.templateOrigin,
+                                                  owner.typeArgs, linkName, ownerStructId);
+    clone->isMethod = true;
+    clone->ownerId = ownerStructId;
+    clone->ownerName = ownerTmpl.name;
+    clone->ownerTemplateIndex = owner.templateOrigin;
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
+    clone->returnType = resolveType(clone->returnType, clone->namespaceName, clone->usings, clone->loc);
+    for (auto& param : clone->params) {
+        param.type = resolveType(param.type, clone->namespaceName, clone->usings, param.loc);
+    }
+    validateMethodClone(*clone, owner);
+    instantiationContext_ = savedContext;
+    const int index = static_cast<int>(program_.functions.size());
+    program_.functions.push_back(std::move(clone));
+    MethodInstance instance;
+    instance.state = InstanceState::InProgress;
+    instance.functionIndex = index;
+    methodInstances_[cacheKey] = instance;
+    methods_[cacheKey] = index;
+    PendingFunctionCheck pending;
+    pending.functionIndex = index;
+    pending.chain = extendChain(identity);
+    pending.display = identity.display;
+    pending.isMethod = true;
+    pending.instanceKey = cacheKey;
+    pendingChecks_.push_back(std::move(pending));
+    return index;
+}
+
+bool Sema::containsGenericDerived(const Type& type, std::vector<int>& active) const {
+    if (type == Type::Error || isNumeric(type) || type == Type::Bool || type == Type::Str) {
+        return false;
+    }
+    if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+        static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(type.structId)];
+        if (def.templateOrigin >= 0 || !def.typeArgs.empty()) return true;
+        if (std::find(active.begin(), active.end(), type.structId) != active.end()) return false;
+        active.push_back(type.structId);
+        for (const auto& field : def.fields) {
+            if (containsGenericDerived(field.type, active)) {
+                active.pop_back();
+                return true;
+            }
+        }
+        active.pop_back();
+        return false;
+    }
+    if (type.isEnum() && type.enumId >= 0 &&
+        static_cast<std::size_t>(type.enumId) < program_.enums.size()) {
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(type.enumId)];
+        if (def.templateOrigin >= 0 || !def.typeArgs.empty()) return true;
+        const int key = -2 - type.enumId;
+        if (std::find(active.begin(), active.end(), key) != active.end()) return false;
+        active.push_back(key);
+        for (const auto& variant : def.variants) {
+            for (const auto& payloadType : variant.payloadTypes) {
+                if (containsGenericDerived(payloadType, active)) {
+                    active.pop_back();
+                    return true;
+                }
+            }
+        }
+        active.pop_back();
+    }
+    return false;
+}
+
+void Sema::checkGenericABIBoundary(Function& fn) {
+    if (!(fn.isExport || fn.isExternal())) return;
+    const char* kind = fn.isExternal() ? "native function" : "exported function";
+    std::vector<int> active;
+    if (fn.returnType != Type::Error && containsGenericDerived(fn.returnType, active)) {
+        reportError(fn.loc, "E0507", std::string(kind) + " '" + fn.name +
+                                       "' cannot return generic-derived type '" +
+                                       typeName(fn.returnType) + "' in the C ABI");
+    }
+    for (const auto& param : fn.params) {
+        active.clear();
+        if (param.type != Type::Error && containsGenericDerived(param.type, active)) {
+            reportError(param.loc, "E0507", std::string(kind) + " '" + fn.name +
+                                               "' parameter '" + param.name +
+                                               "' cannot use generic-derived type '" +
+                                               typeName(param.type) + "' in the C ABI");
+        }
+    }
+}
+
+bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
+                               const std::string& namespaceName,
+                               const std::vector<std::string>& usings, SourceLoc loc,
+                               std::unordered_map<std::string, Type>& bindings, bool& conflict) {
+    if (actual == Type::Error) return true;
+    if (pattern.isTypeParam()) {
+        const auto it = bindings.find(pattern.name);
+        if (it == bindings.end()) {
+            bindings[pattern.name] = actual;
+            return true;
+        }
+        if (!(it->second == actual)) {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameter '" + pattern.name +
+                                "': conflicting argument types '" + typeName(it->second) +
+                                "' and '" + typeName(actual) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        return true;
+    }
+    if (!typeContainsTypeParam(pattern)) return true;
+    if (pattern.kind == Type::Kind::Struct) {
+        if (actual.kind != Type::Kind::Struct || actual.structId < 0 ||
+            static_cast<std::size_t>(actual.structId) >= program_.structs.size()) {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameters from argument of type '" +
+                                typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        const int templateIndex = findStructTemplateIndex(pattern.name, namespaceName, usings);
+        const StructDef& actualDef = *program_.structs[static_cast<std::size_t>(actual.structId)];
+        if (templateIndex < 0 || actualDef.templateOrigin != templateIndex ||
+            actualDef.typeArgs.size() != pattern.typeArgs.size()) {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameters from argument of type '" +
+                                typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        bool ok = true;
+        for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
+            if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
+                                     usings, loc, bindings, conflict)) {
+                ok = false;
+            }
+        }
+        return ok;
+    }
+    if (!conflict) {
+        reportError(loc, "E0505",
+                    "cannot infer type parameters from parameter type '" + typeName(pattern) + "'");
+    }
+    conflict = true;
+    return false;
 }
 
 Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string& namespaceName,
@@ -810,13 +1564,13 @@ void Sema::validateEnums() {
     for (auto& up : program_.enums) {
         EnumDef& def = *up;
         if (def.variants.empty()) {
-            diags_.error(def.loc, "E0414", "enum '" + def.name + "' must declare at least one variant");
+            reportError(def.loc, "E0414", "enum '" + def.name + "' must declare at least one variant");
             continue;
         }
         std::unordered_map<std::string, int> names;
         for (const auto& variant : def.variants) {
             if (!names.emplace(variant.name, 1).second) {
-                diags_.error(variant.loc, "E0411", "duplicate enum variant '" + variant.name +
+                reportError(variant.loc, "E0411", "duplicate enum variant '" + variant.name +
                                                         "' in enum '" + def.name + "'");
             }
         }
@@ -825,7 +1579,7 @@ void Sema::validateEnums() {
         for (auto& variant : def.variants) {
             if (!variant.hasExplicitValue) {
                 if (next > 0x7FFFFFFFLL) {
-                    diags_.error(variant.loc, "E0414", "enum variant '" + variant.name +
+                    reportError(variant.loc, "E0414", "enum variant '" + variant.name +
                                                             "' overflows the i32 discriminant range");
                     variant.value = 0x7FFFFFFF;
                 } else {
@@ -834,7 +1588,7 @@ void Sema::validateEnums() {
             }
             next = static_cast<std::int64_t>(variant.value) + 1;
             if (!discriminants.emplace(variant.value, 1).second) {
-                diags_.error(variant.loc, "E0414", "duplicate discriminant value " +
+                reportError(variant.loc, "E0414", "duplicate discriminant value " +
                                                         std::to_string(variant.value) + " in enum '" +
                                                         def.name + "'");
             }
@@ -865,7 +1619,7 @@ bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
 Type Sema::finishType(Expr& expr, Type actual, Type expected, SourceLoc loc) {
     expr.type = actual;
     if (expected != Type::Error && actual != Type::Error && expected != actual) {
-        diags_.error(loc, "E0310", std::string("type mismatch: expected '") + typeName(expected) +
+        reportError(loc, "E0310", std::string("type mismatch: expected '") + typeName(expected) +
                                      "', found '" + typeName(actual) + "'");
     }
     return actual;
@@ -889,24 +1643,23 @@ Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
 
 void Sema::checkBorrow(const Expr& arg) {
     if (arg.kind != Expr::Kind::Var) {
-        diags_.error(arg.loc, "E0361", "borrow requires a variable");
+        reportError(arg.loc, "E0361", "borrow requires a variable");
     } else if (arg.mode == Mode::Ref) {
         const auto* local = findLocal(arg.name);
         if (local && !local->isMutable) {
-            diags_.error(arg.loc, "E0362", "cannot borrow immutable variable '" + arg.name + "' as 'ref'");
+            reportError(arg.loc, "E0362", "cannot borrow immutable variable '" + arg.name + "' as 'ref'");
         }
     }
 }
 
-void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
-                         const std::string& callee,
-                         std::unordered_map<int, Mode>& borrows) {
-    checkExpr(arg, hasParam ? paramType : Type::Error);
+void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
+                                const std::string& callee,
+                                std::unordered_map<int, Mode>& borrows) {
     if (hasParam) {
         if (arg.mode == Mode::Value && paramMode != Mode::Value) {
             arg.mode = paramMode;
         } else if (arg.mode != paramMode) {
-            diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + callee + "'");
+            reportError(arg.loc, "E0360", "argument mode does not match parameter of '" + callee + "'");
         }
     }
     if (arg.mode == Mode::Value) return;
@@ -914,19 +1667,26 @@ void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMod
     if (arg.kind != Expr::Kind::Var || arg.symbol < 0) return;
     const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
     if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
-        diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
+        reportError(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
     }
+}
+
+void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
+                         const std::string& callee,
+                         std::unordered_map<int, Mode>& borrows) {
+    checkExpr(arg, hasParam ? paramType : Type::Error);
+    validateArgumentMode(arg, hasParam, paramMode, callee, borrows);
 }
 
 void Sema::checkOwner(Expr& e, bool returning) {
     if (checkExpr(e, Type::Buffer) != Type::Buffer || e.kind == Expr::Kind::Call) return;
     if (e.kind != Expr::Kind::Var || findLocal(e.name)->mode != Mode::Value) {
-        diags_.error(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
+        reportError(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
         return;
     }
     auto it = scopes_.back().find(e.name);
     if (!returning && it == scopes_.back().end()) {
-        diags_.error(e.loc, "E0372", "cannot move a buffer from an outer scope into a nested declaration");
+        reportError(e.loc, "E0372", "cannot move a buffer from an outer scope into a nested declaration");
         return;
     }
     e.take = true;
@@ -945,7 +1705,7 @@ Type Sema::checkIndex(Expr& e) {
     } else if (type == Type::Str && !write) {
         e.builtin = "$Str.ByteAt";
     } else {
-        diags_.error(e.loc, "E0324", write ? "indexed assignment requires a mutable buffer" :
+        reportError(e.loc, "E0324", write ? "indexed assignment requires a mutable buffer" :
                                           "indexing requires a buffer or str");
         return Type::Error;
     }
@@ -953,7 +1713,7 @@ Type Sema::checkIndex(Expr& e) {
     e.args.push_back(std::move(index.a));
     e.args.push_back(std::move(index.b));
     if (write) {
-        if (e.op != TokenKind::Eq) diags_.error(e.loc, "E0325", "compound indexed assignment is not supported");
+        if (e.op != TokenKind::Eq) reportError(e.loc, "E0325", "compound indexed assignment is not supported");
         checkExpr(*e.b, Type::I32);
         e.args.push_back(std::move(e.b));
         e.a.reset();
@@ -965,6 +1725,21 @@ Type Sema::checkIndex(Expr& e) {
 Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& caller) const {
     CallLookup result;
     const auto consider = [&](const std::string& key) {
+        const auto site = structTemplateIndices_.find(key);
+        if (site != structTemplateIndices_.end()) {
+            const StructDef& def =
+                *program_.structTemplates[static_cast<std::size_t>(site->second)];
+            if (!def.isPublic && def.namespaceName != caller.namespaceName) {
+                result.ctorPrivate = true;
+            } else {
+                if (result.ctorId >= 0 || result.enumId >= 0 || !result.target.empty() ||
+                    result.structTemplateId >= 0 || result.enumTemplateId >= 0 ||
+                    result.functionTemplateId >= 0) {
+                    result.ambiguous = true;
+                }
+                result.structTemplateId = site->second;
+            }
+        }
         const auto sit = structs_.find(key);
         if (sit != structs_.end()) {
             const StructDef& def = *program_.structs[static_cast<std::size_t>(sit->second)];
@@ -972,10 +1747,26 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
                 result.ctorPrivate = true;
             } else {
                 if ((result.ctorId >= 0 && result.ctorId != sit->second) || !result.target.empty() ||
-                    result.enumId >= 0) {
+                    result.enumId >= 0 || result.structTemplateId >= 0 ||
+                    result.enumTemplateId >= 0 || result.functionTemplateId >= 0) {
                     result.ambiguous = true;
                 }
                 result.ctorId = sit->second;
+            }
+        }
+        const auto eite = enumTemplateIndices_.find(key);
+        if (eite != enumTemplateIndices_.end()) {
+            const EnumDef& def =
+                *program_.enumTemplates[static_cast<std::size_t>(eite->second)];
+            if (!def.isPublic && def.namespaceName != caller.namespaceName) {
+                result.enumPrivate = true;
+            } else {
+                if (result.enumId >= 0 || result.ctorId >= 0 || !result.target.empty() ||
+                    result.structTemplateId >= 0 || result.enumTemplateId >= 0 ||
+                    result.functionTemplateId >= 0) {
+                    result.ambiguous = true;
+                }
+                result.enumTemplateId = eite->second;
             }
         }
         const auto eit = enums_.find(key);
@@ -985,15 +1776,25 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
                 result.enumPrivate = true;
             } else {
                 if ((result.enumId >= 0 && result.enumId != eit->second) ||
-                    result.ctorId >= 0 || !result.target.empty()) {
+                    result.ctorId >= 0 || !result.target.empty() ||
+                    result.structTemplateId >= 0 || result.enumTemplateId >= 0 ||
+                    result.functionTemplateId >= 0) {
                     result.ambiguous = true;
                 }
                 result.enumId = eit->second;
             }
         }
         const auto fit = functions_.find(key);
+        const auto ftit = functionTemplateIndices_.find(key);
         if (fit != functions_.end()) {
             const auto& fn = *program_.functions[static_cast<std::size_t>(fit->second)];
+            if (!fn.isPublic && fn.namespaceName != caller.namespaceName) {
+                result.inaccessible = true;
+                return;
+            }
+        } else if (ftit != functionTemplateIndices_.end()) {
+            const auto& fn =
+                *program_.functionTemplates[static_cast<std::size_t>(ftit->second)];
             if (!fn.isPublic && fn.namespaceName != caller.namespaceName) {
                 result.inaccessible = true;
                 return;
@@ -1002,60 +1803,303 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
             return;
         }
         if ((!result.target.empty() && result.target != key) || result.ctorId >= 0 ||
-            result.enumId >= 0) {
+            result.enumId >= 0 || result.structTemplateId >= 0 || result.enumTemplateId >= 0 ||
+            (fit != functions_.end() && ftit != functionTemplateIndices_.end())) {
             result.ambiguous = true;
         }
         result.target = key;
+        if (ftit != functionTemplateIndices_.end()) result.functionTemplateId = ftit->second;
     };
     if (name.find('.') != std::string::npos) {
         consider(name);
     } else {
         consider(qualifyName(caller.namespaceName, name));
     }
-    if (result.ctorId < 0 && result.enumId < 0 && result.target.empty()) {
+    if (result.ctorId < 0 && result.enumId < 0 && result.structTemplateId < 0 &&
+        result.enumTemplateId < 0 && result.functionTemplateId < 0 && result.target.empty()) {
         for (const auto& ns : caller.usings) consider(qualifyName(ns, name));
     }
     return result;
+}
+
+Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
+    const Function& caller = *currentFunction_;
+    const Function& tmpl = *program_.functionTemplates[static_cast<std::size_t>(templateIndex)];
+    auto checkArgsUnchecked = [&]() {
+        for (auto& arg : e.args) {
+            if (arg) checkExpr(*arg, Type::Error);
+        }
+    };
+    std::vector<Type> concreteArgs;
+    if (e.hasExplicitTypeArgs) {
+        if (e.typeArgs.size() != tmpl.typeParams.size()) {
+            reportError(e.loc, "E0502", "generic function '" + tmpl.name + "' expects " +
+                                           std::to_string(tmpl.typeParams.size()) +
+                                           " type argument(s), got " +
+                                           std::to_string(e.typeArgs.size()));
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.name, "function", caller.namespaceName,
+                                     caller.usings, e.loc, concreteArgs)) {
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        const int functionIndex = instantiateFunctionTemplate(templateIndex, concreteArgs, e.loc);
+        if (functionIndex < 0) {
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        const Function& fn = *program_.functions[static_cast<std::size_t>(functionIndex)];
+        e.symbol = functionIndex;
+        if ((fn.isExternal() || fn.isUnsafe) && !unsafeDepth_ && !caller.isUnsafe) {
+            reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+        }
+        if (e.args.size() != fn.params.size()) {
+            reportError(e.loc, "E0331", "function '" + e.name + "' expects " +
+                                           std::to_string(fn.params.size()) +
+                                           " argument(s), got " + std::to_string(e.args.size()));
+        }
+        std::unordered_map<int, Mode> borrows;
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            Expr& arg = *e.args[i];
+            const bool hasParam = i < fn.params.size();
+            checkArgument(arg, hasParam, hasParam ? fn.params[i].type : Type::Error,
+                          hasParam ? fn.params[i].mode : Mode::Value, e.name, borrows);
+        }
+        return fn.returnType;
+    }
+
+    if (e.args.size() != tmpl.params.size()) {
+        reportError(e.loc, "E0331", "function '" + e.name + "' expects " +
+                                       std::to_string(tmpl.params.size()) +
+                                       " argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<std::string, Type> bindings;
+    bool conflict = false;
+    bool argError = false;
+    std::unordered_map<int, Mode> borrows;
+    std::vector<char> hadExpected(e.args.size(), 0);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        const bool hasParam = i < tmpl.params.size();
+        if (hasParam && !typeContainsTypeParam(tmpl.params[i].type)) {
+            Type expected = resolveType(tmpl.params[i].type, tmpl.namespaceName, tmpl.usings,
+                                        tmpl.params[i].loc);
+            checkExpr(arg, expected == Type::Error ? Type::Error : expected);
+            hadExpected[i] = 1;
+            if (arg.type == Type::Error) argError = true;
+            validateArgumentMode(arg, true, tmpl.params[i].mode, e.name, borrows);
+        } else {
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            if (hasParam) {
+                unifyGenericPattern(tmpl.params[i].type, arg.type, tmpl.namespaceName,
+                                    tmpl.usings, arg.loc, bindings, conflict);
+                validateArgumentMode(arg, true, tmpl.params[i].mode, e.name, borrows);
+            } else {
+                validateArgumentMode(arg, false, Mode::Value, e.name, borrows);
+            }
+        }
+    }
+    bool failed = conflict;
+    if (!conflict) {
+        for (const auto& param : tmpl.typeParams) {
+            const auto it = bindings.find(param.name);
+            if (it == bindings.end() || it->second == Type::Error) {
+                if (!argError) {
+                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
+                                                    "'; supply explicit type arguments with '::<...>'");
+                }
+                failed = true;
+                continue;
+            }
+            concreteArgs.push_back(it->second);
+            if (!isValidTypeArgument(it->second)) {
+                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
+                                                "': type '" + typeName(it->second) + "' is not allowed");
+                failed = true;
+            }
+        }
+    }
+    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
+    const int functionIndex = instantiateFunctionTemplate(templateIndex, concreteArgs, e.loc);
+    if (functionIndex < 0) return Type::Error;
+    const Function& fn = *program_.functions[static_cast<std::size_t>(functionIndex)];
+    e.symbol = functionIndex;
+    if ((fn.isExternal() || fn.isUnsafe) && !unsafeDepth_ && !caller.isUnsafe) {
+        reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+    }
+    for (std::size_t i = 0; i < e.args.size() && i < fn.params.size(); ++i) {
+        if (hadExpected[i]) continue;
+        Expr& arg = *e.args[i];
+        if (arg.type == Type::Error || arg.type == fn.params[i].type) continue;
+        reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(fn.params[i].type) +
+                                          "', found '" + typeName(arg.type) + "'");
+    }
+    return fn.returnType;
+}
+
+Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
+    const Function& caller = *currentFunction_;
+    const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(templateIndex)];
+    auto checkArgsUnchecked = [&]() {
+        for (auto& arg : e.args) {
+            if (arg) checkExpr(*arg, Type::Error);
+        }
+    };
+    std::vector<Type> concreteArgs;
+    if (e.hasExplicitTypeArgs) {
+        if (e.typeArgs.size() != tmpl.typeParams.size()) {
+            reportError(e.loc, "E0502", "generic struct '" + tmpl.name + "' expects " +
+                                           std::to_string(tmpl.typeParams.size()) +
+                                           " type argument(s), got " +
+                                           std::to_string(e.typeArgs.size()));
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.name, "struct", caller.namespaceName,
+                                     caller.usings, e.loc, concreteArgs)) {
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        const int id = instantiateStructTemplate(templateIndex, concreteArgs, e.loc);
+        if (id < 0) {
+            checkArgsUnchecked();
+            return Type::Error;
+        }
+        e.kind = Expr::Kind::Construct;
+        e.symbol = id;
+        return checkConstruct(e);
+    }
+
+    if (e.args.size() != tmpl.fields.size()) {
+        reportError(e.loc, "E0335", "constructor for struct '" + tmpl.name + "' expects " +
+                                       std::to_string(tmpl.fields.size()) +
+                                       " field argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<std::string, Type> bindings;
+    bool conflict = false;
+    bool argError = false;
+    std::vector<char> hadExpected(e.args.size(), 0);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        if (arg.mode != Mode::Value) {
+            reportError(arg.loc, "E0360", "constructor arguments must be passed by value");
+        }
+        if (i < tmpl.fields.size()) {
+            const Type& pattern = tmpl.fields[i].type;
+            if (!typeContainsTypeParam(pattern)) {
+                Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings,
+                                            tmpl.fields[i].loc);
+                checkExpr(arg, expected == Type::Error ? Type::Error : expected);
+                hadExpected[i] = 1;
+            } else {
+                checkExpr(arg, Type::Error);
+                if (arg.type != Type::Error) {
+                    unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
+                                        arg.loc, bindings, conflict);
+                }
+            }
+        } else {
+            checkExpr(arg, Type::Error);
+        }
+        if (arg.type == Type::Error) argError = true;
+    }
+    bool failed = conflict;
+    if (!conflict) {
+        for (const auto& param : tmpl.typeParams) {
+            const auto it = bindings.find(param.name);
+            if (it == bindings.end() || it->second == Type::Error) {
+                if (!argError) {
+                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
+                                                    "'; supply explicit type arguments with '::<...>'");
+                }
+                failed = true;
+                continue;
+            }
+            concreteArgs.push_back(it->second);
+            if (!isValidTypeArgument(it->second)) {
+                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
+                                                "': type '" + typeName(it->second) + "' is not allowed");
+                failed = true;
+            }
+        }
+    }
+    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
+    const int id = instantiateStructTemplate(templateIndex, concreteArgs, e.loc);
+    if (id < 0) return Type::Error;
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(id)];
+    for (std::size_t i = 0; i < e.args.size() && i < def.fields.size(); ++i) {
+        if (hadExpected[i]) continue;
+        Expr& arg = *e.args[i];
+        if (arg.type == Type::Error || arg.type == def.fields[i].type) continue;
+        reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(def.fields[i].type) +
+                                          "', found '" + typeName(arg.type) + "'");
+    }
+    e.kind = Expr::Kind::Construct;
+    e.symbol = id;
+    e.type = concreteStructType(id);
+    return e.type;
 }
 
 Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
     const CallLookup lookup = lookupCall(e.name, caller);
     if (lookup.ambiguous) {
-        diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
+        reportError(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
+    if (lookup.enumTemplateId >= 0) {
+        const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(lookup.enumTemplateId)];
+        reportError(e.loc, "E0509", "generic enum '" + tmpl.name +
+                                        "' is not supported until G2 payload enums land");
+        for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+        return Type::Error;
+    }
+    if (lookup.structTemplateId >= 0) {
+        return checkGenericConstruct(e, lookup.structTemplateId);
+    }
+    if (lookup.functionTemplateId >= 0) {
+        return checkGenericFunctionCall(e, lookup.functionTemplateId);
+    }
     if (lookup.ctorId >= 0) {
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "struct '" + e.name + "' does not take type arguments");
+        }
         e.kind = Expr::Kind::Construct;
         e.symbol = lookup.ctorId;
         return checkConstruct(e);
     }
     if (lookup.enumId >= 0) {
-        diags_.error(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "enum '" + e.name + "' does not take type arguments");
+        }
+        reportError(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
     if (lookup.target.empty()) {
         const EnumLookup el = lookupEnumName(e.name, caller.namespaceName, caller.usings);
         if (el.status == EnumLookup::Status::Found) {
-            diags_.error(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
+            reportError(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
             for (auto& arg : e.args) checkExpr(*arg, Type::Error);
             return Type::Error;
         }
         if (el.status == EnumLookup::Status::Private) {
-            diags_.error(e.loc, "E0413", "enum '" + e.name + "' is private");
+            reportError(e.loc, "E0413", "enum '" + e.name + "' is private");
             for (auto& arg : e.args) checkExpr(*arg, Type::Error);
             return Type::Error;
         }
         if (el.status == EnumLookup::Status::Ambiguous) {
-            diags_.error(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
+            reportError(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
             for (auto& arg : e.args) checkExpr(*arg, Type::Error);
             return Type::Error;
         }
-        if (lookup.ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
-        else if (lookup.inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
-        else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
+        if (lookup.ctorPrivate) reportError(e.loc, "E0318", "struct '" + e.name + "' is private");
+        else if (lookup.inaccessible) reportError(e.loc, "E0333", "function '" + e.name + "' is private");
+        else reportError(e.loc, "E0330", "call to unknown function '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
@@ -1063,7 +2107,7 @@ Type Sema::checkCall(Expr& e) {
 
     auto checkArgs = [&](const auto& params) {
         if (e.args.size() != params.size()) {
-            diags_.error(e.loc, "E0331", "function '" + e.name + "' expects " + std::to_string(params.size()) +
+            reportError(e.loc, "E0331", "function '" + e.name + "' expects " + std::to_string(params.size()) +
                                                " argument(s), got " + std::to_string(e.args.size()));
         }
         std::unordered_map<int, Mode> borrows;
@@ -1076,17 +2120,23 @@ Type Sema::checkCall(Expr& e) {
     };
     auto it = functions_.find(target);
     if (it != functions_.end()) {
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "function '" + e.name + "' does not take type arguments");
+        }
         e.symbol = it->second;
         const auto& fn = *program_.functions[static_cast<std::size_t>(e.symbol)];
         if ((fn.isExternal() || fn.isUnsafe) && !unsafeDepth_ && !caller.isUnsafe) {
-            diags_.error(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+            reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
         }
         checkArgs(fn.params);
         return fn.returnType;
     }
+    if (e.hasExplicitTypeArgs) {
+        reportError(e.loc, "E0502", "function '" + e.name + "' does not take type arguments");
+    }
     const std::string name = target.substr(4);
     if (shared_ && name.starts_with("Args.")) {
-        diags_.error(e.loc, "E0397", "Args built-ins are not available in shared libraries");
+        reportError(e.loc, "E0397", "Args built-ins are not available in shared libraries");
     }
     e.builtin = "$" + name;
     if (isOutput(name)) {
@@ -1095,13 +2145,13 @@ Type Sema::checkCall(Expr& e) {
         if (!e.args.empty()) {
             const Type t = e.args.front()->type;
             if (isInteger(t) || t == Type::Bool || t == Type::Str) e.builtin += std::string(".") + typeName(t);
-            else if (t != Type::Error) diags_.error(e.loc, "E0334", "console output requires an integer, bool or str");
+            else if (t != Type::Error) reportError(e.loc, "E0334", "console output requires an integer, bool or str");
         }
         return Type::Bool;
     }
     const auto& builtin = *findBuiltin(name);
     if (builtin.requiresUnsafe && !unsafeDepth_ && !caller.isUnsafe) {
-        diags_.error(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
+        reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
     }
     checkArgs(builtin.params);
     return builtin.result;
@@ -1113,16 +2163,16 @@ Type Sema::checkConstruct(Expr& e) {
         return Type::Error;
     }
     const StructDef& def = *program_.structs[static_cast<std::size_t>(e.symbol)];
-    const Type result = Type::structType(e.symbol, def.name);
+    const Type result = concreteStructType(e.symbol);
     if (e.args.size() != def.fields.size()) {
-        diags_.error(e.loc, "E0335", "constructor for struct '" + def.name + "' expects " +
+        reportError(e.loc, "E0335", "constructor for struct '" + def.name + "' expects " +
                                              std::to_string(def.fields.size()) + " field argument(s), got " +
                                              std::to_string(e.args.size()));
     }
     for (std::size_t i = 0; i < e.args.size(); ++i) {
         Expr& arg = *e.args[i];
         if (arg.mode != Mode::Value) {
-            diags_.error(arg.loc, "E0360", "constructor arguments must be passed by value");
+            reportError(arg.loc, "E0360", "constructor arguments must be passed by value");
         }
         if (i < def.fields.size()) checkExpr(arg, def.fields[i].type);
         else checkExpr(arg, Type::Error);
@@ -1168,8 +2218,9 @@ Type Sema::checkMethodCall(Expr& e) {
     if (!receiverPath.empty() && currentFunction_) {
         const std::string fullName = receiverPath + "." + e.name;
         const CallLookup probe = lookupCall(fullName, *currentFunction_);
-        if (probe.ctorId >= 0 || probe.enumId >= 0 || !probe.target.empty() || probe.ambiguous ||
-            probe.inaccessible || probe.ctorPrivate || probe.enumPrivate) {
+        if (probe.ctorId >= 0 || probe.enumId >= 0 || probe.structTemplateId >= 0 ||
+            probe.enumTemplateId >= 0 || probe.functionTemplateId >= 0 || !probe.target.empty() ||
+            probe.ambiguous || probe.inaccessible || probe.ctorPrivate || probe.enumPrivate) {
             e.kind = Expr::Kind::Call;
             e.name = fullName;
             e.a.reset();
@@ -1180,6 +2231,9 @@ Type Sema::checkMethodCall(Expr& e) {
                 receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
             if (enumReceiver.status == EnumLookup::Status::Found) {
                 const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumReceiver.enumId)];
+                if (e.a && e.a->hasExplicitTypeArgs) {
+                    reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
+                }
                 int variantIndex = -1;
                 for (std::size_t i = 0; i < def.variants.size(); ++i) {
                     if (def.variants[i].name == e.name) {
@@ -1188,25 +2242,25 @@ Type Sema::checkMethodCall(Expr& e) {
                     }
                 }
                 if (variantIndex < 0) {
-                    diags_.error(e.loc, "E0412", "enum '" + def.name +
+                    reportError(e.loc, "E0412", "enum '" + def.name +
                                                      "' has no variant '" + e.name + "'");
                     return finishWithError();
                 }
                 const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
                 if (variant.payloadTypes.empty()) {
-                    diags_.error(e.loc, "E0429", "unit variant '" + def.name + "." + variant.name +
+                    reportError(e.loc, "E0429", "unit variant '" + def.name + "." + variant.name +
                                                      "' cannot be called with arguments");
                     return finishWithError();
                 }
                 if (e.args.size() != variant.payloadTypes.size()) {
-                    diags_.error(e.loc, "E0429", "variant '" + def.name + "." + variant.name + "' expects " +
+                    reportError(e.loc, "E0429", "variant '" + def.name + "." + variant.name + "' expects " +
                                                      std::to_string(variant.payloadTypes.size()) +
                                                      " argument(s), got " + std::to_string(e.args.size()));
                 }
                 for (std::size_t i = 0; i < e.args.size(); ++i) {
                     Expr& arg = *e.args[i];
                     if (arg.mode != Mode::Value) {
-                        diags_.error(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+                        reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
                     }
                     if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
                     else checkExpr(arg, Type::Error);
@@ -1230,31 +2284,31 @@ Type Sema::checkMethodCall(Expr& e) {
                 return result;
             }
             if (enumReceiver.status == EnumLookup::Status::Private) {
-                diags_.error(e.loc, "E0413", "enum '" + receiverPath + "' is private");
+                reportError(e.loc, "E0413", "enum '" + receiverPath + "' is private");
                 return Type::Error;
             }
             if (enumReceiver.status == EnumLookup::Status::Ambiguous) {
-                diags_.error(e.loc, "E0332", "ambiguous enum type '" + receiverPath + "'");
+                reportError(e.loc, "E0332", "ambiguous enum type '" + receiverPath + "'");
                 return Type::Error;
             }
             const EnumLookup enumFull = lookupEnumName(
                 fullName, currentFunction_->namespaceName, currentFunction_->usings);
             if (enumFull.status == EnumLookup::Status::Found) {
-                diags_.error(e.loc, "E0416", "enum type '" + fullName +
+                reportError(e.loc, "E0416", "enum type '" + fullName +
                                                  "' cannot be called as a constructor");
                 return Type::Error;
             }
             if (enumFull.status == EnumLookup::Status::Private) {
-                diags_.error(e.loc, "E0413", "enum '" + fullName + "' is private");
+                reportError(e.loc, "E0413", "enum '" + fullName + "' is private");
                 return Type::Error;
             }
             if (enumFull.status == EnumLookup::Status::Ambiguous) {
-                diags_.error(e.loc, "E0332", "ambiguous enum type '" + fullName + "'");
+                reportError(e.loc, "E0332", "ambiguous enum type '" + fullName + "'");
                 return Type::Error;
             }
             const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
             if (receiverValue.status == EnumValueLookup::Status::Found) {
-                diags_.error(e.loc, "E0412", "enum '" + receiverValue.enumName +
+                reportError(e.loc, "E0412", "enum '" + receiverValue.enumName +
                                                  "' has no member '" + e.name + "'");
                 return Type::Error;
             }
@@ -1287,22 +2341,22 @@ Type Sema::checkMethodCall(Expr& e) {
     const Expr* chain = e.a.get();
     while (chain && chain->kind == Expr::Kind::Member) chain = chain->a.get();
     if (!chain || chain->kind != Expr::Kind::Var) {
-        diags_.error(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+        reportError(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
         return finishWithError();
     }
     const Type receiverType = checkExpr(*e.a, Type::Error);
     if (receiverType == Type::Error) return finishWithError();
     if (receiverType.isEnum()) {
-        diags_.error(e.loc, "E0412", "enum '" + typeName(receiverType) +
+        reportError(e.loc, "E0412", "enum '" + typeName(receiverType) +
                                          "' has no member '" + e.name + "'");
         return finishWithError();
     }
     if (!receiverType.isAggregate()) {
         if (receiverType.isEnum()) {
-            diags_.error(e.loc, "E0412", "enum '" + typeName(receiverType) +
+            reportError(e.loc, "E0412", "enum '" + typeName(receiverType) +
                                              "' has no member '" + e.name + "'");
         } else {
-            diags_.error(e.loc, "E0403", "type '" + typeName(receiverType) +
+            reportError(e.loc, "E0403", "type '" + typeName(receiverType) +
                                              "' has no method '" + e.name + "'");
         }
         return finishWithError();
@@ -1311,35 +2365,48 @@ Type Sema::checkMethodCall(Expr& e) {
         static_cast<std::size_t>(receiverType.structId) >= program_.structs.size()) {
         return finishWithError();
     }
+    if (e.hasExplicitTypeArgs) {
+        reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+    }
     const StructDef& def = *program_.structs[static_cast<std::size_t>(receiverType.structId)];
+    int methodIndex = -1;
     const auto methodIt = methods_.find(methodKey(def.id, e.name));
-    if (methodIt == methods_.end()) {
-        diags_.error(e.loc, "E0403", "struct '" + def.name + "' has no method '" + e.name + "'");
+    if (methodIt != methods_.end()) {
+        methodIndex = methodIt->second;
+    } else if (def.templateOrigin >= 0) {
+        const auto tmplMethod =
+            structTemplateMethods_.find(templateMethodKey(def.templateOrigin, e.name));
+        if (tmplMethod != structTemplateMethods_.end()) {
+            methodIndex = instantiateMethodTemplate(def.id, e.name, e.loc);
+            if (methodIndex < 0) return finishWithError();
+        }
+    }
+    if (methodIndex < 0) {
+        reportError(e.loc, "E0403", "struct '" + def.name + "' has no method '" + e.name + "'");
         return finishWithError();
     }
-    const int methodIndex = methodIt->second;
     const Function& method = *program_.functions[static_cast<std::size_t>(methodIndex)];
     if (!method.isPublic && currentFunction_ &&
         currentFunction_->namespaceName != def.namespaceName) {
-        diags_.error(e.loc, "E0404", "method '" + e.name + "' of struct '" + def.name + "' is private");
+        reportError(e.loc, "E0404", "method '" + e.name + "' of struct '" + def.name + "' is private");
     }
     const Expr* root = e.a.get();
     while (root && root->kind == Expr::Kind::Member) root = root->a.get();
     const LocalInfo* rootInfo =
         (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
     if (!root || !rootInfo) {
-        diags_.error(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+        reportError(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
         return finishWithError();
     }
     if (method.mutatesReceiver && !rootInfo->isMutable) {
-        diags_.error(e.loc, "E0405", "cannot call mut method '" + e.name +
+        reportError(e.loc, "E0405", "cannot call mut method '" + e.name +
                                          "' on immutable receiver '" + root->name + "'");
     }
     const Mode receiverMode = method.mutatesReceiver ? Mode::Ref : Mode::In;
     e.a->mode = receiverMode;
     const std::size_t explicitParams = method.params.empty() ? 0 : method.params.size() - 1;
     if (e.args.size() != explicitParams) {
-        diags_.error(e.loc, "E0331", "method '" + e.name + "' expects " + std::to_string(explicitParams) +
+        reportError(e.loc, "E0331", "method '" + e.name + "' expects " + std::to_string(explicitParams) +
                                          " argument(s), got " + std::to_string(e.args.size()));
     }
     std::unordered_map<int, Mode> borrows;
@@ -1367,12 +2434,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
     switch (e.kind) {
         case Expr::Kind::IntLit: {
             if (e.intOverflow) {
-                diags_.error(e.loc, "E0301", "integer literal does not fit in 64 bits");
+                reportError(e.loc, "E0301", "integer literal does not fit in 64 bits");
                 return finishType(e, Type::Error, expected, e.loc);
             }
             const Type target = isInteger(expected) ? expected : Type::I32;
             if (!checkIntLiteralRange(e, target, false)) {
-                diags_.error(e.loc, "E0302", std::string("integer literal out of range for '") + typeName(target) + "'");
+                reportError(e.loc, "E0302", std::string("integer literal out of range for '") + typeName(target) + "'");
                 return finishType(e, Type::Error, expected, e.loc);
             }
             actual = target;
@@ -1383,7 +2450,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const bool valid = target == Type::F32 ? parseFloat<float, std::uint32_t>(e)
                                                    : parseFloat<double, std::uint64_t>(e);
             if (!valid) {
-                diags_.error(e.loc, "E0308", std::string("invalid or out-of-range floating literal for '") + typeName(target) + "'");
+                reportError(e.loc, "E0308", std::string("invalid or out-of-range floating literal for '") + typeName(target) + "'");
             } else {
                 actual = target;
             }
@@ -1393,13 +2460,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             actual = Type::Bool;
             break;
         case Expr::Kind::StringLit:
-            if (e.name.find('\0') != std::string::npos) diags_.error(e.loc, "E0307", "str cannot contain NUL bytes");
+            if (e.name.find('\0') != std::string::npos) reportError(e.loc, "E0307", "str cannot contain NUL bytes");
             actual = Type::Str;
             break;
         case Expr::Kind::Cast: {
             const Type source = checkExpr(*e.a, Type::Error);
             if (!isNumeric(source) || !isNumeric(e.castType)) {
-                diags_.error(e.loc, "E0315", "casts require numeric source and target types");
+                reportError(e.loc, "E0315", "casts require numeric source and target types");
             } else {
                 actual = e.castType;
             }
@@ -1418,10 +2485,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 switch (enumPath.status) {
                     case EnumValueLookup::Status::Found: {
                         const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumPath.enumId)];
+                        if (e.a && e.a->hasExplicitTypeArgs) {
+                            reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
+                        }
                         const EnumVariant& variant = def.variants[static_cast<std::size_t>(enumPath.variant)];
                         if (def.hasPayload) {
                             if (!variant.payloadTypes.empty()) {
-                                diags_.error(e.loc, "E0429", "payload variant '" + def.name + "." +
+                                reportError(e.loc, "E0429", "payload variant '" + def.name + "." +
                                                                  variant.name + "' requires arguments");
                                 actual = Type::Error;
                             } else {
@@ -1450,20 +2520,20 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                         break;
                     }
                     case EnumValueLookup::Status::UnknownVariant:
-                        diags_.error(e.loc, "E0412", "enum '" + enumPath.enumName +
+                        reportError(e.loc, "E0412", "enum '" + enumPath.enumName +
                                                          "' has no variant '" + enumPath.variantName + "'");
                         actual = Type::Error;
                         break;
                     case EnumValueLookup::Status::Private:
-                        diags_.error(e.loc, "E0413", "enum '" + enumPath.enumName + "' is private");
+                        reportError(e.loc, "E0413", "enum '" + enumPath.enumName + "' is private");
                         actual = Type::Error;
                         break;
                     case EnumValueLookup::Status::Ambiguous:
-                        diags_.error(e.loc, "E0332", "ambiguous enum type '" + enumPath.enumName + "'");
+                        reportError(e.loc, "E0332", "ambiguous enum type '" + enumPath.enumName + "'");
                         actual = Type::Error;
                         break;
                     case EnumValueLookup::Status::EnumType:
-                        diags_.error(e.loc, "E0416", "enum type '" + enumPath.enumName +
+                        reportError(e.loc, "E0416", "enum type '" + enumPath.enumName +
                                                          "' is not a value");
                         actual = Type::Error;
                         break;
@@ -1479,13 +2549,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 break;
             }
             if (baseType.isEnum()) {
-                diags_.error(e.loc, "E0412", "enum '" + typeName(baseType) +
+                reportError(e.loc, "E0412", "enum '" + typeName(baseType) +
                                                  "' has no member '" + e.name + "'");
                 actual = Type::Error;
                 break;
             }
             if (!baseType.isAggregate() || !lvalueBase) {
-                diags_.error(e.loc, "E0328", !baseType.isAggregate()
+                reportError(e.loc, "E0328", !baseType.isAggregate()
                                                 ? "member access requires a struct"
                                                 : "cannot access a field of an rvalue");
                 actual = Type::Error;
@@ -1505,14 +2575,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 }
             }
             if (fieldIndex < 0) {
-                diags_.error(e.loc, "E0327", "struct '" + def.name + "' has no field '" + e.name + "'");
+                reportError(e.loc, "E0327", "struct '" + def.name + "' has no field '" + e.name + "'");
                 actual = Type::Error;
                 break;
             }
             const StructField& field = def.fields[static_cast<std::size_t>(fieldIndex)];
             if (!field.isPublic && currentFunction_ &&
                 currentFunction_->namespaceName != def.namespaceName) {
-                diags_.error(e.loc, "E0329", "field '" + e.name + "' of struct '" + def.name + "' is private");
+                reportError(e.loc, "E0329", "field '" + e.name + "' of struct '" + def.name + "' is private");
             }
             e.field = fieldIndex;
             actual = field.type;
@@ -1540,7 +2610,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             break;
         case Expr::Kind::Var: {
             if (e.name == "this" && !(currentFunction_ && currentFunction_->isMethod)) {
-                diags_.error(e.loc, "E0401", "'this' is only valid inside a method");
+                reportError(e.loc, "E0401", "'this' is only valid inside a method");
                 break;
             }
             const auto* local = findLocal(e.name);
@@ -1550,24 +2620,27 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     const EnumLookup enumName = lookupEnumName(
                         e.name, currentFunction_->namespaceName, currentFunction_->usings);
                     if (enumName.status == EnumLookup::Status::Found) {
-                        diags_.error(e.loc, "E0416", "enum type '" + e.name + "' is not a value");
+                        if (e.hasExplicitTypeArgs) {
+                            reportError(e.loc, "E0502", "enum '" + e.name + "' does not take type arguments");
+                        }
+                        reportError(e.loc, "E0416", "enum type '" + e.name + "' is not a value");
                         break;
                     }
                     if (enumName.status == EnumLookup::Status::Private) {
-                        diags_.error(e.loc, "E0413", "enum '" + e.name + "' is private");
+                        reportError(e.loc, "E0413", "enum '" + e.name + "' is private");
                         break;
                     }
                     if (enumName.status == EnumLookup::Status::Ambiguous) {
-                        diags_.error(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
+                        reportError(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
                         break;
                     }
                 }
-                diags_.error(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
+                reportError(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
             } else {
                 actual = local->type;
                 e.symbol = local->slot;
                 e.indirect = local->mode != Mode::Value && actual != Type::Buffer;
-                if (local->moved) diags_.error(e.loc, "E0373", "use of moved buffer '" + e.name + "'");
+                if (local->moved) reportError(e.loc, "E0373", "use of moved buffer '" + e.name + "'");
             }
             break;
         }
@@ -1579,7 +2652,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             if (e.op == TokenKind::Minus && e.a->kind == Expr::Kind::IntLit) {
                 const Type target = isInteger(expected) ? expected : Type::I32;
                 if (e.a->intOverflow || !checkIntLiteralRange(*e.a, target, true)) {
-                    diags_.error(e.loc, "E0302", std::string("integer literal out of range for '") + typeName(target) + "'");
+                    reportError(e.loc, "E0302", std::string("integer literal out of range for '") + typeName(target) + "'");
                     actual = Type::Error;
                 } else {
                     e.a->type = target;
@@ -1599,7 +2672,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 message += opSpelling(e.op);
                 if (enumOperand) message += "' cannot be applied to enum operands";
                 else message += "' cannot be applied to '" + typeName(t) + "'";
-                diags_.error(e.loc, enumOperand ? "E0311" : "E0312", message);
+                reportError(e.loc, enumOperand ? "E0311" : "E0312", message);
                 actual = Type::Error;
             } else {
                 actual = t;
@@ -1626,7 +2699,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.args.push_back(std::move(e.b));
                 } else if (t != Type::Error &&
                            (t.isPayloadEnum() || (!isNumeric(t) && t != Type::Bool && !t.isEnum()))) {
-                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");
+                    reportError(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");
                 }
                 actual = Type::Bool;
                 break;
@@ -1638,10 +2711,10 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const Type t = checkPair(*e.a, *e.b, !comparison && isNumeric(expected) ? expected : Type::Error);
             const bool enumOperand = (e.a && e.a->type.isEnum()) || (e.b && e.b->type.isEnum());
             if (t != Type::Error && enumOperand) {
-                diags_.error(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
+                reportError(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
                                                       "' cannot be applied to enum operands");
             } else if (t != Type::Error && !(numeric ? isNumeric(t) : isInteger(t))) {
-                diags_.error(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
+                reportError(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
                              (numeric ? "' requires numeric operands" : "' requires integer operands"));
             } else {
                 actual = comparison ? Type::Bool : t;
@@ -1651,7 +2724,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
         case Expr::Kind::Assign: {
             if (e.a && e.a->kind == Expr::Kind::Var && e.a->name == "this" &&
                 !(currentFunction_ && currentFunction_->isMethod)) {
-                diags_.error(e.a->loc, "E0401", "'this' is only valid inside a method");
+                reportError(e.a->loc, "E0401", "'this' is only valid inside a method");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
@@ -1670,7 +2743,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 const LocalInfo* info = (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
                 if (!info) {
                     if (lhsType != Type::Error) {
-                        diags_.error(e.loc, "E0322", "left side of assignment must be a variable");
+                        reportError(e.loc, "E0322", "left side of assignment must be a variable");
                     }
                     if (e.b) checkExpr(*e.b, Type::Error);
                     actual = Type::Error;
@@ -1679,29 +2752,29 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 if (!info->isMutable) {
                     if (root->kind == Expr::Kind::Var && root->name == "this" &&
                         currentFunction_ && currentFunction_->isMethod) {
-                        diags_.error(e.loc, "E0407", "cannot assign to a field of the read-only receiver in method '" +
+                        reportError(e.loc, "E0407", "cannot assign to a field of the read-only receiver in method '" +
                                                         currentFunction_->name + "'");
                     } else {
-                        diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + root->name +
+                        reportError(e.loc, "E0320", "cannot assign to immutable variable '" + root->name +
                                                         "'; declare it 'mut'");
                     }
                 }
                 if (e.op != TokenKind::Eq) {
-                    diags_.error(e.loc, "E0323", "compound assignment is not supported on fields");
+                    reportError(e.loc, "E0323", "compound assignment is not supported on fields");
                 }
                 if (e.b) checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
                 actual = lhsType;
                 break;
             }
             if (!e.a || e.a->kind != Expr::Kind::Var) {
-                diags_.error(e.loc, "E0322", "left side of assignment must be a variable");
+                reportError(e.loc, "E0322", "left side of assignment must be a variable");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
             }
             const LocalInfo* found = findLocal(e.a->name);
             if (!found) {
-                diags_.error(e.a->loc, "E0321", "use of undeclared identifier '" + e.a->name + "'");
+                reportError(e.a->loc, "E0321", "use of undeclared identifier '" + e.a->name + "'");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
@@ -1710,19 +2783,19 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             e.a->symbol = info.slot;
             e.a->type = info.type;
             e.a->indirect = info.mode != Mode::Value && info.type != Type::Buffer;
-            if (info.type == Type::Buffer) diags_.error(e.loc, "E0374", "cannot reassign a buffer");
+            if (info.type == Type::Buffer) reportError(e.loc, "E0374", "cannot reassign a buffer");
             if (!info.isMutable) {
                 if (e.a->name == "this" && currentFunction_ && currentFunction_->isMethod) {
-                    diags_.error(e.loc, "E0407", "cannot assign to the receiver in read-only method '" +
+                    reportError(e.loc, "E0407", "cannot assign to the receiver in read-only method '" +
                                                     currentFunction_->name + "'");
                 } else {
-                    diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name +
+                    reportError(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name +
                                                     "'; declare it 'mut'");
                 }
             }
             if (e.op != TokenKind::Eq && info.type != Type::Error &&
                 (!isNumeric(info.type) || (e.op == TokenKind::PercentEq && isFloat(info.type)))) {
-                diags_.error(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
+                reportError(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
                                                                           "compound assignment requires a numeric variable");
             }
             if (e.b) checkExpr(*e.b, info.type);
@@ -1743,13 +2816,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             checkExpr(*e.a, Type::Bool);
             const Type t = checkPair(*e.b, *e.c, expected);
             if (t == Type::Buffer) {
-                diags_.error(e.loc, "E0375", "conditional expressions cannot produce a buffer");
+                reportError(e.loc, "E0375", "conditional expressions cannot produce a buffer");
                 actual = Type::Error;
             } else if (t == Type::Void) {
-                diags_.error(e.loc, "E0314", "conditional expression branches must produce a value");
+                reportError(e.loc, "E0314", "conditional expression branches must produce a value");
                 actual = Type::Error;
             } else if (t.isAggregate()) {
-                diags_.error(e.loc, "E0337", "conditional expressions cannot produce a struct");
+                reportError(e.loc, "E0337", "conditional expressions cannot produce a struct");
                 actual = Type::Error;
             } else {
                 actual = t;
@@ -1766,21 +2839,21 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
     if (patterns.size() > 1) {
         for (const auto& pattern : patterns) {
             if (pattern.hasBindingList) {
-                diags_.error(pattern.loc, "E0430",
+                reportError(pattern.loc, "E0430",
                              "a binding pattern cannot be combined with other patterns in one match arm");
             }
         }
     }
     for (auto& pattern : patterns) {
         if (seenElse) {
-            diags_.error(pattern.loc, "E0422", "match pattern after 'else' is unreachable");
+            reportError(pattern.loc, "E0422", "match pattern after 'else' is unreachable");
         }
         if (pattern.malformed || pattern.path.empty()) {
             if (def) {
-                diags_.error(pattern.loc, "E0421",
+                reportError(pattern.loc, "E0421",
                              "match pattern must be a variant constant of enum '" + def->name + "'");
             } else {
-                diags_.error(pattern.loc, "E0421", "match pattern must be a variant constant");
+                reportError(pattern.loc, "E0421", "match pattern must be a variant constant");
             }
             continue;
         }
@@ -1790,7 +2863,7 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
         switch (value.status) {
             case EnumValueLookup::Status::Found: {
                 if (value.enumId != scrutineeType.enumId) {
-                    diags_.error(pattern.loc, "E0421",
+                    reportError(pattern.loc, "E0421",
                                  "match pattern is not a variant of enum '" + def->name + "'");
                     break;
                 }
@@ -1799,7 +2872,7 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 pattern.discriminant = value.discriminant;
                 if (!seenElse) {
                     if (covered[static_cast<std::size_t>(value.variant)]) {
-                        diags_.error(pattern.loc, "E0422",
+                        reportError(pattern.loc, "E0422",
                                      "duplicate match pattern variant '" + value.variantName + "'");
                     }
                     covered[static_cast<std::size_t>(value.variant)] = 1;
@@ -1808,18 +2881,18 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 const bool payloadVariant = !variant.payloadTypes.empty();
                 if (payloadVariant) {
                     if (!pattern.hasBindingList) {
-                        diags_.error(pattern.loc, "E0429",
+                        reportError(pattern.loc, "E0429",
                                      "payload variant '" + def->name + "." + variant.name +
                                          "' requires " + std::to_string(variant.payloadTypes.size()) +
                                          " binding(s)");
                     } else if (pattern.bindings.size() != variant.payloadTypes.size()) {
-                        diags_.error(pattern.loc, "E0429",
+                        reportError(pattern.loc, "E0429",
                                      "variant '" + def->name + "." + variant.name + "' expects " +
                                          std::to_string(variant.payloadTypes.size()) + " binding(s), got " +
                                          std::to_string(pattern.bindings.size()));
                     }
                 } else if (pattern.hasBindingList) {
-                    diags_.error(pattern.loc, "E0429",
+                    reportError(pattern.loc, "E0429",
                                  "unit variant '" + def->name + "." + variant.name +
                                      "' cannot have binding patterns");
                 }
@@ -1827,9 +2900,9 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 for (std::size_t i = 0; i < pattern.bindings.size(); ++i) {
                     PatternBinding& binding = pattern.bindings[i];
                     if (binding.name.empty() || binding.name == "_") {
-                        diags_.error(binding.loc, "E0431", "unsupported match pattern binding");
+                        reportError(binding.loc, "E0431", "unsupported match pattern binding");
                     } else if (!bindingNames.emplace(binding.name, 1).second) {
-                        diags_.error(binding.loc, "E0430",
+                        reportError(binding.loc, "E0430",
                                      "duplicate binding '" + binding.name + "' in match pattern");
                     }
                     Type bindingType = Type::Error;
@@ -1848,20 +2921,20 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 break;
             }
             case EnumValueLookup::Status::UnknownVariant:
-                diags_.error(pattern.loc, "E0412", "enum '" + value.enumName +
+                reportError(pattern.loc, "E0412", "enum '" + value.enumName +
                                                          "' has no variant '" + value.variantName + "'");
-                diags_.error(pattern.loc, "E0421",
+                reportError(pattern.loc, "E0421",
                              "match pattern must be a variant constant of enum '" + def->name + "'");
                 break;
             case EnumValueLookup::Status::Private:
-                diags_.error(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
+                reportError(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
                 break;
             case EnumValueLookup::Status::Ambiguous:
-                diags_.error(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
+                reportError(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
                 break;
             case EnumValueLookup::Status::EnumType:
             case EnumValueLookup::Status::NotEnumPath:
-                diags_.error(pattern.loc, "E0421",
+                reportError(pattern.loc, "E0421",
                              "match pattern must be a variant constant of enum '" + def->name + "'");
                 break;
         }
@@ -1876,7 +2949,7 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
             static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
             def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
         } else {
-            diags_.error(s.expr ? s.expr->loc : s.loc, "E0420", "match scrutinee must be an enum type");
+            reportError(s.expr ? s.expr->loc : s.loc, "E0420", "match scrutinee must be an enum type");
         }
     }
     std::vector<char> covered(def ? def->variants.size() : 0, 0);
@@ -1887,14 +2960,14 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
         if (arm.isElse) {
             anyElse = true;
             if (seenElse) {
-                diags_.error(arm.loc, "E0424", "duplicate 'else' arm in match");
+                reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
             }
             if (i + 1 < s.arms.size()) {
-                diags_.error(arm.loc, "E0424", "'else' arm must be the last match arm");
+                reportError(arm.loc, "E0424", "'else' arm must be the last match arm");
             }
             seenElse = true;
         } else if (seenElse && arm.patterns.empty()) {
-            diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
+            reportError(arm.loc, "E0422", "unreachable match arm after 'else'");
         }
         scopes_.emplace_back();
         if (!arm.isElse) {
@@ -1917,7 +2990,7 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
             if (!missing.empty()) missing += ", ";
             missing += def->variants[i].name;
         }
-        diags_.error(s.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
+        reportError(s.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
                                          (missing.empty() ? std::string() : "; missing " + missing));
     }
 }
@@ -1930,7 +3003,7 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
             static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
             def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
         } else {
-            diags_.error(e.a ? e.a->loc : e.loc, "E0420", "match scrutinee must be an enum type");
+            reportError(e.a ? e.a->loc : e.loc, "E0420", "match scrutinee must be an enum type");
         }
     }
     std::vector<char> covered(def ? def->variants.size() : 0, 0);
@@ -1945,14 +3018,14 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         if (arm.isElse) {
             anyElse = true;
             if (seenElse) {
-                diags_.error(arm.loc, "E0424", "duplicate 'else' arm in match");
+                reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
             }
             if (i + 1 < e.matchArms.size()) {
-                diags_.error(arm.loc, "E0424", "'else' arm must be the last match arm");
+                reportError(arm.loc, "E0424", "'else' arm must be the last match arm");
             }
             seenElse = true;
         } else if (seenElse && arm.patterns.empty()) {
-            diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
+            reportError(arm.loc, "E0422", "unreachable match arm after 'else'");
         }
         scopes_.emplace_back();
         if (!arm.isElse) {
@@ -1983,13 +3056,13 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
             if (!missing.empty()) missing += ", ";
             missing += def->variants[i].name;
         }
-        diags_.error(e.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
+        reportError(e.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
                                          (missing.empty() ? std::string() : "; missing " + missing));
     }
     Type result = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
     if (result == Type::Void || result == Type::Buffer) invalidResult = true;
     if (invalidResult) {
-        diags_.error(e.loc, "E0432", "match expression result type must not be 'void' or 'buffer'");
+        reportError(e.loc, "E0432", "match expression result type must not be 'void' or 'buffer'");
         result = Type::Error;
     }
     return result;
@@ -2009,10 +3082,10 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
         case Stmt::Kind::VarDecl: {
             s.declaredType = resolveType(s.declaredType, fn.namespaceName, fn.usings, s.loc);
             if (s.declaredType == Type::Void) {
-                diags_.error(s.loc, "E0303", "variable '" + s.name + "' cannot have type 'void'");
+                reportError(s.loc, "E0303", "variable '" + s.name + "' cannot have type 'void'");
             }
             if (findLocal(s.name) != nullptr) {
-                diags_.error(s.loc, "E0304", "redefinition of '" + s.name + "'");
+                reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
             if (s.expr) {
                 if (s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
@@ -2028,20 +3101,20 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
         case Stmt::Kind::ExprStmt: {
             const Type type = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
             if (type == Type::Buffer) {
-                diags_.error(s.loc, "E0376", "cannot discard a buffer");
+                reportError(s.loc, "E0376", "cannot discard a buffer");
             } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
-                diags_.error(s.loc, "E0336", "cannot discard a struct");
+                reportError(s.loc, "E0336", "cannot discard a struct");
             }
             break;
         }
         case Stmt::Kind::Return: {
             if (fn.returnType == Type::Void) {
                 if (s.expr) {
-                    diags_.error(s.loc, "E0341", "void function '" + fn.name + "' cannot return a value");
+                    reportError(s.loc, "E0341", "void function '" + fn.name + "' cannot return a value");
                     checkExpr(*s.expr, Type::Error);
                 }
             } else if (!s.expr) {
-                diags_.error(s.loc, "E0342", "function '" + fn.name + "' must return a value of type '" +
+                reportError(s.loc, "E0342", "function '" + fn.name + "' must return a value of type '" +
                                                  typeName(fn.returnType) + "'");
             } else if (fn.returnType == Type::Buffer) {
                 checkOwner(*s.expr, true);
@@ -2068,10 +3141,10 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             --loopDepth_;
             break;
         case Stmt::Kind::Break:
-            if (loopDepth_ == 0) diags_.error(s.loc, "E0343", "'break' outside of a loop");
+            if (loopDepth_ == 0) reportError(s.loc, "E0343", "'break' outside of a loop");
             break;
         case Stmt::Kind::Continue:
-            if (loopDepth_ == 0) diags_.error(s.loc, "E0344", "'continue' outside of a loop");
+            if (loopDepth_ == 0) reportError(s.loc, "E0344", "'continue' outside of a loop");
             break;
         case Stmt::Kind::Match:
             checkMatch(s, fn);
@@ -2125,58 +3198,60 @@ void Sema::checkFunction(Function& fn) {
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
+    checkGenericABIBoundary(fn);
+
     if (!fn.body || fn.isExternal()) {
         if (!validLibrary(fn.linuxLibrary) || !validLibrary(fn.windowsLibrary)) {
-            diags_.error(fn.loc, "E0381", "invalid native library name; use a bare library filename");
+            reportError(fn.loc, "E0381", "invalid native library name; use a bare library filename");
         }
         if (fn.returnType == Type::Str || fn.returnType == Type::Buffer) {
-            diags_.error(fn.loc, "E0382", "native functions cannot return str or buffer");
+            reportError(fn.loc, "E0382", "native functions cannot return str or buffer");
         }
         if (fn.returnType == Type::Bool) {
-            diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
+            reportError(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
         }
         if (fn.returnType.isEnum()) {
-            diags_.error(fn.loc, "E0385", "native function cannot return enum '" + typeName(fn.returnType) +
+            reportError(fn.loc, "E0385", "native function cannot return enum '" + typeName(fn.returnType) +
                                               "': enums are not supported in the C ABI");
         }
         if (fn.returnType.isAggregate() && !fn.returnType.isEnum()) {
             std::string reason;
             if (!checkNumericStruct(fn.returnType, reason)) {
-                diags_.error(fn.loc, "E0385", "native function cannot return struct '" +
+                reportError(fn.loc, "E0385", "native function cannot return struct '" +
                                               typeName(fn.returnType) + "': " + reason);
             }
         }
     }
     if (fn.isExport && !fn.isMethod) {
         if (fn.isExternal()) {
-            diags_.error(fn.loc, "E0390", "exported function '" + fn.name + "' cannot be declared extern");
+            reportError(fn.loc, "E0390", "exported function '" + fn.name + "' cannot be declared extern");
         }
         if (fn.returnType != Type::Void && fn.returnType != Type::Error) {
             if (isNumeric(fn.returnType)) {
                 // allowed
             } else if (fn.returnType.isEnum()) {
-                diags_.error(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return enum '" +
+                reportError(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return enum '" +
                                                   typeName(fn.returnType) +
                                                   "': enums are not supported in the C ABI");
             } else if (fn.returnType.isAggregate()) {
                 std::string reason;
                 if (!checkNumericStruct(fn.returnType, reason)) {
-                    diags_.error(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return struct '" +
+                    reportError(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return struct '" +
                                                   typeName(fn.returnType) + "': " + reason);
                 }
             } else {
-                diags_.error(fn.loc, "E0391", "exported function '" + fn.name +
+                reportError(fn.loc, "E0391", "exported function '" + fn.name +
                                               "' must return void, a numeric scalar type, or a numeric-only struct");
             }
         }
         for (const auto& p : fn.params) {
             if (p.mode != Mode::Value) {
-                diags_.error(p.loc, "E0392", "exported parameter '" + p.name + "' must be passed by value");
+                reportError(p.loc, "E0392", "exported parameter '" + p.name + "' must be passed by value");
             }
             if (p.type == Type::Error) continue;
             if (isNumeric(p.type)) continue;
             if (p.type.isEnum()) {
-                diags_.error(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use enum '" +
+                reportError(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use enum '" +
                                                   typeName(p.type) +
                                                   "': enums are not supported in the C ABI");
                 continue;
@@ -2184,42 +3259,42 @@ void Sema::checkFunction(Function& fn) {
             if (p.type.isAggregate()) {
                 std::string reason;
                 if (!checkNumericStruct(p.type, reason)) {
-                    diags_.error(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use struct '" +
+                    reportError(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use struct '" +
                                                   typeName(p.type) + "': " + reason);
                 }
                 continue;
             }
-            diags_.error(p.loc, "E0393", "exported parameter '" + p.name +
+            reportError(p.loc, "E0393", "exported parameter '" + p.name +
                                           "' must use i32, i64, u32, u64, f32, f64, or a numeric-only struct");
         }
     }
 
     for (auto& p : fn.params) {
         if (p.type == Type::Void) {
-            diags_.error(p.loc, "E0305", "parameter '" + p.name + "' cannot have type 'void'");
+            reportError(p.loc, "E0305", "parameter '" + p.name + "' cannot have type 'void'");
         }
         if (scopes_.back().count(p.name) != 0) {
-            diags_.error(p.loc, "E0304", "redefinition of '" + p.name + "'");
+            reportError(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
         if (p.type == Type::Buffer && p.mode == Mode::Value) {
-            diags_.error(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
+            reportError(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
         }
         if (fn.isExternal() && p.type.isEnum()) {
-            diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use enum '" +
+            reportError(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use enum '" +
                                               typeName(p.type) + "': enums are not supported in the C ABI");
         }
         if (fn.isExternal() && p.type.isAggregate() && !p.type.isEnum()) {
             std::string reason;
             if (!checkNumericStruct(p.type, reason)) {
-                diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use struct '" +
+                reportError(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use struct '" +
                                               typeName(p.type) + "': " + reason);
             }
         }
         if (fn.isExternal() && p.type == Type::Str && p.mode == Mode::Ref) {
-            diags_.error(p.loc, "E0383", "native functions cannot take 'ref str'");
+            reportError(p.loc, "E0383", "native functions cannot take 'ref str'");
         }
         if (fn.isExternal() && p.type == Type::Bool) {
-            diags_.error(p.loc, "E0384", "native functions cannot take bool; use an explicit integer width");
+            reportError(p.loc, "E0384", "native functions cannot take bool; use an explicit integer width");
         }
         int slots = 1;
         if (p.type.isAggregate() && p.mode == Mode::Value) {
@@ -2236,7 +3311,7 @@ void Sema::checkFunction(Function& fn) {
 
     if (!fn.isExternal() && fn.returnType != Type::Void && fn.returnType != Type::Error) {
         if (!fn.body || !alwaysReturns(*fn.body)) {
-            diags_.error(fn.loc, "E0340", "not all control paths return a value in '" + fn.name + "'");
+            reportError(fn.loc, "E0340", "not all control paths return a value in '" + fn.name + "'");
         }
     }
 }
@@ -2246,6 +3321,25 @@ bool Sema::analyze() {
     enums_.clear();
     functions_.clear();
     methods_.clear();
+    structTemplateIndices_.clear();
+    enumTemplateIndices_.clear();
+    functionTemplateIndices_.clear();
+    structTemplateMethods_.clear();
+    invalidStructTemplates_.clear();
+    invalidFunctionTemplates_.clear();
+    structInstances_.clear();
+    functionInstances_.clear();
+    methodInstances_.clear();
+    activeStructTemplates_.clear();
+    currentChain_.clear();
+    pendingChecks_.clear();
+    deferGenericLayout_ = false;
+    instantiationContext_.clear();
+    structLayoutState_.clear();
+    enumLayoutState_.clear();
+    layoutActive_.clear();
+    scopes_.clear();
+    currentFunction_ = nullptr;
     mainIndex_ = -1;
 
     for (std::size_t i = 0; i < program_.structs.size(); ++i) {
@@ -2253,7 +3347,7 @@ bool Sema::analyze() {
         def.id = static_cast<int>(i);
         const std::string key = qualifyName(def.namespaceName, def.name);
         if (!structs_.emplace(key, static_cast<int>(i)).second) {
-            diags_.error(def.loc, "E0316", "duplicate struct '" + key + "'");
+            reportError(def.loc, "E0316", "duplicate struct '" + key + "'");
         }
     }
 
@@ -2262,11 +3356,11 @@ bool Sema::analyze() {
         def.id = static_cast<int>(i);
         const std::string key = qualifyName(def.namespaceName, def.name);
         if (structs_.contains(key) || isBuiltin(key)) {
-            diags_.error(def.loc, "E0410", "enum '" + def.name +
+            reportError(def.loc, "E0410", "enum '" + def.name +
                                               "' conflicts with a struct, function, or builtin '" + key + "'");
         }
         if (!enums_.emplace(key, static_cast<int>(i)).second) {
-            diags_.error(def.loc, "E0410", "duplicate enum or type name '" + key + "'");
+            reportError(def.loc, "E0410", "duplicate enum or type name '" + key + "'");
         }
     }
 
@@ -2276,16 +3370,16 @@ bool Sema::analyze() {
         if (fn.isMethod) continue;
         const std::string key = fn.linkName();
         if (isBuiltin(key) || !functions_.emplace(key, static_cast<int>(i)).second) {
-            diags_.error(fn.loc, "E0306", "duplicate function '" + key + "'");
+            reportError(fn.loc, "E0306", "duplicate function '" + key + "'");
             continue;
         }
         if (fn.isExport) {
             if (!exportNames.emplace(fn.name, fn.loc).second) {
-                diags_.error(fn.loc, "E0394", "duplicate exported function '" + fn.name + "'");
+                reportError(fn.loc, "E0394", "duplicate exported function '" + fn.name + "'");
             }
         }
         if (!shared_ && fn.name == "Main") {
-            if (mainIndex_ >= 0) diags_.error(fn.loc, "E0306", "duplicate entry point 'Main'");
+            if (mainIndex_ >= 0) reportError(fn.loc, "E0306", "duplicate entry point 'Main'");
             else mainIndex_ = static_cast<int>(i);
         }
     }
@@ -2293,9 +3387,15 @@ bool Sema::analyze() {
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
         if (!fn.isMethod) continue;
+        if (isInvalidGenericMethod(fn)) {
+            reportError(fn.loc, "E0508", "method '" + fn.name +
+                                             "' cannot declare its own type parameters; generic methods are not supported");
+            fn.ownerId = -1;
+            continue;
+        }
         const auto ownerIt = structs_.find(qualifyName(fn.namespaceName, fn.ownerName));
         if (ownerIt == structs_.end()) {
-            diags_.error(fn.loc, "E0408", "method '" + fn.name + "' has no owner struct");
+            reportError(fn.loc, "E0408", "method '" + fn.name + "' has no owner struct");
             continue;
         }
         const int ownerId = ownerIt->second;
@@ -2309,10 +3409,10 @@ bool Sema::analyze() {
             }
         }
         if (collidesField) {
-            diags_.error(fn.loc, "E0402", "method '" + fn.name + "' collides with a field in struct '" + owner.name + "'");
+            reportError(fn.loc, "E0402", "method '" + fn.name + "' collides with a field in struct '" + owner.name + "'");
         }
         if (!methods_.emplace(methodKey(ownerId, fn.name), static_cast<int>(i)).second) {
-            diags_.error(fn.loc, "E0402", "duplicate method '" + fn.name + "' in struct '" + owner.name + "'");
+            reportError(fn.loc, "E0402", "duplicate method '" + fn.name + "' in struct '" + owner.name + "'");
         }
     }
 
@@ -2320,31 +3420,32 @@ bool Sema::analyze() {
         const StructDef& def = *up;
         const std::string key = qualifyName(def.namespaceName, def.name);
         if (isBuiltin(key) || functions_.contains(key)) {
-            diags_.error(def.loc, "E0316", "struct '" + def.name + "' conflicts with function or builtin '" + key + "'");
+            reportError(def.loc, "E0316", "struct '" + def.name + "' conflicts with function or builtin '" + key + "'");
         }
     }
     for (const auto& up : program_.enums) {
         const EnumDef& def = *up;
         const std::string key = qualifyName(def.namespaceName, def.name);
         if (functions_.contains(key)) {
-            diags_.error(def.loc, "E0410", "enum '" + def.name +
+            reportError(def.loc, "E0410", "enum '" + def.name +
                                               "' conflicts with a struct, function, or builtin '" + key + "'");
         }
     }
 
+    validateAndRegisterTemplates();
     validateEnums();
+    deferGenericLayout_ = true;
     resolveEnumPayloads();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
 
     for (auto& up : program_.functions) {
         Function& fn = *up;
-        if (!fn.isMethod || fn.ownerId < 0) continue;
-        const StructDef& owner = *program_.structs[static_cast<std::size_t>(fn.ownerId)];
+        if (!fn.isMethod || fn.ownerId < 0 || isInvalidGenericMethod(fn)) continue;
         if (fn.params.empty() || fn.params.front().name != "this" ||
-            fn.params.front().type != Type::structType(fn.ownerId, owner.name) ||
+            fn.params.front().type != concreteStructType(fn.ownerId) ||
             fn.params.front().mode != (fn.mutatesReceiver ? Mode::Ref : Mode::In)) {
-            diags_.error(fn.loc, "E0408", "method '" + fn.name + "' has an invalid receiver");
+            reportError(fn.loc, "E0408", "method '" + fn.name + "' has an invalid receiver");
         }
     }
 
@@ -2357,28 +3458,49 @@ bool Sema::analyze() {
             }
         }
         if (!anyExport) {
-            diags_.error(SourceLoc{}, "E0396", "shared library has no exported functions");
+            reportError(SourceLoc{}, "E0396", "shared library has no exported functions");
         }
     } else if (mainIndex_ < 0) {
-        diags_.error(SourceLoc{}, "E0350", "program has no public 'i32 Main()' or 'void Main()' entry point");
+        reportError(SourceLoc{}, "E0350", "program has no public 'i32 Main()' or 'void Main()' entry point");
     } else {
         Function& mainFn = *program_.functions[static_cast<std::size_t>(mainIndex_)];
         if (!mainFn.isPublic) {
-            diags_.error(mainFn.loc, "E0351", "entry point 'Main' must be public");
+            reportError(mainFn.loc, "E0351", "entry point 'Main' must be public");
         }
         if (mainFn.isExternal()) {
-            diags_.error(mainFn.loc, "E0354", "entry point 'Main' cannot be native");
+            reportError(mainFn.loc, "E0354", "entry point 'Main' cannot be native");
         }
         if (!mainFn.params.empty()) {
-            diags_.error(mainFn.loc, "E0352", "entry point 'Main' must not take parameters");
+            reportError(mainFn.loc, "E0352", "entry point 'Main' must not take parameters");
         }
         if (mainFn.returnType != Type::I32 && mainFn.returnType != Type::Void && mainFn.returnType != Type::Error) {
-            diags_.error(mainFn.loc, "E0353", "entry point 'Main' must return 'i32' or 'void'");
+            reportError(mainFn.loc, "E0353", "entry point 'Main' must return 'i32' or 'void'");
         }
     }
 
-    for (auto& fn : program_.functions) {
-        checkFunction(*fn);
+    currentChain_.clear();
+    instantiationContext_.clear();
+    const std::size_t originalFunctionCount = program_.functions.size();
+    for (std::size_t i = 0; i < originalFunctionCount; ++i) {
+        Function& fn = *program_.functions[i];
+        if (isInvalidGenericMethod(fn)) continue;
+        checkFunction(fn);
+    }
+    for (std::size_t head = 0; head < pendingChecks_.size(); ++head) {
+        PendingFunctionCheck entry = pendingChecks_[head];
+        if (entry.functionIndex < 0 ||
+            static_cast<std::size_t>(entry.functionIndex) >= program_.functions.size()) {
+            continue;
+        }
+        Function& fn = *program_.functions[static_cast<std::size_t>(entry.functionIndex)];
+        currentChain_ = entry.chain;
+        const std::string savedContext = instantiationContext_;
+        instantiationContext_ = entry.display;
+        const int errorsBefore = diags_.errorCount();
+        checkFunction(fn);
+        finishPendingInstance(entry, diags_.errorCount() != errorsBefore);
+        instantiationContext_ = savedContext;
+        currentChain_.clear();
     }
 
     return !diags_.hasErrors();

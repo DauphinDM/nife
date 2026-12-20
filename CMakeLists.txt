@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(nife_core STATIC
     src/frontend/lexer.cpp
     src/frontend/parser.cpp
+    src/frontend/generics.cpp
     src/frontend/sema.cpp
     src/codegen/x64.cpp
     src/codegen/codegen.cpp
