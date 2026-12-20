@@ -252,6 +252,17 @@ void Parser::parseTypeParameterList(std::vector<TypeParam>& typeParams) {
             }
             continue;
         }
+        if (at(TokenKind::Gt) || at(TokenKind::GtGt)) break;
+        if (at(TokenKind::LBrace) || at(TokenKind::LParen) || at(TokenKind::Semicolon) ||
+            at(TokenKind::RBrace) || at(TokenKind::RParen) || atEnd()) {
+            break;
+        }
+        errorHere("E0501", "expected ',' or '>' in type parameter list");
+        while (!atEnd() && !at(TokenKind::Gt) && !at(TokenKind::GtGt) &&
+               !at(TokenKind::LBrace) && !at(TokenKind::LParen) && !at(TokenKind::Semicolon) &&
+               !at(TokenKind::RBrace) && !at(TokenKind::RParen)) {
+            advance();
+        }
         break;
     }
     if (at(TokenKind::GtGt)) {
