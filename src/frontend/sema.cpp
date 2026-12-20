@@ -3695,7 +3695,31 @@ Type Sema::checkExpr(Expr& e, Type expected) {
 
 void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
                                  const Type& scrutineeType, std::vector<char>& covered,
-                                 bool seenElse) {
+                                 bool seenElse, bool guarded) {
+    std::vector<char> armSeen(covered.size(), 0);
+    const auto applyCoverage = [&](const Pattern& pattern, int variantIndex,
+                                   const std::string& variantName) {
+        if (seenElse) return;
+        const std::size_t index = static_cast<std::size_t>(variantIndex);
+        if (guarded) {
+            if (covered[index]) {
+                reportError(pattern.loc, "E0422",
+                            "unreachable guarded match pattern variant '" + variantName + "'");
+            } else if (armSeen[index]) {
+                reportError(pattern.loc, "E0422",
+                            "duplicate match pattern variant '" + variantName + "'");
+            } else {
+                armSeen[index] = 1;
+            }
+        } else {
+            if (covered[index] || armSeen[index]) {
+                reportError(pattern.loc, "E0422",
+                            "duplicate match pattern variant '" + variantName + "'");
+            }
+            covered[index] = 1;
+            armSeen[index] = 1;
+        }
+    };
     if (patterns.size() > 1) {
         for (const auto& pattern : patterns) {
             if (pattern.hasBindingList) {
@@ -3756,13 +3780,7 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 pattern.enumId = scrutineeType.enumId;
                 pattern.variant = variantIndex;
                 pattern.discriminant = def->variants[static_cast<std::size_t>(variantIndex)].value;
-                if (!seenElse) {
-                    if (covered[static_cast<std::size_t>(variantIndex)]) {
-                        reportError(pattern.loc, "E0422",
-                                     "duplicate match pattern variant '" + last + "'");
-                    }
-                    covered[static_cast<std::size_t>(variantIndex)] = 1;
-                }
+                applyCoverage(pattern, variantIndex, last);
                 resolvedVariant = variantIndex;
             } else if (el.status == EnumLookup::Status::Found) {
                 reportError(pattern.loc, "E0421",
@@ -3795,13 +3813,7 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                     pattern.enumId = value.enumId;
                     pattern.variant = value.variant;
                     pattern.discriminant = value.discriminant;
-                    if (!seenElse) {
-                        if (covered[static_cast<std::size_t>(value.variant)]) {
-                            reportError(pattern.loc, "E0422",
-                                         "duplicate match pattern variant '" + value.variantName + "'");
-                        }
-                        covered[static_cast<std::size_t>(value.variant)] = 1;
-                    }
+                    applyCoverage(pattern, value.variant, value.variantName);
                     resolvedVariant = value.variant;
                     break;
                 }
@@ -3900,6 +3912,9 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
     for (std::size_t i = 0; i < s.arms.size(); ++i) {
         MatchArm& arm = s.arms[i];
         if (arm.isElse) {
+            if (arm.guard) {
+                reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
+            }
             anyElse = true;
             if (seenElse) {
                 reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
@@ -3913,7 +3928,9 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
         }
         scopes_.emplace_back();
         if (!arm.isElse) {
-            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse);
+            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
+                                  arm.guard != nullptr);
+            if (arm.guard) checkExpr(*arm.guard, Type::Bool);
         }
         if (arm.body) checkStmt(*arm.body, fn);
         scopes_.pop_back();
@@ -3959,6 +3976,9 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
     for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
         MatchExprArm& arm = e.matchArms[i];
         if (arm.isElse) {
+            if (arm.guard) {
+                reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
+            }
             anyElse = true;
             if (seenElse) {
                 reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
@@ -3972,7 +3992,9 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         }
         scopes_.emplace_back();
         if (!arm.isElse) {
-            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse);
+            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
+                                  arm.guard != nullptr);
+            if (arm.guard) checkExpr(*arm.guard, Type::Bool);
         }
         if (arm.body) {
             const bool viewArm = directView(*arm.body) != nullptr;

@@ -71,6 +71,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     for (const auto& arm : src.matchArms) {
         MatchExprArm copy;
         for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
+        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings);
         if (arm.body) copy.body = cloneExpr(*arm.body, bindings);
         copy.isElse = arm.isElse;
         copy.loc = arm.loc;
@@ -102,6 +103,7 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     for (const auto& arm : src.arms) {
         MatchArm copy;
         for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
+        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings);
         if (arm.body) copy.body = cloneStmt(*arm.body, bindings);
         copy.isElse = arm.isElse;
         copy.loc = arm.loc;

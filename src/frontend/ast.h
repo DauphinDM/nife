@@ -185,6 +185,7 @@ struct Expr {
 
 struct MatchExprArm {
     std::vector<Pattern> patterns;
+    std::unique_ptr<Expr> guard;
     std::unique_ptr<Expr> body;
     bool isElse = false;
     SourceLoc loc;
@@ -193,6 +194,7 @@ struct MatchExprArm {
 struct Stmt;
 struct MatchArm {
     std::vector<Pattern> patterns;
+    std::unique_ptr<Expr> guard;
     std::unique_ptr<Stmt> body;
     bool isElse = false;
     SourceLoc loc;

@@ -182,7 +182,7 @@ private:
     void checkMatch(Stmt& stmt, Function& fn);
     void checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
                                const Type& scrutineeType, std::vector<char>& covered,
-                               bool seenElse);
+                               bool seenElse, bool guarded);
     Type checkMatchExpr(Expr& expr, Type expected);
     Type checkIndex(Expr& expr);
     bool rewriteImplicitField(Expr& expr);

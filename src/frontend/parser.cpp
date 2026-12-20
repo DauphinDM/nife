@@ -704,7 +704,9 @@ void Parser::skipGuardToArrow() {
     int braces = 0;
     while (!atEnd()) {
         const TokenKind kind = peek().kind;
-        if (kind == TokenKind::Arrow && parens == 0 && brackets == 0 && braces == 0) return;
+        if ((kind == TokenKind::Arrow || kind == TokenKind::RBrace) && parens == 0 &&
+            brackets == 0 && braces == 0)
+            return;
         if (kind == TokenKind::LParen) ++parens;
         else if (kind == TokenKind::RParen && parens > 0) --parens;
         else if (kind == TokenKind::LBracket) ++brackets;
@@ -830,7 +832,7 @@ Pattern Parser::parsePattern() {
     return pattern;
 }
 
-void Parser::parsePatternList(std::vector<Pattern>& patterns) {
+void Parser::parsePatternList(std::vector<Pattern>& patterns, std::unique_ptr<Expr>& guard) {
     for (;;) {
         if (at(TokenKind::Arrow) || at(TokenKind::Comma) || at(TokenKind::RBrace) ||
             at(TokenKind::If) || atEnd()) {
@@ -845,8 +847,13 @@ void Parser::parsePatternList(std::vector<Pattern>& patterns) {
         }
     }
     if (at(TokenKind::If)) {
-        errorAt(peek(), "E0434", "match guards are not supported in this milestone");
-        skipGuardToArrow();
+        advance();
+        if (at(TokenKind::Arrow) || at(TokenKind::Comma) || at(TokenKind::RBrace) || atEnd()) {
+            errorHere("E0201", "expected expression after 'if' in match guard");
+            skipGuardToArrow();
+        } else {
+            guard = parseExpr();
+        }
     }
 }
 
@@ -861,23 +868,30 @@ std::unique_ptr<Stmt> Parser::parseMatch() {
         const std::size_t before = pos_;
         MatchArm arm;
         arm.loc = peek().loc;
+        bool expectArrow = true;
         if (match(TokenKind::Else)) {
             arm.isElse = true;
             if (at(TokenKind::If)) {
-                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                errorAt(peek(), "E0434", "an 'else' arm cannot have a guard");
                 skipGuardToArrow();
             }
         } else if (at(TokenKind::Arrow) || at(TokenKind::Comma)) {
             errorHere("E0200", "expected match pattern or 'else'");
             while (at(TokenKind::Comma)) advance();
             if (at(TokenKind::If)) {
-                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                errorAt(peek(), "E0200", "expected match pattern before guard");
                 skipGuardToArrow();
             }
         } else {
-            parsePatternList(arm.patterns);
+            parsePatternList(arm.patterns, arm.guard);
+            if (arm.guard && !at(TokenKind::Arrow)) {
+                errorHere("E0200", "expected '=>' after match guard");
+                skipGuardToArrow();
+                if (at(TokenKind::Arrow)) advance();
+                expectArrow = false;
+            }
         }
-        expect(TokenKind::Arrow, "'=>' after match pattern");
+        if (expectArrow) expect(TokenKind::Arrow, "'=>' after match pattern");
         arm.body = parseStatement();
         s->arms.push_back(std::move(arm));
         if (pos_ == before) advance();
@@ -1072,23 +1086,30 @@ std::unique_ptr<Expr> Parser::parseMatchExpr() {
         const std::size_t before = pos_;
         MatchExprArm arm;
         arm.loc = peek().loc;
+        bool expectArrow = true;
         if (match(TokenKind::Else)) {
             arm.isElse = true;
             if (at(TokenKind::If)) {
-                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                errorAt(peek(), "E0434", "an 'else' arm cannot have a guard");
                 skipGuardToArrow();
             }
         } else if (at(TokenKind::Arrow) || at(TokenKind::Comma)) {
             errorHere("E0200", "expected match pattern or 'else'");
             while (at(TokenKind::Comma)) advance();
             if (at(TokenKind::If)) {
-                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                errorAt(peek(), "E0200", "expected match pattern before guard");
                 skipGuardToArrow();
             }
         } else {
-            parsePatternList(arm.patterns);
+            parsePatternList(arm.patterns, arm.guard);
+            if (arm.guard && !at(TokenKind::Arrow)) {
+                errorHere("E0200", "expected '=>' after match guard");
+                skipGuardToArrow();
+                if (at(TokenKind::Arrow)) advance();
+                expectArrow = false;
+            }
         }
-        expect(TokenKind::Arrow, "'=>' after match pattern");
+        if (expectArrow) expect(TokenKind::Arrow, "'=>' after match pattern");
         if (at(TokenKind::LBrace)) {
             errorAt(peek(), "E0433", "match expression arm must be a value expression");
             int depth = 0;
