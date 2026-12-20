@@ -44,29 +44,25 @@ private bool HeapAscending(ref buffer data, i32 count) {
 }
 
 private void RadixPass(in buffer source, ref buffer dest, ref buffer hist, i32 count, i32 shift, i32 mask) {
+    // Fixed masks select only shifted bits, so arithmetic shift matches unsigned.
     mut i32 i = 0;
     while (i < count) {
-        u32 key = (Buffer.Read32(in source, i << 2) as u32) ^ 0x80000000;
-        i32 slot = ((key >> (shift as u32)) & (mask as u32)) as i32;
-        i32 pos = slot << 2;
+        i32 pos = (((Buffer.Read32(in source, i << 2) ^ -2147483648) >> shift) & mask) << 2;
         Buffer.Write32(ref hist, pos, Buffer.Read32(in hist, pos) + 1);
         i += 1;
     }
     mut i32 sum = 0;
     i = 0;
     while (i <= mask) {
-        i32 pos = i << 2;
-        i32 n = Buffer.Read32(in hist, pos);
-        Buffer.Write32(ref hist, pos, sum);
+        i32 n = Buffer.Read32(in hist, i << 2);
+        Buffer.Write32(ref hist, i << 2, sum);
         sum += n;
         i += 1;
     }
     i = 0;
     while (i < count) {
         i32 v = Buffer.Read32(in source, i << 2);
-        u32 key = (v as u32) ^ 0x80000000;
-        i32 slot = ((key >> (shift as u32)) & (mask as u32)) as i32;
-        i32 pos = slot << 2;
+        i32 pos = (((v ^ -2147483648) >> shift) & mask) << 2;
         i32 out = Buffer.Read32(in hist, pos);
         Buffer.Write32(ref hist, pos, out + 1);
         Buffer.Write32(ref dest, out << 2, v);
