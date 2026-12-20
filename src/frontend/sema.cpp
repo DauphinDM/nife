@@ -214,6 +214,56 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
     return ok;
 }
 
+bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
+                                    std::vector<int>& active, std::string& reason) const {
+    if (structId < 0 || static_cast<std::size_t>(structId) >= program_.structs.size()) {
+        reason = "invalid struct type";
+        return false;
+    }
+    if (std::find(active.begin(), active.end(), structId) != active.end()) {
+        reason = "recursive struct field path '" + (prefix.empty() ? std::string("<root>") : prefix) + "'";
+        return false;
+    }
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(structId)];
+    if (def.fields.empty()) {
+        reason = "struct '" + def.name + "' must have at least one field";
+        return false;
+    }
+    active.push_back(structId);
+    for (const auto& field : def.fields) {
+        const std::string path = prefix.empty() ? field.name : prefix + "." + field.name;
+        if (field.type == Type::Error) {
+            reason = "field '" + path + "' has an unknown or invalid type";
+            active.pop_back();
+            return false;
+        }
+        if (isNumeric(field.type)) continue;
+        if (field.type.isAggregate()) {
+            if (!checkNumericStructFields(field.type.structId, path, active, reason)) {
+                active.pop_back();
+                return false;
+            }
+            continue;
+        }
+        reason = "field '" + path + "' has type '" + typeName(field.type) +
+                 "'; only i32, u32, i64, u64, f32, and f64 fields are allowed";
+        active.pop_back();
+        return false;
+    }
+    active.pop_back();
+    return true;
+}
+
+bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
+    if (isNumeric(type)) return true;
+    if (!type.isAggregate()) {
+        reason = "type '" + typeName(type) + "' is not an allowed C ABI type";
+        return false;
+    }
+    std::vector<int> active;
+    return checkNumericStructFields(type.structId, "", active, reason);
+}
+
 void Sema::resolveStructsAndLayout() {
     for (auto& up : program_.structs) {
         StructDef& def = *up;
@@ -868,26 +918,47 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
         }
         if (fn.returnType.isAggregate()) {
-            diags_.error(fn.loc, "E0385", "native functions cannot use struct types");
+            std::string reason;
+            if (!checkNumericStruct(fn.returnType, reason)) {
+                diags_.error(fn.loc, "E0385", "native function cannot return struct '" +
+                                              typeName(fn.returnType) + "': " + reason);
+            }
         }
     }
     if (fn.isExport) {
         if (fn.isExternal()) {
             diags_.error(fn.loc, "E0390", "exported function '" + fn.name + "' cannot be declared extern");
         }
-        if (fn.returnType != Type::Void && fn.returnType != Type::Error &&
-            !(isInteger(fn.returnType) || isFloat(fn.returnType))) {
-            diags_.error(fn.loc, "E0391", "exported function '" + fn.name +
-                                          "' must return void or a numeric scalar type");
+        if (fn.returnType != Type::Void && fn.returnType != Type::Error) {
+            if (isNumeric(fn.returnType)) {
+                // allowed
+            } else if (fn.returnType.isAggregate()) {
+                std::string reason;
+                if (!checkNumericStruct(fn.returnType, reason)) {
+                    diags_.error(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return struct '" +
+                                                  typeName(fn.returnType) + "': " + reason);
+                }
+            } else {
+                diags_.error(fn.loc, "E0391", "exported function '" + fn.name +
+                                              "' must return void, a numeric scalar type, or a numeric-only struct");
+            }
         }
         for (const auto& p : fn.params) {
             if (p.mode != Mode::Value) {
                 diags_.error(p.loc, "E0392", "exported parameter '" + p.name + "' must be passed by value");
             }
-            if (p.type != Type::Error && !(isInteger(p.type) || isFloat(p.type))) {
-                diags_.error(p.loc, "E0393", "exported parameter '" + p.name +
-                                              "' must use i32, i64, u32, u64, f32, or f64");
+            if (p.type == Type::Error) continue;
+            if (isNumeric(p.type)) continue;
+            if (p.type.isAggregate()) {
+                std::string reason;
+                if (!checkNumericStruct(p.type, reason)) {
+                    diags_.error(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use struct '" +
+                                                  typeName(p.type) + "': " + reason);
+                }
+                continue;
             }
+            diags_.error(p.loc, "E0393", "exported parameter '" + p.name +
+                                          "' must use i32, i64, u32, u64, f32, f64, or a numeric-only struct");
         }
     }
 
@@ -902,7 +973,11 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
         }
         if (fn.isExternal() && p.type.isAggregate()) {
-            diags_.error(p.loc, "E0385", "native functions cannot use struct types");
+            std::string reason;
+            if (!checkNumericStruct(p.type, reason)) {
+                diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use struct '" +
+                                              typeName(p.type) + "': " + reason);
+            }
         }
         if (fn.isExternal() && p.type == Type::Str && p.mode == Mode::Ref) {
             diags_.error(p.loc, "E0383", "native functions cannot take 'ref str'");

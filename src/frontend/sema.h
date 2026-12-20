@@ -34,6 +34,9 @@ private:
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
     bool computeLayout(StructDef& def, std::vector<int>& state);
+    bool checkNumericStructFields(int structId, const std::string& prefix,
+                                  std::vector<int>& active, std::string& reason) const;
+    bool checkNumericStruct(const Type& type, std::string& reason) const;
     void checkBorrow(const Expr& arg);
     void checkOwner(Expr& expr, bool returning);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
