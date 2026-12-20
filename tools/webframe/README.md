@@ -91,10 +91,11 @@ Generated `app.nife` behavior:
   `0` `LOAD_FINISHED`, `2` `LOAD_FAILED` (or `Load` rejection), `3` timeout
   (about 10 seconds: 50 × 200 ms wait slices), `4` `Open` failed. `5` is
   reserved for an unexpected host/poll/frame error.
-- `WebFrame.Run` is not used by the scaffold because it does not call `Load`
-  and the phase 1 helper does not auto-load the manifest entry; the scaffold
-  runs the explicit `Open`/`Load`/`Wait`/`Poll`/`Close` loop for both normal
-  and `--test` modes.
+- `WebFrame.Run` loads the default `index.html` entry. The scaffold still
+  runs the explicit `Open`/`Load(entry)`/`Wait`/`Poll`/`Close` loop for both
+  normal and `--test` modes so its manifest-selected entry, timeout, and
+  exit codes match `app.nife`; the phase 1 helper does not auto-load the
+  manifest entry.
 - The compiled program imports only `libnifeweb.so` / `nifeweb.dll` from the
   native helper side plus normal C runtime/static std support.
 

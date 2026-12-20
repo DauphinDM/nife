@@ -292,6 +292,16 @@ scheme rejection, CSP, remote navigation and new-window denial under isolated
 Xvfb. Require observable results with a successful local load as a control.
 Assume no external network or live desktop access. Preserve the native ABI.
 
+### Run entry asset
+
+`Run` currently goes directly from `Open` to `Wait`. The Linux host only
+starts navigation in `nifeweb_host_load`. The wrapper specialist will test
+this path and update `lib/WebFrame.nife` to load the scaffold default
+`index.html`, closing the host and returning 2 on immediate failure.
+Assume the four-argument shortcut uses the default entry; custom entries
+use `Open` and `Load`. Keep the helper ABI and pack format unchanged.
+Verify load, failure and cleanup with an isolated harness.
+
 ## Assumptions and deferred work
 
 - Phase 1 is Linux-first with a Windows identical-symbol unsupported stub; real WebView2 implementation, SDK/runtime provisioning, COM handler implementation, and `WebView2Loader.dll` staging are deferred until SDK/runtime access exists, without changing the ABI.

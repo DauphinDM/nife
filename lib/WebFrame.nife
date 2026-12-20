@@ -83,16 +83,22 @@ public void Close(u64 host) {
 
 // Run status codes:
 //   0  CLOSE_REQUESTED received; clean shutdown
-//   2  LOAD_FAILED event received
+//   2  default entry Load failed or LOAD_FAILED event received
 //   4  Open failed
 //   5  HOST_ERROR event, malformed frame, or Wait/Poll error
-// Runs Open, then blocks in Wait(timeout 1000 ms) and drains Poll until a
-// terminal event. Does not call Load because the signature has no asset path;
-// the helper owns initial-entry loading from the pack. Always calls Close
-// before returning; the owned event buffer is released on every return path.
+// Runs Open and loads the default entry asset "index.html", then blocks in
+// Wait(timeout 1000 ms) and drains Poll until a terminal event. Use Open and
+// Load directly for a custom entry path. A synchronous Load failure calls
+// Close and returns 2. Always calls Close before returning; the owned event
+// buffer is released on every return path.
 public i32 Run(str title, i32 width, i32 height, str packPath) {
     u64 host = Open(title, width, height, packPath);
     if (host == 0) { return 4; }
+    i32 loaded = Load(host, "index.html");
+    if (loaded != 0) {
+        Close(host);
+        return 2;
+    }
     mut buffer event = Buffer.New(EventMaxSize());
     mut i32 status = 0;
     mut bool running = true;
