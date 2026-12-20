@@ -477,5 +477,71 @@ public i32 Main() => 0;
         expectState(state, 6, 8, "memory rollback state");
     }
 
+    {
+        // Counters may have overflowed past their limits after scalar spills;
+        // the other register class must still be independently available.
+        abi::SysVRegisterState state{7, 0};
+        abi::SysVPlacement placement;
+        check(abi::sysVCanFitInRegisters(clsPairF64, state),
+              "SSE-only aggregate fits after GPR scalar spill");
+        check(abi::sysVPlaceAggregate(clsPairF64, state, &placement),
+              "SSE-only aggregate placement after GPR scalar spill");
+        expectState(state, 7, 2, "state after SSE aggregate with spilled GPR");
+        expectPlacement(placement, true, {abi::SysVClass::Sse, abi::SysVClass::Sse},
+                        {0, 1}, "SSE aggregate after spilled GPR");
+    }
+
+    {
+        abi::SysVRegisterState state{0, 9};
+        abi::SysVPlacement placement;
+        check(abi::sysVCanFitInRegisters(clsPairI64, state),
+              "integer aggregate fits after XMM scalar spill");
+        check(abi::sysVPlaceAggregate(clsPairI64, state, &placement),
+              "integer aggregate placement after XMM scalar spill");
+        expectState(state, 2, 9, "state after integer aggregate with spilled XMM");
+        expectPlacement(placement, true,
+                        {abi::SysVClass::Integer, abi::SysVClass::Integer}, {0, 1},
+                        "integer aggregate after spilled XMM");
+    }
+
+    {
+        // Deep acyclic nesting must not hit an arbitrary depth cutoff.
+        std::string deepSource =
+            "namespace Deep;\npublic void Main() {}\n"
+            "public struct S0 { public i64 V; }\n";
+        for (int i = 1; i <= 72; ++i) {
+            deepSource += "public struct S" + std::to_string(i) + " { public S" +
+                          std::to_string(i - 1) + " V; }\n";
+        }
+        Diagnostics deepDiags;
+        Program deepProgram = analyze(deepSource, deepDiags);
+        check(!deepDiags.hasErrors(), "deep acyclic struct chain should analyze cleanly");
+        const StructDef* top = structNamed(deepProgram, "S72");
+        check(top != nullptr, "deep chain top struct present");
+        if (top) {
+            const auto cls = abi::classifySysVAggregate(*top, deepProgram);
+            check(!cls.memory, "72-deep acyclic struct stays in register class");
+            checkEq(cls.size, 8, "72-deep struct size");
+            checkEq(cls.integerCount, 1, "72-deep struct integer count");
+            checkEq(cls.sseCount, 0, "72-deep struct sse count");
+            check(cls.chunks.size() == 1 && cls.chunks[0] == abi::SysVClass::Integer,
+                  "72-deep struct chunk class");
+        }
+
+        Diagnostics cycleDiags;
+        Program cycleProgram = analyze(R"(
+namespace Cycle;
+public void Main() {}
+public struct Node { public i64 V; public Node Next; }
+)",
+                                       cycleDiags);
+        const StructDef* node = structNamed(cycleProgram, "Node");
+        check(node != nullptr, "cyclic struct present for classifier safety check");
+        if (node) {
+            const auto cls = abi::classifySysVAggregate(*node, cycleProgram);
+            check(cls.memory, "cyclic struct falls back to MEMORY without recursing forever");
+        }
+    }
+
     return failures == 0 ? 0 : 1;
 }

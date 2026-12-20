@@ -1,0 +1,69 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 AndFalse(bool flag, i32 x) {
+    mut i32 b = 5;
+    if (flag && ((b = 0) > 0)) { return 1; }
+    if (flag) {
+        if (b != 0) { return 2; }
+    } else {
+        if (b != 5) { return 3; }
+    }
+    mut i32 q = 13;
+    if (flag && ((q = x / 97) > 0)) { return 4; }
+    if (flag) {
+        if (q != 0) { return 5; }
+    } else {
+        if (q != 13) { return 6; }
+    }
+    if (x % 97 != (flag ? 50 : 3)) { return 7; }
+    if (10 + b != (flag ? 10 : 15)) { return 8; }
+    return 0;
+}
+
+private i32 OrCheck(bool flag, i32 x) {
+    mut i32 b = 5;
+    if (flag || ((b = 0) > 0)) {
+        if (b != (flag ? 5 : 0)) { return 1; }
+    } else {
+        if (b != 0) { return 2; }
+    }
+    mut i32 q = 13;
+    if (flag || ((q = x / 97) > 0)) {
+        if (flag && q != 13) { return 3; }
+    }
+    if (x % 97 != 3) { return 4; }
+    return 0;
+}
+
+private i32 TernaryAnd(bool flag) {
+    mut i32 b = 5;
+    i32 result = flag && ((b = 0) > 0) ? b : b + 1;
+    if (result != (flag ? 1 : 6)) { return 1; }
+    if (b != (flag ? 0 : 5)) { return 2; }
+    return 0;
+}
+
+private i32 WhileAnd(bool flag) {
+    mut i32 b = 5;
+    mut i32 rounds = 0;
+    while (flag && ((b = 0) > 0)) {
+        rounds += 1;
+    }
+    if (rounds != 0) { return 1; }
+    if (b != (flag ? 0 : 5)) { return 2; }
+    return 0;
+}
+
+public i32 Main() {
+    if (AndFalse(false, 100) != 0) { return 1; }
+    if (AndFalse(true, 50) != 0) { return 2; }
+    if (OrCheck(false, 100) != 0) { return 3; }
+    if (OrCheck(true, 100) != 0) { return 4; }
+    if (TernaryAnd(false) != 0) { return 5; }
+    if (TernaryAnd(true) != 0) { return 6; }
+    if (WhileAnd(false) != 0) { return 7; }
+    if (WhileAnd(true) != 0) { return 8; }
+    return 0;
+}

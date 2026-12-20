@@ -77,8 +77,8 @@ struct SysVPlacement {
 inline bool sysVCanFitInRegisters(const SysVClassification& classification,
                                   const SysVRegisterState& state) {
     if (classification.memory) return false;
-    if (state.gpr + classification.integerCount > kSysVGprCount) return false;
-    if (state.xmm + classification.sseCount > kSysVXmmCount) return false;
+    if (classification.integerCount > state.gprRemaining()) return false;
+    if (classification.sseCount > state.xmmRemaining()) return false;
     return true;
 }
 
@@ -129,15 +129,17 @@ inline bool validStruct(const Program& program, int structId) {
            program.structs[static_cast<std::size_t>(structId)] != nullptr;
 }
 
-inline void classifyFields(const StructDef& def, const Program& program,
-                            std::uint32_t baseOffset, std::uint32_t totalSize,
-                            std::vector<SysVClass>& chunks, unsigned depth,
-                            bool& unsupported) {
+inline void markSysVFields(const StructDef& def, const Program& program,
+                           std::uint32_t baseOffset, std::uint32_t totalSize,
+                           std::vector<SysVClass>& chunks,
+                           std::vector<const StructDef*>& active,
+                           bool& unsupported) {
     if (unsupported) return;
-    if (depth > 64) {
+    if (std::find(active.begin(), active.end(), &def) != active.end()) {
         unsupported = true;
         return;
     }
+    active.push_back(&def);
     const auto mark = [&](std::uint32_t start, std::uint32_t length, SysVClass cls) {
         const std::uint64_t fieldStart = start;
         const std::uint64_t fieldEnd = fieldStart + length;
@@ -158,12 +160,12 @@ inline void classifyFields(const StructDef& def, const Program& program,
         if (field.type.isAggregate()) {
             if (!validStruct(program, field.type.structId)) {
                 unsupported = true;
-                return;
+                break;
             }
             const StructDef& nested = *program.structs[static_cast<std::size_t>(field.type.structId)];
-            classifyFields(nested, program, baseOffset + field.offset, totalSize, chunks,
-                           depth + 1, unsupported);
-            if (unsupported) return;
+            markSysVFields(nested, program, baseOffset + field.offset, totalSize, chunks,
+                           active, unsupported);
+            if (unsupported) break;
             continue;
         }
         const std::uint32_t size = scalarSize(field.type);
@@ -171,7 +173,7 @@ inline void classifyFields(const StructDef& def, const Program& program,
             // Unclassifiable field (buffer/void/error/future field kind):
             // force MEMORY class as required by the ABI contract.
             unsupported = true;
-            return;
+            break;
         }
         SysVClass cls = SysVClass::NoClass;
         if (field.type == Type::Bool || field.type == Type::I32 || field.type == Type::U32 ||
@@ -181,10 +183,11 @@ inline void classifyFields(const StructDef& def, const Program& program,
             cls = SysVClass::Sse;
         } else {
             unsupported = true;
-            return;
+            break;
         }
         mark(baseOffset + field.offset, size, cls);
     }
+    active.pop_back();
 }
 
 } // namespace detail
@@ -199,7 +202,8 @@ inline SysVClassification classifySysVAggregate(const StructDef& def, const Prog
     const std::size_t chunkCount = def.size <= 8 ? 1u : 2u;
     result.chunks.assign(chunkCount, SysVClass::NoClass);
     bool unsupported = false;
-    detail::classifyFields(def, program, 0, def.size, result.chunks, 0, unsupported);
+    std::vector<const StructDef*> active;
+    detail::markSysVFields(def, program, 0, def.size, result.chunks, active, unsupported);
     if (unsupported) {
         SysVClassification memoryResult;
         memoryResult.size = def.size;

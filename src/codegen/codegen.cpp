@@ -106,8 +106,19 @@ private:
             if (mode != Mode::Value) type = Type::U64;
             const bool win = target == Target::WindowsX64;
             const bool fp = isFloat(type);
-            const unsigned reg = !win && fp ? xmm++ : gpr++;
             const unsigned limit = win ? 4 : (fp ? 8 : 6);
+            unsigned reg;
+            if (win) {
+                // Windows positional slots continue past the register limit so
+                // stack arguments keep their slot-based stack offsets.
+                reg = gpr++;
+            } else if (fp) {
+                reg = xmm;
+                if (xmm < limit) ++xmm;
+            } else {
+                reg = gpr;
+                if (gpr < limit) ++gpr;
+            }
             ArgLocation loc;
             loc.type = type;
             if (reg < limit) {
@@ -2802,7 +2813,11 @@ private:
             clearChecks();
             emitConditionJumpFalse(*e.a, label);
             clearChecks();
+            const FlowState beforeRight = saveFlow();
             emitConditionJumpFalse(*e.b, label);
+            clearChecks();
+            const FlowState afterRight = saveFlow();
+            joinFlow(beforeRight, afterRight);
             clearChecks();
             return;
         }
@@ -2811,8 +2826,12 @@ private:
             clearChecks();
             emitConditionJumpTrue(*e.a, pass);
             clearChecks();
+            const FlowState beforeRight = saveFlow();
             emitConditionJumpFalse(*e.b, label);
+            clearChecks();
+            const FlowState afterRight = saveFlow();
             asm_.bind(pass);
+            joinFlow(beforeRight, afterRight);
             clearChecks();
             return;
         }
@@ -2838,7 +2857,11 @@ private:
             clearChecks();
             emitConditionJumpTrue(*e.a, label);
             clearChecks();
+            const FlowState beforeRight = saveFlow();
             emitConditionJumpTrue(*e.b, label);
+            clearChecks();
+            const FlowState afterRight = saveFlow();
+            joinFlow(beforeRight, afterRight);
             clearChecks();
             return;
         }
@@ -2853,8 +2876,12 @@ private:
             clearChecks();
             emitConditionJumpFalse(*e.a, fail);
             clearChecks();
+            const FlowState beforeRight = saveFlow();
             emitConditionJumpTrue(*e.b, label);
+            clearChecks();
+            const FlowState afterRight = saveFlow();
             asm_.bind(fail);
+            joinFlow(beforeRight, afterRight);
             clearChecks();
             return;
         }

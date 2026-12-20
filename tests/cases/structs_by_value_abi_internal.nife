@@ -183,6 +183,25 @@ private i32 XmmRollback(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, PairF64
     return 0;
 }
 
+private i32 PostSpillSse(i32 a0, i32 a1, i32 a2, i32 a3, i32 a4, i32 a5, i32 a6,
+                        PairF64 p, f64 tail) {
+    if (a0 != 1 || a1 != 2 || a2 != 3 || a3 != 4 || a4 != 5 || a5 != 6 || a6 != 7) {
+        return 1;
+    }
+    if (p.A != 16.25 || p.B != -32.5) { return 2; }
+    if (tail != 64.75) { return 3; }
+    return 0;
+}
+
+private i32 PostSpillInt(f64 x0, f64 x1, f64 x2, f64 x3, f64 x4, f64 x5, f64 x6, f64 x7,
+                         f64 x8, PairI64 p, i32 tail) {
+    if (x0 != 1.5 || x1 != 2.5 || x2 != 3.5 || x3 != 4.5) { return 1; }
+    if (x4 != 5.5 || x5 != 6.5 || x6 != 7.5 || x7 != 8.5 || x8 != 9.5) { return 2; }
+    if (p.A != 0x0102030405060708 || p.B != -2) { return 3; }
+    if (tail != 4321) { return 4; }
+    return 0;
+}
+
 private i32 GprFailMixed(i32 a0, i32 a1, i32 a2, i32 a3, i32 a4, i32 a5,
                          PairI64F64 m, f64 tail) {
     if (a0 != 1 || a1 != 2 || a2 != 3 || a3 != 4 || a4 != 5 || a5 != 6) { return 1; }
@@ -567,6 +586,13 @@ private i32 CheckSretAndExhaustion() {
     Mem24 sretDirect = SretWithDirect(17, F32Box(2.75), B3(true, false, true), 42);
     if (sretDirect.P.A != 17042 || sretDirect.P.B != 103 || sretDirect.T != 59) {
         return 11;
+    }
+    if (PostSpillSse(1, 2, 3, 4, 5, 6, 7, PairF64(16.25, -32.5), 64.75) != 0) {
+        return 12;
+    }
+    if (PostSpillInt(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5,
+                     PairI64(0x0102030405060708, -2), 4321) != 0) {
+        return 13;
     }
     return 0;
 }
