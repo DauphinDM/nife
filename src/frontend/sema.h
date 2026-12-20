@@ -79,7 +79,7 @@ private:
     enum class InstanceState { InProgress, Complete, Failed };
 
     struct GenericIdentity {
-        enum class Kind { Function, Method };
+        enum class Kind { Function, Method, EnumMethod };
         Kind kind = Kind::Function;
         int templateIndex = -1;
         std::string methodName;
@@ -117,6 +117,7 @@ private:
         std::vector<GenericIdentity> chain;
         std::string display;
         bool isMethod = false;
+        bool isEnumMethod = false;
         std::string instanceKey;
     };
 
@@ -142,8 +143,11 @@ private:
     int instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc);
     int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc);
+    int instantiateEnumMethodTemplate(int ownerEnumId, const std::string& methodName, SourceLoc loc);
     bool checkMethodGenericChain(const StructDef& owner, const std::string& methodName, SourceLoc loc);
+    bool checkEnumMethodGenericChain(const EnumDef& owner, const std::string& methodName, SourceLoc loc);
     bool validateMethodClone(Function& clone, const StructDef& owner);
+    bool validateEnumMethodClone(Function& clone, const EnumDef& owner);
     bool checkGenericChain(const GenericIdentity& identity, SourceLoc loc);
     std::vector<GenericIdentity> extendChain(const GenericIdentity& identity) const;
     void finishPendingInstance(const PendingFunctionCheck& entry, bool hadErrors);
@@ -221,10 +225,14 @@ private:
     std::unordered_map<std::string, int> enums_;
     std::unordered_map<std::string, int> functions_;
     std::unordered_map<std::string, int> methods_;
+    std::unordered_map<std::string, int> enumMethods_;
     std::unordered_map<std::string, int> structTemplateIndices_;
     std::unordered_map<std::string, int> enumTemplateIndices_;
     std::unordered_map<std::string, int> functionTemplateIndices_;
     std::unordered_map<std::string, int> structTemplateMethods_;
+    std::unordered_map<std::string, int> enumTemplateMethods_;
+    std::unordered_set<std::string> invalidEnumMethods_;
+    std::unordered_set<std::string> invalidEnumTemplateMethods_;
     std::unordered_set<int> invalidStructTemplates_;
     std::unordered_set<int> invalidEnumTemplates_;
     std::unordered_set<int> invalidFunctionTemplates_;
@@ -232,6 +240,7 @@ private:
     std::unordered_map<std::string, EnumInstance> enumInstances_;
     std::unordered_map<std::string, FunctionInstance> functionInstances_;
     std::unordered_map<std::string, MethodInstance> methodInstances_;
+    std::unordered_map<std::string, MethodInstance> enumMethodInstances_;
     std::unordered_map<int, std::string> activeStructTemplates_;
     std::unordered_map<int, std::string> activeEnumTemplates_;
     std::vector<GenericIdentity> currentChain_;

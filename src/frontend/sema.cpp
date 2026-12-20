@@ -1092,6 +1092,32 @@ void Sema::validateEnumTemplate(int index) {
             }
         }
     }
+    std::unordered_map<std::string, int> variantNames;
+    for (const auto& variant : tmpl.variants) variantNames.emplace(variant.name, 1);
+    std::unordered_map<std::string, int> methodNames;
+    for (std::size_t m = 0; m < tmpl.methods.size(); ++m) {
+        Function& method = *tmpl.methods[m];
+        method.ownerTemplateIndex = index;
+        method.ownerIsEnum = true;
+        method.isMethod = true;
+        if (method.ownerName.empty()) method.ownerName = tmpl.name;
+        if (!method.typeParams.empty()) {
+            reportError(method.loc, "E0508", "method '" + method.name +
+                                                "' cannot declare its own type parameters; generic methods are not supported");
+            invalidEnumTemplateMethods_.insert(templateMethodKey(index, method.name));
+            continue;
+        }
+        if (variantNames.contains(method.name)) {
+            reportError(method.loc, "E0402", "method '" + method.name +
+                                                "' collides with a variant in enum '" + tmpl.name + "'");
+        }
+        if (!methodNames.emplace(method.name, 1).second) {
+            reportError(method.loc, "E0402", "duplicate method '" + method.name +
+                                                "' in enum '" + tmpl.name + "'");
+            continue;
+        }
+        enumTemplateMethods_[templateMethodKey(index, method.name)] = static_cast<int>(m);
+    }
     const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
     bool conflict = false;
     if (enums_.contains(key) || enumTemplateIndices_.contains(key)) {
@@ -1185,9 +1211,13 @@ bool Sema::checkGenericChain(const GenericIdentity& identity, SourceLoc loc) {
             const Function& tmpl =
                 *program_.functionTemplates[static_cast<std::size_t>(identity.templateIndex)];
             templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
-        } else {
+        } else if (identity.kind == GenericIdentity::Kind::Method) {
             const StructDef& tmpl =
                 *program_.structTemplates[static_cast<std::size_t>(identity.templateIndex)];
+            templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+        } else {
+            const EnumDef& tmpl =
+                *program_.enumTemplates[static_cast<std::size_t>(identity.templateIndex)];
             templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
         }
         reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
@@ -1205,7 +1235,10 @@ std::vector<Sema::GenericIdentity> Sema::extendChain(const GenericIdentity& iden
 
 void Sema::finishPendingInstance(const PendingFunctionCheck& entry, bool hadErrors) {
     const InstanceState state = hadErrors ? InstanceState::Failed : InstanceState::Complete;
-    if (entry.isMethod) {
+    if (entry.isEnumMethod) {
+        const auto it = enumMethodInstances_.find(entry.instanceKey);
+        if (it != enumMethodInstances_.end()) it->second.state = state;
+    } else if (entry.isMethod) {
         const auto it = methodInstances_.find(entry.instanceKey);
         if (it != methodInstances_.end()) it->second.state = state;
     } else {
@@ -1619,6 +1652,104 @@ int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& method
     return index;
 }
 
+bool Sema::validateEnumMethodClone(Function& clone, const EnumDef& owner) {
+    if (clone.params.empty() || clone.params.front().name != "this" ||
+        clone.params.front().type != enumTypeFor(owner.id) ||
+        clone.params.front().mode != (clone.mutatesReceiver ? Mode::Ref : Mode::In)) {
+        reportError(clone.loc, "E0408", "method '" + clone.name + "' has an invalid receiver");
+        return false;
+    }
+    return true;
+}
+
+bool Sema::checkEnumMethodGenericChain(const EnumDef& owner, const std::string& methodName,
+                                       SourceLoc loc) {
+    if (owner.templateOrigin < 0 ||
+        static_cast<std::size_t>(owner.templateOrigin) >= program_.enumTemplates.size()) {
+        return true;
+    }
+    const EnumDef& ownerTmpl =
+        *program_.enumTemplates[static_cast<std::size_t>(owner.templateOrigin)];
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::EnumMethod;
+    identity.templateIndex = owner.templateOrigin;
+    identity.methodName = methodName;
+    identity.argsKey = genericArgsKey(owner.typeArgs, program_);
+    identity.display =
+        genericInstanceDisplayName(ownerTmpl.name, owner.typeArgs) + "." + methodName;
+    return checkGenericChain(identity, loc);
+}
+
+int Sema::instantiateEnumMethodTemplate(int ownerEnumId, const std::string& methodName,
+                                        SourceLoc loc) {
+    if (ownerEnumId < 0 ||
+        static_cast<std::size_t>(ownerEnumId) >= program_.enums.size()) {
+        return -1;
+    }
+    EnumDef& owner = *program_.enums[static_cast<std::size_t>(ownerEnumId)];
+    if (owner.templateOrigin < 0 ||
+        static_cast<std::size_t>(owner.templateOrigin) >= program_.enumTemplates.size()) {
+        return -1;
+    }
+    const auto methodIt = enumTemplateMethods_.find(templateMethodKey(owner.templateOrigin, methodName));
+    if (methodIt == enumTemplateMethods_.end()) return -1;
+    const EnumDef& ownerTmpl =
+        *program_.enumTemplates[static_cast<std::size_t>(owner.templateOrigin)];
+    if (methodIt->second < 0 ||
+        static_cast<std::size_t>(methodIt->second) >= ownerTmpl.methods.size()) {
+        return -1;
+    }
+    const Function& methodTmpl = *ownerTmpl.methods[static_cast<std::size_t>(methodIt->second)];
+    if (!methodTmpl.typeParams.empty()) return -1;
+    const std::string argsKey = genericArgsKey(owner.typeArgs, program_);
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::EnumMethod;
+    identity.templateIndex = owner.templateOrigin;
+    identity.methodName = methodName;
+    identity.argsKey = argsKey;
+    const std::string ownerDisplay =
+        genericInstanceDisplayName(ownerTmpl.name, owner.typeArgs);
+    identity.display = ownerDisplay + "." + methodName;
+    if (!checkGenericChain(identity, loc)) return -1;
+    const std::string cacheKey = methodKey(ownerEnumId, methodName);
+    const auto cached = enumMethodInstances_.find(cacheKey);
+    if (cached != enumMethodInstances_.end()) return cached->second.functionIndex;
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < ownerTmpl.typeParams.size() && i < owner.typeArgs.size(); ++i) {
+        bindings[ownerTmpl.typeParams[i].name] = owner.typeArgs[i];
+    }
+    const std::string linkName =
+        genericEnumMethodLinkName(ownerTmpl, owner.typeArgs, methodName, program_);
+    auto clone = cloneFunctionTemplateForInstance(methodTmpl, bindings, owner.templateOrigin,
+                                                  owner.typeArgs, linkName, ownerEnumId);
+    clone->isMethod = true;
+    clone->ownerIsEnum = true;
+    clone->ownerId = ownerEnumId;
+    clone->ownerName = ownerTmpl.name;
+    clone->ownerTemplateIndex = owner.templateOrigin;
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
+    resolveInstanceSignature(*clone, methodTmpl);
+    validateEnumMethodClone(*clone, *program_.enums[static_cast<std::size_t>(ownerEnumId)]);
+    instantiationContext_ = savedContext;
+    const int index = static_cast<int>(program_.functions.size());
+    program_.functions.push_back(std::move(clone));
+    MethodInstance instance;
+    instance.state = InstanceState::InProgress;
+    instance.functionIndex = index;
+    enumMethodInstances_[cacheKey] = instance;
+    enumMethods_[cacheKey] = index;
+    PendingFunctionCheck pending;
+    pending.functionIndex = index;
+    pending.chain = extendChain(identity);
+    pending.display = identity.display;
+    pending.isMethod = true;
+    pending.isEnumMethod = true;
+    pending.instanceKey = cacheKey;
+    pendingChecks_.push_back(std::move(pending));
+    return index;
+}
+
 bool Sema::containsGenericDerived(const Type& type, std::vector<int>& active) const {
     if (type == Type::Error || isNumeric(type) || type == Type::Bool || type == Type::Str) {
         return false;
@@ -1890,7 +2021,8 @@ bool Sema::enumPathRootIsValue(const Expr& expr) const {
     }
     if (root->kind != Expr::Kind::Var) return true;
     if (root->name == "this" || findLocal(root->name) != nullptr) return true;
-    if (currentFunction_ && currentFunction_->isMethod && currentFunction_->ownerId >= 0 &&
+    if (currentFunction_ && currentFunction_->isMethod && !currentFunction_->ownerIsEnum &&
+        currentFunction_->ownerId >= 0 &&
         static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size()) {
         const StructDef& owner =
             *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
@@ -2626,6 +2758,13 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         }
     }
     if (variantIndex < 0) {
+        for (const auto& method : tmpl.methods) {
+            if (method && method->name == e.name) {
+                reportError(e.loc, "E0406",
+                            "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+                return finishWithError();
+            }
+        }
         reportError(e.loc, "E0412", "enum '" + tmpl.name + "' has no variant '" + e.name + "'");
         return finishWithError();
     }
@@ -2913,7 +3052,7 @@ Type Sema::checkConstruct(Expr& e) {
 
 bool Sema::rewriteImplicitField(Expr& expr) {
     if (expr.kind != Expr::Kind::Var) return false;
-    if (!currentFunction_ || !currentFunction_->isMethod) return false;
+    if (!currentFunction_ || !currentFunction_->isMethod || currentFunction_->ownerIsEnum) return false;
     if (expr.name == "this") return false;
     if (findLocal(expr.name) != nullptr) return false;
     const int ownerId = currentFunction_->ownerId;
@@ -2972,8 +3111,14 @@ Type Sema::checkMethodCall(Expr& e) {
                     }
                 }
                 if (variantIndex < 0) {
-                    reportError(e.loc, "E0412", "enum '" + def.name +
-                                                     "' has no variant '" + e.name + "'");
+                    const std::string key = methodKey(def.id, e.name);
+                    if (enumMethods_.contains(key) || invalidEnumMethods_.contains(key)) {
+                        reportError(e.loc, "E0406",
+                                    "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+                    } else {
+                        reportError(e.loc, "E0412", "enum '" + def.name +
+                                                         "' has no variant '" + e.name + "'");
+                    }
                     return finishWithError();
                 }
                 const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
@@ -3046,9 +3191,9 @@ Type Sema::checkMethodCall(Expr& e) {
             const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
             if (receiverValue.status == EnumValueLookup::Status::Found ||
                 receiverValue.status == EnumValueLookup::Status::TemplateFound) {
-                reportError(e.loc, "E0412", "enum '" + receiverValue.enumName +
-                                                 "' has no member '" + e.name + "'");
-                return Type::Error;
+                reportError(e.loc, "E0406",
+                            "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+                return finishWithError();
             }
         }
         bool valueRoot = false;
@@ -3057,7 +3202,8 @@ Type Sema::checkMethodCall(Expr& e) {
         if (base && base->kind == Expr::Kind::Var) {
             if (base->name == "this" || findLocal(base->name) != nullptr) {
                 valueRoot = true;
-            } else if (currentFunction_->isMethod && currentFunction_->ownerId >= 0 &&
+            } else if (currentFunction_->isMethod && !currentFunction_->ownerIsEnum &&
+                       currentFunction_->ownerId >= 0 &&
                        static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size()) {
                 const StructDef& owner =
                     *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
@@ -3084,19 +3230,100 @@ Type Sema::checkMethodCall(Expr& e) {
     }
     const Type receiverType = checkExpr(*e.a, Type::Error);
     if (receiverType == Type::Error) return finishWithError();
+    auto resolveResolvedMethodCall = [&](int methodIndex, const std::string& ownerKind,
+                                         const std::string& ownerName,
+                                         const std::string& ownerNamespace) -> Type {
+        const Function& method = *program_.functions[static_cast<std::size_t>(methodIndex)];
+        if (!method.isPublic && currentFunction_ &&
+            currentFunction_->namespaceName != ownerNamespace) {
+            reportError(e.loc, "E0404", "method '" + e.name + "' of " + ownerKind + " '" +
+                                             ownerName + "' is private");
+        }
+        const Expr* root = e.a.get();
+        while (root && root->kind == Expr::Kind::Member) root = root->a.get();
+        const LocalInfo* rootInfo =
+            (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
+        if (!root || !rootInfo) {
+            reportError(e.loc, "E0406",
+                        "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+            return finishWithError();
+        }
+        if (method.mutatesReceiver && !rootInfo->isMutable) {
+            reportError(e.loc, "E0405", "cannot call mut method '" + e.name +
+                                             "' on immutable receiver '" + root->name + "'");
+        }
+        const Mode receiverMode = method.mutatesReceiver ? Mode::Ref : Mode::In;
+        e.a->mode = receiverMode;
+        const std::size_t paramCount = method.params.size();
+        const std::size_t explicitParams = paramCount == 0 ? 0 : paramCount - 1;
+        if (e.args.size() != explicitParams) {
+            reportError(e.loc, "E0331", "method '" + e.name + "' expects " +
+                                             std::to_string(explicitParams) +
+                                             " argument(s), got " + std::to_string(e.args.size()));
+        }
+        std::unordered_map<int, Mode> borrows;
+        const int rootSlot = root->symbol >= 0 ? root->symbol : rootInfo->slot;
+        if (rootSlot >= 0) borrows.emplace(rootSlot, receiverMode);
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            Expr& arg = *e.args[i];
+            const std::size_t paramIndex = i + 1;
+            const Function& current = *program_.functions[static_cast<std::size_t>(methodIndex)];
+            const bool hasParam = paramIndex < current.params.size();
+            checkArgument(arg, hasParam, hasParam ? current.params[paramIndex].type : Type::Error,
+                          hasParam ? current.params[paramIndex].mode : Mode::Value, e.name, borrows);
+        }
+        std::vector<std::unique_ptr<Expr>> forwarded;
+        forwarded.reserve(e.args.size() + 1);
+        forwarded.push_back(std::move(e.a));
+        for (auto& arg : e.args) forwarded.push_back(std::move(arg));
+        e.args = std::move(forwarded);
+        e.kind = Expr::Kind::Call;
+        e.symbol = methodIndex;
+        return program_.functions[static_cast<std::size_t>(methodIndex)]->returnType;
+    };
     if (receiverType.isEnum()) {
-        reportError(e.loc, "E0412", "enum '" + typeName(receiverType) +
-                                         "' has no member '" + e.name + "'");
-        return finishWithError();
+        const int enumId = receiverType.enumId;
+        if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) {
+            return finishWithError();
+        }
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+        }
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+        const int enumDefId = def.id;
+        const int templateOrigin = def.templateOrigin;
+        const std::string enumName = def.name;
+        const std::string enumNamespace = def.namespaceName;
+        int methodIndex = -1;
+        const auto methodIt = enumMethods_.find(methodKey(enumDefId, e.name));
+        if (methodIt != enumMethods_.end()) {
+            if (templateOrigin >= 0 && !checkEnumMethodGenericChain(def, e.name, e.loc)) {
+                return finishWithError();
+            }
+            methodIndex = methodIt->second;
+        } else if (templateOrigin >= 0) {
+            const auto tmplMethod =
+                enumTemplateMethods_.find(templateMethodKey(templateOrigin, e.name));
+            if (tmplMethod != enumTemplateMethods_.end()) {
+                methodIndex = instantiateEnumMethodTemplate(enumDefId, e.name, e.loc);
+                if (methodIndex < 0) return finishWithError();
+            }
+        }
+        if (methodIndex < 0) {
+            const bool invalidDeclared =
+                invalidEnumMethods_.contains(methodKey(enumDefId, e.name)) ||
+                (templateOrigin >= 0 &&
+                 invalidEnumTemplateMethods_.contains(templateMethodKey(templateOrigin, e.name)));
+            if (!invalidDeclared) {
+                reportError(e.loc, "E0403", "enum '" + enumName + "' has no method '" + e.name + "'");
+            }
+            return finishWithError();
+        }
+        return resolveResolvedMethodCall(methodIndex, "enum", enumName, enumNamespace);
     }
     if (!receiverType.isAggregate()) {
-        if (receiverType.isEnum()) {
-            reportError(e.loc, "E0412", "enum '" + typeName(receiverType) +
-                                             "' has no member '" + e.name + "'");
-        } else {
-            reportError(e.loc, "E0403", "type '" + typeName(receiverType) +
-                                             "' has no method '" + e.name + "'");
-        }
+        reportError(e.loc, "E0403", "type '" + typeName(receiverType) +
+                                         "' has no method '" + e.name + "'");
         return finishWithError();
     }
     if (receiverType.structId < 0 ||
@@ -3127,48 +3354,7 @@ Type Sema::checkMethodCall(Expr& e) {
         reportError(e.loc, "E0403", "struct '" + def.name + "' has no method '" + e.name + "'");
         return finishWithError();
     }
-    const Function& method = *program_.functions[static_cast<std::size_t>(methodIndex)];
-    if (!method.isPublic && currentFunction_ &&
-        currentFunction_->namespaceName != def.namespaceName) {
-        reportError(e.loc, "E0404", "method '" + e.name + "' of struct '" + def.name + "' is private");
-    }
-    const Expr* root = e.a.get();
-    while (root && root->kind == Expr::Kind::Member) root = root->a.get();
-    const LocalInfo* rootInfo =
-        (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
-    if (!root || !rootInfo) {
-        reportError(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-        return finishWithError();
-    }
-    if (method.mutatesReceiver && !rootInfo->isMutable) {
-        reportError(e.loc, "E0405", "cannot call mut method '" + e.name +
-                                         "' on immutable receiver '" + root->name + "'");
-    }
-    const Mode receiverMode = method.mutatesReceiver ? Mode::Ref : Mode::In;
-    e.a->mode = receiverMode;
-    const std::size_t explicitParams = method.params.empty() ? 0 : method.params.size() - 1;
-    if (e.args.size() != explicitParams) {
-        reportError(e.loc, "E0331", "method '" + e.name + "' expects " + std::to_string(explicitParams) +
-                                         " argument(s), got " + std::to_string(e.args.size()));
-    }
-    std::unordered_map<int, Mode> borrows;
-    const int rootSlot = root->symbol >= 0 ? root->symbol : rootInfo->slot;
-    if (rootSlot >= 0) borrows.emplace(rootSlot, receiverMode);
-    for (std::size_t i = 0; i < e.args.size(); ++i) {
-        Expr& arg = *e.args[i];
-        const std::size_t paramIndex = i + 1;
-        const bool hasParam = paramIndex < method.params.size();
-        checkArgument(arg, hasParam, hasParam ? method.params[paramIndex].type : Type::Error,
-                      hasParam ? method.params[paramIndex].mode : Mode::Value, e.name, borrows);
-    }
-    std::vector<std::unique_ptr<Expr>> forwarded;
-    forwarded.reserve(e.args.size() + 1);
-    forwarded.push_back(std::move(e.a));
-    for (auto& arg : e.args) forwarded.push_back(std::move(arg));
-    e.args = std::move(forwarded);
-    e.kind = Expr::Kind::Call;
-    e.symbol = methodIndex;
-    return method.returnType;
+    return resolveResolvedMethodCall(methodIndex, "struct", def.name, def.namespaceName);
 }
 
 Type Sema::checkExpr(Expr& e, Type expected) {
@@ -4342,10 +4528,14 @@ bool Sema::analyze() {
     enums_.clear();
     functions_.clear();
     methods_.clear();
+    enumMethods_.clear();
     structTemplateIndices_.clear();
     enumTemplateIndices_.clear();
     functionTemplateIndices_.clear();
     structTemplateMethods_.clear();
+    enumTemplateMethods_.clear();
+    invalidEnumMethods_.clear();
+    invalidEnumTemplateMethods_.clear();
     invalidStructTemplates_.clear();
     invalidEnumTemplates_.clear();
     invalidFunctionTemplates_.clear();
@@ -4353,6 +4543,7 @@ bool Sema::analyze() {
     enumInstances_.clear();
     functionInstances_.clear();
     methodInstances_.clear();
+    enumMethodInstances_.clear();
     activeStructTemplates_.clear();
     activeEnumTemplates_.clear();
     currentChain_.clear();
@@ -4411,6 +4602,42 @@ bool Sema::analyze() {
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
         if (!fn.isMethod) continue;
+        if (fn.ownerIsEnum) {
+            if (isInvalidGenericMethod(fn)) {
+                reportError(fn.loc, "E0508", "method '" + fn.name +
+                                                 "' cannot declare its own type parameters; generic methods are not supported");
+                fn.ownerId = -1;
+                const auto ownerIt = enums_.find(qualifyName(fn.namespaceName, fn.ownerName));
+                if (ownerIt != enums_.end()) {
+                    invalidEnumMethods_.insert(methodKey(ownerIt->second, fn.name));
+                }
+                continue;
+            }
+            const auto ownerIt = enums_.find(qualifyName(fn.namespaceName, fn.ownerName));
+            if (ownerIt == enums_.end()) {
+                reportError(fn.loc, "E0408", "method '" + fn.name + "' has no owner enum");
+                continue;
+            }
+            const int ownerId = ownerIt->second;
+            fn.ownerId = ownerId;
+            const EnumDef& owner = *program_.enums[static_cast<std::size_t>(ownerId)];
+            bool collidesVariant = false;
+            for (const auto& variant : owner.variants) {
+                if (variant.name == fn.name) {
+                    collidesVariant = true;
+                    break;
+                }
+            }
+            if (collidesVariant) {
+                reportError(fn.loc, "E0402", "method '" + fn.name +
+                                                 "' collides with a variant in enum '" + owner.name + "'");
+            }
+            if (!enumMethods_.emplace(methodKey(ownerId, fn.name), static_cast<int>(i)).second) {
+                reportError(fn.loc, "E0402", "duplicate method '" + fn.name +
+                                                 "' in enum '" + owner.name + "'");
+            }
+            continue;
+        }
         if (isInvalidGenericMethod(fn)) {
             reportError(fn.loc, "E0508", "method '" + fn.name +
                                              "' cannot declare its own type parameters; generic methods are not supported");
@@ -4466,6 +4693,11 @@ bool Sema::analyze() {
     for (auto& up : program_.functions) {
         Function& fn = *up;
         if (!fn.isMethod || fn.ownerId < 0 || isInvalidGenericMethod(fn)) continue;
+        if (fn.ownerIsEnum) {
+            if (static_cast<std::size_t>(fn.ownerId) >= program_.enums.size()) continue;
+            validateEnumMethodClone(fn, *program_.enums[static_cast<std::size_t>(fn.ownerId)]);
+            continue;
+        }
         if (fn.params.empty() || fn.params.front().name != "this" ||
             fn.params.front().type != concreteStructType(fn.ownerId) ||
             fn.params.front().mode != (fn.mutatesReceiver ? Mode::Ref : Mode::In)) {
