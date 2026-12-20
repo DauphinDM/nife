@@ -527,6 +527,12 @@ void testViewDeclValidation() {
     expectOne("unsupported enum view type",
               prelude + "public enum Color { Red, Blue } public void Main() { Color c = Color.Red; in Color v = c; }",
               "E0606");
+    expectOne("enum variant initializer for unsupported enum view",
+              prelude + "public enum Color { Red, Blue } public void Main() { in Color v = Color.Red; }",
+              "E0606");
+    expectOne("enum variant initializer for buffer view is temporary",
+              prelude + "public enum Color { Red, Blue } public void Main() { in buffer v = Color.Red; }",
+              "E0607");
     expectOne("unsupported payload enum view type",
               head + "Maybe x = Maybe.Some(Point(1, 2)); in Maybe v = x; }", "E0606");
     expectOne("unsupported void view type", head + "in void v = 1; }", "E0606");
@@ -979,6 +985,36 @@ private void Bad(mut Point p) {
 public void Main() {}
 )",
               "E0603");
+    expectOne("borrowed struct parameter reassignment with live shared view",
+              prelude + R"(
+private void Bad(ref Point p) {
+    in Point pv = p;
+    p = Point(3, 4);
+    i32 n = pv.X;
+}
+public void Main() {}
+)",
+              "E0603");
+    expectOne("borrowed struct parameter reassignment with live ref view",
+              prelude + R"(
+private void Bad(ref Point p) {
+    ref Point pv = p;
+    p = Point(3, 4);
+    i32 n = pv.X;
+}
+public void Main() {}
+)",
+              "E0603");
+    expectClean("borrowed struct parameter reassignment after view last use",
+                prelude + R"(
+private i32 Good(ref Point p) {
+    ref Point pv = p;
+    i32 x = pv.X;
+    p = Point(3, 4);
+    return x + p.X;
+}
+public void Main() {}
+)");
     expectClean("declaration-only loan does not block drop",
                 prelude + R"(
 public void Main() {

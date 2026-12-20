@@ -1,0 +1,6 @@
+// expect-error: E0606
+using std;
+public enum Color { Red, Blue }
+public void Main() {
+    in Color v = Color.Red;
+}

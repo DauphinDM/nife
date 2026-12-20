@@ -2162,12 +2162,11 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     }
     Expr* init = s.expr.get();
     const bool initWasVar = init && init->kind == Expr::Kind::Var;
-    const bool initWasMember = init && init->kind == Expr::Kind::Member;
     const bool initWasIndex = init && init->kind == Expr::Kind::Index;
     if (init) checkExpr(*init, Type::Error);
     const bool initNowVar = init && init->kind == Expr::Kind::Var;
     const bool initNowMember = init && init->kind == Expr::Kind::Member;
-    const bool deferredInitializer = initWasMember || initWasIndex || initNowMember;
+    const bool deferredInitializer = initWasIndex || initNowMember;
     const bool declaredStr = declaredType == Type::Str;
     std::vector<int> activeDeclared;
     const bool declaredGeneric = declaredType != Type::Error &&

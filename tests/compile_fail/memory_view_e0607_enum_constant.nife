@@ -1,0 +1,6 @@
+// expect-error: E0607
+using std;
+public enum Color { Red, Blue }
+public void Main() {
+    in buffer v = Color.Red;
+}

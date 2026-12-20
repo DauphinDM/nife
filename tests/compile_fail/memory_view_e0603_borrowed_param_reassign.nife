@@ -1,0 +1,9 @@
+// expect-error: E0603
+using std;
+public struct Point { public i32 X; public i32 Y; }
+private void Bad(ref Point p) {
+    ref Point v = p;
+    p = Point(3, 4);
+    i32 n = v.X;
+}
+public void Main() {}

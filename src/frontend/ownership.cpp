@@ -309,7 +309,10 @@ struct Sema::OwnershipFlow {
         }
         if (e.b) expression(*e.b);
         if (pit->second.type != Type::Buffer && pit->second.type.kind != Type::Kind::Struct) return;
-        if (!pit->second.isMutable || pit->second.kind == LocalKind::BorrowedParam) return;
+        if (!pit->second.isMutable ||
+            (pit->second.kind == LocalKind::BorrowedParam && pit->second.type == Type::Buffer)) {
+            return;
+        }
         if (e.op != TokenKind::Eq) return;
         Event ev;
         ev.kind = EventKind::OwnerReassign;
