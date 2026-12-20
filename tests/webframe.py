@@ -838,6 +838,7 @@ helper_path, pack_path = sys.argv[1], sys.argv[2]
 initial_path = sys.argv[3] if len(sys.argv) > 3 else "index.html"
 expected_path = sys.argv[4] if len(sys.argv) > 4 else initial_path
 fail_prefix = sys.argv[5] if len(sys.argv) > 5 else "fail.html"
+allow_scripted_popups = len(sys.argv) > 6 and sys.argv[6] == "popups"
 
 
 def fail(message):
@@ -882,6 +883,120 @@ def last_error(handle):
 host = lib.nifeweb_host_create(b"WebFrame Probe", 320, 200, pack_path.encode())
 if host == 0:
     fail("host_create failed: " + last_error(0))
+
+popup_probe = None
+popup_hooks = []
+if allow_scripted_popups:
+    class GList(ctypes.Structure):
+        pass
+
+    GList._fields_ = [
+        ("data", ctypes.c_void_p),
+        ("next", ctypes.POINTER(GList)),
+        ("prev", ctypes.POINTER(GList)),
+    ]
+
+    class GValue(ctypes.Structure):
+        _fields_ = [("g_type", ctypes.c_size_t), ("data", ctypes.c_uint64 * 2)]
+
+    gobject = ctypes.CDLL("libgobject-2.0.so.0")
+    gtk = ctypes.CDLL("libgtk-3.so.0")
+    webkit = ctypes.CDLL("libwebkit2gtk-4.1.so.0")
+    gtk.gtk_window_list_toplevels.restype = ctypes.POINTER(GList)
+    gtk.gtk_window_get_title.argtypes = [ctypes.c_void_p]
+    gtk.gtk_window_get_title.restype = ctypes.c_char_p
+    gtk.gtk_bin_get_child.argtypes = [ctypes.c_void_p]
+    gtk.gtk_bin_get_child.restype = ctypes.c_void_p
+    webkit.webkit_web_view_get_settings.argtypes = [ctypes.c_void_p]
+    webkit.webkit_web_view_get_settings.restype = ctypes.c_void_p
+    webkit.webkit_settings_get_javascript_can_open_windows_automatically.argtypes = [ctypes.c_void_p]
+    webkit.webkit_settings_get_javascript_can_open_windows_automatically.restype = ctypes.c_int
+    webkit.webkit_settings_set_javascript_can_open_windows_automatically.argtypes = [
+        ctypes.c_void_p, ctypes.c_int
+    ]
+    webkit.webkit_settings_set_javascript_can_open_windows_automatically.restype = None
+    webkit.webkit_web_view_get_type.restype = ctypes.c_size_t
+    webkit.webkit_navigation_action_get_request.argtypes = [ctypes.c_void_p]
+    webkit.webkit_navigation_action_get_request.restype = ctypes.c_void_p
+    webkit.webkit_navigation_action_is_user_gesture.argtypes = [ctypes.c_void_p]
+    webkit.webkit_navigation_action_is_user_gesture.restype = ctypes.c_int
+    webkit.webkit_uri_request_get_uri.argtypes = [ctypes.c_void_p]
+    webkit.webkit_uri_request_get_uri.restype = ctypes.c_char_p
+    gobject.g_signal_lookup.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    gobject.g_signal_lookup.restype = ctypes.c_uint
+    gobject.g_value_get_boxed.argtypes = [ctypes.POINTER(GValue)]
+    gobject.g_value_get_boxed.restype = ctypes.c_void_p
+    HookFunc = ctypes.CFUNCTYPE(
+        ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(GValue), ctypes.c_void_p
+    )
+    gobject.g_signal_add_emission_hook.argtypes = [
+        ctypes.c_uint, ctypes.c_uint, HookFunc, ctypes.c_void_p, ctypes.c_void_p
+    ]
+    gobject.g_signal_add_emission_hook.restype = ctypes.c_ulong
+    create_calls = []
+
+    def on_popup_create(ihint, n_values, values, data):
+        try:
+            action = (
+                gobject.g_value_get_boxed(ctypes.byref(values[1]))
+                if n_values >= 2 else None
+            )
+            request = (
+                webkit.webkit_navigation_action_get_request(action) if action else None
+            )
+            uri = webkit.webkit_uri_request_get_uri(request) if request else None
+            create_calls.append({
+                "uri": uri.decode("utf-8", errors="replace") if uri else None,
+                "user_gesture": bool(
+                    webkit.webkit_navigation_action_is_user_gesture(action)
+                ) if action else False,
+            })
+        except Exception as exc:
+            create_calls.append({"error": str(exc)})
+        return 1
+
+    view = None
+    node = gtk.gtk_window_list_toplevels()
+    while node:
+        window = node.contents.data
+        title = gtk.gtk_window_get_title(window)
+        if title == b"WebFrame Probe":
+            child = gtk.gtk_bin_get_child(window)
+            if child:
+                view = child
+                break
+        node = node.contents.next
+    if view is None:
+        fail("popup probe could not find helper WebKitWebView")
+    settings = webkit.webkit_web_view_get_settings(view)
+    if not settings:
+        fail("popup probe could not get WebKitSettings")
+    settings_before = bool(
+        webkit.webkit_settings_get_javascript_can_open_windows_automatically(settings)
+    )
+    webkit.webkit_settings_set_javascript_can_open_windows_automatically(settings, 1)
+    settings_after = bool(
+        webkit.webkit_settings_get_javascript_can_open_windows_automatically(settings)
+    )
+    create_signal = gobject.g_signal_lookup(
+        b"create", webkit.webkit_web_view_get_type()
+    )
+    if create_signal == 0:
+        fail("popup probe could not find WebKitWebView create signal")
+    create_callback = HookFunc(on_popup_create)
+    popup_hooks.append(create_callback)
+    create_hook = gobject.g_signal_add_emission_hook(
+        create_signal, 0, create_callback, None, None
+    )
+    if create_hook == 0:
+        fail("popup probe could not install create emission hook")
+    popup_probe = {
+        "settings_before": settings_before,
+        "settings_after": settings_after,
+        "create_signal": int(create_signal),
+        "create_hook": int(create_hook),
+        "create_calls": create_calls,
+    }
 
 rejects = {}
 for asset, expected in (
@@ -1026,6 +1141,7 @@ result = {
     "metrics": metrics,
     "listening_tcp": listening_tcp,
     "process_count": len(pids),
+    "popup_probe": popup_probe,
 }
 print("WEBFRAME_PROBE_JSON:" + json.dumps(result, sort_keys=True))
 """
@@ -1034,15 +1150,16 @@ print("WEBFRAME_PROBE_JSON:" + json.dumps(result, sort_keys=True))
 def runtime_probe(helper: Path, pack: Path, cwd: Path, env: dict[str, str], work: Path,
                   initial_path: str = "index.html",
                   expected_path: str = "index.html",
-                  fail_prefix: str = "fail.html") -> dict:
+                  fail_prefix: str = "fail.html",
+                  allow_scripted_popups: bool = False) -> dict:
     script = work / "runtime_probe.py"
     if not script.exists():
         script.write_text(RUNTIME_PROBE_SOURCE, encoding="utf-8")
-    proc = run_cmd(
-        [sys.executable, str(script), str(helper), str(pack), initial_path, expected_path,
-         fail_prefix],
-        cwd, env=env, check_status=False, timeout=90,
-    )
+    args = [sys.executable, str(script), str(helper), str(pack), initial_path, expected_path,
+            fail_prefix]
+    if allow_scripted_popups:
+        args.append("popups")
+    proc = run_cmd(args, cwd, env=env, check_status=False, timeout=90)
     if proc.returncode != 0:
         raise AssertionError(
             f"runtime helper probe failed ({proc.returncode})\n"
@@ -1451,7 +1568,8 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
                     security_root, timeout=30)
             security_info = runtime_probe(
                 helper, security_pack, app_dir, env, runtime_root,
-                "index.html", "ok.html", fail_prefix="security-fail-")
+                "index.html", "ok.html", fail_prefix="security-fail-",
+                allow_scripted_popups=True)
             time.sleep(0.2)
             check(hits == [], f"denied policy traffic reached loopback server: {hits}")
         validate_runtime_probe(security_info, security_pack, expected_path="ok.html",
@@ -1462,11 +1580,22 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
               f"invalid scheme asset requests were not rejected: {security_metrics}")
         check(security_info["loaded_paths"] == ["index.html", "ok.html"],
               f"unexpected navigation in security probe: {security_info['loaded_paths']}")
+        popup_probe = security_info.get("popup_probe") or {}
+        check(popup_probe.get("settings_after") is True,
+              f"test-only popup setting was not enabled: {popup_probe}")
+        popup_calls = popup_probe.get("create_calls", [])
+        popup_uris = [call.get("uri") for call in popup_calls]
+        popup_gestures = [call.get("user_gesture") for call in popup_calls]
+        check(popup_uris == [remote_page, "nife://app/ok.html"],
+              f"scripted popups were not delivered to WebKit create signal: {popup_calls}")
         log(
             "linux-x64: security regressions passed "
             f"(asset_rejects={security_metrics.get('asset_rejects')}; "
-            "CSP inline/remote-script/connect-src enforced; remote navigation and "
-            "new-window denied; loopback hits=0; local control ok.html loaded)"
+            "CSP inline/remote-script/connect-src enforced; remote navigation denied; "
+            f"test popup setting {popup_probe.get('settings_before')}->"
+            f"{popup_probe.get('settings_after')}; scripted popups delivered to create "
+            f"signal and denied: {popup_uris} user_gesture={popup_gestures}; "
+            "loopback hits=0; local control ok.html loaded)"
         )
 
 

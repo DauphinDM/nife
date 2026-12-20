@@ -294,6 +294,14 @@ Landed:
   entry, closing the host and returning `2` on immediate `Load` failure; custom
   entries use `Open` and `Load`. The helper ABI and pack format are unchanged.
 
+### Popup policy verification
+
+Scripted `window.open` can fail before the host receives a request. The
+runtime test owner will allow scripted popups only in the isolated test
+view, verify delivery to WebKit's policy or create signal, and check denial
+with a local navigation control. Keep production settings and ABI unchanged.
+Run `tests/webframe.py --mode runtime --require-runtime` on private Xvfb.
+
 ## Assumptions and deferred work
 
 - Phase 1 is Linux-first with a Windows identical-symbol unsupported stub; real WebView2 implementation, SDK/runtime provisioning, COM handler implementation, and `WebView2Loader.dll` staging are deferred until SDK/runtime access exists, without changing the ABI.
