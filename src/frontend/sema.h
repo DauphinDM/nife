@@ -17,12 +17,33 @@ public:
     bool analyze();
 
 private:
+    enum class LocalKind { Value, OwnedParam, BorrowedParam, Binding, View };
+
     struct LocalInfo {
         Type type = Type::Error;
         bool isMutable = false;
         int slot = -1;
         Mode mode = Mode::Value;
+        LocalKind kind = LocalKind::Value;
+        int ownerSlot = -1;
     };
+
+    struct PlaceInfo {
+        Type type = Type::Error;
+        bool isMutable = false;
+        LocalKind kind = LocalKind::Value;
+        Mode mode = Mode::Value;
+    };
+
+    struct ViewInfo {
+        int slot = -1;
+        int ownerSlot = -1;
+        Mode mode = Mode::In;
+        Type type = Type::Error;
+        bool valid = false;
+    };
+
+    struct OwnershipFlow;
 
     struct CallLookup {
         int ctorId = -1;
@@ -137,10 +158,12 @@ private:
     Type checkGenericEnumVariantCall(Expr& e, int templateIndex);
     void validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode, const std::string& callee,
                               std::unordered_map<int, Mode>& borrows);
+    const LocalInfo* directView(const Expr& expr) const;
     bool isInvalidGenericMethod(const Function& fn) const;
 
     void checkFunction(Function& fn);
     void checkStmt(Stmt& stmt, Function& fn);
+    void checkViewDecl(Stmt& stmt, Function& fn);
     Type checkExpr(Expr& expr, Type expected);
     CallLookup lookupCall(const std::string& name, const Function& caller) const;
     Type checkCall(Expr& expr);
@@ -181,7 +204,8 @@ private:
     bool checkNumericStruct(const Type& type, std::string& reason) const;
     void checkBorrow(const Expr& arg);
     void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
-                       const std::string& callee, std::unordered_map<int, Mode>& borrows);
+                       const std::string& callee, std::unordered_map<int, Mode>& borrows,
+                       bool nativeBoundary = false);
     void checkOwner(Expr& expr, bool dropping = false);
     void checkOwnership(const Function& fn);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
@@ -219,6 +243,8 @@ private:
     std::vector<std::pair<bool, int>> layoutActive_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     std::unordered_set<int> moveSlots_;
+    std::unordered_map<int, PlaceInfo> ownerPlaces_;
+    std::unordered_map<int, ViewInfo> viewSlots_;
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;
     int unsafeDepth_ = 0;

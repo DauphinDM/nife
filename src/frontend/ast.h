@@ -199,9 +199,10 @@ struct MatchArm {
 };
 
 struct Stmt {
-    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, Break, Continue, Block, Match };
+    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, Break, Continue, Block, Match, ViewDecl };
     Kind kind = Kind::Block;
     SourceLoc loc;
+    Mode mode = Mode::Value;
     bool isMut = false;
     bool unsafeBlock = false;
     bool exhaustive = false;

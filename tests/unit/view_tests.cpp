@@ -1,0 +1,1154 @@
+#include "frontend/lexer.h"
+#include "frontend/parser.h"
+#include "frontend/sema.h"
+#include "support/diagnostics.h"
+
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace nife;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& what) {
+    if (!condition) {
+        std::cerr << "FAIL: " << what << '\n';
+        ++failures;
+    }
+}
+
+Program analyze(const std::string& source, Diagnostics& diags) {
+    Lexer lexer(source, diags);
+    auto tokens = lexer.lex();
+    Parser parser(std::move(tokens), diags);
+    Program program = parser.parse();
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+    return program;
+}
+
+Program parseOnly(const std::string& source, Diagnostics& diags) {
+    Lexer lexer(source, diags);
+    auto tokens = lexer.lex();
+    Parser parser(std::move(tokens), diags);
+    return parser.parse();
+}
+
+bool hasCode(const Diagnostics& diags, std::string_view code) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code) return true;
+    }
+    return false;
+}
+
+const Function* findFree(const Program& program, std::string_view name) {
+    for (const auto& fn : program.functions) {
+        if (fn && !fn->isMethod && fn->name == name) return fn.get();
+    }
+    return nullptr;
+}
+
+void collectStmts(const Stmt& s, std::vector<const Stmt*>& out) {
+    out.push_back(&s);
+    for (const auto& child : s.stmts) {
+        if (child) collectStmts(*child, out);
+    }
+    if (s.thenBranch) collectStmts(*s.thenBranch, out);
+    if (s.elseBranch) collectStmts(*s.elseBranch, out);
+    for (const auto& arm : s.arms) {
+        if (arm.body) collectStmts(*arm.body, out);
+    }
+}
+
+const Stmt* findViewDecl(const Function& fn, std::string_view name) {
+    if (!fn.body) return nullptr;
+    std::vector<const Stmt*> stmts;
+    collectStmts(*fn.body, stmts);
+    for (const Stmt* s : stmts) {
+        if (s->kind == Stmt::Kind::ViewDecl && s->name == name) return s;
+    }
+    return nullptr;
+}
+
+void expectClean(const std::string& label, const std::string& source) {
+    Diagnostics diags;
+    analyze(source, diags);
+    check(!diags.hasErrors(), label + " should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) {
+            std::cerr << "  " << d.code << ": " << d.message << '\n';
+        }
+    }
+}
+
+void expectCode(const std::string& label, const std::string& source, std::string_view code) {
+    Diagnostics diags;
+    analyze(source, diags);
+    check(hasCode(diags, code), label + " should report " + std::string(code));
+    if (!hasCode(diags, code)) {
+        for (const auto& d : diags.items()) {
+            std::cerr << "  " << d.code << ": " << d.message << '\n';
+        }
+    }
+}
+
+void expectOne(const std::string& label, const std::string& source, std::string_view code) {
+    Diagnostics diags;
+    analyze(source, diags);
+    check(diags.errorCount() == 1 && hasCode(diags, code),
+          label + " should report only " + std::string(code));
+    if (diags.errorCount() != 1 || !hasCode(diags, code)) {
+        for (const auto& d : diags.items()) {
+            std::cerr << "  " << d.code << ": " << d.message << '\n';
+        }
+    }
+}
+
+const std::string prelude = R"(
+using std;
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Read() => this.X + this.Y;
+    public mut void Add(i32 d) { this.X = this.X + d; }
+    public i32 ReadThis() {
+        in Point pv = this;
+        return pv.X + pv.Y;
+    }
+    public mut void AddThis(i32 d) {
+        ref Point pm = this;
+        pm.X = pm.X + d;
+    }
+}
+public struct Holder {
+    public Point Inner;
+}
+public enum Maybe {
+    Some(Point),
+    None
+}
+public enum Side {
+    Left,
+    Right
+}
+private void Sink(buffer b) {}
+private i32 Peek(in buffer b) => Buffer.Length(b);
+private void Touch(ref buffer b) { b[0] = 1; }
+private void F(ref buffer a, in buffer b) {}
+private void ConsumeBuffer(buffer b) {}
+private void ConsumePoint(Point p) {}
+private T ConsumeGeneric<T>(T x) => x;
+private Point MakePoint() => Point(4, 5);
+private Point RetStruct(Point p) => p;
+)";
+
+void testParser() {
+    Diagnostics diags;
+    const std::string source = R"(
+public void Main() {
+    i32 x = 1;
+    in buffer ro = owner;
+    ref Point pm = point;
+    if (cond) { in Point pv = point; }
+    while (cond) ref Point w = point;
+    match (side) {
+        Side.Left => in buffer ml = owner;
+        else => ref Point mr = point;
+    }
+}
+)";
+    Program program = parseOnly(source, diags);
+    check(!diags.hasErrors(), "view parser source should parse cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+    const Function* mainFn = findFree(program, "Main");
+    check(mainFn != nullptr && mainFn->body != nullptr, "view parser Main function present");
+    if (!mainFn || !mainFn->body) return;
+    std::vector<const Stmt*> stmts;
+    collectStmts(*mainFn->body, stmts);
+    int viewCount = 0;
+    for (const Stmt* s : stmts) {
+        if (s->kind == Stmt::Kind::ViewDecl) ++viewCount;
+    }
+    check(viewCount == 6, "parser records all six view declarations");
+    const Stmt* xDecl = nullptr;
+    for (const Stmt* s : stmts) {
+        if (s->kind == Stmt::Kind::VarDecl && s->name == "x") xDecl = s;
+    }
+    check(xDecl != nullptr && xDecl->mode == Mode::Value, "normal declaration mode defaults to Value");
+    const Stmt* ro = findViewDecl(*mainFn, "ro");
+    const Stmt* pm = findViewDecl(*mainFn, "pm");
+    const Stmt* pv = findViewDecl(*mainFn, "pv");
+    const Stmt* w = findViewDecl(*mainFn, "w");
+    const Stmt* ml = findViewDecl(*mainFn, "ml");
+    const Stmt* mr = findViewDecl(*mainFn, "mr");
+    check(ro && ro->mode == Mode::In && ro->declaredType == Type::Buffer && ro->expr &&
+              ro->expr->kind == Expr::Kind::Var && ro->localSlot == -1,
+          "in buffer view declaration AST shape");
+    check(pm && pm->mode == Mode::Ref && pm->declaredType.kind == Type::Kind::Struct &&
+              pm->declaredType.name == "Point" && pm->expr && pm->isMut,
+          "ref struct view declaration AST shape");
+    check(pv && pv->mode == Mode::In, "view declaration in if block AST shape");
+    check(w && w->mode == Mode::Ref, "view declaration as while body AST shape");
+    check(ml && ml->mode == Mode::In, "in view declaration in match arm AST shape");
+    check(mr && mr->mode == Mode::Ref, "ref view declaration in match else arm AST shape");
+}
+
+void testParserMutCombinations() {
+    const std::string head = "using std; private void F(buffer b) { ";
+    const std::string tail = " } public void Main() {}";
+    for (const char* decl : {"in mut buffer a = b;", "ref mut buffer a = b;",
+                             "mut in buffer a = b;", "mut ref buffer a = b;"}) {
+        expectOne("invalid view mut combination " + std::string(decl), head + decl + tail, "E0611");
+    }
+    expectClean("call modes and contextual drop remain intact",
+                R"(
+using std;
+private i32 Read(in i32 v) => v;
+private void Write(ref i32 v, i32 n) { v = n; }
+public i32 Main() {
+    mut i32 drop = 1;
+    drop = 2;
+    i32 a = Read(drop);
+    Write(drop, 3);
+    i32 b = Read(in drop);
+    Write(ref drop, 4);
+    return a + b + drop;
+}
+)");
+}
+
+void testCleanLoansAndAccess() {
+    expectClean("shared buffer views and builtin calls",
+                prelude + R"(
+public i32 Main() {
+    mut buffer owner = Buffer.New(16);
+    in buffer a = owner;
+    in buffer b = owner;
+    i32 total = Buffer.Length(a) + Buffer.Length(b) + Peek(a) + Peek(b);
+    drop owner;
+    return total;
+}
+)");
+    expectClean("declaration-only view loans end at declaration",
+                prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    drop b;
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    p = Point(3, 4);
+}
+)");
+    expectClean("nll last use ends loan before owner reuse",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    i32 n = Buffer.Length(v);
+    drop b;
+    b = Buffer.New(4);
+    return n + Buffer.Length(b);
+}
+)");
+    expectClean("nll rhs view use then owner reassignment",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    b = Buffer.New(Buffer.Length(v));
+    return Buffer.Length(b);
+}
+)");
+    expectClean("owner move after view last use",
+                prelude + R"(
+public void Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    i32 n = Buffer.Length(v);
+    Sink(b);
+}
+)");
+    expectClean("struct views, fields, methods, reborrows and this views",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    i32 a = pv.X + pv.Y;
+    Point copy = Point(pv.X, pv.Y);
+    ref Point pm = p;
+    pm.X = 5;
+    pm.Add(2);
+    i32 b = pm.Read();
+    i32 c = p.X;
+    i32 d = pm.ReadThis();
+    pm.AddThis(1);
+    i32 e = p.ReadThis();
+    return a + b + c + d + e + copy.X;
+}
+)");
+    expectClean("struct views of params and match bindings",
+                prelude + R"(
+private i32 ReadIn(in Point p) {
+    in Point pv = p;
+    return pv.X;
+}
+private i32 ReadOwned(Point p) {
+    in Point pv = p;
+    return pv.X;
+}
+private i32 ReadMut(mut Point p) {
+    ref Point pv = p;
+    pv.X = pv.X + 1;
+    return pv.X;
+}
+private i32 ReadRef(ref Point p) {
+    ref Point pv = p;
+    pv.X = pv.X + 1;
+    return pv.X;
+}
+public i32 Main() {
+    Point p = Point(3, 4);
+    i32 a = ReadIn(p);
+    i32 b = ReadOwned(p);
+    mut Point m = Point(5, 6);
+    i32 c = ReadMut(m);
+    i32 d = ReadRef(ref m);
+    mut i32 e = 0;
+    match (Maybe.Some(p)) {
+        Maybe.Some(v) => {
+            in Point pv = v;
+            e = pv.X;
+        }
+        Maybe.None => { e = 0; }
+    }
+    return a + b + c + d + e;
+}
+)");
+    expectClean("generic function concrete non-generic struct view",
+                prelude + R"(
+private i32 ReadGeneric<T>(in T value) {
+    in T pv = value;
+    return pv.X;
+}
+public i32 Main() {
+    Point p = Point(7, 8);
+    return ReadGeneric(p);
+}
+)");
+    expectClean("generic function concrete non-generic ref struct view",
+                prelude + R"(
+private i32 BumpGeneric<T>(ref T value) {
+    ref T pv = value;
+    pv.X = pv.X + 1;
+    return pv.X;
+}
+public i32 Main() {
+    mut Point p = Point(7, 8);
+    return BumpGeneric(ref p);
+}
+)");
+    expectClean("view declarations in branches loops and match arms",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut bool cond = false;
+    Side side = Side.Left;
+    if (cond) {
+        in Point pv = p;
+        i32 x = pv.X;
+    } else {
+        ref Point pm = p;
+        pm.X = 2;
+    }
+    while (cond) {
+        in Point pw = p;
+        i32 y = pw.X;
+    }
+    match (side) {
+        Side.Left => {
+            in Point pv3 = p;
+            i32 z = pv3.X;
+        }
+        Side.Right => {
+            ref Point pm3 = p;
+            pm3.X = 3;
+        }
+    }
+    return p.X;
+}
+)");
+    expectClean("view in loop does not leak across iterations or past loop",
+                prelude + R"(
+private void LoopView(mut buffer b, bool p) {
+    while (p) {
+        in buffer v = b;
+        i32 n = Buffer.Length(v);
+        if (p) { break; }
+        continue;
+    }
+    drop b;
+}
+public void Main() {}
+)");
+    expectClean("view used inside loop ends before owner drop after loop",
+                prelude + R"(
+private void LoopUse(mut buffer b, bool p) {
+    in buffer v = b;
+    while (p) {
+        i32 n = Buffer.Length(v);
+    }
+    drop b;
+}
+public void Main() {}
+)");
+    expectClean("branch last uses end before owner drop",
+                prelude + R"(
+private void BranchView(mut buffer b, bool p) {
+    in buffer v = b;
+    if (p) {
+        i32 n = Buffer.Length(v);
+        drop b;
+    } else {
+        i32 m = Buffer.Length(v);
+        drop b;
+    }
+}
+public void Main() {}
+)");
+    expectClean("owner read while shared view live is not a borrow event",
+                prelude + R"(
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    i32 x = p.X;
+    i32 y = pv.X;
+    mut buffer b = Buffer.New(8);
+    in buffer bv = b;
+    i32 z = Buffer.Length(bv);
+    i32 w = b[0];
+    i32 q = Buffer.Length(bv);
+}
+)");
+    expectClean("shared then ref view after nll last use",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    i32 x = pv.X;
+    ref Point pm = p;
+    pm.X = 3;
+    i32 y = pm.X;
+    return x + y;
+}
+)");
+    expectClean("mutable view self reborrow as in and ref",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    Touch(ref v);
+    i32 n = Peek(in v);
+    i32 m = Buffer.Length(v);
+    drop b;
+    return n + m;
+}
+)");
+    expectClean("nested struct field reads and writes through views",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Holder hv = h;
+    Point inner = hv.Inner;
+    i32 a = inner.X + hv.Inner.Y;
+    ref Holder rh = h;
+    rh.Inner.X = 5;
+    i32 b = h.Inner.X;
+    return a + b;
+}
+)");
+    expectClean("owner mutation after last shared view use",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    i32 x = pv.X;
+    p.X = 3;
+    return x + p.X;
+}
+)");
+    expectClean("ref buffer view direct builtin read and write",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    Buffer.Write32(v, 0, 7);
+    i32 x = Buffer.Read32(in v, 0);
+    drop b;
+    return x;
+}
+)");
+    expectClean("declaration-only shared view does not block ref declaration",
+                prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point a = p;
+    ref Point b = p;
+    b.X = 3;
+    return b.X;
+}
+)");
+    expectClean("shared view concurrent with owner reads",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    i32 n = b[0] + Buffer.Length(b) + Buffer.Length(v);
+    return n;
+}
+)");
+}
+
+void testViewDeclValidation() {
+    const std::string head = prelude + "public void Main() { ";
+    expectOne("unsupported scalar view type", head + "i32 x = 1; in i32 v = x; }", "E0606");
+    expectOne("unsupported bool view type", head + "bool x = true; in bool v = x; }", "E0606");
+    expectOne("unsupported enum view type",
+              prelude + "public enum Color { Red, Blue } public void Main() { Color c = Color.Red; in Color v = c; }",
+              "E0606");
+    expectOne("unsupported payload enum view type",
+              head + "Maybe x = Maybe.Some(Point(1, 2)); in Maybe v = x; }", "E0606");
+    expectOne("unsupported void view type", head + "in void v = 1; }", "E0606");
+    expectOne("generic instantiated scalar view type",
+              prelude + R"(
+private void Bad<T>(T x) { in T v = x; }
+public void Main() { Bad::<i32>(1); }
+)",
+              "E0606");
+    expectOne("view of view buffer",
+              head + "mut buffer b = Buffer.New(8); in buffer v = b; in buffer w = v; }", "E0606");
+    expectOne("view of view struct",
+              head + "mut Point p = Point(1, 2); in Point v = p; in Point w = v; }", "E0606");
+    expectOne("view type mismatch",
+              head + "Point p = Point(1, 2); Holder h = Holder(p); in Point pv = h; }", "E0310");
+    expectOne("temporary call initializer", head + "in buffer v = Buffer.New(8); }", "E0607");
+    expectOne("temporary function call initializer", head + "in Point pv = MakePoint(); }", "E0607");
+    expectOne("temporary constructor initializer", head + "in Point pv = Point(1, 2); }", "E0607");
+    expectOne("temporary match initializer",
+              head + "Side s = Side.Left; Point p = Point(1, 2); "
+                     "in Point pv = match (s) { Side.Left => p, else => p }; }",
+              "E0607");
+    expectOne("deferred field initializer",
+              head + "Point p = Point(1, 2); Holder h = Holder(p); in Point pv = h.Inner; }", "E0609");
+    expectOne("deferred field initializer precedes unsupported type",
+              head + "Point p = Point(1, 2); in i32 x = p.X; }", "E0609");
+    expectOne("deferred index initializer",
+              head + "buffer data = Buffer.New(8); in i32 x = data[0]; }", "E0609");
+    expectOne("deferred buffer index initializer",
+              head + "buffer data = Buffer.New(8); in buffer view = data[0]; }", "E0609");
+    expectOne("deferred string view",
+              "using std; public void Main() { str name = \"hi\"; in str sv = name; }", "E0609");
+    expectOne("deferred generic struct view",
+              "using std; public struct Box<T> { public T Value; } "
+              "public void Main() { Box<i32> bx = Box::<i32>(1); in Box<i32> bv = bx; }",
+              "E0609");
+    expectOne("deferred transitively generic struct view",
+              "using std; public struct Box<T> { public T Value; } "
+              "public struct Wrap { public Box<i32> Inner; } "
+              "public void Main() { Box<i32> bx = Box::<i32>(1); Wrap w = Wrap(bx); in Wrap wv = w; }",
+              "E0609");
+    expectOne("ref view immutable local buffer",
+              head + "buffer b = Buffer.New(8); ref buffer v = b; }", "E0362");
+    expectOne("ref view immutable local struct",
+              head + "Point p = Point(1, 2); ref Point v = p; }", "E0362");
+    expectOne("ref view immutable owned parameter",
+              prelude + "private void Bad(buffer b) { ref buffer v = b; } public void Main() {}",
+              "E0362");
+    expectOne("ref view in parameter struct",
+              prelude + "private void Bad(in Point p) { ref Point v = p; } public void Main() {}",
+              "E0362");
+    expectOne("ref view immutable match binding",
+              prelude + R"(
+public void Main() {
+    Point p = Point(1, 2);
+    match (Maybe.Some(p)) {
+        Maybe.Some(v) => { ref Point pv = v; }
+        Maybe.None => {}
+    }
+}
+)",
+              "E0362");
+    expectOne("ref view generic struct method this",
+              "using std; public struct Box<T> { public T Value; public mut void M() { ref Box<T> p = this; } } "
+              "public void Main() { mut Box<i32> b = Box::<i32>(1); b.M(); }",
+              "E0609");
+}
+
+void testMutationAndViewBindingDiagnostics() {
+    const std::string head = prelude + "public void Main() { ";
+    expectOne("field write through shared view", head + "mut Point p = Point(1, 2); in Point pv = p; pv.X = 3; }", "E0320");
+    expectOne("index write through shared view",
+              head + "mut buffer b = Buffer.New(8); in buffer v = b; v[0] = 1; }", "E0362");
+    expectOne("ref call through shared view",
+              head + "mut buffer b = Buffer.New(8); in buffer v = b; Buffer.Write32(v, 0, 1); }", "E0362");
+    expectOne("mut method through shared view",
+              head + "mut Point p = Point(1, 2); in Point pv = p; pv.Add(3); }", "E0405");
+    expectOne("reassign in view buffer",
+              head + "mut buffer b = Buffer.New(8); mut buffer c = Buffer.New(4); in buffer v = b; v = c; }", "E0602");
+    expectOne("reassign ref view buffer",
+              head + "mut buffer b = Buffer.New(8); mut buffer c = Buffer.New(4); ref buffer v = b; v = c; }", "E0602");
+    expectOne("reassign in view struct",
+              head + "mut Point p = Point(1, 2); mut Point q = Point(3, 4); in Point v = p; v = q; }", "E0602");
+    expectOne("reassign ref view struct",
+              head + "mut Point p = Point(1, 2); mut Point q = Point(3, 4); ref Point v = p; v = q; }", "E0602");
+    expectOne("drop shared view", head + "mut buffer b = Buffer.New(8); in buffer v = b; drop v; }", "E0601");
+    expectOne("drop ref view", head + "mut buffer b = Buffer.New(8); ref buffer v = b; drop v; }", "E0601");
+    expectOne("view local not owning buffer argument",
+              head + "mut buffer b = Buffer.New(8); in buffer v = b; ConsumeBuffer(v); }", "E0608");
+    expectOne("view local not owning buffer return",
+              prelude + "private buffer Bad() { mut buffer b = Buffer.New(8); in buffer v = b; return v; } public void Main() {}",
+              "E0604");
+}
+
+void testConflicts() {
+    expectOne("ref conflicts with live shared declaration",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    ref Point pm = p;
+    return pv.X + pm.X;
+}
+)",
+              "E0605");
+    expectOne("shared conflicts with live ref declaration",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point pm = p;
+    in Point pv = p;
+    return pv.X + pm.X;
+}
+)",
+              "E0605");
+    expectOne("ref conflicts with live ref declaration",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point a = p;
+    ref Point b = p;
+    return a.X + b.X;
+}
+)",
+              "E0605");
+    expectOne("owner field write conflicts with live shared view",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    p.X = 3;
+    return pv.X;
+}
+)",
+              "E0605");
+    expectOne("owner field write conflicts with live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point pm = p;
+    p.X = 3;
+    return pm.X;
+}
+)",
+              "E0605");
+    expectOne("owner index write conflicts with live shared view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    b[0] = 1;
+    return Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("owner index write conflicts with live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    b[0] = 1;
+    return Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("owner index read conflicts with live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    i32 x = b[0];
+    return x + Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("builtin ref borrow conflicts with live shared view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Buffer.Write32(b, 0, 1);
+    return Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("shared call borrow conflicts with live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    i32 n = Buffer.Length(b);
+    return n + Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("mut method receiver conflicts with live shared view",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    p.Add(3);
+    return pv.X;
+}
+)",
+              "E0605");
+    expectOne("mut method receiver conflicts with live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point pm = p;
+    p.Add(3);
+    return pm.X;
+}
+)",
+              "E0605");
+    expectOne("shared call borrow conflicts with separate live ref view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    i32 n = Peek(in b);
+    return n + Buffer.Length(v);
+}
+)",
+              "E0605");
+    expectOne("ref view live conflicts with owner call borrow via shared view",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    Buffer.Write32(b, 0, 1);
+    return Buffer.Length(v);
+}
+)",
+              "E0605");
+}
+
+void testCallsAndReborrow() {
+    expectOne("intra-call owner then view alias",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    F(ref b, in v);
+}
+)",
+              "E0363");
+    expectOne("intra-call borrow then owner move alias",
+              prelude + R"(
+private void Mix(in buffer a, buffer b) {}
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Mix(in v, b);
+}
+)",
+              "E0363");
+    expectOne("intra-call view then owner alias",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    F(ref v, in b);
+}
+)",
+              "E0363");
+    expectCode("intra-call view then view alias",
+               prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer a = b;
+    in buffer c = b;
+    F(ref a, in c);
+}
+)",
+               "E0363");
+    expectOne("shared view reborrow as ref rejected",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Touch(ref v);
+}
+)",
+              "E0362");
+    expectClean("self reborrow mutable view as ref and in",
+                prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    Touch(ref v);
+    i32 a = Peek(in v);
+    i32 c = Buffer.Length(v);
+    drop b;
+    return a + c;
+}
+)");
+    expectClean("owner and shared view arguments shared-compatible",
+                prelude + R"(
+private i32 Two(in buffer a, in buffer b) => Buffer.Length(a) + Buffer.Length(b);
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    i32 n = Two(in b, in b);
+    i32 m = Two(in b, in v);
+    return n + m;
+}
+)");
+}
+
+void testEscapesAndOwnedUses() {
+    expectOne("return buffer view escapes",
+              prelude + "private buffer Escape() { mut buffer b = Buffer.New(8); in buffer v = b; return v; } public void Main() {}",
+              "E0604");
+    expectOne("return struct view escapes",
+              prelude + "private Point Escape() { mut Point p = Point(1, 2); in Point pv = p; return pv; } public void Main() {}",
+              "E0604");
+    expectOne("assignment to non-view variable escapes",
+              prelude + R"(
+public void Main() {
+    mut Point p = Point(1, 2);
+    mut Point q = Point(3, 4);
+    in Point pv = p;
+    q = pv;
+}
+)",
+              "E0604");
+    expectOne("field assignment escapes",
+              prelude + R"(
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    mut Holder h = Holder(Point(3, 4));
+    h.Inner = pv;
+}
+)",
+              "E0604");
+    expectOne("buffer owner reassignment from view escapes",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    b = v;
+}
+)",
+              "E0604");
+    expectOne("normal buffer local initializer from view",
+              prelude + "public void Main() { mut buffer b = Buffer.New(8); in buffer v = b; buffer c = v; }",
+              "E0608");
+    expectOne("normal struct local initializer from view",
+              prelude + "public void Main() { Point p = Point(1, 2); in Point pv = p; Point q = pv; }",
+              "E0608");
+    expectOne("by-value buffer argument from view",
+              prelude + "public void Main() { mut buffer b = Buffer.New(8); in buffer v = b; ConsumeBuffer(v); }",
+              "E0608");
+    expectOne("by-value struct argument from view",
+              prelude + "public void Main() { Point p = Point(1, 2); in Point pv = p; ConsumePoint(pv); }",
+              "E0608");
+    expectOne("generic by-value argument from view",
+              prelude + "public void Main() { Point p = Point(1, 2); in Point pv = p; Point q = ConsumeGeneric(pv); }",
+              "E0608");
+    expectOne("constructor field argument from view",
+              prelude + "public void Main() { Point p = Point(1, 2); in Point pv = p; Holder h = Holder(pv); }",
+              "E0608");
+    expectOne("enum payload constructor argument from view",
+              prelude + "public void Main() { Point p = Point(1, 2); in Point pv = p; Maybe m = Maybe.Some(pv); }",
+              "E0608");
+    expectOne("native extern argument from view",
+              prelude + R"(
+extern("libc.so.6", "msvcrt.dll") void Native(in buffer b);
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    unsafe { Native(v); }
+    return 0;
+}
+)",
+              "E0608");
+    expectOne("match expression value arm from view",
+              prelude + R"(
+public i32 Main() {
+    Side s = Side.Left;
+    Point p = Point(1, 2);
+    in Point pv = p;
+    Point r = match (s) { Side.Left => pv, else => p };
+    return r.X;
+}
+)",
+              "E0608");
+    expectOne("buffer match expression value arm from view",
+              prelude + R"(
+public void Main() {
+    Side s = Side.Left;
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    buffer r = match (s) { else => v };
+}
+)",
+              "E0608");
+}
+
+void testControlFlowAndMovedPriority() {
+    expectCode("owner drop in branch with live view",
+               prelude + R"(
+private void Bad(mut buffer b, bool p) {
+    in buffer v = b;
+    if (p) { drop b; }
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+               "E0603");
+    expectOne("owner reassignment in branch with live view",
+              prelude + R"(
+private void Bad(mut buffer b, bool p) {
+    in buffer v = b;
+    if (p) { b = Buffer.New(8); }
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+              "E0603");
+    expectCode("owner move with live view",
+               prelude + R"(
+private void Bad(buffer b, bool p) {
+    in buffer v = b;
+    Sink(b);
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+               "E0603");
+    expectOne("owner reassignment with live view",
+              prelude + R"(
+private void Bad(mut buffer b) {
+    in buffer v = b;
+    b = Buffer.New(8);
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+              "E0603");
+    expectOne("struct owner reassignment with live view",
+              prelude + R"(
+private void Bad(mut Point p) {
+    in Point pv = p;
+    p = Point(3, 4);
+    i32 n = pv.X;
+}
+public void Main() {}
+)",
+              "E0603");
+    expectClean("declaration-only loan does not block drop",
+                prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    drop b;
+}
+)");
+    expectOne("view declaration on definitely moved owner",
+              prelude + R"(
+public void Main() {
+    buffer b = Buffer.New(8);
+    drop b;
+    in buffer v = b;
+}
+)",
+              "E0373");
+    expectOne("view declaration on maybe moved owner",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    bool p = false;
+    if (p) { drop b; }
+    in buffer v = b;
+}
+)",
+              "E0600");
+    expectCode("owner operation takes moved priority over live loan",
+               prelude + R"(
+private void Bad(mut buffer b, bool p) {
+    in buffer v = b;
+    if (p) { drop b; }
+    drop b;
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+               "E0600");
+    expectCode("view use after owner move is rejected",
+               prelude + R"(
+public i32 Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    drop b;
+    i32 n = Buffer.Length(v);
+    return n;
+}
+)",
+               "E0373");
+    expectOne("loop backedge keeps view live at owner mutation",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    mut bool go = false;
+    while (go) {
+        i32 x = pv.X;
+        p.X = 3;
+    }
+    return pv.X;
+}
+)",
+              "E0605");
+    expectOne("shared view vs ref view through calls",
+              prelude + R"(
+private void Bad(mut buffer b) {
+    in buffer v = b;
+    Buffer.Write32(b, 0, 1);
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}
+)",
+              "E0605");
+}
+
+void testSlotCountAndAst() {
+    Diagnostics diags;
+    const std::string source = R"(
+using std;
+public struct Big {
+    public i64 X;
+    public i64 Y;
+}
+public i32 Main() {
+    mut Big b = Big(1, 2);
+    in Big bv = b;
+    return bv.X > 0 ? 1 : 0;
+}
+)";
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "struct view slot count source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+    const Function* mainFn = findFree(program, "Main");
+    check(mainFn != nullptr, "struct view Main present");
+    if (!mainFn) return;
+    const Stmt* bv = findViewDecl(*mainFn, "bv");
+    check(bv != nullptr, "struct view declaration present");
+    if (bv) {
+        check(bv->declaredType.kind == Type::Kind::Struct && bv->declaredType.structId >= 0,
+              "struct view declared type resolved");
+        check(bv->expr && bv->expr->kind == Expr::Kind::Var && bv->expr->symbol == 0,
+              "struct view initializer resolves owner slot");
+        check(bv->localSlot == 2, "struct view reserves one slot after two-slot aggregate");
+    }
+    check(mainFn->localCount == 3, "struct view adds exactly one frame slot");
+
+    Diagnostics bufferDiags;
+    const std::string bufferSource = R"(
+using std;
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    return Buffer.Length(v);
+}
+)";
+    Program bufferProgram = analyze(bufferSource, bufferDiags);
+    check(!bufferDiags.hasErrors(), "buffer view slot count source should analyze cleanly");
+    if (!bufferDiags.hasErrors()) {
+        const Function* fn = findFree(bufferProgram, "Main");
+        const Stmt* v = fn ? findViewDecl(*fn, "v") : nullptr;
+        check(fn && v && v->localSlot == 1 && fn->localCount == 2,
+              "buffer view adds exactly one frame slot");
+    }
+}
+
+void testMiscClean() {
+    const std::string source = R"(
+using std;
+public struct P {
+    public i32 X;
+    public i32 Y;
+}
+private i32 Sum(in P p) {
+    in P pv = p;
+    return pv.X + pv.Y;
+}
+public i32 Main() {
+    mut P p = P(1, 2);
+    in P pv = p;
+    i32 a = pv.X;
+    ref P pm = p;
+    pm.X = 9;
+    i32 b = Sum(pm);
+    i32 c = p.X;
+    return a + b + c;
+}
+)";
+    expectClean("basic struct and ref view flow", source);
+}
+
+} // namespace
+
+int main() {
+    testParser();
+    testParserMutCombinations();
+    testCleanLoansAndAccess();
+    testViewDeclValidation();
+    testMutationAndViewBindingDiagnostics();
+    testConflicts();
+    testCallsAndReborrow();
+    testEscapesAndOwnedUses();
+    testControlFlowAndMovedPriority();
+    testSlotCountAndAst();
+    testMiscClean();
+    if (failures != 0) {
+        std::cerr << failures << " view unit check(s) failed\n";
+        return 1;
+    }
+    return 0;
+}

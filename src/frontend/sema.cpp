@@ -2033,6 +2033,13 @@ const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
     return nullptr;
 }
 
+const Sema::LocalInfo* Sema::directView(const Expr& expr) const {
+    if (expr.kind != Expr::Kind::Var) return nullptr;
+    const LocalInfo* local = findLocal(expr.name);
+    if (!local || local->kind != LocalKind::View) return nullptr;
+    return local;
+}
+
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
     if (expr.intOverflow) return false;
     const std::uint64_t v = expr.intValue;
@@ -2102,9 +2109,17 @@ void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
 
 void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                          const std::string& callee,
-                         std::unordered_map<int, Mode>& borrows) {
+                         std::unordered_map<int, Mode>& borrows, bool nativeBoundary) {
+    const LocalInfo* viewArg = directView(arg);
+    const bool ownedParam = hasParam && paramMode == Mode::Value &&
+                            (paramType == Type::Buffer || paramType.kind == Type::Kind::Struct);
+    if (viewArg && (ownedParam || nativeBoundary)) {
+        reportError(arg.loc, "E0608",
+                    "view '" + arg.name + "' cannot be used where an owned value is required");
+    }
     if (hasParam && paramType == Type::Buffer && paramMode == Mode::Value && arg.mode == Mode::Value) {
-        checkOwner(arg);
+        if (viewArg) checkExpr(arg, paramType);
+        else checkOwner(arg);
     } else {
         checkExpr(arg, hasParam ? paramType : Type::Error);
     }
@@ -2116,6 +2131,10 @@ void Sema::checkOwner(Expr& e, bool dropping) {
     if (type == Type::Error || (!dropping && (type != Type::Buffer || e.kind == Expr::Kind::Call))) return;
     const auto* local = e.kind == Expr::Kind::Var ? findLocal(e.name) : nullptr;
     if (type != Type::Buffer || !local || local->mode != Mode::Value) {
+        if (local && local->kind == LocalKind::View) {
+            if (dropping) reportError(e.loc, "E0601", "only an owning buffer can be dropped");
+            return;
+        }
         if (dropping) {
             reportError(e.loc, "E0601", "only an owning buffer can be dropped");
         } else {
@@ -2125,6 +2144,97 @@ void Sema::checkOwner(Expr& e, bool dropping) {
     }
     e.take = true;
     moveSlots_.insert(local->slot);
+}
+
+void Sema::checkViewDecl(Stmt& s, Function& fn) {
+    Mode viewMode = s.mode;
+    if (viewMode == Mode::Value) viewMode = s.isMut ? Mode::Ref : Mode::In;
+    s.mode = viewMode;
+    const bool declaredTypeParam = s.declaredType.isTypeParam();
+    Type declaredType = declaredTypeParam
+                            ? Type::Error
+                            : resolveType(s.declaredType, fn.namespaceName, fn.usings, s.loc);
+    s.declaredType = declaredType;
+    bool ok = viewMode == Mode::In || viewMode == Mode::Ref;
+    if (findLocal(s.name) != nullptr) {
+        reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
+        ok = false;
+    }
+    Expr* init = s.expr.get();
+    const bool initWasVar = init && init->kind == Expr::Kind::Var;
+    const bool initWasMember = init && init->kind == Expr::Kind::Member;
+    const bool initWasIndex = init && init->kind == Expr::Kind::Index;
+    if (init) checkExpr(*init, Type::Error);
+    const bool initNowVar = init && init->kind == Expr::Kind::Var;
+    const bool initNowMember = init && init->kind == Expr::Kind::Member;
+    const bool deferredInitializer = initWasMember || initWasIndex || initNowMember;
+    const bool declaredStr = declaredType == Type::Str;
+    std::vector<int> activeDeclared;
+    const bool declaredGeneric = declaredType != Type::Error &&
+                                 declaredType.kind == Type::Kind::Struct &&
+                                 containsGenericDerived(declaredType, activeDeclared);
+    const LocalInfo* owner = initNowVar ? findLocal(init->name) : nullptr;
+    bool ownerGeneric = false;
+    if (owner && owner->kind != LocalKind::View && owner->type != Type::Error &&
+        owner->type.kind == Type::Kind::Struct) {
+        std::vector<int> activeOwner;
+        ownerGeneric = containsGenericDerived(owner->type, activeOwner);
+    }
+    const bool deferred = deferredInitializer || declaredStr || declaredGeneric || ownerGeneric;
+    const bool declaredError = declaredType == Type::Error && !declaredTypeParam;
+    const bool declaredSupported = declaredType == Type::Buffer ||
+                                   (declaredType.kind == Type::Kind::Struct &&
+                                    declaredType.structId >= 0);
+    const bool declaredUnsupported = declaredTypeParam || (!declaredSupported && !declaredError);
+    const bool viewOfView = initNowVar && owner && owner->kind == LocalKind::View;
+    const bool initTemporary = init && !initWasVar && !deferredInitializer;
+    if (deferred) {
+        reportError(s.loc, "E0609", "this view form is deferred");
+        ok = false;
+    } else if (viewOfView) {
+        reportError(s.loc, "E0606", "a view cannot be initialized from another view");
+        ok = false;
+    } else if (declaredUnsupported) {
+        reportError(s.loc, "E0606",
+                    "view type must be 'buffer' or a non-generic concrete struct");
+        ok = false;
+    } else if (declaredError) {
+        ok = false;
+    } else if (initTemporary) {
+        reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
+        ok = false;
+    } else if (!initNowVar) {
+        ok = false;
+    } else if (!owner) {
+        ok = false;
+    } else if (owner->type != declaredType) {
+        reportError(init->loc, "E0310", std::string("type mismatch: expected '") +
+                                             typeName(declaredType) + "', found '" +
+                                             typeName(owner->type) + "'");
+        ok = false;
+    } else if (viewMode == Mode::Ref && !owner->isMutable) {
+        reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
+        ok = false;
+    }
+    const int slot = currentLocalCount_;
+    currentLocalCount_ += 1;
+    s.localSlot = slot;
+    const int ownerSlot = (owner && owner->kind != LocalKind::View) ? owner->slot : -1;
+    LocalInfo info;
+    info.type = declaredType;
+    info.isMutable = viewMode == Mode::Ref;
+    info.slot = slot;
+    info.mode = viewMode;
+    info.kind = LocalKind::View;
+    info.ownerSlot = ownerSlot;
+    scopes_.back()[s.name] = info;
+    ViewInfo view;
+    view.slot = slot;
+    view.ownerSlot = ownerSlot;
+    view.mode = viewMode;
+    view.type = declaredType;
+    view.valid = ok;
+    viewSlots_[slot] = view;
 }
 
 Type Sema::checkIndex(Expr& e) {
@@ -2299,7 +2409,8 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
             Expr& arg = *e.args[i];
             const bool hasParam = i < fn.params.size();
             checkArgument(arg, hasParam, hasParam ? fn.params[i].type : Type::Error,
-                          hasParam ? fn.params[i].mode : Mode::Value, e.name, borrows);
+                          hasParam ? fn.params[i].mode : Mode::Value, e.name, borrows,
+                          fn.isExternal());
         }
         return fn.returnType;
     }
@@ -2327,6 +2438,10 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
             if (hasParam) {
+                if (directView(arg) && tmpl.params[i].mode == Mode::Value) {
+                    reportError(arg.loc, "E0608",
+                                "view '" + arg.name + "' cannot be used where an owned value is required");
+                }
                 unifyGenericPattern(tmpl.params[i].type, arg.type, tmpl.namespaceName,
                                     tmpl.usings, arg.loc, bindings, conflict);
                 validateArgumentMode(arg, true, tmpl.params[i].mode, e.name, borrows);
@@ -2419,6 +2534,10 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
         Expr& arg = *e.args[i];
         if (arg.mode != Mode::Value) {
             reportError(arg.loc, "E0360", "constructor arguments must be passed by value");
+        }
+        if (directView(arg)) {
+            reportError(arg.loc, "E0608",
+                        "view '" + arg.name + "' cannot be used where an owned value is required");
         }
         if (i < tmpl.fields.size()) {
             const Type& pattern = tmpl.fields[i].type;
@@ -2533,6 +2652,10 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
             if (arg.mode != Mode::Value) {
                 reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
             }
+            if (directView(arg)) {
+                reportError(arg.loc, "E0608",
+                            "view '" + arg.name + "' cannot be used where an owned value is required");
+            }
             if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
             else checkExpr(arg, Type::Error);
         }
@@ -2569,6 +2692,10 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         Expr& arg = *e.args[i];
         if (arg.mode != Mode::Value) {
             reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+        }
+        if (directView(arg)) {
+            reportError(arg.loc, "E0608",
+                        "view '" + arg.name + "' cannot be used where an owned value is required");
         }
         if (i >= tmplVariant.payloadTypes.size()) {
             checkExpr(arg, Type::Error);
@@ -2705,7 +2832,7 @@ Type Sema::checkCall(Expr& e) {
     }
     const std::string& target = lookup.target;
 
-    auto checkArgs = [&](const auto& params) {
+    auto checkArgs = [&](const auto& params, bool nativeBoundary) {
         if (e.args.size() != params.size()) {
             reportError(e.loc, "E0331", "function '" + e.name + "' expects " + std::to_string(params.size()) +
                                                " argument(s), got " + std::to_string(e.args.size()));
@@ -2715,7 +2842,7 @@ Type Sema::checkCall(Expr& e) {
             Expr& arg = *e.args[i];
             const bool hasParam = i < params.size();
             checkArgument(arg, hasParam, hasParam ? params[i].type : Type::Error,
-                          hasParam ? params[i].mode : Mode::Value, e.name, borrows);
+                          hasParam ? params[i].mode : Mode::Value, e.name, borrows, nativeBoundary);
         }
     };
     auto it = functions_.find(target);
@@ -2728,7 +2855,7 @@ Type Sema::checkCall(Expr& e) {
         if ((fn.isExternal() || fn.isUnsafe) && !unsafeDepth_ && !caller.isUnsafe) {
             reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
         }
-        checkArgs(fn.params);
+        checkArgs(fn.params, fn.isExternal());
         return fn.returnType;
     }
     if (e.hasExplicitTypeArgs) {
@@ -2741,7 +2868,7 @@ Type Sema::checkCall(Expr& e) {
     e.builtin = "$" + name;
     if (isOutput(name)) {
         if (name == "Console.WriteLine" && e.args.empty()) return Type::Bool;
-        checkArgs(std::vector<BuiltinParam>{{Type::Error}});
+        checkArgs(std::vector<BuiltinParam>{{Type::Error}}, false);
         if (!e.args.empty()) {
             const Type t = e.args.front()->type;
             if (isInteger(t) || t == Type::Bool || t == Type::Str) e.builtin += std::string(".") + typeName(t);
@@ -2753,7 +2880,7 @@ Type Sema::checkCall(Expr& e) {
     if (builtin.requiresUnsafe && !unsafeDepth_ && !caller.isUnsafe) {
         reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
     }
-    checkArgs(builtin.params);
+    checkArgs(builtin.params, false);
     return builtin.result;
 }
 
@@ -2773,6 +2900,10 @@ Type Sema::checkConstruct(Expr& e) {
         Expr& arg = *e.args[i];
         if (arg.mode != Mode::Value) {
             reportError(arg.loc, "E0360", "constructor arguments must be passed by value");
+        }
+        if (directView(arg)) {
+            reportError(arg.loc, "E0608",
+                        "view '" + arg.name + "' cannot be used where an owned value is required");
         }
         if (i < def.fields.size()) checkExpr(arg, def.fields[i].type);
         else checkExpr(arg, Type::Error);
@@ -2861,6 +2992,10 @@ Type Sema::checkMethodCall(Expr& e) {
                     Expr& arg = *e.args[i];
                     if (arg.mode != Mode::Value) {
                         reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+                    }
+                    if (directView(arg)) {
+                        reportError(arg.loc, "E0608",
+                                    "view '" + arg.name + "' cannot be used where an owned value is required");
                     }
                     if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
                     else checkExpr(arg, Type::Error);
@@ -3454,7 +3589,15 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 if (e.op != TokenKind::Eq) {
                     reportError(e.loc, "E0323", "compound assignment is not supported on fields");
                 }
-                if (e.b) checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
+                if (e.b) {
+                    if (directView(*e.b)) {
+                        reportError(e.b->loc, "E0604",
+                                    "view '" + e.b->name + "' cannot escape into an owned field");
+                        checkExpr(*e.b, Type::Error);
+                    } else {
+                        checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
+                    }
+                }
                 actual = lhsType;
                 break;
             }
@@ -3475,6 +3618,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             e.a->symbol = info.slot;
             e.a->type = info.type;
             e.a->indirect = info.mode != Mode::Value && info.type != Type::Buffer;
+            if (info.kind == LocalKind::View) {
+                reportError(e.loc, "E0602", "cannot reassign view '" + e.a->name + "'");
+                if (e.b) checkExpr(*e.b, Type::Error);
+                actual = info.type;
+                break;
+            }
             if (info.type == Type::Buffer && info.mode != Mode::Value) {
                 reportError(e.loc, "E0602", "cannot reassign borrowed buffer '" + e.a->name + "'");
             } else if (!info.isMutable) {
@@ -3495,11 +3644,21 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 info.isMutable && e.op == TokenKind::Eq) {
                 if (e.b->kind == Expr::Kind::Var && e.b->name == e.a->name) {
                     reportError(e.loc, "E0610", "cannot assign buffer '" + e.a->name + "' to itself");
+                } else if (directView(*e.b)) {
+                    reportError(e.b->loc, "E0604",
+                                "view '" + e.b->name + "' cannot escape into an owned value");
+                    checkExpr(*e.b, Type::Error);
                 } else {
                     checkOwner(*e.b);
                 }
             } else if (e.b) {
-                checkExpr(*e.b, info.type);
+                if (directView(*e.b)) {
+                    reportError(e.b->loc, "E0604",
+                                "view '" + e.b->name + "' cannot escape into an owned value");
+                    checkExpr(*e.b, Type::Error);
+                } else {
+                    checkExpr(*e.b, info.type);
+                }
             }
             actual = info.type;
             break;
@@ -3707,7 +3866,19 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
             currentLocalCount_ += slots;
             binding.slot = slot;
             if (!binding.name.empty() && binding.name != "_") {
-                scopes_.back()[binding.name] = LocalInfo{bindingType, false, slot, Mode::Value};
+                LocalInfo info;
+                info.type = bindingType;
+                info.isMutable = false;
+                info.slot = slot;
+                info.mode = Mode::Value;
+                info.kind = LocalKind::Binding;
+                scopes_.back()[binding.name] = info;
+                PlaceInfo place;
+                place.type = bindingType;
+                place.isMutable = false;
+                place.kind = LocalKind::Binding;
+                place.mode = Mode::Value;
+                ownerPlaces_[slot] = place;
             }
         }
     }
@@ -3782,6 +3953,7 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
     bool seenElse = false;
     bool anyElse = false;
     bool invalidResult = false;
+    bool directViewArm = false;
     const bool expectedSupplied = expected != Type::Error;
     Type common = Type::Error;
     bool haveCommon = false;
@@ -3804,9 +3976,16 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
             checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse);
         }
         if (arm.body) {
+            const bool viewArm = directView(*arm.body) != nullptr;
+            if (viewArm) {
+                reportError(arm.body->loc, "E0608",
+                            "view '" + arm.body->name +
+                                "' cannot be used where an owned value is required");
+                directViewArm = true;
+            }
             Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
             const Type actual = checkExpr(*arm.body, armExpected);
-            if (actual == Type::Void || actual == Type::Buffer) invalidResult = true;
+            if (actual == Type::Void || (actual == Type::Buffer && !viewArm)) invalidResult = true;
             if (!expectedSupplied && !haveCommon && actual != Type::Error) {
                 common = actual;
                 haveCommon = true;
@@ -3832,9 +4011,11 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
                                          (missing.empty() ? std::string() : "; missing " + missing));
     }
     Type result = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
-    if (result == Type::Void || result == Type::Buffer) invalidResult = true;
+    if (result == Type::Void || (result == Type::Buffer && !directViewArm)) invalidResult = true;
     if (invalidResult) {
         reportError(e.loc, "E0432", "match expression result type must not be 'void' or 'buffer'");
+        result = Type::Error;
+    } else if (result == Type::Buffer && directViewArm) {
         result = Type::Error;
     }
     return result;
@@ -3860,16 +4041,38 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
             if (s.expr) {
-                if (s.declaredType == Type::Buffer) checkOwner(*s.expr);
-                else checkExpr(*s.expr, s.declaredType);
+                if (directView(*s.expr)) {
+                    reportError(s.expr->loc, "E0608",
+                                "view '" + s.expr->name + "' cannot be used as an owned initializer");
+                    checkExpr(*s.expr, Type::Error);
+                } else if (s.declaredType == Type::Buffer) {
+                    checkOwner(*s.expr);
+                } else {
+                    checkExpr(*s.expr, s.declaredType);
+                }
             }
             const int slots = valueSlots(s.declaredType);
             const int slot = currentLocalCount_;
             currentLocalCount_ += slots;
             s.localSlot = slot;
-            scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
+            LocalInfo info;
+            info.type = s.declaredType;
+            info.isMutable = s.isMut;
+            info.slot = slot;
+            info.mode = Mode::Value;
+            info.kind = LocalKind::Value;
+            scopes_.back()[s.name] = info;
+            PlaceInfo place;
+            place.type = s.declaredType;
+            place.isMutable = s.isMut;
+            place.kind = LocalKind::Value;
+            place.mode = Mode::Value;
+            ownerPlaces_[slot] = place;
             break;
         }
+        case Stmt::Kind::ViewDecl:
+            checkViewDecl(s, fn);
+            break;
         case Stmt::Kind::Drop:
             checkOwner(*s.expr, true);
             break;
@@ -3891,6 +4094,10 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             } else if (!s.expr) {
                 reportError(s.loc, "E0342", "function '" + fn.name + "' must return a value of type '" +
                                                  typeName(fn.returnType) + "'");
+            } else if (directView(*s.expr)) {
+                reportError(s.expr->loc, "E0604",
+                            "view '" + s.expr->name + "' cannot escape its scope");
+                checkExpr(*s.expr, Type::Error);
             } else if (fn.returnType == Type::Buffer) {
                 checkOwner(*s.expr);
             } else {
@@ -3971,6 +4178,8 @@ void Sema::checkFunction(Function& fn) {
     scopes_.clear();
     scopes_.emplace_back();
     moveSlots_.clear();
+    ownerPlaces_.clear();
+    viewSlots_.clear();
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
@@ -4079,12 +4288,26 @@ void Sema::checkFunction(Function& fn) {
         const int slot = currentLocalCount_;
         currentLocalCount_ += slots;
         p.slot = slot;
-        scopes_.back()[p.name] = LocalInfo{p.type, p.isMut || p.mode == Mode::Ref, slot, p.mode};
+        const bool mutableBinding = p.isMut || p.mode == Mode::Ref;
+        const LocalKind kind = p.mode == Mode::Value ? LocalKind::OwnedParam : LocalKind::BorrowedParam;
+        LocalInfo info;
+        info.type = p.type;
+        info.isMutable = mutableBinding;
+        info.slot = slot;
+        info.mode = p.mode;
+        info.kind = kind;
+        scopes_.back()[p.name] = info;
+        PlaceInfo place;
+        place.type = p.type;
+        place.isMutable = mutableBinding;
+        place.kind = kind;
+        place.mode = p.mode;
+        ownerPlaces_[slot] = place;
     }
 
     if (fn.body) checkStmt(*fn.body, fn);
     fn.localCount = currentLocalCount_;
-    if (!moveSlots_.empty()) checkOwnership(fn);
+    if (!moveSlots_.empty() || !viewSlots_.empty()) checkOwnership(fn);
 
     if (!fn.isExternal() && fn.returnType != Type::Void && fn.returnType != Type::Error) {
         if (!fn.body || !alwaysReturns(*fn.body)) {

@@ -590,7 +590,8 @@ void Parser::parseParameterList(Function& fn) {
             p.isMut = match(TokenKind::Mut);
             p.mode = parseMode();
             if (p.mode != Mode::Value && (p.isMut || match(TokenKind::Mut))) {
-                diags_.error(p.loc, "E0611", "'mut' is only valid on by-value parameters");
+                diags_.error(p.loc, "E0611",
+                             "'mut' is only valid on by-value parameters and cannot be combined with view declarations");
             }
             p.type = parseType();
             const Token pn = expect(TokenKind::Identifier, "parameter name");
@@ -675,6 +676,25 @@ std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
     expect(TokenKind::Eq, "'=' in variable declaration");
     s->expr = parseExpr();
     expect(TokenKind::Semicolon, "';' after variable declaration");
+    return s;
+}
+
+std::unique_ptr<Stmt> Parser::parseViewDecl(Mode mode) {
+    const SourceLoc loc = pos_ > 0 ? tokens_[pos_ - 1].loc : peek().loc;
+    auto s = makeStmt(Stmt::Kind::ViewDecl, loc);
+    s->mode = mode;
+    s->isMut = mode == Mode::Ref;
+    if (at(TokenKind::Mut)) {
+        const Token tok = advance();
+        errorAt(tok, "E0611",
+                "'mut' cannot be combined with 'in' or 'ref' view declarations");
+    }
+    s->declaredType = parseType();
+    const Token n = expect(TokenKind::Identifier, "view name");
+    s->name = n.kind == TokenKind::Identifier ? n.text : "<error>";
+    expect(TokenKind::Eq, "'=' in view declaration");
+    s->expr = parseExpr();
+    expect(TokenKind::Semicolon, "';' after view declaration");
     return s;
 }
 
@@ -915,7 +935,18 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         }
         return s;
     }
+    if (at(TokenKind::In) || at(TokenKind::Ref)) {
+        const Token modeTok = advance();
+        return parseViewDecl(modeTok.kind == TokenKind::In ? Mode::In : Mode::Ref);
+    }
     if (at(TokenKind::Mut)) {
+        if (peek(1).kind == TokenKind::In || peek(1).kind == TokenKind::Ref) {
+            const Token tok = advance();
+            errorAt(tok, "E0611",
+                    "'mut' cannot be combined with 'in' or 'ref' view declarations");
+            const Token modeTok = advance();
+            return parseViewDecl(modeTok.kind == TokenKind::In ? Mode::In : Mode::Ref);
+        }
         advance();
         return parseVarDecl(true);
     }
