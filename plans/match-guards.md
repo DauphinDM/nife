@@ -1,5 +1,7 @@
 # Match Guards
 
+Status: implemented and verified on `dev/match-guards` (WP1 `3051653`, WP2 `113e943`, WP3 `5372dc7`, WP4 `54690e2`, docs `3561512`, review fixes `0bfd45b`); focused Linux/Wine suites pass and full CTest is 23/23 after rebuilding all targets; ready for merge into `development`.
+
 ## Goal
 
 Implement guarded `match` arms for both statement and expression matches, tracked by GitHub issue #4. A guard follows the arm pattern list and precedes `=>`, for example `Result.Ok(n, text) if n > 0 => ...`. The scrutinee is still evaluated once; a guard runs only after its pattern matches and its bindings are available, must produce `bool`, and on failure continues to the next arm in source order. Guarded patterns do not establish exhaustiveness. This work replaces the M3.3 deferred-guard diagnostic with working syntax, semantics, ownership/view analysis, code generation, diagnostics, tests, and documentation.
