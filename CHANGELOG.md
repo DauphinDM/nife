@@ -12,6 +12,15 @@ extracted by `packaging/release_notes.py`.
   declarations for free functions, methods, and builtins while preserving
   explicit mismatch `E0360` and borrow diagnostics; new `ownership_unit` CTest
   target.
+- Memory-model WP1.2: affine buffer ownership and flow-sensitive move
+  analysis. Internal `buffer` and `mut buffer` parameters consume and drop
+  owners; `drop x;` releases an owner early; mutable owners can be reassigned;
+  moves from outer scopes into nested scopes are allowed; branches, loops,
+  matches, ternaries, short-circuit expressions, and pending argument borrows
+  join live/moved/maybe-moved states. Adds `E0600`, `E0601`, `E0602`, `E0610`,
+  and `E0611`, retires `E0372` and `E0374`, and narrows `E0370` to native
+  `extern` buffer parameters. Buffer representation, `Buffer.New` zero-fill,
+  `Buffer.Drop`, and the internal ABI are unchanged.
 - Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
   postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
   native `macos-arm64` later).
@@ -100,6 +109,12 @@ extracted by `packaging/release_notes.py`.
 - Added `ownership_unit`, `vector_call_fold.nife`, `str_equal_masks.nife`, and
   `check_vector_call_fallback` opcode probes for vector fallback/trap parity
   and string-fact clearing.
+- Ownership coverage for WP1.2: expanded `ownership_unit` and added
+  `ownership_flow.nife`/`ownership_transfer.nife` plus 17 `ownership_*`
+  compile-fail cases covering owned/`mut` parameters, `drop`, reassignment,
+  nested-scope moves, branch/loop/match/short-circuit joins, pending argument
+  borrows, and the updated diagnostics; `tests/apps/ownership.nife` adds
+  `bounds-reassign`, `bounds-drop`, `bounds-alias`, and `bounds-loop` checks.
 - Generics G1/G2 coverage (`b419d66` G2c): new `generics_unit` CTest target;
   7 positive `generics_*.nife` cases including expanded `generics_enums.nife`
   for `Option`/`Result`/tagged/unit/nested/container payload enums; 76
