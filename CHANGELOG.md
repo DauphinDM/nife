@@ -120,11 +120,11 @@ extracted by `packaging/release_notes.py`.
 
 - Local view coverage (`6859834`): new `view_unit` CTest target (now 22
   default targets: 12 C++ unit and 10 Python-driven), five positive
-  `memory_view_*` cases, 44 `memory_view_*` compile-fail fixtures, and
+  `memory_view_*` cases, 47 `memory_view_*` compile-fail fixtures, and
   `tests/apps/memory_views.nife` with `bounds-view-read`/`bounds-view-write`
   status-101 exact-stderr checks. Verified on Linux and Windows/Wine (native
   Windows execution remains unverified): 12/12 C++ unit targets, filtered
-  `run_tests.py --filter memory_view` 116 checks with `--no-windows` and 121
+  `run_tests.py --filter memory_view` 122 checks with `--no-windows` and 127
   with `--require-windows` (`windows_runtime=yes`), `applications.py
   --require-windows` Linux+Windows pass, and `libraries.py --no-windows` all
   44 libraries pass.

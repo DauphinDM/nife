@@ -1,6 +1,6 @@
 # Wave 2 local views implementation plan
 
-Status: proposed for execution on `dev/memory-views` at `191dd0e` (Wave 1 ownership, G2 generics, and WebFrame phase 1 are landed).
+Status: implemented and verified on `dev/memory-views` (WP2.1 `067389c`, WP2.2a `04e282f`, WP2.2b `6859834`, docs `ae17ee1`, review fixes `5a72ea1`); full integrated CTest 22/22 and `memory_view --require-windows` 127/0 pass; ready for merge into `development`.
 Scope: Wave 2 whole-object local views for `buffer` and value structs only. Byte slices (`slice`, range syntax, slice parameters/builtins, Gate 2B) are **not authorized** by this plan and must not be implemented from it.
 
 ## Goal and done criteria
