@@ -113,7 +113,7 @@ extracted by `packaging/release_notes.py`.
   applications and libraries passed Linux and Windows/Wine. Clean integrated
   Release at `09c045e` passed 20/21 default CTest targets with Wine disabled
   (`integration` 630 checks), and `struct_interop` passed separately with
-  Wine. Final frontend review is pending.
+  Wine.
 
 ## [0.8.1] - 2026-12-20
 

@@ -7,7 +7,7 @@ Add compile-time generic declarations for functions and value structs, with expl
 The milestone is staged:
 
 1. **G1 (generic functions, value structs, and methods on generic structs) — landed with tests.** This stage did not depend on M3.3. It adds generic declarations, type substitution, inference, instantiation caching, collision-free internal names, cycle and non-termination diagnostics, generic-owner method instantiation, and C ABI rejection (`E0501`–`E0508`). Commits: `6814c0f`, `ef62ae5`, `6324667`, `87e36de`, `5738222`, `4d6b672`, `44306ae`.
-2. **G2 (generic enums).** G2 was gated on M3.3 payload enums and binding patterns landing first. It extends the same template store, substitution, inference, cache, and cycle checks to payload-carrying enums such as `Option<T>` and `Result<T, E>`, reusing M3.3's concrete enum layout and match lowering. Status: **G2 landed and tested.** G2a landed at `58c724b` (generic payload-enum templates, substitution, explicit/inferred construction, scrutinee-driven `match` binding resolution, and removal of the interim generic-enum guard); **WP-G2b codegen/ABI audit complete with no codegen changes**; **WP-G2c tests landed at `b419d66`**; G2c verification passed targeted `--require-windows` runs and the integrated Release check, with the final frontend review still pending.
+2. **G2 (generic enums).** G2 was gated on M3.3 payload enums and binding patterns landing first. It extends the same template store, substitution, inference, cache, and cycle checks to payload-carrying enums such as `Option<T>` and `Result<T, E>`, reusing M3.3's concrete enum layout and match lowering. Status: **G2 landed and tested.** G2a landed at `58c724b` (generic payload-enum templates, substitution, explicit/inferred construction, scrutinee-driven `match` binding resolution, and removal of the interim generic-enum guard); **WP-G2b codegen/ABI audit complete with no codegen changes**; **WP-G2c tests landed at `b419d66`**; G2c verification passed targeted `--require-windows` runs and the integrated Release check.
 3. **Documentation and example — landed and synced.** Add one example using `Box<T>`, `Pair<A, B>`, generic functions, and methods on generic structs; `examples/generics.nife` and its CMake target/check are in place, and this documentation sync updates README, library/source/test/example references, roadmap plans, this plan, and the Unreleased changelog. Do not pretend a general `Stack<T>` exists yet: a reusable stack needs owned buffer fields, arrays or slices, and drop/ownership rules, none of which exist in the current language.
 
 No third-party dependency and no IR are introduced. The generic implementation is a frontend pass plus small AST/parser/sema changes. G1 codegen only needed the generic-`Main` entry-point exclusion in `87e36de`; WP-G2b's audit found no G2-specific codegen/ABI changes needed because all concrete clones use existing concrete paths.
@@ -217,7 +217,7 @@ Owned files: `README.md`, `lib/README.md`, `tests/README.md`, `src/README.md`, `
 - Update test tables/counts and the example list only with observed results from the integrated run. Update language-completeness/rust-parity status to say generics G1 and G2 are supported only when the corresponding tests passed on both targets; leave future owning/generic-container work in the roadmap.
 - Mention that existing user-visible struct/enum/function syntax and non-generic ABI remain unchanged.
 
-### Wave 7 — verification and review (verification passed; final frontend review pending)
+### Wave 7 — verification and review
 
 **WP-V1: Integrated verification — completed at `09c045e`** — specialist: `orchestra-verifier`; no file ownership.
 
@@ -226,6 +226,10 @@ Run the commands below after all code/tests/docs are integrated, record exact ou
 **WP-R1: Integrated review** — specialist: `orchestra-reviewer`; no file ownership.
 
 Review the full integrated diff for type-substitution bugs, cache/state leaks, recursive instantiation holes, template leakage into codegen/ABI/export paths, diagnostic/regression risks, and missing tests. Return findings with file/line evidence for the conductor to assign to the owning package. Re-run affected checks after fixes; only then close the milestone.
+
+Frontend review identified cross-kind deferred layouts, import ambiguity, and
+misplaced variant type arguments; the follow-up plan in
+[generics-review.md](generics-review.md) covers those findings.
 
 ## Verification commands
 
@@ -248,7 +252,7 @@ Run the generated Linux example directly and the Windows example through Wine as
 ctest --test-dir build --output-on-failure
 ```
 
-WP-G2c verification passed with `--require-windows`: `run_tests.py --filter generic --require-windows` reported 189 checks, `--filter payload` 103, and `--filter enum` 223; `tests/applications.py --require-windows` and `tests/libraries.py --require-windows` passed Linux and Windows/Wine. The clean integrated Release build at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks), and `struct_interop` passed separately with Wine. The final frontend review remains pending. When Wine or MinGW is unavailable, use `--no-windows` only for local compile checks and record Windows/Wine execution as unverified; do not claim both-target completion.
+WP-G2c verification passed with `--require-windows`: `run_tests.py --filter generic --require-windows` reported 189 checks, `--filter payload` 103, and `--filter enum` 223; `tests/applications.py --require-windows` and `tests/libraries.py --require-windows` passed Linux and Windows/Wine. The clean integrated Release build at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks), and `struct_interop` passed separately with Wine. When Wine or MinGW is unavailable, use `--no-windows` only for local compile checks and record Windows/Wine execution as unverified; do not claim both-target completion.
 
 ## Acceptance criteria
 
@@ -261,7 +265,7 @@ WP-G2c verification passed with `--require-windows`: `run_tests.py --filter gene
 7. **C boundaries are safe.** Generic `export`/`extern` declarations and generic-derived values in export/extern signatures fail with `E0507`; generic instances remain internal to shared wrappers, with only explicit non-generic wrappers in ELF `.dynsym`/PE `.edata`. Generic `Main` is never selected. `--shared` behavior and imports remain intact.
 8. **Tests cover both targets and all diagnostics.** Unit tests, 7 positive `generics_*` cases (including the expanded `generics_enums.nife`), 76 compile-fail `generic_*` cases (including 28 `generic_enum_*`), multi-file application checks (including the shared `Option`/`Result` wrapper), shared-wrapper symbol checks, and the example compile/run pass cover G1 and G2. Every code in the diagnostic table has a compile-fail or unit test; no test expects an interim generic-enum rejection.
 9. **No unsupported claim.** Documentation states that generic buffers/owned fields and a real `Stack<T>` are deferred to the owned-fields/array/drop milestone, generic payload enums reuse M3.3 layout/match rules, and traits/bounds/interfaces are absent. The example uses only supported value types and compiles/runs on both targets.
-10. **Regression gate.** The clean integrated Release run at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks; 11 C++ unit targets and 10 Python-driven targets; optional opengl/vulkan remain separate), and `struct_interop` passed separately with Wine. The focused Python suites pass with `--require-windows`, and the final frontend review remains pending before closing the milestone.
+10. **Regression gate.** The clean integrated Release run at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks; 11 C++ unit targets and 10 Python-driven targets; optional opengl/vulkan remain separate), and `struct_interop` passed separately with Wine. The focused Python suites pass with `--require-windows`.
 
 ## Assumptions and risks
 

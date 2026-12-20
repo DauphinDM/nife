@@ -52,7 +52,7 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 
 The runners put build products in temporary directories. They do not modify source files. The default CTest set has 21 targets (11 C++ unit targets and ten Python-driven targets), plus the optional `opengl` and `vulkan` tests. The unit targets are `binary_emitters`, `elf_imports`, `pe_imports`, `shared_emitters`, `struct_layout`, `struct_abi_unit`, `method_unit`, `enum_match_unit`, `payload_enum_unit`, `ownership_unit`, and `generics_unit`; the Python-driven targets are `integration`, `applications`, `library_driver`, `libraries`, `window`, `engine`, `struct_interop`, `webframe_pack`, `webframe_abi`, and `webframe`.
 
-Current verification: focused G2c runs with `--require-windows` passed `generic` (189 checks), `payload` (103), and `enum` (223), and `tests/applications.py` and `tests/libraries.py` passed Linux and Windows/Wine. The clean integrated Release build at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks), and `struct_interop` passed separately with Wine. The final frontend review is pending. Windows runtime checks use Wine on Linux; native Windows execution has not been verified.
+Current verification: focused G2c runs with `--require-windows` passed `generic` (189 checks), `payload` (103), and `enum` (223), and `tests/applications.py` and `tests/libraries.py` passed Linux and Windows/Wine. The clean integrated Release build at `09c045e` passed 20/21 default CTest targets with Wine disabled (`integration` 630 checks), and `struct_interop` passed separately with Wine. Windows runtime checks use Wine on Linux; native Windows execution has not been verified.
 
 ## Benchmarks
 
