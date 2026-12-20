@@ -1,0 +1,94 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+private i32 Seven(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, i32 g) {
+    i32 p = a * 2 + b;
+    i32 q = c + d;
+    i32 r = e * 3 + f;
+    if (g < 0) { return p + q + r + g; }
+    return p + q * 2 + r + g + a + d;
+}
+
+private i64 Wide(i64 x, i64 y) {
+    i64 t = x + y;
+    i64 u = t * 2 + x;
+    if (x < 0) { return t + u; }
+    return u - y + t;
+}
+
+private i32 Early(i32 n) {
+    i32 base = n * 3;
+    if (n == 0) { return base + 7; }
+    i32 other = base + n;
+    if (n == 1) { return other + 11; }
+    mut i32 acc = base;
+    acc += other;
+    return acc + n;
+}
+
+private i32 MixArgs(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, i32 g) =>
+    Seven(a + 1, b + 2, c + 3, d + 4, e + 5, f + 6, g + 7) + a + b + c + d + e + f + g;
+
+private i32 Tick(ref i32 counter, i32 delta) {
+    counter += delta;
+    return counter;
+}
+
+private i32 EvalOrder(ref i32 counter, i32 a, i32 b) {
+    i32 first = Tick(ref counter, a);
+    i32 second = first * 2 + Tick(ref counter, b);
+    i32 third = second + first + Tick(ref counter, a);
+    return first + second * 2 + third;
+}
+
+private i64 WrapImmediate(i32 x) {
+    i32 down = x - 2;
+    i32 up = x + 2;
+    if (x == 0) { return (down as i64) * 100 + (up as i64); }
+    return (down as i64) + (up as i64);
+}
+
+private i32 FloatParams(f64 x, f64 y) {
+    f64 sum = x + y;
+    f64 prod = x * y;
+    f64 diff = sum - prod;
+    if (sum != 4.0 || prod != 3.75 || diff != 0.25) { return 1; }
+    return 0;
+}
+
+private i32 BufferUse(in buffer data, i32 index, ref i32 counter) {
+    i32 first = Buffer.ReadByte(in data, index);
+    i32 mark = Tick(ref counter, first);
+    i32 second = data[index + 1];
+    if (mark < first) { return -1; }
+    return first * 10 + second + mark - first;
+}
+
+private i32 EarlyLocal(i32 seed) {
+    mut i32 x = seed + 1;
+    if (seed < 0) { return x + 5; }
+    x += seed * 2;
+    if (seed == 0) { return x + 9; }
+    return x * 2 - seed;
+}
+
+public i32 Main() {
+    if (Seven(1, 2, 3, 4, 5, 6, 7) != 51) { return 1; }
+    if (Seven(1, 2, 3, 4, 5, 6, -2) != 30) { return 2; }
+    if (Wide(5, 7) != 34) { return 3; }
+    if (Wide(-5, 7) != 1) { return 4; }
+    if (Early(0) != 7 || Early(1) != 15 || Early(2) != 16) { return 5; }
+    if (MixArgs(1, 2, 3, 4, 5, 6, 7) != 130) { return 6; }
+    mut i32 counter = 0;
+    if (EvalOrder(ref counter, 3, 4) != 55 || counter != 10) { return 7; }
+    if (FloatParams(1.5, 2.5) != 0) { return 8; }
+    mut buffer data = Buffer.New(4);
+    data[0] = 7;
+    data[1] = 5;
+    counter = 0;
+    if (BufferUse(in data, 0, ref counter) != 75 || counter != 7) { return 9; }
+    if (EarlyLocal(-3) != 3 || EarlyLocal(0) != 10 || EarlyLocal(4) != 22) { return 10; }
+    if (WrapImmediate(0) != -198 || WrapImmediate(5) != 10) { return 11; }
+    return 42;
+}

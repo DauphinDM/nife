@@ -1,0 +1,67 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+private i32 Fib(i32 n) => n < 2 ? n : Fib(n - 1) + Fib(n - 2);
+
+private i32 Tick(ref i32 counter, i32 delta) {
+    counter += delta;
+    return counter;
+}
+
+private i32 Mix(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f) =>
+    a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6;
+
+private i32 Staged(ref i32 counter, i32 base) =>
+    Mix(Tick(ref counter, base), Tick(ref counter, base + 1),
+        Tick(ref counter, base + 2), Tick(ref counter, base + 3),
+        Tick(ref counter, base + 4), Tick(ref counter, base + 5));
+
+private i32 Bump(ref i32 counter, i32 delta) {
+    counter += delta;
+    return counter;
+}
+
+private i32 OwnerReturn(ref i32 counter, i32 seed) {
+    mut buffer data = Buffer.New(8);
+    data[0] = seed;
+    data[1] = seed + 1;
+    return Bump(ref counter, data[0] + data[1]);
+}
+
+private i32 Order(ref i32 counter) {
+    i32 value = Tick(ref counter, 1) - Tick(ref counter, 10) +
+        Tick(ref counter, 100) * Tick(ref counter, 1000);
+    return value;
+}
+
+private i32 EarlyLive(i32 n, ref i32 counter) {
+    if (n < 0) { return Tick(ref counter, 1); }
+    i32 pair = Tick(ref counter, n) + Tick(ref counter, n + 1);
+    if (pair > 100000) { return pair; }
+    return pair + Tick(ref counter, 2);
+}
+
+private i32 Nested(ref i32 counter, i32 x) {
+    i32 a = Tick(ref counter, x) + Tick(ref counter, x * 2);
+    i32 b = Tick(ref counter, x + 3) * Tick(ref counter, x + 4);
+    return a + b + Tick(ref counter, 1);
+}
+
+public i32 Main() {
+    if (Fib(15) != 610) { return 1; }
+    if (Fib(20) != 6765) { return 2; }
+    mut i32 counter = 0;
+    if (Staged(ref counter, 1) != 266 || counter != 21) { return 3; }
+    counter = 0;
+    if (OwnerReturn(ref counter, 5) != 11 || counter != 11) { return 4; }
+    counter = 0;
+    if (Order(ref counter) != 123311 || counter != 1111) { return 5; }
+    counter = 0;
+    if (EarlyLive(-1, ref counter) != 1 || counter != 1) { return 6; }
+    counter = 0;
+    if (EarlyLive(2, ref counter) != 14 || counter != 7) { return 7; }
+    counter = 0;
+    if (Nested(ref counter, 3) != 365 || counter != 23) { return 8; }
+    return 42;
+}
