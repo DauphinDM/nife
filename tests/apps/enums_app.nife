@@ -1,0 +1,204 @@
+using std;
+
+public enum Color { Red, Green, Blue }
+private enum Stage { First = 2, Second, Done = -1 }
+public enum Op { Normal, BoundsRead, BoundsWrite, BoundsMatch, BoundsLoop }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public Color Tint;
+
+    public i32 Sum() => X + Y + (Tint == Color.Blue ? 100 : (Tint == Color.Green ? 10 : 0));
+    public mut void Shift(i32 d) { X = X + d; Y = Y + d; }
+    public mut void Paint(Color c) { Tint = c; }
+    public Color GetTint() => Tint;
+}
+
+public struct Box {
+    public Point P;
+    public Color Top;
+
+    public i32 Score() => P.Sum() + (Top == Color.Blue ? 3 : (Top == Color.Green ? 2 : 1));
+    public mut void Repaint(Color c) {
+        P.Paint(c);
+        Top = c;
+    }
+}
+
+private Stage NextStage(Stage s) {
+    match (s) {
+        Stage.First => return Stage.Second;
+        Stage.Second => return Stage.Done;
+        Stage.Done => return Stage.First;
+    }
+}
+
+private i32 StageScore(Stage s) {
+    match (s) {
+        Stage.First => return 1;
+        Stage.Second, Stage.Done => return 2;
+    }
+}
+
+private Color Cycle(Color c) {
+    match (c) {
+        Color.Red => return Color.Green;
+        Color.Green => return Color.Blue;
+        Color.Blue => return Color.Red;
+    }
+}
+
+private i32 LoopEnums(i32 n) {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        Color c = i == 0 ? Color.Red : (i == 1 ? Color.Green : Color.Blue);
+        match (c) {
+            Color.Red => { total = total + 1; }
+            Color.Green => { total = total + 10; }
+            Color.Blue => { total = total + 100; }
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+private i32 ArmDropProbe() {
+    mut u64 ptr = 0;
+    mut i32 value = 0;
+    match (Color.Green) {
+        Color.Red => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 1;
+            ptr = Buffer.Pointer(in temp);
+            value = 1;
+        }
+        Color.Green => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 5;
+            ptr = Buffer.Pointer(in temp);
+            value = temp[0];
+        }
+        else => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 2;
+            ptr = Buffer.Pointer(in temp);
+            value = 2;
+        }
+    }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != ptr || reused[0] != 0) { return -1; }
+    return value;
+}
+
+public struct Lookup {
+    public i32 Index;
+    public Color Tint;
+
+    public i32 ReadVia(Op op, in buffer data) {
+        match (op) {
+            Op.BoundsRead => return Buffer.ReadByte(in data, Index);
+            Op.BoundsMatch => {
+                match (Tint) {
+                    Color.Red => return Buffer.ReadByte(in data, Index);
+                    Color.Green, Color.Blue => return 0;
+                }
+            }
+            Op.BoundsLoop => {
+                mut i32 total = 0;
+                mut i32 i = 0;
+                while (i < 2) {
+                    match (Tint) {
+                        Color.Red => { total = total + Buffer.ReadByte(in data, Index + i); }
+                        else => { total = total + 1; }
+                    }
+                    i = i + 1;
+                }
+                return total;
+            }
+            else => return 0;
+        }
+    }
+
+    public mut void WriteVia(Op op, ref buffer data) {
+        match (op) {
+            Op.BoundsWrite => { data[Index] = 7; }
+            else => { data[0] = 2; }
+        }
+    }
+}
+
+private i32 RunNormal() {
+    Stage s = Stage.First;
+    if (s != Stage.First || StageScore(s) != 1) { return 1; }
+    Stage next = NextStage(s);
+    if (next != Stage.Second || StageScore(next) != 2) { return 2; }
+    Stage done = NextStage(next);
+    if (done != Stage.Done || NextStage(done) != Stage.First) { return 3; }
+
+    Color c = Color.Red;
+    Color c1 = Cycle(c);
+    Color c2 = Cycle(c1);
+    Color c3 = Cycle(c2);
+    if (c1 != Color.Green || c2 != Color.Blue || c3 != Color.Red) { return 4; }
+    if (c == Color.Green || c != Color.Red) { return 5; }
+
+    Point p = Point(2, 3, Color.Red);
+    if (p.Sum() != 5 || p.GetTint() != Color.Red) { return 6; }
+    mut Point mp = Point(1, 2, Color.Green);
+    if (mp.Sum() != 13) { return 7; }
+    mp.Shift(4);
+    if (mp.X != 5 || mp.Y != 6 || mp.Sum() != 21) { return 8; }
+    mp.Paint(Color.Blue);
+    if (mp.GetTint() != Color.Blue || mp.Sum() != 111) { return 9; }
+    Point copy = mp;
+    mp.Paint(Color.Red);
+    if (copy.Tint != Color.Blue || copy.Sum() != 111 || mp.Sum() != 11) { return 10; }
+
+    mut Box box = Box(Point(1, 2, Color.Red), Color.Blue);
+    if (box.Score() != 6) { return 11; }
+    box.Repaint(Color.Green);
+    if (box.P.Tint != Color.Green || box.Top != Color.Green || box.Score() != 15) { return 12; }
+    box.P.Shift(3);
+    if (box.P.X != 4 || box.P.Y != 5 || box.Score() != 21) { return 13; }
+
+    mut i32 matched = 0;
+    match (Color.Green) {
+        Color.Red => { matched = 1; }
+        Color.Green, Color.Blue => { matched = 2; }
+    }
+    if (matched != 2) { return 14; }
+    match (Color.Blue) {
+        Color.Red => { matched = matched + 10; }
+        else => { matched = matched + 20; }
+    }
+    if (matched != 22) { return 15; }
+    match (Color.Red) {
+        Color.Red => { matched = matched + 1; }
+        else => { matched = matched + 2; }
+    }
+    if (matched != 23) { return 16; }
+
+    if (LoopEnums(4) != 211) { return 17; }
+    if (ArmDropProbe() != 5) { return 18; }
+    return 0;
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    mut buffer data = Buffer.New(4);
+    data[0] = 1;
+    data[1] = 2;
+    data[2] = 3;
+    data[3] = 4;
+    mut Lookup lookup = Lookup(9, Color.Red);
+    if (op == "bounds-read") { return lookup.ReadVia(Op.BoundsRead, in data); }
+    if (op == "bounds-write") {
+        lookup.WriteVia(Op.BoundsWrite, ref data);
+        return 0;
+    }
+    if (op == "bounds-match") { return lookup.ReadVia(Op.BoundsMatch, in data); }
+    if (op == "bounds-loop") { return lookup.ReadVia(Op.BoundsLoop, in data); }
+    return RunNormal();
+}

@@ -1,0 +1,10 @@
+// expect-error: E0423
+namespace Bad;
+public enum Color { Red, Green, Blue }
+public i32 Main() {
+    Color c = Color.Red;
+    match (c) {
+        Color.Red => return 0;
+    }
+    return 1;
+}

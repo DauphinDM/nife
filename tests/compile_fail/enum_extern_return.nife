@@ -1,0 +1,5 @@
+// expect-error: E0385
+namespace Bad;
+public enum Color { Red, Green }
+extern("libc.so.6", "msvcrt.dll") Color Get();
+public i32 Main() { return 0; }

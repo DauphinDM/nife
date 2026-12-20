@@ -1,0 +1,11 @@
+// expect-error: E0421
+namespace Bad;
+public enum Color { Red, Green }
+public enum Shape { Circle, Square }
+public i32 Main() {
+    Color c = Color.Red;
+    match (c) {
+        Shape.Circle => return 0;
+        else => return 1;
+    }
+}

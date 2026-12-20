@@ -1,0 +1,174 @@
+// expect-exit: 42
+namespace TestsEnums;
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum Code { Ok, Failed = -1, Skip = -10, Min = -2147483648, Max = 2147483647 }
+public enum Seq { Base = 5, Next, Reset = -2, AfterReset }
+private enum Hidden { H1 = 7, H2 }
+
+public struct Box {
+    public Color C;
+    public Code K;
+    public bool Flag;
+    public i32 N;
+
+    public Color Get() => C;
+    public Code GetCode() => K;
+    public i32 Tag() => N + (Flag ? 100 : 0);
+    public mut void Set(Color c, Code k, bool f, i32 n) {
+        C = c;
+        K = k;
+        Flag = f;
+        N = n;
+    }
+    public bool Is(Color c) => C == c;
+    public Color Choose(in Color a, Color b) => a == b ? C : a;
+    public mut Code BumpCode(ref Code other, Code next) {
+        Code old = other;
+        other = K;
+        K = next;
+        return old;
+    }
+    public mut Color Swap(ref Color other, Color next) {
+        Color old = other;
+        other = C;
+        C = next;
+        return old;
+    }
+}
+
+public struct PaddedEnum {
+    public bool Flag;
+    public Color C;
+}
+
+public struct MixedEnumFloat {
+    public Color C;
+    public f32 F;
+}
+
+public struct NestedBox {
+    public Box Inner;
+    public Color Top;
+    public Hidden Secret;
+}
+
+private Color Pick(Color c) {
+    if (c == Color.Red) { return Color.Green; }
+    if (c != Color.Green) { return Color.Blue; }
+    return Color.Red;
+}
+
+private Color Pass(Color c) => c;
+private Color PassIn(in Color c) => c;
+private Color ForwardIn(in Color c) => PassIn(in c);
+private void SetColor(ref Color c, Color v) { c = v; }
+private Color ForwardRef(ref Color c, Color v) {
+    SetColor(ref c, v);
+    return PassIn(in c);
+}
+private Code CycleCode(Code c) {
+    if (c == Code.Ok) { return Code.Failed; }
+    if (c == Code.Failed) { return Code.Skip; }
+    if (c == Code.Skip) { return Code.Min; }
+    if (c == Code.Min) { return Code.Max; }
+    return Code.Ok;
+}
+
+public i32 Main() {
+    Color c = Color.Red;
+    if (c != Color.Red || c == Color.Green) { return 1; }
+    if (Color.Green != Color.Green) { return 2; }
+    if (Color.Blue == Color.Red) { return 3; }
+    if (Pick(Color.Red) != Color.Green) { return 4; }
+    if (Pick(Color.Green) != Color.Red) { return 5; }
+    if (Pick(Color.Blue) != Color.Blue) { return 6; }
+
+    mut Color ternary = c == Color.Red ? Color.Green : Color.Blue;
+    if (ternary != Color.Green) { return 7; }
+    ternary = Pick(Color.Green) != Color.Blue ? Color.Blue : Color.Red;
+    if (ternary != Color.Blue) { return 8; }
+
+    if (Pass(c) != Color.Red) { return 9; }
+    if (PassIn(in c) != Color.Red) { return 10; }
+    if (ForwardIn(in c) != Color.Red) { return 11; }
+    mut Color m = Color.Red;
+    if (ForwardRef(ref m, Color.Blue) != Color.Blue || m != Color.Blue) { return 12; }
+    SetColor(ref m, Color.Green);
+    if (m != Color.Green) { return 13; }
+
+    Color local = Color.Green;
+    if (ForwardIn(in local) != Color.Green) { return 14; }
+    mut Color target = Color.Red;
+    Box box = Box(Color.Blue, Code.Skip, false, 5);
+    if (!box.Is(Color.Blue) || box.Get() != Color.Blue) { return 15; }
+    if (box.GetCode() != Code.Skip || box.Tag() != 5) { return 16; }
+    if (box.Choose(in local, Color.Green) != Color.Blue) { return 17; }
+    if (box.Choose(in local, Color.Red) != local) { return 18; }
+    mut Box mutableBox = Box(Color.Red, Code.Ok, true, 7);
+    if (mutableBox.Tag() != 107) { return 19; }
+    mutableBox.Set(Color.Green, Code.Min, false, 8);
+    if (mutableBox.C != Color.Green || mutableBox.K != Code.Min ||
+        mutableBox.Flag || mutableBox.N != 8 || mutableBox.Tag() != 8) { return 20; }
+    mutableBox.C = Color.Blue;
+    mutableBox.K = Code.Max;
+    if (mutableBox.Get() != Color.Blue || mutableBox.GetCode() != Code.Max) { return 21; }
+    Color oldColor = mutableBox.Swap(ref target, Color.Green);
+    if (oldColor != Color.Red || target != Color.Blue || mutableBox.C != Color.Green) { return 22; }
+    mut Code otherCode = Code.Skip;
+    Code returnedOld = mutableBox.BumpCode(ref otherCode, Code.Failed);
+    if (returnedOld != Code.Skip || otherCode != Code.Max || mutableBox.K != Code.Failed) { return 23; }
+    Code afterSkip = mutableBox.K;
+    mutableBox.K = Code.Ok;
+    Code returnedAgain = mutableBox.BumpCode(ref otherCode, Code.Max);
+    if (returnedAgain != Code.Max || otherCode != Code.Ok || mutableBox.K != Code.Max) { return 24; }
+    if (CycleCode(Code.Ok) != Code.Failed || CycleCode(Code.Failed) != Code.Skip ||
+        CycleCode(Code.Skip) != Code.Min || CycleCode(Code.Min) != Code.Max ||
+        CycleCode(Code.Max) != Code.Ok || afterSkip != Code.Failed) { return 25; }
+
+    if (Code.Failed != Code.Failed || Code.Failed == Code.Ok) { return 26; }
+    if (Code.Min == Code.Max || Code.Max != Code.Max) { return 27; }
+    if (Code.Skip == Code.Failed || Code.Min == Code.Skip) { return 28; }
+
+    if (Seq.Base != Seq.Base || Seq.Base == Seq.Next) { return 29; }
+    if (Seq.Next == Seq.Reset || Seq.Reset == Seq.AfterReset) { return 30; }
+    if (Seq.AfterReset == Seq.Reset || Seq.AfterReset == Seq.Next) { return 31; }
+
+    mut Box copy = mutableBox;
+    copy.C = Color.Red;
+    if (copy.C != Color.Red || mutableBox.C != Color.Green) { return 32; }
+    if (copy.K != Code.Max || mutableBox.K != Code.Max) { return 33; }
+
+    mut PaddedEnum padded = PaddedEnum(true, Color.Green);
+    if (!padded.Flag || padded.C != Color.Green) { return 34; }
+    PaddedEnum paddedCopy = padded;
+    padded.Flag = false;
+    padded.C = Color.Red;
+    if (!paddedCopy.Flag || paddedCopy.C != Color.Green) { return 35; }
+    if (padded.Flag || padded.C != Color.Red) { return 36; }
+
+    mut MixedEnumFloat mixed = MixedEnumFloat(Color.Blue, 1.5);
+    if (mixed.C != Color.Blue || mixed.F != 1.5) { return 37; }
+    mixed.C = Color.Green;
+    mixed.F = 2.5;
+    if (mixed.C != Color.Green || mixed.F != 2.5) { return 38; }
+
+    mut Hidden h = Hidden.H1;
+    if (h != Hidden.H1 || h == Hidden.H2) { return 39; }
+    Hidden h2 = Hidden.H2;
+    h = h2;
+    if (h != Hidden.H2) { return 40; }
+    mut NestedBox nested = NestedBox(Box(Color.Green, Code.Max, true, 3), Color.Blue, Hidden.H2);
+    if (nested.Inner.Get() != Color.Green || nested.Inner.GetCode() != Code.Max ||
+        nested.Top != Color.Blue || nested.Secret != Hidden.H2) { return 41; }
+    if (nested.Inner.Tag() != 103) { return 42; }
+    nested.Top = Color.Red;
+    nested.Inner.C = Color.Blue;
+    nested.Secret = Hidden.H1;
+    if (nested.Top != Color.Red || nested.Inner.Get() != Color.Blue ||
+        nested.Secret != Hidden.H1) { return 43; }
+    if (TestsEnums.Color.Red != Color.Red || TestsEnums.Seq.Next != Seq.Next) { return 44; }
+    if (TestsEnums.Hidden.H1 != Hidden.H1) { return 45; }
+    return 42;
+}

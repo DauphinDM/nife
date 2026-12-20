@@ -217,6 +217,21 @@ public struct Mem24 { public PairI64 P; public i64 T; }
 public struct PadMem24 { public bool B; public i64 X; public bool C; }
 public struct Mem32 { public PairI64 A; public PairI64 B; }
 
+public enum Kind { A = 1, B = -2, C }
+public enum Flag { Off, On }
+public struct EnumOnly { public Kind A; public Kind B; }
+public struct EnumPad8 { public bool B; public Kind K; }
+public struct EnumI32Mix { public Kind K; public i32 N; }
+public struct EnumFloatMix { public Kind K; public f32 F; }
+public struct FloatEnumMix { public f32 F; public Kind K; }
+public struct Enum12 { public Kind A; public i32 B; public Kind C; }
+public struct EnumBox16 { public Kind A; public Kind B; public f64 F; }
+public struct EnumQuad16 { public Kind A; public Kind B; public Flag C; public Flag D; }
+public struct Enum20 { public Kind K; public i32 A; public i32 B; public i32 C; public bool Flag; }
+public struct Enum24 { public Kind K; public i64 X; public i64 Y; }
+public struct EnumNested { public EnumOnly E; public i32 N; }
+public struct EnumPadNested { public bool B; public EnumOnly E; }
+
 public i32 Main() => 0;
 )";
 
@@ -277,6 +292,35 @@ public i32 Main() => 0;
     expectSysV(program, "PadMem24", 24, true, {}, 0, 0);
     expectSysV(program, "Mem32", 32, true, {}, 0, 0);
 
+    // Enum fields are 4-byte INTEGER scalars for System V classification.
+    expectSysV(program, "EnumOnly", 8, false, {abi::SysVClass::Integer}, 1, 0);
+    expectSysV(program, "EnumPad8", 8, false, {abi::SysVClass::Integer}, 1, 0);
+    expectSysV(program, "EnumI32Mix", 8, false, {abi::SysVClass::Integer}, 1, 0);
+    expectSysV(program, "EnumFloatMix", 8, false, {abi::SysVClass::Integer}, 1, 0);
+    expectSysV(program, "FloatEnumMix", 8, false, {abi::SysVClass::Integer}, 1, 0);
+    expectSysV(program, "Enum12", 12, false,
+               {abi::SysVClass::Integer, abi::SysVClass::Integer}, 2, 0);
+    expectSysV(program, "EnumBox16", 16, false,
+               {abi::SysVClass::Integer, abi::SysVClass::Sse}, 1, 1);
+    expectSysV(program, "EnumQuad16", 16, false,
+               {abi::SysVClass::Integer, abi::SysVClass::Integer}, 2, 0);
+    expectSysV(program, "Enum20", 20, true, {}, 0, 0);
+    expectSysV(program, "Enum24", 24, true, {}, 0, 0);
+    expectSysV(program, "EnumNested", 12, false,
+               {abi::SysVClass::Integer, abi::SysVClass::Integer}, 2, 0);
+    expectSysV(program, "EnumPadNested", 12, false,
+               {abi::SysVClass::Integer, abi::SysVClass::Integer}, 2, 0);
+
+    const StructDef* enumOnlyDef = structNamed(program, "EnumOnly");
+    check(enumOnlyDef != nullptr, "EnumOnly struct present");
+    if (enumOnlyDef) {
+        checkEq(enumOnlyDef->fields.size(), 2, "EnumOnly field count");
+        for (const StructField& field : enumOnlyDef->fields) {
+            check(field.type.isEnum(), "EnumOnly field resolves to enum type");
+            check(!field.type.isAggregate(), "enum field is not an aggregate");
+        }
+    }
+
     // Defensive classifier cases: unsupported field kind and non-aggregate type.
     {
         StructDef raw;
@@ -290,6 +334,27 @@ public i32 Main() => 0;
         raw.fields.push_back(field);
         const auto cls = abi::classifySysVAggregate(raw, program);
         checkSysV(cls, "RawBuffer", 8, true, {}, 0, 0, "manual unsupported field");
+
+        StructDef rawEnum;
+        rawEnum.name = "RawEnum";
+        rawEnum.size = 4;
+        rawEnum.align = 4;
+        StructField enumField;
+        enumField.name = "Value";
+        enumField.type = Type::enumType(0, "Kind");
+        enumField.offset = 0;
+        rawEnum.fields.push_back(enumField);
+        const auto enumCls = abi::classifySysVAggregate(rawEnum, program);
+        checkSysV(enumCls, "RawEnum", 4, false, {abi::SysVClass::Integer}, 1, 0,
+                  "manual enum field");
+        const auto enumWin = abi::classifyWindowsAggregate(rawEnum, program);
+        checkWindows(enumWin, "RawEnum", 4, "manual enum field");
+
+        const auto enumScalar = abi::classifySysVAggregate(Type::enumType(0, "Kind"), program);
+        checkSysV(enumScalar, "Kind", 0, true, {}, 0, 0, "enum type is not aggregate");
+        const auto enumScalarWin =
+            abi::classifyWindowsAggregate(Type::enumType(0, "Kind"), program);
+        checkWindows(enumScalarWin, "Kind", 0, "enum type is not aggregate");
 
         const auto nonAggregate = abi::classifySysVAggregate(Type::I32, program);
         checkSysV(nonAggregate, "I32", 0, true, {}, 0, 0, "non-aggregate type");
@@ -333,6 +398,18 @@ public i32 Main() => 0;
     expectWindows(program, "Mem24", 24);
     expectWindows(program, "PadMem24", 24);
     expectWindows(program, "Mem32", 32);
+    expectWindows(program, "EnumOnly", 8);
+    expectWindows(program, "EnumPad8", 8);
+    expectWindows(program, "EnumI32Mix", 8);
+    expectWindows(program, "EnumFloatMix", 8);
+    expectWindows(program, "FloatEnumMix", 8);
+    expectWindows(program, "Enum12", 12);
+    expectWindows(program, "EnumBox16", 16);
+    expectWindows(program, "EnumQuad16", 16);
+    expectWindows(program, "Enum20", 20);
+    expectWindows(program, "Enum24", 24);
+    expectWindows(program, "EnumNested", 12);
+    expectWindows(program, "EnumPadNested", 12);
 
     for (std::uint32_t size = 0; size <= 33; ++size) {
         const bool direct = size == 1 || size == 2 || size == 4 || size == 8;

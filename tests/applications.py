@@ -192,6 +192,23 @@ def check_rejections(compiler, cwd, env):
     check(private_source.name.encode() in result.stderr and b"error[E0404]" in result.stderr,
           f"E0404: private method call was accepted: {result.stderr!r}")
 
+    enum_lib = cwd / "private_enum_lib.nife"
+    enum_lib.write_text(
+        "namespace PrivateEnums;\n"
+        "private enum Hidden { Alpha = -2, Beta }\n"
+        "public i32 Visible() => 1;\n", encoding="utf-8")
+    private_enum = cwd / "private_enum_client.nife"
+    private_enum.write_text(
+        "namespace PrivateEnumClient;\n"
+        "using PrivateEnums;\n"
+        "public i32 Main() {\n"
+        "    Hidden h = Hidden.Alpha;\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", enum_lib, private_enum], cwd, env, status=1)
+    check(private_enum.name.encode() in result.stderr and b"error[E0413]" in result.stderr,
+          f"E0413: private enum use was accepted: {result.stderr!r}")
+
 
 def check_io_failures(target, cwd, env):
     def closed_stdout(exe, prefix=()):
@@ -299,6 +316,7 @@ def suite(nifec, target, cwd, env, runner):
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
+        "enums_app": [APPS / "enums_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -384,6 +402,68 @@ def suite(nifec, target, cwd, env, runner):
     exported = shared_export_names(shared_data, target)
     check(exported == {"MethodApi"},
           f"{target}: expected only MethodApi export, got {sorted(exported)}")
+
+    enums_lib = cwd / "enums_lib.nife"
+    enums_peer = cwd / "enums_peer.nife"
+    enums_client = cwd / "enums_client.nife"
+    enums_lib.write_text(
+        "namespace EnumsLib;\n"
+        "using std;\n"
+        "public enum Color { Red, Green = 5, Blue }\n"
+        "public enum Result { Ok, Failed = -1 }\n"
+        "private enum Secret { Alpha = -2, Beta }\n"
+        "public Color Next(Color c) {\n"
+        "    match (c) {\n"
+        "        Color.Red => return Color.Green;\n"
+        "        Color.Green => return Color.Blue;\n"
+        "        else => return Color.Red;\n"
+        "    }\n"
+        "}\n"
+        "public i32 ScoreSecret() {\n"
+        "    Secret s = Secret.Beta;\n"
+        "    match (s) {\n"
+        "        Secret.Alpha => return 1;\n"
+        "        Secret.Beta => return 2;\n"
+        "    }\n"
+        "}\n"
+        "public i32 SecretRoundTrip() {\n"
+        "    Secret a = Secret.Alpha;\n"
+        "    Secret b = Secret.Beta;\n"
+        "    return a == b ? 0 : 3;\n"
+        "}\n"
+        "private i32 SameNs(Color c) => c == Color.Green ? 4 : 5;\n"
+        "public i32 Adjust(Color c) {\n"
+        "    if (Next(c) == Color.Blue) { return SameNs(c) + 10; }\n"
+        "    return SameNs(c);\n"
+        "}\n", encoding="utf-8")
+    enums_peer.write_text(
+        "namespace EnumsLib;\n"
+        "public i32 PeerSecret() {\n"
+        "    Secret s = Secret.Beta;\n"
+        "    return s == Secret.Alpha ? 0 : 7;\n"
+        "}\n", encoding="utf-8")
+    enums_client.write_text(
+        "namespace EnumsClient;\n"
+        "using EnumsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Color c = EnumsLib.Color.Red;\n"
+        "    if (c != Color.Red) { return 1; }\n"
+        "    if (EnumsLib.Color.Green == EnumsLib.Color.Red) { return 2; }\n"
+        "    Color n = EnumsLib.Next(c);\n"
+        "    if (n != Color.Green) { return 3; }\n"
+        "    if (EnumsLib.Next(n) != Color.Blue) { return 4; }\n"
+        "    if (EnumsLib.Next(Color.Blue) != Color.Red) { return 5; }\n"
+        "    if (EnumsLib.ScoreSecret() != 2 || EnumsLib.SecretRoundTrip() != 3) { return 6; }\n"
+        "    if (EnumsLib.PeerSecret() != 7) { return 7; }\n"
+        "    if (EnumsLib.Adjust(Color.Green) != 14 || EnumsLib.Adjust(Color.Red) != 5) { return 8; }\n"
+        "    Result r = Result.Failed;\n"
+        "    match (r) {\n"
+        "        Result.Ok => return 9;\n"
+        "        Result.Failed => return 0;\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "enums_multi" + suffix, enums_lib, enums_peer, enums_client], cwd, env)
     check_rejections(compiler, cwd, env)
     if runner is None:
         print(f"{target}: compile checks passed, execution skipped")
@@ -404,7 +484,11 @@ def suite(nifec, target, cwd, env, runner):
     app("structs_methods_app")
     for op in ("bounds-method", "bounds-method-param", "bounds-loop-method"):
         app("structs_methods_app", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("enums_app")
+    for op in ("bounds-read", "bounds-write", "bounds-match", "bounds-loop"):
+        app("enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
     app("methods_multi")
+    app("enums_multi")
     shared_env = env.copy()
     if target == "linux-x64":
         shared_env["LD_LIBRARY_PATH"] = str(cwd) + (

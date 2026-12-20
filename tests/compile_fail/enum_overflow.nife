@@ -1,0 +1,4 @@
+// expect-error: E0414
+namespace Bad;
+public enum Color { Red = 2147483648 }
+public i32 Main() { return 0; }

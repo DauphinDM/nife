@@ -1,0 +1,4 @@
+// expect-error: E0410
+namespace std.Buffer;
+public enum New { X }
+public i32 Main() { return 0; }

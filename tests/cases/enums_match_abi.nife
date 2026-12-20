@@ -1,0 +1,588 @@
+// expect-exit: 42
+namespace TestsEnumMatchAbi;
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum State { Idle, Active = 4, Done = -1 }
+public enum Only { One = 9 }
+
+public struct EnumOnly { public Color A; public State B; }
+public struct Padded { public bool B; public Color C; }
+public struct Mixed8 { public Color C; public f32 F; }
+public struct FloatEnumMix { public f32 F; public Color C; }
+public struct Mixed12 { public Color C; public i32 N; public State S; }
+public struct Mixed16 { public Color C; public State S; public f64 F; }
+public struct EnumQuad16 { public Color A; public Color B; public State C; public State D; }
+public struct Enum24 { public Color C; public i64 X; public i64 Y; }
+public struct EnumPadded24 { public Color C; public i64 X; public bool B; }
+public struct Probe { public u64 Ptr; public i32 Value; public str Label; }
+
+private Color Flip(Color c) {
+    match (c) {
+        Color.Red => return Color.Green;
+        Color.Green => return Color.Blue;
+        Color.Blue => return Color.Red;
+    }
+}
+
+private Color Classify(Color c) {
+    match (c) {
+        Color.Red => return Color.Blue;
+        Color.Green, Color.Blue => {
+            State s = State.Active;
+            return s == State.Active ? Color.Green : Color.Red;
+        }
+    }
+}
+
+private i32 ExhaustiveAll(Color c) {
+    match (c) {
+        Color.Red => return 1;
+        Color.Green => return 2;
+        Color.Blue => return 3;
+    }
+}
+
+private i32 ExhaustiveElse(Color c) {
+    match (c) {
+        Color.Red => return 1;
+        Color.Blue => return 3;
+        else => return 10;
+    }
+}
+
+private Color AlwaysReturnsEnum(Color c) {
+    match (c) {
+        Color.Red => return Color.Green;
+        Color.Green => return Color.Blue;
+        Color.Blue => return Color.Red;
+    }
+}
+
+private Color AlwaysReturnsElseEnum(Color c) {
+    match (c) {
+        Color.Red => return Color.Blue;
+        else => return Color.Green;
+    }
+}
+
+private Only AlwaysReturnsOnly(Only o) {
+    match (o) {
+        Only.One => return Only.One;
+    }
+}
+
+private EnumQuad16 AlwaysReturnsQuad(Color c) {
+    match (c) {
+        Color.Red => return EnumQuad16(Color.Red, Color.Green, State.Idle, State.Active);
+        Color.Green => return EnumQuad16(Color.Green, Color.Blue, State.Active, State.Done);
+        Color.Blue => return EnumQuad16(Color.Blue, Color.Red, State.Done, State.Idle);
+    }
+}
+
+private Enum24 AlwaysReturns24(State s) {
+    match (s) {
+        State.Idle => return Enum24(Color.Red, 10, 21);
+        State.Active, State.Done => return Enum24(Color.Blue, 10, 21);
+    }
+}
+
+private Mixed16 AlwaysReturnsMixed16(Color c, f64 f) {
+    match (c) {
+        Color.Red => return Mixed16(Color.Red, State.Done, f + 1.0);
+        Color.Green, Color.Blue => {
+            Mixed16 value = Mixed16(c, State.Active, f);
+            return value;
+        }
+    }
+}
+
+private i32 NestedMatch(Color a, State s) {
+    match (a) {
+        Color.Red => {
+            match (s) {
+                State.Idle => return 11;
+                State.Active => return 12;
+                State.Done => return 13;
+            }
+        }
+        Color.Green, Color.Blue => {
+            match (s) {
+                State.Idle, State.Active => return 21;
+                State.Done => return 23;
+            }
+        }
+    }
+}
+
+private i32 NestedAlwaysReturns(Color a, State s) {
+    match (a) {
+        Color.Red => {
+            match (s) {
+                State.Idle => return 1;
+                else => return 2;
+            }
+        }
+        Color.Green, Color.Blue => {
+            match (s) {
+                State.Done => return 3;
+                State.Idle => return 4;
+                State.Active => return 5;
+            }
+        }
+    }
+}
+
+private Probe MakeProbe(Color c) {
+    match (c) {
+        Color.Red => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 9;
+            return Probe(Buffer.Pointer(in temp), temp[0], "red-arm");
+        }
+        Color.Green => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 8;
+            i32 value = temp[0] + 1;
+            return Probe(Buffer.Pointer(in temp), value, "green-arm");
+        }
+        Color.Blue => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 7;
+            Probe probe = Probe(Buffer.Pointer(in temp), temp[0] + 2, "blue-arm");
+            return probe;
+        }
+    }
+}
+
+private i32 DropAtArmEnd(Color c) {
+    mut u64 ptr = 0;
+    match (c) {
+        Color.Red => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 9;
+            ptr = Buffer.Pointer(in temp);
+        }
+        Color.Green => {
+            mut buffer temp = Buffer.New(64);
+            temp[1] = 8;
+            ptr = Buffer.Pointer(in temp);
+        }
+        else => {
+            mut buffer temp = Buffer.New(64);
+            temp[2] = 7;
+            ptr = Buffer.Pointer(in temp);
+        }
+    }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != ptr) { return 1; }
+    if (reused[0] != 0 || reused[1] != 0 || reused[2] != 0) { return 2; }
+    return 0;
+}
+
+private i32 LoopMatch(i32 n) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        Color c = i == 0 ? Color.Red : (i == 1 ? Color.Green : Color.Blue);
+        match (c) {
+            Color.Red => { sum = sum + 1; }
+            Color.Green => { sum = sum + 10; }
+            Color.Blue => { sum = sum + 100; }
+        }
+        i = i + 1;
+    }
+    return sum;
+}
+
+private i32 LoopBreakContinue(i32 n) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        i = i + 1;
+        Color c = i == 2 ? Color.Green : (i == 5 ? Color.Blue : Color.Red);
+        match (c) {
+            Color.Red => { continue; }
+            Color.Green => {
+                sum = sum + 100;
+                continue;
+            }
+            Color.Blue => {
+                sum = sum + 1000;
+                break;
+            }
+        }
+    }
+    return sum;
+}
+
+private i32 LoopArmBuffers(i32 n) {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    mut u64 lastPtr = 0;
+    mut buffer outer = Buffer.New(48);
+    while (i < n) {
+        i = i + 1;
+        outer[0] = i;
+        Color c = i == 2 ? Color.Green : (i == 4 ? Color.Blue : Color.Red);
+        match (c) {
+            Color.Red => {
+                mut buffer local = Buffer.New(32);
+                local[0] = 1;
+                total = total + local[0] + outer[0];
+            }
+            Color.Green => {
+                mut buffer local = Buffer.New(32);
+                local[0] = 2;
+                lastPtr = Buffer.Pointer(in local);
+                total = total + local[0];
+                continue;
+            }
+            Color.Blue => {
+                mut buffer local = Buffer.New(32);
+                local[0] = 3;
+                lastPtr = Buffer.Pointer(in local);
+                total = total + local[0];
+                break;
+            }
+        }
+    }
+    mut buffer reused = Buffer.New(32);
+    if (Buffer.Pointer(in reused) != lastPtr || reused[0] != 0) { return -1; }
+    if (outer[0] != 4) { return -2; }
+    return total + i * 100;
+}
+
+private Color Observe(ref i32 counter, i32 which) {
+    counter = counter + 1;
+    return which == 0 ? Color.Red : (which == 1 ? Color.Green : Color.Blue);
+}
+
+private i32 LazyScrutinee(ref i32 counter, i32 which) {
+    match (Observe(ref counter, which)) {
+        Color.Red => return counter * 10;
+        Color.Green => return counter * 10 + 1;
+        else => return counter * 10 + 2;
+    }
+    return 999;
+}
+
+private i32 ArmFlow(Color c) {
+    mut i32 x = 3;
+    match (c) {
+        Color.Red => { x = 8; return 10; }
+        Color.Green => { return x; }
+        Color.Blue => { x = x + 4; }
+    }
+    return x;
+}
+
+private i32 ArmFlowAfter(Color c) {
+    mut i32 x = 7;
+    match (c) {
+        Color.Red => { x = 9; }
+        Color.Green => { x = 11; }
+        else => { }
+    }
+    return x;
+}
+
+private i32 ArmIndex(Color c, in buffer data) {
+    mut i32 index = 1;
+    match (c) {
+        Color.Red => { index = 3; }
+        Color.Green => { index = 2; }
+        else => { }
+    }
+    return Buffer.ReadByte(in data, index);
+}
+
+private EnumOnly MakeEnumOnly(Color c, State s) => EnumOnly(c, s);
+private EnumOnly EchoEnumOnly(EnumOnly e) => e;
+private EnumOnly EchoEnumOnlyIn(in EnumOnly e) => e;
+private EnumOnly MutateEnumOnly(ref EnumOnly e, Color c) {
+    e.A = c;
+    return e;
+}
+private i32 ReadEnumOnly(EnumOnly e) =>
+    (e.A == Color.Green ? 1 : 0) + (e.B == State.Done ? 2 : 0);
+
+private Padded MakePadded(Color c, bool b) => Padded(b, c);
+private Padded EchoPadded(Padded p) => p;
+private Padded EchoPaddedIn(in Padded p) => p;
+private Padded MutatePadded(ref Padded p, Color c, bool b) {
+    p.C = c;
+    p.B = b;
+    return p;
+}
+private i32 ReadPadded(Padded p) => (p.B ? 100 : 0) + (p.C == Color.Green ? 1 : 2);
+
+private Mixed8 MakeMixed8(Color c, f32 f) => Mixed8(c, f);
+private i32 ReadMixed8(Mixed8 m, f32 want) =>
+    (m.C == Color.Red ? 1 : 0) + (m.F == want ? 2 : 0);
+private Mixed8 EchoMixed8In(in Mixed8 m) => m;
+private Mixed8 MutateMixed8(ref Mixed8 m, Color c, f32 f) {
+    m.C = c;
+    m.F = f;
+    return m;
+}
+
+private FloatEnumMix MakeFloatEnumMix(f32 f, Color c) => FloatEnumMix(f, c);
+private i32 ReadFloatEnumMix(FloatEnumMix m, f32 want) =>
+    (m.F == want ? 1 : 0) + (m.C == Color.Blue ? 2 : 0);
+
+private Mixed12 MakeMixed12(Color c, i32 n, State s) => Mixed12(c, n, s);
+private Mixed12 EchoMixed12(Mixed12 m) => m;
+private Mixed12 EchoMixed12In(in Mixed12 m) => m;
+private Mixed12 MutateMixed12(ref Mixed12 m, Color c) {
+    m.C = c;
+    return m;
+}
+private i32 ReadMixed12(Mixed12 m) =>
+    (m.C == Color.Red ? 1 : 0) + m.N + (m.S == State.Done ? 100 : 0);
+
+private Mixed16 MakeMixed16(Color c, State s, f64 f) => Mixed16(c, s, f);
+private Mixed16 EchoMixed16(Mixed16 m) => m;
+private Mixed16 EchoMixed16In(in Mixed16 m) => m;
+private Mixed16 MutateMixed16(ref Mixed16 m, State s, f64 f) {
+    m.S = s;
+    m.F = f;
+    return m;
+}
+private f64 ReadMixed16(Mixed16 m) =>
+    m.F + (m.C == Color.Green ? 0.5 : 0.25) + (m.S == State.Done ? 0.125 : 0.0);
+
+private EnumQuad16 MakeQuad(Color c) =>
+    EnumQuad16(c, Flip(c), c == Color.Red ? State.Idle : State.Done, State.Active);
+private EnumQuad16 EchoQuad(EnumQuad16 q) => q;
+private EnumQuad16 EchoQuadIn(in EnumQuad16 q) => q;
+private EnumQuad16 MutateQuad(ref EnumQuad16 q, Color c) {
+    q.A = c;
+    return q;
+}
+private i32 ReadQuad(EnumQuad16 q) =>
+    (q.A == Color.Red ? 1 : 0) + (q.B == Color.Green ? 10 : 0) +
+    (q.C == State.Idle ? 100 : 0) + (q.D == State.Active ? 1000 : 0);
+
+private Enum24 MakeEnum24(Color c, i64 x) => Enum24(c, x, x * 2 + 1);
+private Enum24 EchoEnum24(Enum24 e) => e;
+private Enum24 EchoEnum24In(in Enum24 e) => e;
+private Enum24 MutateEnum24(ref Enum24 e, Color c, i64 x) {
+    e.C = c;
+    e.X = x;
+    return e;
+}
+private i32 ReadEnum24(Enum24 e) =>
+    (e.C == Color.Blue ? 1 : 0) + (e.X == 10 ? 2 : 0) + (e.Y == 21 ? 4 : 0);
+
+private EnumPadded24 MakeEnumPadded24(Color c, i64 x) => EnumPadded24(c, x, c == Color.Green);
+private EnumPadded24 EchoEnumPadded24(EnumPadded24 e) => e;
+private i32 ReadEnumPadded24(EnumPadded24 e) =>
+    (e.C == Color.Green ? 1 : 0) + (e.X == 77 ? 2 : 0) + (e.B ? 4 : 0);
+
+public struct Holder {
+    public Color C;
+    public State S;
+
+    public Color GetC() => C;
+    public State GetS() => S;
+    public mut void Set(Color c, State s) { C = c; S = s; }
+    public Color FlipC() => Flip(C);
+    public EnumOnly AsOnly() => EnumOnly(C, S);
+    public Padded AsPadded() => Padded(S == State.Done, C);
+    public Mixed12 As12() => Mixed12(C, 7, S);
+    public Mixed16 As16(f64 f) => Mixed16(C, S, f);
+    public Enum24 As24(i64 x) => Enum24(C, x, x + 1);
+    public EnumQuad16 AsQuad() => EnumQuad16(C, Flip(C), S, State.Idle);
+    public i32 TakePair(EnumOnly o, Color c) =>
+        (o.A == C ? 1 : 0) + (o.B == S ? 2 : 0) + (c == Color.Green ? 4 : 0);
+    public mut i32 Bump(ref Color out, in State inS) {
+        out = Flip(C);
+        return (inS == S ? 8 : 0) + (out == Color.Green ? 16 : 0);
+    }
+}
+
+public i32 Main() {
+    if (Flip(Color.Red) != Color.Green || Flip(Color.Green) != Color.Blue ||
+        Flip(Color.Blue) != Color.Red) { return 1; }
+    if (Classify(Color.Red) != Color.Blue || Classify(Color.Green) != Color.Green ||
+        Classify(Color.Blue) != Color.Green) { return 2; }
+    if (ExhaustiveAll(Color.Red) != 1 || ExhaustiveAll(Color.Green) != 2 ||
+        ExhaustiveAll(Color.Blue) != 3) { return 3; }
+    if (ExhaustiveElse(Color.Red) != 1 || ExhaustiveElse(Color.Green) != 10 ||
+        ExhaustiveElse(Color.Blue) != 3) { return 4; }
+    if (AlwaysReturnsEnum(Color.Red) != Color.Green ||
+        AlwaysReturnsEnum(Color.Green) != Color.Blue ||
+        AlwaysReturnsEnum(Color.Blue) != Color.Red) { return 5; }
+    if (AlwaysReturnsElseEnum(Color.Red) != Color.Blue ||
+        AlwaysReturnsElseEnum(Color.Green) != Color.Green) { return 6; }
+    if (AlwaysReturnsOnly(Only.One) != Only.One) { return 7; }
+    if (NestedMatch(Color.Red, State.Idle) != 11 || NestedMatch(Color.Red, State.Done) != 13 ||
+        NestedMatch(Color.Green, State.Active) != 21 ||
+        NestedMatch(Color.Blue, State.Done) != 23) { return 8; }
+    if (NestedAlwaysReturns(Color.Red, State.Done) != 2 ||
+        NestedAlwaysReturns(Color.Green, State.Done) != 3) { return 9; }
+
+    EnumQuad16 quad = AlwaysReturnsQuad(Color.Red);
+    if (quad.A != Color.Red || quad.B != Color.Green || quad.C != State.Idle ||
+        quad.D != State.Active || ReadQuad(quad) != 1111) { return 10; }
+    EnumQuad16 quadG = AlwaysReturnsQuad(Color.Green);
+    if (quadG.A != Color.Green || quadG.B != Color.Blue ||
+        quadG.C != State.Active || quadG.D != State.Done) { return 11; }
+    EnumQuad16 quadB = AlwaysReturnsQuad(Color.Blue);
+    if (quadB.A != Color.Blue || quadB.B != Color.Red ||
+        quadB.C != State.Done || quadB.D != State.Idle) { return 12; }
+
+    Enum24 ret24 = AlwaysReturns24(State.Idle);
+    if (ret24.C != Color.Red || ret24.X != 10 || ret24.Y != 21) { return 13; }
+    Enum24 ret24b = AlwaysReturns24(State.Done);
+    if (ret24b.C != Color.Blue || ReadEnum24(ret24b) != 7) { return 14; }
+    Mixed16 retM16 = AlwaysReturnsMixed16(Color.Red, 2.0);
+    if (retM16.C != Color.Red || retM16.S != State.Done || retM16.F != 3.0 ||
+        ReadMixed16(retM16) != 3.0 + 0.25 + 0.125) { return 15; }
+    Mixed16 retM16b = AlwaysReturnsMixed16(Color.Blue, 2.0);
+    if (retM16b.C != Color.Blue || retM16b.S != State.Active || retM16b.F != 2.0) { return 16; }
+
+    Probe probe = MakeProbe(Color.Red);
+    if (probe.Value != 9 || probe.Ptr == 0 || probe.Label != "red-arm") { return 17; }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != probe.Ptr || reused[0] != 0) { return 18; }
+    reused[0] = 77;
+    if (probe.Label != "red-arm" || Buffer.Length(in reused) != 64) { return 19; }
+    Probe probeG = MakeProbe(Color.Green);
+    if (probeG.Value != 9 || probeG.Ptr == 0 || probeG.Label != "green-arm") { return 20; }
+    Probe probeB = MakeProbe(Color.Blue);
+    if (probeB.Value != 9 || probeB.Ptr == 0 || probeB.Label != "blue-arm") { return 21; }
+    if (DropAtArmEnd(Color.Red) != 0 || DropAtArmEnd(Color.Green) != 0 ||
+        DropAtArmEnd(Color.Blue) != 0) { return 22; }
+
+    if (LoopMatch(4) != 211) { return 23; }
+    if (LoopBreakContinue(8) != 1100) { return 24; }
+    if (LoopArmBuffers(5) != 411) { return 25; }
+
+    mut i32 counter = 0;
+    if (LazyScrutinee(ref counter, 0) != 10 || counter != 1) { return 26; }
+    if (LazyScrutinee(ref counter, 1) != 21 || counter != 2) { return 27; }
+    if (LazyScrutinee(ref counter, 2) != 32 || counter != 3) { return 28; }
+    if (ArmFlow(Color.Red) != 10 || ArmFlow(Color.Green) != 3 ||
+        ArmFlow(Color.Blue) != 7) { return 29; }
+    if (ArmFlowAfter(Color.Red) != 9 || ArmFlowAfter(Color.Green) != 11 ||
+        ArmFlowAfter(Color.Blue) != 7) { return 30; }
+    mut buffer data = Buffer.New(4);
+    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40;
+    if (ArmIndex(Color.Red, in data) != 40 || ArmIndex(Color.Green, in data) != 30 ||
+        ArmIndex(Color.Blue, in data) != 20) { return 31; }
+
+    mut EnumOnly eo = MakeEnumOnly(Color.Green, State.Done);
+    if (eo.A != Color.Green || eo.B != State.Done || ReadEnumOnly(eo) != 3) { return 32; }
+    EnumOnly eoIn = EchoEnumOnlyIn(in eo);
+    if (eoIn.A != Color.Green || eoIn.B != State.Done) { return 33; }
+    EnumOnly eoEcho = EchoEnumOnly(eo);
+    if (eoEcho.A != Color.Green || eoEcho.B != State.Done) { return 34; }
+    EnumOnly eoMut = MutateEnumOnly(ref eo, Color.Red);
+    if (eo.A != Color.Red || eoMut.A != Color.Red || eo.B != State.Done ||
+        ReadEnumOnly(eo) != 2) { return 35; }
+
+    mut Padded padded = MakePadded(Color.Green, true);
+    if (padded.C != Color.Green || !padded.B || ReadPadded(padded) != 101) { return 36; }
+    Padded paddedIn = EchoPaddedIn(in padded);
+    Padded paddedVal = EchoPadded(padded);
+    if (paddedIn.C != Color.Green || !paddedIn.B || paddedVal.C != Color.Green ||
+        !paddedVal.B) { return 37; }
+    Padded paddedMut = MutatePadded(ref padded, Color.Red, false);
+    if (padded.C != Color.Red || padded.B || paddedMut.C != Color.Red ||
+        paddedMut.B || ReadPadded(padded) != 2) { return 38; }
+
+    mut Mixed8 m8 = MakeMixed8(Color.Red, 1.5);
+    if (m8.C != Color.Red || ReadMixed8(m8, 1.5) != 3) { return 39; }
+    Mixed8 m8In = EchoMixed8In(in m8);
+    if (m8In.C != Color.Red || m8In.F != 1.5) { return 40; }
+    Mixed8 m8Mut = MutateMixed8(ref m8, Color.Blue, 2.5);
+    if (m8.C != Color.Blue || m8.F != 2.5 || m8Mut.C != Color.Blue ||
+        m8Mut.F != 2.5 || ReadMixed8(m8, 2.5) != 2) { return 41; }
+
+    FloatEnumMix fem = MakeFloatEnumMix(2.5, Color.Blue);
+    if (fem.F != 2.5 || fem.C != Color.Blue || ReadFloatEnumMix(fem, 2.5) != 3) { return 42; }
+
+    mut Mixed12 m12 = MakeMixed12(Color.Red, 7, State.Done);
+    if (m12.C != Color.Red || m12.N != 7 || m12.S != State.Done ||
+        ReadMixed12(m12) != 108) { return 43; }
+    Mixed12 m12In = EchoMixed12In(in m12);
+    Mixed12 m12Val = EchoMixed12(m12);
+    if (m12In.C != Color.Red || m12In.N != 7 || m12In.S != State.Done ||
+        m12Val.C != Color.Red || m12Val.N != 7 || m12Val.S != State.Done) { return 44; }
+    Mixed12 m12Mut = MutateMixed12(ref m12, Color.Blue);
+    if (m12.C != Color.Blue || m12Mut.C != Color.Blue ||
+        ReadMixed12(m12) != 107) { return 45; }
+
+    mut Mixed16 m16 = MakeMixed16(Color.Green, State.Done, 1.5);
+    if (m16.C != Color.Green || m16.S != State.Done || m16.F != 1.5 ||
+        ReadMixed16(m16) != 2.125) { return 46; }
+    Mixed16 m16In = EchoMixed16In(in m16);
+    Mixed16 m16Val = EchoMixed16(m16);
+    if (m16In.C != Color.Green || m16In.F != 1.5 || m16Val.C != Color.Green ||
+        m16Val.F != 1.5) { return 47; }
+    Mixed16 m16Mut = MutateMixed16(ref m16, State.Idle, 3.25);
+    if (m16.S != State.Idle || m16.F != 3.25 || m16Mut.S != State.Idle ||
+        m16Mut.F != 3.25 || ReadMixed16(m16) != 3.75) { return 48; }
+
+    mut EnumQuad16 q = MakeQuad(Color.Red);
+    if (ReadQuad(q) != 1111) { return 49; }
+    EnumQuad16 qIn = EchoQuadIn(in q);
+    EnumQuad16 qVal = EchoQuad(q);
+    if (qIn.A != Color.Red || qIn.B != Color.Green || qVal.A != Color.Red ||
+        qVal.B != Color.Green) { return 50; }
+    EnumQuad16 qMut = MutateQuad(ref q, Color.Blue);
+    if (q.A != Color.Blue || qMut.A != Color.Blue || ReadQuad(q) != 1110) { return 51; }
+    EnumQuad16 qG = MakeQuad(Color.Green);
+    if (qG.A != Color.Green || qG.B != Color.Blue || qG.C != State.Done ||
+        qG.D != State.Active) { return 52; }
+
+    mut Enum24 e24 = MakeEnum24(Color.Blue, 10);
+    if (e24.C != Color.Blue || ReadEnum24(e24) != 7) { return 53; }
+    Enum24 e24In = EchoEnum24In(in e24);
+    Enum24 e24Val = EchoEnum24(e24);
+    if (e24In.C != Color.Blue || e24In.X != 10 || e24In.Y != 21 ||
+        e24Val.C != Color.Blue || e24Val.X != 10 || e24Val.Y != 21) { return 54; }
+    Enum24 e24Mut = MutateEnum24(ref e24, Color.Red, 10);
+    if (e24.C != Color.Red || e24Mut.C != Color.Red || e24.X != 10 ||
+        e24.Y != 21 || ReadEnum24(e24) != 6) { return 55; }
+
+    EnumPadded24 e17 = MakeEnumPadded24(Color.Green, 77);
+    if (e17.C != Color.Green || e17.X != 77 || !e17.B || ReadEnumPadded24(e17) != 7) { return 56; }
+    EnumPadded24 e17Echo = EchoEnumPadded24(e17);
+    if (e17Echo.C != Color.Green || e17Echo.X != 77 || !e17Echo.B) { return 57; }
+    EnumPadded24 e17b = MakeEnumPadded24(Color.Red, 77);
+    if (e17b.C != Color.Red || e17b.B || ReadEnumPadded24(e17b) != 2) { return 58; }
+
+    mut Holder h = Holder(Color.Green, State.Done);
+    if (h.GetC() != Color.Green || h.GetS() != State.Done ||
+        h.FlipC() != Color.Blue) { return 59; }
+    h.Set(Color.Blue, State.Active);
+    if (h.GetC() != Color.Blue || h.GetS() != State.Active) { return 60; }
+    EnumOnly ho = h.AsOnly();
+    if (ho.A != Color.Blue || ho.B != State.Active) { return 61; }
+    Padded hp = h.AsPadded();
+    if (hp.C != Color.Blue || hp.B) { return 62; }
+    Mixed12 h12 = h.As12();
+    if (h12.C != Color.Blue || h12.N != 7 || h12.S != State.Active) { return 63; }
+    Mixed16 h16 = h.As16(4.0);
+    if (h16.C != Color.Blue || h16.S != State.Active || h16.F != 4.0) { return 64; }
+    Enum24 h24 = h.As24(5);
+    if (h24.C != Color.Blue || h24.X != 5 || h24.Y != 6) { return 65; }
+    EnumQuad16 hq = h.AsQuad();
+    if (hq.A != Color.Blue || hq.B != Color.Red || hq.C != State.Active ||
+        hq.D != State.Idle) { return 66; }
+    if (h.TakePair(EnumOnly(Color.Blue, State.Active), Color.Green) != 7) { return 67; }
+    State active = State.Active;
+    mut Color outColor = Color.Red;
+    i32 bumped = h.Bump(ref outColor, in active);
+    if (outColor != Color.Red || bumped != 8) { return 68; }
+    mut Color outBlue = Color.Red;
+    i32 bumpedBlue = h.Bump(ref outBlue, in active);
+    // Flip(Blue) = Red, inS == S gives 8, out == Green false -> 8.
+    if (outBlue != Color.Red || bumpedBlue != 8) { return 69; }
+    h.Set(Color.Red, State.Active);
+    if (h.Bump(ref outBlue, in active) != 24 || outBlue != Color.Green) { return 70; }
+    return 42;
+}

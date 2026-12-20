@@ -1,0 +1,6 @@
+// expect-error: E0391
+namespace Bad;
+public enum Color { Red, Green }
+public struct Box { public Color C; public i32 N; }
+export public Box Get() => Box(Color.Red, 1);
+public i32 Main() { return 0; }

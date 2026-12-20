@@ -1,0 +1,4 @@
+// expect-error: E0412
+namespace Bad;
+public enum Color { Red, Green }
+public i32 Main() { Color c = Color.Red; return c.Missing(); }

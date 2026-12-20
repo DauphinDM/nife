@@ -1,0 +1,8 @@
+// expect-error: E0420
+namespace Bad;
+public i32 Main() {
+    i32 x = 1;
+    match (x) {
+        else => return 0;
+    }
+}

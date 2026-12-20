@@ -1,0 +1,5 @@
+// expect-error: E0410
+namespace Bad;
+public enum Color { Red }
+private enum Color { Blue }
+public i32 Main() { return 0; }

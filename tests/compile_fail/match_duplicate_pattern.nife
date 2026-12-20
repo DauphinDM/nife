@@ -1,0 +1,11 @@
+// expect-error: E0422
+namespace Bad;
+public enum Color { Red, Green }
+public i32 Main() {
+    Color c = Color.Red;
+    match (c) {
+        Color.Red => return 0;
+        Color.Red => return 1;
+        else => return 2;
+    }
+}

@@ -1,0 +1,10 @@
+// expect-error: E0425
+namespace Bad;
+public enum Result { Ok, Err }
+public i32 Read(Result r) {
+    match (r) {
+        Result.Ok(x) => return x;
+        else => return 0;
+    }
+}
+public i32 Main() { return Read(Result.Ok); }

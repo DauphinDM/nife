@@ -1,0 +1,4 @@
+// expect-error: E0411
+namespace Bad;
+public enum Color { Red, Green, Red }
+public i32 Main() { return 0; }
