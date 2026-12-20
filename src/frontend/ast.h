@@ -354,6 +354,7 @@ struct Function {
     std::vector<TypeParam> typeParams;
     int templateOrigin = -1;
     std::vector<Type> typeArgs;
+    std::vector<Type> methodTypeArgs;
     std::string explicitLinkName;
 
     bool isExternal() const { return !linuxLibrary.empty(); }
