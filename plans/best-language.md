@@ -27,6 +27,20 @@ Every milestone updates `tests/rust_parity.py`, `tests/bench.py`, packaging chec
 - review findings fixed;
 - honest remaining-gap list.
 
+## Bare C# / NativeAOT comparison baseline (2026-12-20)
+
+"Bare C# without .NET" cannot execute directly: C# compiles to IL and needs a runtime/BCL. The closest self-contained baseline is `.NET 10.0.113` NativeAOT (`dotnet publish -c Release -r linux-x64 -p:PublishAot=true --self-contained true`), which still embeds the NativeAOT runtime, GC, and minimal BCL. Measured on the development host (AMD Ryzen 5 3600, Linux 7.2.15):
+
+| Metric (same program) | C# NativeAOT | Nife | Nife advantage |
+| --- | ---: | ---: | ---: |
+| Hello binary size | 1,274,952 B (plus 2.86 MB `.dbg` unless disabled) | 768 B static syscall-only ELF | ~1,660x smaller |
+| Hello process startup median (21 runs, includes exec) | 2.936 ms | 0.167 ms | ~17.6x faster |
+| Compile (warm NuGet cache) | 2.6–3.0 s (`dotnet publish`) | ~1 ms | >2,500x faster |
+| Cold compile (first restore) | 13.8 s | ~1 ms | >10,000x faster |
+| 10M-iteration i64 accumulator loop | 9.265 ms (1.27 MB binary) | 6.679 ms (832 B binary) | ~1.39x faster |
+
+Links: NativeAOT output is a dynamically linked PIE against `libc`/`libm`; Nife hello is statically linked with no runtime/GC. C# still wins massively on language surface and ecosystem (generics, classes/interfaces, LINQ, async, exceptions, reflection, BCL, IDE/debugger); closing that is the language roadmap, while Nife already wins deployment footprint, startup, compile time, and deterministic no-GC memory. Keep this as a scoreboard row once NativeAOT is installed; do not compare against full runtime-dependent C# for binary/startup claims.
+
 ## Execution order
 
 1. **Finish M3.3** payload enums, binding patterns, match expressions; land tests/review/docs.
