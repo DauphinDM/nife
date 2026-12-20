@@ -113,6 +113,15 @@ void expectCode(const std::string& label, const std::string& source, std::string
     check(hasCode(diags, code), label + " should report " + std::string(code));
 }
 
+void expectOne(const std::string& label, const std::string& source, std::string_view code) {
+    Diagnostics diags;
+    analyze(source, diags);
+    check(diags.errorCount() == 1 && hasCode(diags, code), label + " should report only " + std::string(code));
+    if (diags.errorCount() != 1 || !hasCode(diags, code)) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+    }
+}
+
 void expectInferredCode(const std::string& label, const std::string& source, std::string_view code) {
     Diagnostics diags;
     analyze(source, diags);
@@ -373,6 +382,147 @@ public i32 Main() {
                    "private P Make() => P(1); "
                    "public i32 Main() { mut P q = P(2); return Make().Read(q); }",
                "E0406");
+
+    Diagnostics ownersDiags;
+    Program owners = analyze(R"(
+using std;
+private buffer Forward(buffer data) => data;
+private void drop(mut i32 n) { n += 1; }
+private buffer Replace(mut buffer b) {
+    b[0] = 1;
+    b = Forward(b);
+    drop b;
+    b = Buffer.New(2);
+    return b;
+}
+public void Main() {
+    mut i32 drop = 2;
+    drop = 3;
+    drop(drop);
+    buffer a = Replace(Buffer.New(drop));
+    buffer b = Forward(a);
+    drop b;
+}
+)", ownersDiags);
+    check(!ownersDiags.hasErrors(), "owned arguments and contextual drop analyze cleanly");
+    if (!ownersDiags.hasErrors()) {
+        const auto* replace = findFree(owners, "Replace");
+        const auto* mainFn = findFree(owners, "Main");
+        check(replace && replace->params[0].isMut && replace->params[0].mode == Mode::Value,
+              "mutable owner remains a by-value parameter");
+        if (replace && replace->body->stmts.size() == 5) {
+            const auto& body = replace->body->stmts;
+            check(body[1]->expr->b->args[0]->take, "reassignment consumes owned argument on RHS");
+            check(body[2]->kind == Stmt::Kind::Drop && body[2]->expr->take, "drop consumes owner");
+            check(body[4]->expr->take, "return consumes owned parameter");
+        }
+        if (mainFn) {
+            const Expr* a = varInit(*mainFn, "a");
+            const Expr* b = varInit(*mainFn, "b");
+            check(a && !a->args[0]->take, "fresh call has no source slot to clear");
+            check(b && b->args[0]->take, "owned argument clears local slot");
+            check(findCall(*mainFn, "drop") != nullptr, "drop(identifier) remains a call");
+        }
+    }
+
+    const std::string prelude = R"(
+using std;
+public enum Side { Left, Right }
+private bool Take(buffer b) => Buffer.Length(b) > 0;
+private i32 Size(buffer b) => Buffer.Length(b);
+private void F(mut buffer b, bool p, Side side) {
+)";
+    const auto body = [&](const std::string& text) { return prelude + text + "} public void Main() {}"; };
+    expectClean("nested move then reinitialize", body("{ buffer inner = b; } b = Buffer.New(4); drop b;"));
+    expectClean("different moves on disjoint paths", body("if (p) { drop b; } else { Size(b); }"));
+    expectClean("returning branch does not join", body("if (p) { drop b; return; } drop b;"));
+    expectClean("returning match arm does not join",
+                body("match (side) { Side.Left => { drop b; return; } Side.Right => {} } drop b;"));
+    expectClean("redundant else does not join",
+                body("match (side) { Side.Left, Side.Right => {} else => drop b; } drop b;"));
+    expectClean("assignment restores maybe moved owner",
+                body("if (p) drop b; b = Buffer.New(4); b = Buffer.New(Buffer.Length(b)); drop b;"));
+    expectClean("each loop declaration is initialized",
+                body("while (p) { buffer item = Buffer.New(1); drop item; }"));
+    expectClean("all backedges reinitialize",
+                body("while (p) { drop b; b = Buffer.New(2); if (p) continue; } drop b;"));
+    expectClean("break and continue have no normal exit",
+                body("while (p) { if (p) { drop b; break; } if (p) continue; Size(b); return; }"));
+    expectClean("nested loops use their own exits",
+                body("while (p) { while (p) { drop b; break; } b = Buffer.New(1); continue; } drop b;"));
+    expectClean("short circuit guards disjoint moves", body("if (p && Take(b)) return; b = Buffer.New(2);"));
+    expectClean("owned argument after completed borrow",
+                bad + "private void F(i32 n, buffer b) {} public void Main() {"
+                      "buffer b = Buffer.New(3); F(Buffer.Length(b), b); }");
+    expectClean("mutable scalar and struct values",
+                bad + "public struct P { public i32 X; } private i32 Set(mut P p, mut i32 x) {"
+                      "x += 1; p.X = x; return p.X; } public i32 Main() => Set(P(0), 1);");
+    expectClean("generic fixed buffer parameter and mutable instance",
+                bad + "private T F<T>(mut buffer b, T x) { b[0] = 1; drop b; return x; } "
+                      "public i32 Main() { buffer b = Buffer.New(1); return F(b, 2); }");
+
+    expectOne("one branch moves", body("if (p) Size(b); Buffer.Length(b);"), "E0600");
+    expectOne("both branches move", body("if (p) Size(b); else drop b; Buffer.Length(b);"), "E0373");
+    expectOne("move after return in alternate branch",
+              body("if (p) { return; } else drop b; Size(b);"), "E0373");
+    expectOne("ambiguous drop", body("if (p) drop b; drop b;"), "E0600");
+    expectOne("indexed write after move", body("drop b; b[0] = 3;"), "E0373");
+    expectOne("borrow after inner move", body("{ buffer inner = b; } Buffer.Write32(b, 0, 3);"), "E0373");
+    expectOne("RHS sees pre-assignment state", body("drop b; b = Buffer.New(Buffer.Length(b));"), "E0373");
+    expectOne("loop may run zero times", body("while (p) { drop b; break; } drop b;"), "E0600");
+    expectOne("zero iterations do not restore moved slot",
+              body("drop b; while (p) { b = Buffer.New(2); } Size(b);"), "E0600");
+    expectOne("backedge reaches earlier move once", body("while (p) { Size(b); }"), "E0600");
+    expectOne("continue bypasses assignment",
+              body("while (p) { drop b; if (p) continue; b = Buffer.New(3); }"), "E0600");
+    expectOne("loop header observes backedge",
+              body("while (Buffer.Length(b) > 0) { b = Buffer.New(1); drop b; }"), "E0600");
+    expectOne("condition evaluated before exit", body("while (Take(b)) { return; } Size(b);"), "E0373");
+    expectOne("match joins live exits",
+              body("match (side) { Side.Left => drop b; else => {} } Size(b);"), "E0600");
+    expectOne("match expression joins argument moves",
+              body("i32 n = match (side) { Side.Left => Size(b), else => 1 }; Size(b);"), "E0600");
+    expectOne("ternary joins argument moves", body("i32 n = p ? Size(b) : 1; drop b;"), "E0600");
+    expectOne("short circuit may skip move", body("bool n = p || Take(b); drop b;"), "E0600");
+    expectOne("short circuit taken branch", body("if (p && Take(b)) drop b;"), "E0373");
+    expectOne("earlier argument already moved",
+              bad + "private void F(buffer b, i32 n) {} public void Main() {"
+                    "buffer b = Buffer.New(1); F(b, b[0]); }", "E0373");
+    expectOne("earlier argument still borrows",
+              bad + "private void F(in buffer a, buffer b) {} public void Main() {"
+                    "buffer b = Buffer.New(1); F(b, b); }", "E0363");
+    expectOne("pending index borrow prevents nested move", body("b[0] = Size(b);"), "E0363");
+    expectOne("inferred generic call consumes fixed buffer argument",
+              bad + "private T F<T>(buffer b, T x) => x; public i32 Main() {"
+                    "buffer b = Buffer.New(1); F(b, 2); return b[0]; }", "E0373");
+    expectOne("method call consumes explicit owned argument",
+              bad + "public struct P { public i32 X; public void Use(buffer b) { drop b; } } "
+                    "public void Main() { P p = P(1); buffer b = Buffer.New(1); p.Use(b); drop b; }", "E0373");
+    expectOne("immutable owner reassignment", bad + "private void F(buffer b) { b = Buffer.New(1); } "
+              "public void Main() {}", "E0320");
+    expectOne("immutable owner cannot be written", bad + "private void F(buffer b) { b[0] = 1; } "
+              "public void Main() {}", "E0362");
+    expectOne("explicit mode on owned argument", body("Size(in b);"), "E0360");
+    expectOne("borrowed argument cannot be moved", bad + "private void F(buffer b) {} "
+              "private void G(ref buffer b) { F(b); } public void Main() {}", "E0371");
+    expectOne("assignment is not a fresh owner", body("buffer c = (b = Buffer.New(3));"), "E0371");
+    expectOne("unknown drop target", body("drop missing;"), "E0321");
+    expectOne("scalar drop", body("drop p;"), "E0601");
+    expectOne("self assignment", body("b = b;"), "E0610");
+    expectOne("native owner", bad + "extern(\"libc.so.6\", \"msvcrt.dll\") void F(buffer b); "
+              "public void Main() {}", "E0370");
+    expectOne("bare buffer", body("Buffer.New(1);"), "E0376");
+    expectOne("buffer conditional", body("b = p ? Buffer.New(1) : Buffer.New(2);"), "E0375");
+    expectOne("buffer match", body("b = match (side) { else => Buffer.New(1) };"), "E0432");
+    for (const std::string mode : {"in", "ref"}) {
+        const std::string param = bad + "private void F(" + mode + " buffer b) { ";
+        expectOne("drop " + mode, param + "drop b; } public void Main() {}", "E0601");
+        expectOne("reassign " + mode, param + "b = Buffer.New(1); } public void Main() {}", "E0602");
+        for (const auto& modifiers : {"mut " + mode, mode + " mut"}) {
+            expectOne("invalid modifiers " + modifiers,
+                      bad + "private void F(" + modifiers + " buffer b) {} public void Main() {}", "E0611");
+        }
+    }
 
     if (failures != 0) {
         std::cerr << failures << " ownership unit check(s) failed\n";

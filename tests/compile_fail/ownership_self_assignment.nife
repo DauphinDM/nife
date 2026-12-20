@@ -1,0 +1,3 @@
+// expect-error: E0610
+private void Replace(mut buffer b) { b = b; }
+public void Main() {}

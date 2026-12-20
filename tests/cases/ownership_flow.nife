@@ -1,0 +1,60 @@
+// expect-exit: 42
+using std;
+
+public enum Side { Left, Right, Other }
+
+private i32 Consume(buffer data) => data[0];
+private i32 Branch(mut buffer data, bool move) {
+    if (move) { buffer inner = data; }
+    data = Buffer.New(4);
+    data[0] = 12;
+    if (move) { return Consume(data); }
+    return data[0];
+}
+private i32 Arm(mut buffer data, Side side) {
+    match (side) {
+        Side.Left => { drop data; return 1; }
+        Side.Right => { buffer inner = data; data = Buffer.New(2); data[0] = 2; }
+        else => { data[0] = 3; }
+    }
+    return Consume(data);
+}
+private i32 Loop(mut buffer data, i32 limit) {
+    mut i32 i = 0;
+    mut u64 last = 0;
+    while (i < limit) {
+        buffer local = data;
+        if (local[0] != i) return -1;
+        last = Buffer.Pointer(local);
+        i += 1;
+        if (i == limit) break;
+        data = Buffer.New(16);
+        data[0] = i;
+        if (i == 1) continue;
+        buffer reuse = Buffer.New(16);
+        if (Buffer.Pointer(reuse) == last) return -2;
+    }
+    data = Buffer.New(16);
+    if (limit > 0 && Buffer.Pointer(data) != last) return -3;
+    return i;
+}
+
+public i32 Main() {
+    mut buffer data = Buffer.New(16);
+    u64 ptr = Buffer.Pointer(data);
+    { buffer inner = data; if (Buffer.Pointer(inner) != ptr) return 1; }
+    data = Buffer.New(16);
+    if (Buffer.Pointer(data) != ptr) return 2;
+    drop data;
+    data = Buffer.New(16);
+    if (Buffer.Pointer(data) != ptr) return 3;
+    if (Loop(data, 4) != 4 || Loop(Buffer.New(16), 0) != 0) return 4;
+    if (Branch(Buffer.New(4), true) != 12 || Branch(Buffer.New(4), false) != 12) return 5;
+    if (Arm(Buffer.New(4), Side.Left) != 1 || Arm(Buffer.New(4), Side.Right) != 2 ||
+        Arm(Buffer.New(4), Side.Other) != 3) return 6;
+    data = Buffer.New(1);
+    if (Args.Count() > 0) { drop data; } else { buffer inside = data; }
+    data = Buffer.New(1);
+    data[0] = 42;
+    return Consume(data);
+}

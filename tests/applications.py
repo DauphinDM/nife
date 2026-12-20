@@ -15,6 +15,7 @@ APPS = TESTS / "apps"
 GENERICS_LIB = APPS / "generics_lib.nife"
 EXAMPLES = ROOT / "examples"
 GRAPHICS = ROOT / "lib" / "Graphics.nife"
+BYTES = ROOT / "lib" / "Bytes.nife"
 WINDOW = ROOT / "lib" / "Window.nife"
 OPENGL = ROOT / "lib" / "OpenGL.nife"
 
@@ -147,7 +148,7 @@ def check_rejections(compiler, cwd, env):
     alias = cwd / "alias"
     os.link(source, alias)
     for output in (source, alias):
-        result = run([*compiler, "-o", output, APPS / "ownership.nife", source], cwd, env, status=1)
+        result = run([*compiler, "-o", output, APPS / "ownership.nife", source, BYTES], cwd, env, status=1)
         check(b"overwrite" in result.stderr and source.read_bytes() == alias.read_bytes() == original,
               f"source alias not protected: {output}: {result.stderr!r}")
 
@@ -378,7 +379,7 @@ def suite(nifec, target, cwd, env, runner):
         "console": [APPS / "console.nife"],
         "str_compare": [APPS / "str_compare.nife"],
         "files": [APPS / "files.nife"],
-        "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
+        "ownership": [APPS / "ownership.nife", APPS / "helpers.nife", BYTES],
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
@@ -667,6 +668,8 @@ def suite(nifec, target, cwd, env, runner):
 
     app("graphics", stderr=None if runner else b"")
     app("ownership")
+    for op in ("bounds-reassign", "bounds-drop", "bounds-alias", "bounds-loop"):
+        app("ownership", op, stderr=b"buffer index out of bounds\n", status=101)
     app("structs_multi")
     app("struct_values_app")
     for op in ("bounds-param", "bounds-return", "bounds-loop"):

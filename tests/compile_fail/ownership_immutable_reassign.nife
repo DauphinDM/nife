@@ -1,0 +1,4 @@
+// expect-error: E0320
+using std;
+private void Replace(buffer b) { b = Buffer.New(1); }
+public void Main() {}

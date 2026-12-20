@@ -1,0 +1,8 @@
+// expect-error: E0363
+using std;
+private i32 Consume(buffer b) => Buffer.Length(b);
+private void Read(in buffer b, i32 size) {}
+public void Main() {
+    buffer data = Buffer.New(1);
+    Read(data, Consume(data));
+}

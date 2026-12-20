@@ -14,6 +14,7 @@ add_library(nife_core STATIC
     src/frontend/parser.cpp
     src/frontend/generics.cpp
     src/frontend/sema.cpp
+    src/frontend/ownership.cpp
     src/codegen/x64.cpp
     src/codegen/codegen.cpp
     src/codegen/float.cpp

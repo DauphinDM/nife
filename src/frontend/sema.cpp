@@ -918,6 +918,15 @@ void Sema::resolveFunctionSignatures() {
     }
 }
 
+void Sema::resolveInstanceSignature(Function& clone, const Function& tmpl) {
+    clone.returnType = resolveType(clone.returnType, clone.namespaceName, clone.usings, clone.loc);
+    for (std::size_t i = 0; i < clone.params.size(); ++i) {
+        auto& param = clone.params[i];
+        param.isMut = tmpl.params[i].isMut;
+        param.type = resolveType(param.type, clone.namespaceName, clone.usings, param.loc);
+    }
+}
+
 bool Sema::isInvalidGenericMethod(const Function& fn) const {
     return fn.isMethod && !fn.typeParams.empty();
 }
@@ -1497,10 +1506,7 @@ int Sema::instantiateFunctionTemplate(int templateIndex, const std::vector<Type>
     auto clone = cloneFunctionTemplateForInstance(tmpl, bindings, templateIndex, args, linkName, -1);
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
-    clone->returnType = resolveType(clone->returnType, clone->namespaceName, clone->usings, clone->loc);
-    for (auto& param : clone->params) {
-        param.type = resolveType(param.type, clone->namespaceName, clone->usings, param.loc);
-    }
+    resolveInstanceSignature(*clone, tmpl);
     instantiationContext_ = savedContext;
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(clone));
@@ -1593,10 +1599,7 @@ int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& method
     clone->ownerTemplateIndex = owner.templateOrigin;
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
-    clone->returnType = resolveType(clone->returnType, clone->namespaceName, clone->usings, clone->loc);
-    for (auto& param : clone->params) {
-        param.type = resolveType(param.type, clone->namespaceName, clone->usings, param.loc);
-    }
+    resolveInstanceSignature(*clone, methodTmpl);
     validateMethodClone(*clone, owner);
     instantiationContext_ = savedContext;
     const int index = static_cast<int>(program_.functions.size());
@@ -2100,23 +2103,28 @@ void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
 void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                          const std::string& callee,
                          std::unordered_map<int, Mode>& borrows) {
-    checkExpr(arg, hasParam ? paramType : Type::Error);
+    if (hasParam && paramType == Type::Buffer && paramMode == Mode::Value && arg.mode == Mode::Value) {
+        checkOwner(arg);
+    } else {
+        checkExpr(arg, hasParam ? paramType : Type::Error);
+    }
     validateArgumentMode(arg, hasParam, paramMode, callee, borrows);
 }
 
-void Sema::checkOwner(Expr& e, bool returning) {
-    if (checkExpr(e, Type::Buffer) != Type::Buffer || e.kind == Expr::Kind::Call) return;
-    if (e.kind != Expr::Kind::Var || findLocal(e.name)->mode != Mode::Value) {
-        reportError(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
-        return;
-    }
-    auto it = scopes_.back().find(e.name);
-    if (!returning && it == scopes_.back().end()) {
-        reportError(e.loc, "E0372", "cannot move a buffer from an outer scope into a nested declaration");
+void Sema::checkOwner(Expr& e, bool dropping) {
+    const Type type = checkExpr(e, dropping ? Type::Error : Type::Buffer);
+    if (type == Type::Error || (!dropping && (type != Type::Buffer || e.kind == Expr::Kind::Call))) return;
+    const auto* local = e.kind == Expr::Kind::Var ? findLocal(e.name) : nullptr;
+    if (type != Type::Buffer || !local || local->mode != Mode::Value) {
+        if (dropping) {
+            reportError(e.loc, "E0601", "only an owning buffer can be dropped");
+        } else {
+            reportError(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
+        }
         return;
     }
     e.take = true;
-    if (it != scopes_.back().end()) it->second.moved = true;
+    moveSlots_.insert(local->slot);
 }
 
 Type Sema::checkIndex(Expr& e) {
@@ -2312,10 +2320,9 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
         if (hasParam && !typeContainsTypeParam(tmpl.params[i].type)) {
             Type expected = resolveType(tmpl.params[i].type, tmpl.namespaceName, tmpl.usings,
                                         tmpl.params[i].loc);
-            checkExpr(arg, expected == Type::Error ? Type::Error : expected);
+            checkArgument(arg, true, expected, tmpl.params[i].mode, e.name, borrows);
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
-            validateArgumentMode(arg, true, tmpl.params[i].mode, e.name, borrows);
         } else {
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
@@ -3326,7 +3333,6 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = local->type;
                 e.symbol = local->slot;
                 e.indirect = local->mode != Mode::Value && actual != Type::Buffer;
-                if (local->moved) reportError(e.loc, "E0373", "use of moved buffer '" + e.name + "'");
             }
             break;
         }
@@ -3469,8 +3475,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             e.a->symbol = info.slot;
             e.a->type = info.type;
             e.a->indirect = info.mode != Mode::Value && info.type != Type::Buffer;
-            if (info.type == Type::Buffer) reportError(e.loc, "E0374", "cannot reassign a buffer");
-            if (!info.isMutable) {
+            if (info.type == Type::Buffer && info.mode != Mode::Value) {
+                reportError(e.loc, "E0602", "cannot reassign borrowed buffer '" + e.a->name + "'");
+            } else if (!info.isMutable) {
                 if (e.a->name == "this" && currentFunction_ && currentFunction_->isMethod) {
                     reportError(e.loc, "E0407", "cannot assign to the receiver in read-only method '" +
                                                     currentFunction_->name + "'");
@@ -3484,7 +3491,16 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 reportError(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
                                                                           "compound assignment requires a numeric variable");
             }
-            if (e.b) checkExpr(*e.b, info.type);
+            if (e.b && info.type == Type::Buffer && info.mode == Mode::Value &&
+                info.isMutable && e.op == TokenKind::Eq) {
+                if (e.b->kind == Expr::Kind::Var && e.b->name == e.a->name) {
+                    reportError(e.loc, "E0610", "cannot assign buffer '" + e.a->name + "' to itself");
+                } else {
+                    checkOwner(*e.b);
+                }
+            } else if (e.b) {
+                checkExpr(*e.b, info.type);
+            }
             actual = info.type;
             break;
         }
@@ -3844,7 +3860,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
             if (s.expr) {
-                if (s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
+                if (s.declaredType == Type::Buffer) checkOwner(*s.expr);
                 else checkExpr(*s.expr, s.declaredType);
             }
             const int slots = valueSlots(s.declaredType);
@@ -3854,9 +3870,12 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             scopes_.back()[s.name] = LocalInfo{s.declaredType, s.isMut, slot};
             break;
         }
+        case Stmt::Kind::Drop:
+            checkOwner(*s.expr, true);
+            break;
         case Stmt::Kind::ExprStmt: {
             const Type type = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
-            if (type == Type::Buffer) {
+            if (type == Type::Buffer && s.expr->kind != Expr::Kind::Assign) {
                 reportError(s.loc, "E0376", "cannot discard a buffer");
             } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
                 reportError(s.loc, "E0336", "cannot discard a struct");
@@ -3873,7 +3892,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 reportError(s.loc, "E0342", "function '" + fn.name + "' must return a value of type '" +
                                                  typeName(fn.returnType) + "'");
             } else if (fn.returnType == Type::Buffer) {
-                checkOwner(*s.expr, true);
+                checkOwner(*s.expr);
             } else {
                 checkExpr(*s.expr, fn.returnType);
             }
@@ -3951,6 +3970,7 @@ void Sema::checkFunction(Function& fn) {
     currentFunction_ = &fn;
     scopes_.clear();
     scopes_.emplace_back();
+    moveSlots_.clear();
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
@@ -4032,8 +4052,8 @@ void Sema::checkFunction(Function& fn) {
         if (scopes_.back().count(p.name) != 0) {
             reportError(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
-        if (p.type == Type::Buffer && p.mode == Mode::Value) {
-            reportError(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
+        if (fn.isExternal() && p.type == Type::Buffer && p.mode == Mode::Value) {
+            reportError(p.loc, "E0370", "native buffer parameters require 'in' or 'ref'");
         }
         if (fn.isExternal() && p.type.isEnum()) {
             reportError(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use enum '" +
@@ -4059,11 +4079,12 @@ void Sema::checkFunction(Function& fn) {
         const int slot = currentLocalCount_;
         currentLocalCount_ += slots;
         p.slot = slot;
-        scopes_.back()[p.name] = LocalInfo{p.type, p.mode == Mode::Ref, slot, p.mode};
+        scopes_.back()[p.name] = LocalInfo{p.type, p.isMut || p.mode == Mode::Ref, slot, p.mode};
     }
 
     if (fn.body) checkStmt(*fn.body, fn);
     fn.localCount = currentLocalCount_;
+    if (!moveSlots_.empty()) checkOwnership(fn);
 
     if (!fn.isExternal() && fn.returnType != Type::Void && fn.returnType != Type::Error) {
         if (!fn.body || !alwaysReturns(*fn.body)) {

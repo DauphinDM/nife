@@ -1,0 +1,4 @@
+// expect-error: E0375
+using std;
+private buffer Choose(bool left) => left ? Buffer.New(1) : Buffer.New(2);
+public void Main() {}

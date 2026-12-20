@@ -22,7 +22,6 @@ private:
         bool isMutable = false;
         int slot = -1;
         Mode mode = Mode::Value;
-        bool moved = false;
     };
 
     struct CallLookup {
@@ -168,6 +167,7 @@ private:
                      const std::vector<std::string>& usings, SourceLoc loc);
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
+    void resolveInstanceSignature(Function& clone, const Function& tmpl);
     std::uint32_t valueSize(const Type& type) const;
     int valueSlots(const Type& type) const;
     bool computeStructLayout(StructDef& def);
@@ -182,7 +182,8 @@ private:
     void checkBorrow(const Expr& arg);
     void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                        const std::string& callee, std::unordered_map<int, Mode>& borrows);
-    void checkOwner(Expr& expr, bool returning);
+    void checkOwner(Expr& expr, bool dropping = false);
+    void checkOwnership(const Function& fn);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
     Type checkPair(Expr& a, Expr& b, Type expected);
     const LocalInfo* findLocal(const std::string& name) const;
@@ -217,6 +218,7 @@ private:
     std::vector<int> enumLayoutState_;
     std::vector<std::pair<bool, int>> layoutActive_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
+    std::unordered_set<int> moveSlots_;
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;
     int unsafeDepth_ = 0;

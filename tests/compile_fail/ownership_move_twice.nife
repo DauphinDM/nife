@@ -1,0 +1,7 @@
+// expect-error: E0373
+using std;
+private void Consume(buffer a, buffer b) {}
+public void Main() {
+    buffer data = Buffer.New(1);
+    Consume(data, data);
+}

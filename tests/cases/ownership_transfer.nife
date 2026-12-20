@@ -1,0 +1,83 @@
+// expect-exit: 42
+using std;
+
+public struct Box<T> {
+    public T Value;
+    public buffer Set(mut buffer b, mut i32 n) {
+        n += 1;
+        b[0] = n;
+        return b;
+    }
+}
+
+public struct Probe { public u64 Address; public i64 Size; public i64 Mark; }
+
+private void Discard(buffer data) {}
+private void Release(buffer data) { drop data; }
+private buffer Forward(buffer data) => data;
+private buffer Relay(buffer data) => Forward(data);
+private buffer Choose(buffer first, buffer second, buffer result) {
+    buffer temp = Buffer.New(32);
+    return result;
+}
+private buffer Replace(mut buffer data, i32 value) {
+    Buffer.Write32(data, 0, value);
+    data = Forward(data);
+    i32 saved = Buffer.Read32(data, 0);
+    data = Buffer.New(Buffer.Length(data) + 1);
+    Buffer.Write32(data, 1, saved);
+    return data;
+}
+private i32 Last(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, buffer data) =>
+    a + b + c + d + e + f + data[0];
+private Probe Capture(buffer data) => Probe(Buffer.Pointer(data), Buffer.Length(data) as i64, data[0] as i64);
+private T Put<T>(mut buffer data, T value) {
+    data[0] = 9;
+    drop data;
+    data = Buffer.New(1);
+    return value;
+}
+
+public i32 Main() {
+    buffer first = Buffer.New(32);
+    buffer second = Buffer.New(32);
+    mut buffer third = Buffer.New(32);
+    third[0] = 73;
+    u64 p = Buffer.Pointer(first);
+    u64 q = Buffer.Pointer(second);
+    u64 r = Buffer.Pointer(third);
+    buffer kept = Choose(first, second, Relay(third));
+    buffer a = Buffer.New(32);
+    buffer b = Buffer.New(32);
+    buffer c = Buffer.New(32);
+    if (Buffer.Pointer(a) != p || Buffer.Pointer(b) != q || Buffer.Pointer(c) == r) return 1;
+    if (Buffer.Pointer(kept) != r || kept[0] != 73) return 2;
+    Discard(a);
+    buffer afterFallthrough = Buffer.New(32);
+    if (Buffer.Pointer(afterFallthrough) != p) return 3;
+    Release(b);
+    buffer afterRelease = Buffer.New(32);
+    if (Buffer.Pointer(afterRelease) != q) return 4;
+    drop afterRelease;
+    mut buffer afterDrop = Buffer.New(32);
+    if (Buffer.Pointer(afterDrop) != q) return 5;
+    afterDrop[0] = 13;
+    Probe probe = Capture(afterDrop);
+    if (probe.Address != q || probe.Size != 32 || probe.Mark != 13) return 6;
+    buffer afterReturn = Buffer.New(32);
+    if (Buffer.Pointer(afterReturn) != q || afterReturn[0] != 0) return 7;
+    buffer replaced = Replace(Buffer.New(4), 1234567);
+    if (Buffer.Length(replaced) != 5 || Buffer.Read32(replaced, 1) != 1234567) return 8;
+    Box<i32> box = Box(5);
+    buffer changed = box.Set(Buffer.New(8), 20);
+    if (Last(1, 2, 3, 4, 5, 6, changed) != 42) return 9;
+    if (Put(Buffer.New(2), box.Value) != 5 || Put::<i32>(Buffer.New(1), 7) != 7) return 10;
+
+    mut buffer huge = Buffer.New(3145728);
+    huge = Str.ToBuffer("staged");
+    if (Buffer.Length(huge) != 6 || huge[0] != 115 || huge[5] != 100) return 11;
+    buffer next = Str.ToBuffer("moved");
+    huge = next;
+    if (Buffer.Length(huge) != 5 || huge[0] != 109 || huge[4] != 100) return 12;
+    return 42;
+}

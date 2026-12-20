@@ -587,7 +587,11 @@ void Parser::parseParameterList(Function& fn) {
         for (;;) {
             Param p;
             p.loc = peek().loc;
+            p.isMut = match(TokenKind::Mut);
             p.mode = parseMode();
+            if (p.mode != Mode::Value && (p.isMut || match(TokenKind::Mut))) {
+                diags_.error(p.loc, "E0611", "'mut' is only valid on by-value parameters");
+            }
             p.type = parseType();
             const Token pn = expect(TokenKind::Identifier, "parameter name");
             p.name = pn.kind == TokenKind::Identifier ? pn.text : "<error>";
@@ -967,6 +971,14 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         return makeStmt(Stmt::Kind::Block, kw.loc);
     }
     if (at(TokenKind::Identifier)) {
+        if (peek().text == "drop" && peek(1).kind == TokenKind::Identifier &&
+            peek(2).kind == TokenKind::Semicolon) {
+            auto s = makeStmt(Stmt::Kind::Drop, advance().loc);
+            s->expr = makeExpr(Expr::Kind::Var, peek().loc);
+            s->expr->name = advance().text;
+            advance();
+            return s;
+        }
         std::size_t j = 1;
         while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
         const std::size_t pathEnd = j;

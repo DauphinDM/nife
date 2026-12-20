@@ -1,0 +1,3 @@
+// expect-error: E0611
+private void Invalid(mut in buffer b) {}
+public void Main() {}

@@ -1,6 +1,7 @@
 namespace Application;
 using Helpers;
 using std;
+using Bytes;
 
 private i32 Value() => 42;
 
@@ -10,7 +11,39 @@ private void Forward(ref buffer data, ref i64 count, in i32 value) {
 
 private i32 Inspect(in buffer data) => Read(in data);
 
+private buffer Resize(mut buffer data) {
+    data = Bytes.Slice(data, 0, Buffer.Length(data) / 2);
+    return data;
+}
+
+private i32 Bounds(str op) {
+    mut buffer data = Buffer.New(8);
+    i32 length = Buffer.Length(data);
+    if (data[7] != 0) return 10;
+    if (op == "bounds-loop") {
+        mut i32 i = 0;
+        while (i < 2) {
+            if (data[7] != 0) return 11;
+            data = Buffer.New(1);
+            i += 1;
+        }
+        return 12;
+    }
+    if (op == "bounds-drop") drop data;
+    data = Buffer.New(1);
+    if (op == "bounds-alias") {
+        mut i32 j = 0;
+        while (j < length) {
+            if (data[j] != 0) return 13;
+            j += 1;
+        }
+        return 14;
+    }
+    return data[7];
+}
+
 public i32 Main() {
+    if (Args.Count() > 0) return Bounds(Args.Get(0));
     if (Value() != 42) { return 1; }
     i32 value = Helpers.Value();
     buffer owner = Create();
@@ -27,5 +60,10 @@ public i32 Main() {
         if (i == 80) { break; }
         if (Inspect(in temp) != Inspect(in data)) { return 4; }
     }
-    return i == 80 ? 0 : 5;
+    if (i != 80) return 5;
+    data = Resize(data);
+    if (Buffer.Length(data) != 4 || data[0] != 2 || data[1] != 120) return 6;
+    drop data;
+    data = Create();
+    return Inspect(data) == 0x12345678 ? 0 : 7;
 }

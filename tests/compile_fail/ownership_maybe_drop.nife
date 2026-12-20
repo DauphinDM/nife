@@ -1,0 +1,7 @@
+// expect-error: E0600
+using std;
+private void Release(buffer b, bool early) {
+    if (early) drop b;
+    drop b;
+}
+public void Main() {}

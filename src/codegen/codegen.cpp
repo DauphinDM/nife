@@ -40,6 +40,7 @@ public:
         for (const auto& [slot, reg] : registers_) storeSlot(reg, slot);
         emitParamSetup();
         genScope(*fn_.body);
+        dropOwners(0);
         if (!registers_.empty()) asm_.bind(epilogue_);
         for (const auto& [slot, reg] : registers_) {
             asm_.movLoad(reg, x64::Reg::RBP, slotDisp(slot), true);
@@ -1445,6 +1446,7 @@ private:
     }
 
     bool exprHasLoopEffect(const Expr& e) const {
+        if (e.take || (e.kind == Expr::Kind::Assign && e.a && e.a->type == Type::Buffer)) return true;
         if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
             e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
             return true;
@@ -2184,6 +2186,7 @@ private:
             storeSlot(x64::Reg::RAX, sretSlot_);
         }
         for (const auto& p : fn_.params) {
+            if (p.mode == Mode::Value && p.type == Type::Buffer) owners_.push_back(p.slot);
             const bool byValueAggregate = p.mode == Mode::Value && p.type.isAggregate();
             const auto loc = byValueAggregate ? layout.nextAggregate(p.type, program_)
                                               : layout.next(p.type, p.mode);
@@ -4124,6 +4127,16 @@ private:
                     break;
                 }
                 const int slot = e.a->symbol;
+                if (e.a->type == Type::Buffer) {
+                    genExpr(*e.b);
+                    const int replacement = spill();
+                    loadSlot(argReg(target_, 0), slot, Type::Buffer);
+                    emitBufferDrop();
+                    invalidateForCall();
+                    loadSlot(x64::Reg::RAX, replacement, Type::Buffer);
+                    storeSlotTyped(x64::Reg::RAX, slot, Type::Buffer);
+                    break;
+                }
                 std::optional<std::uint64_t> assignedConstant;
                 std::optional<std::int64_t> assignedBound;
                 const bool seedAssignment = e.op == TokenKind::Eq && e.a->kind == Expr::Kind::Var &&
@@ -4200,14 +4213,13 @@ private:
                     }
                     if (!emittedImmediate) emitBinaryOp(op, t);
                 }
-                if (e.a->indirect && e.a->type != Type::Buffer) {
+                if (e.a->indirect) {
                     loadSlot(x64::Reg::RCX, slot, Type::U64);
                     asm_.movStore(x64::Reg::RAX, x64::Reg::RCX, 0, is64Bit(e.a->type));
                     invalidateIndirectAssignment();
                 } else {
                     storeSlotTyped(x64::Reg::RAX, slot, e.a->type);
                     invalidateSlot(slot);
-                    if (e.a->type == Type::Buffer) clearChecks();
                 }
                 if (seedAssignment && stateEnabled()) {
                     if (assignedConstant) setSlotConstant(slot, e.a->type, *assignedConstant);
@@ -4368,16 +4380,16 @@ private:
         nextSlot_ = base;
     }
 
+    void emitBufferDrop() {
+        maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+        asm_.callSymbol("$Buffer.Drop");
+    }
+
     void dropOwners(std::size_t keep) {
         for (auto i = owners_.size(); i > keep; --i) {
-            knownLength_.erase(owners_[i - 1]);
-            valueBounds_.erase(owners_[i - 1]);
-            constantValues_.erase(owners_[i - 1]);
-            stringLiterals_.erase(owners_[i - 1]);
-            invalidateAuxSlot(owners_[i - 1]);
-            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            invalidateSlot(owners_[i - 1]);
             loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
-            asm_.callSymbol("$Buffer.Drop");
+            emitBufferDrop();
         }
     }
 
@@ -6002,13 +6014,6 @@ private:
             --unsafeDepth_;
         }
         dropOwners(keep);
-        for (auto i = owners_.size(); i > keep; --i) {
-            knownLength_.erase(owners_[i - 1]);
-            valueBounds_.erase(owners_[i - 1]);
-            constantValues_.erase(owners_[i - 1]);
-            stringLiterals_.erase(owners_[i - 1]);
-            invalidateAuxSlot(owners_[i - 1]);
-        }
         owners_.resize(keep);
         clearChecks();
     }
@@ -6105,6 +6110,12 @@ private:
             }
             case Stmt::Kind::ExprStmt:
                 if (!emitRegisterUpdate(*s.expr)) genExpr(*s.expr);
+                break;
+            case Stmt::Kind::Drop:
+                genExpr(*s.expr);
+                asm_.movRr(argReg(target_, 0), x64::Reg::RAX, true);
+                emitBufferDrop();
+                invalidateForCall();
                 break;
             case Stmt::Kind::Return: {
                 if (fn_.returnType.isAggregate()) {

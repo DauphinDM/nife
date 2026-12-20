@@ -1,0 +1,7 @@
+// expect-error: E0600
+using std;
+private i32 Read(buffer b, bool consume) {
+    if (consume) { buffer inner = b; }
+    return b[0];
+}
+public void Main() {}

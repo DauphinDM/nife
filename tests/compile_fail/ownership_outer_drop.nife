@@ -1,0 +1,7 @@
+// expect-error: E0373
+using std;
+public void Main() {
+    buffer data = Buffer.New(1);
+    { buffer inner = data; }
+    drop data;
+}

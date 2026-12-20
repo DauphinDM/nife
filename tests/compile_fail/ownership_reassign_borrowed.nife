@@ -1,0 +1,4 @@
+// expect-error: E0602
+using std;
+private void Replace(ref buffer b) { b = Buffer.New(2); }
+public void Main() {}

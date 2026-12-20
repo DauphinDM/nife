@@ -1,0 +1,3 @@
+// expect-error: E0376
+using std;
+public void Main() { Buffer.New(1); }

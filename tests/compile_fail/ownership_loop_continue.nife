@@ -1,0 +1,10 @@
+// expect-error: E0600
+using std;
+private void Again(mut buffer b, bool skip) {
+    while (skip) {
+        drop b;
+        if (skip) continue;
+        b = Buffer.New(1);
+    }
+}
+public void Main() {}

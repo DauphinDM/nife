@@ -199,7 +199,7 @@ struct MatchArm {
 };
 
 struct Stmt {
-    enum class Kind { VarDecl, ExprStmt, Return, If, While, Break, Continue, Block, Match };
+    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, Break, Continue, Block, Match };
     Kind kind = Kind::Block;
     SourceLoc loc;
     bool isMut = false;
@@ -221,6 +221,7 @@ struct Param {
     std::string name;
     SourceLoc loc;
     int slot = -1;
+    bool isMut = false;
 };
 
 struct StructField {

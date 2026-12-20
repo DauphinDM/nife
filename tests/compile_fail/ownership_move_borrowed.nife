@@ -1,0 +1,4 @@
+// expect-error: E0371
+private void Consume(buffer b) {}
+private void Send(in buffer b) { Consume(b); }
+public void Main() {}

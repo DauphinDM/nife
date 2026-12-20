@@ -1,0 +1,3 @@
+// expect-error: E0601
+private void Release(in buffer b) { drop b; }
+public void Main() {}
