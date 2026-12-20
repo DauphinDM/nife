@@ -216,25 +216,118 @@ struct Sema::OwnershipFlow {
     }
 
     template<typename Arms, typename Visit>
+    void matchFlowFallback(int start, const Arms& arms, Visit& visit) {
+        const int end = addBlock();
+        for (const auto& arm : arms) {
+            current = start;
+            const int body = addBlock();
+            if (arm.guard) {
+                const int armPath = addBlock();
+                connect(armPath);
+                current = armPath;
+                condition(*arm.guard, body, end);
+            } else {
+                connect(body);
+            }
+            current = body;
+            if (arm.body) visit(*arm.body, arm.loc);
+            connect(end);
+        }
+        current = blocks[static_cast<std::size_t>(end)].preds.empty() ? -1 : end;
+    }
+
+    template<typename Arms, typename Visit>
     void matchFlow(const Expr& scrutinee, const Arms& arms, Visit visit) {
         expression(scrutinee);
         if (arms.empty() || current < 0) return;
         const int start = current;
-        const int end = addBlock();
-        const int id = scrutinee.type.enumId;
-        std::size_t covered = 0;
-        for (const auto& arm : arms) {
-            if (arm.isElse && covered && id >= 0 &&
-                static_cast<std::size_t>(id) < program.enums.size() &&
-                covered == program.enums[static_cast<std::size_t>(id)]->variants.size()) {
-                break;
+        const int enumId = scrutinee.type.enumId;
+        const EnumDef* def = nullptr;
+        if (scrutinee.type.isEnum() && enumId >= 0 &&
+            static_cast<std::size_t>(enumId) < program.enums.size()) {
+            def = program.enums[static_cast<std::size_t>(enumId)].get();
+        }
+        bool resolved = def != nullptr && !def->variants.empty();
+        if (resolved) {
+            for (const auto& arm : arms) {
+                if (arm.isElse) continue;
+                if (arm.patterns.empty()) {
+                    resolved = false;
+                    break;
+                }
+                for (const auto& pattern : arm.patterns) {
+                    if (pattern.enumId != enumId || pattern.variant < 0 ||
+                        static_cast<std::size_t>(pattern.variant) >= def->variants.size()) {
+                        resolved = false;
+                        break;
+                    }
+                }
+                if (!resolved) break;
             }
-            covered += arm.patterns.size();
+        }
+        if (!resolved) {
+            matchFlowFallback(start, arms, visit);
+            return;
+        }
+        const int end = addBlock();
+        const std::size_t variantCount = def->variants.size();
+        std::vector<int> dispatch(variantCount, -1);
+        for (std::size_t v = 0; v < variantCount; ++v) {
+            dispatch[v] = addBlock();
             current = start;
+            connect(dispatch[v]);
+        }
+        for (const auto& arm : arms) {
+            std::vector<int> matched;
+            if (arm.isElse) {
+                for (std::size_t v = 0; v < variantCount; ++v) {
+                    if (dispatch[v] >= 0) matched.push_back(static_cast<int>(v));
+                }
+                if (matched.empty()) break;
+            } else {
+                for (const auto& pattern : arm.patterns) {
+                    if (pattern.variant < 0 ||
+                        static_cast<std::size_t>(pattern.variant) >= variantCount) {
+                        continue;
+                    }
+                    if (std::find(matched.begin(), matched.end(), pattern.variant) == matched.end()) {
+                        matched.push_back(pattern.variant);
+                    }
+                }
+            }
             const int body = addBlock();
-            connect(body);
+            if (arm.isElse) {
+                for (const int v : matched) {
+                    current = dispatch[static_cast<std::size_t>(v)];
+                    connect(body);
+                    dispatch[static_cast<std::size_t>(v)] = -1;
+                }
+            } else {
+                for (const int v : matched) {
+                    const int from = dispatch[static_cast<std::size_t>(v)];
+                    if (from < 0) continue;
+                    const int armPath = addBlock();
+                    current = from;
+                    connect(armPath);
+                    if (arm.guard) {
+                        const int next = addBlock();
+                        current = armPath;
+                        condition(*arm.guard, body, next);
+                        dispatch[static_cast<std::size_t>(v)] = next;
+                    } else {
+                        current = armPath;
+                        connect(body);
+                        dispatch[static_cast<std::size_t>(v)] = -1;
+                    }
+                }
+            }
             current = body;
             if (arm.body) visit(*arm.body, arm.loc);
+            connect(end);
+        }
+        for (std::size_t v = 0; v < variantCount; ++v) {
+            if (dispatch[v] < 0) continue;
+            current = dispatch[v];
             connect(end);
         }
         current = blocks[static_cast<std::size_t>(end)].preds.empty() ? -1 : end;
