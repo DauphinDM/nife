@@ -259,7 +259,9 @@ def suite(nifec, target, cwd, env, runner):
                "loop-alias-negative-start", "loop-overflow-plus", "reg-plus",
                "reg-word", "reg-minus", "reg-negative", "new-alias-reassigned",
                "loop-new-alias-mutated", "loop-new-alias-call", "short-circuit-false",
-               "string"):
+               "vector-fill-negative-start", "vector-fill-limit-over-length",
+               "vector-fill-mutated-alias", "vector-fill-tail-crossing",
+               "vector-sum-limit-over-length", "vector-sum-negative-start", "string"):
         kind = b"string" if op == "string" else b"buffer"
         app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
     app("bounds", "ref-no-effect")

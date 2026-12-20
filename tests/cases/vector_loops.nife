@@ -1,0 +1,424 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 CheckSumN(i32 n, i32 want) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        sum += i * 3 + (i >> 1);
+        i += 1;
+    }
+    if (i != n) { return 1; }
+    return sum == want ? 0 : 2;
+}
+
+private i32 CheckCondN(i32 n, i32 want) {
+    mut i32 t = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        if ((i & 3) == 0 && (i & 7) != 1) { t = t + 1; }
+        i += 1;
+    }
+    if (i != n) { return 1; }
+    return t == want ? 0 : 2;
+}
+
+private i32 NegEdges() {
+    mut i32 i = -1000;
+    mut i32 sum = 0;
+    while (i < 1000) {
+        sum += i * 3 + (i >> 1);
+        i += 1;
+    }
+    if (i != 1000 || sum != -4000) { return 1; }
+
+    i = -100;
+    sum = 0;
+    while (i < -50) {
+        sum += i;
+        i += 1;
+    }
+    if (i != -50 || sum != -3775) { return 2; }
+
+    i = -2147483647 - 1;
+    sum = 0;
+    while (i < -2147483623) {
+        sum += i;
+        i += 1;
+    }
+    if (i != -2147483623 || sum != -2147483348) { return 3; }
+
+    i = 2147483620;
+    sum = 0;
+    while (i < 2147483647) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 2147483647 || sum != 2147483243) { return 4; }
+
+    i = 2147483620;
+    sum = 0;
+    while (i <= 2147483630) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 2147483631 || sum != 2147483395) { return 5; }
+
+    i = 2147483637;
+    sum = 0;
+    while (i <= 2147483644) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 2147483645 || sum != -60) { return 6; }
+
+    i = 2147483642;
+    sum = 0;
+    while (i <= 2147483645) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 2147483646 || sum != -18) { return 7; }
+    return 0;
+}
+
+private i32 Arithmetic() {
+    mut i32 i = 0;
+    mut i32 sum = 123456;
+    while (i < 100) {
+        sum -= i * 5;
+        i += 1;
+    }
+    if (i != 100 || sum != 98706) { return 1; }
+
+    i = 10;
+    sum = 7;
+    while (i < 100) {
+        sum = sum + ((i << 2) ^ i);
+        i += 1;
+    }
+    if (i != 100 || sum != 20132) { return 2; }
+
+    i = 10;
+    sum = 7;
+    while (i < 100) {
+        sum = (i & 255) + sum;
+        i += 1;
+    }
+    if (i != 100 || sum != 4912) { return 3; }
+
+    i = 0;
+    sum = 0;
+    while (i < 100000) {
+        sum += i * 3 + (i >> 1);
+        i += 1;
+    }
+    if (i != 100000 || sum != 319930816) { return 4; }
+
+    i = -2000;
+    sum = 0;
+    while (i < 2000) {
+        sum += i * 1000;
+        i += 1;
+    }
+    if (i != 2000 || sum != -2000000) { return 5; }
+
+    i = -500;
+    sum = 0;
+    while (i < 500) {
+        sum += i * -3;
+        i += 1;
+    }
+    if (i != 500 || sum != 1500) { return 6; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += i * 0x40000000;
+        i += 1;
+    }
+    if (i != 100 || sum != 0) { return 7; }
+
+    i = -200;
+    sum = 0;
+    while (i < 200) {
+        sum += (i >> 1) + (i << 2);
+        i += 1;
+    }
+    if (i != 200 || sum != -1000) { return 8; }
+
+    i = -20;
+    sum = 0;
+    while (i < 20) {
+        sum += (i >> 33) + (i << 32);
+        i += 1;
+    }
+    if (i != 20 || sum != -40) { return 9; }
+
+    i = -50;
+    sum = 0;
+    while (i < 50) {
+        sum += -i + ~i;
+        i += 1;
+    }
+    if (i != 50 || sum != 0) { return 10; }
+
+    i = -50;
+    sum = 0;
+    while (i < 50) {
+        sum += ((i & 255) | ((i >> 3) & 7)) ^ (i * 5);
+        i += 1;
+    }
+    if (i != 50 || sum != -995) { return 11; }
+    return 0;
+}
+
+private i32 DivMod() {
+    mut i32 i = -100;
+    mut i32 sum = 0;
+    while (i < 100) {
+        sum += (i / 8) + (i % 8);
+        i += 1;
+    }
+    if (i != 100 || sum != -16) { return 1; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += (i % 8) + (i / 8);
+        i += 1;
+    }
+    if (i != 100 || sum != -16) { return 2; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += (i / 4) + (i % 4);
+        i += 1;
+    }
+    if (i != 100 || sum != -25) { return 3; }
+
+    i = -50;
+    sum = 0;
+    while (i < 50) {
+        sum += (i / 1) + (i % 1);
+        i += 1;
+    }
+    if (i != 50 || sum != -50) { return 4; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += (i / 4) - (i % 4);
+        i += 1;
+    }
+    if (i != 100 || sum != -25) { return 5; }
+
+    i = -200;
+    sum = 0;
+    while (i < 200) {
+        sum += ((i & 255) / 8) + ((i & 255) % 8);
+        i += 1;
+    }
+    if (i != 200 || sum != 7600) { return 6; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += (i / 16) ^ (i % 16);
+        i += 1;
+    }
+    if (i != 100 || sum != 1158) { return 7; }
+    return 0;
+}
+
+private i32 Fallbacks() {
+    mut i32 i = -100;
+    mut i32 sum = 0;
+    while (i < 100) {
+        sum += i / 3;
+        i += 1;
+    }
+    if (i != 100 || sum != -33) { return 1; }
+
+    i = -100;
+    sum = 0;
+    while (i < 100) {
+        sum += i * i;
+        i += 1;
+    }
+    if (i != 100 || sum != 666700) { return 2; }
+    return 0;
+}
+
+private i32 Conditions() {
+    mut i32 i = -100;
+    mut i32 t = 0;
+    while (i < 100) {
+        if ((i & 3) == 0 && (i & 7) != 1) { t = t + 1; }
+        i += 1;
+    }
+    if (i != 100 || t != 50) { return 1; }
+
+    i = -57;
+    t = 100;
+    while (i < 129) {
+        if ((i & 7) == 5 || (i & 15) == 2) { t += 3; }
+        i += 1;
+    }
+    if (i != 129 || t != 202) { return 2; }
+
+    i = -32;
+    t = 10;
+    while (i < 64) {
+        if ((i & 1) == 0 && (i & 3) == 0) { t -= 2; }
+        i += 1;
+    }
+    if (i != 64 || t != -38) { return 3; }
+
+    i = -40;
+    t = 5;
+    while (i < 40) {
+        if (!((i & 3) == 0)) { t = t - 7; }
+        i += 1;
+    }
+    if (i != 40 || t != -415) { return 4; }
+
+    i = -33;
+    t = 0;
+    while (i < 47) {
+        if (((i & 3) == 0) || ((i & 3) == 2)) { t += 5; }
+        i += 1;
+    }
+    if (i != 47 || t != 200) { return 5; }
+
+    i = -15;
+    t = 0;
+    while (i < 45) {
+        if (((i & 1) == 0 && (i & 3) == 0) || (i & 7) == 3) { t = 9 + t; }
+        i += 1;
+    }
+    if (i != 45 || t != 207) { return 6; }
+
+    i = -12;
+    t = 0;
+    while (i < 20) {
+        if (((i & 1) == 0 && (i & 3) == 2) || ((i & 7) == 2 && (i & 15) == 10)) {
+            t += 1;
+        }
+        i += 1;
+    }
+    if (i != 20 || t != 8) { return 7; }
+
+    i = -16;
+    t = 0;
+    while (i < 48) {
+        if ((i & 3) == 0 && (i & 7) != 1 && (i & 15) != 9) { t += 2; }
+        i += 1;
+    }
+    if (i != 48 || t != 32) { return 8; }
+
+    i32 smallLimit = 20;
+    i = -5;
+    t = 0;
+    while (i <= smallLimit) {
+        if ((i & 1) == 0) { t += 1; }
+        i += 1;
+    }
+    if (i != 21 || t != 13) { return 9; }
+
+    i = -20;
+    t = 0;
+    while (i < 21) {
+        if ((i & -4) == -8) { t = t + 1; }
+        i += 1;
+    }
+    if (i != 21 || t != 4) { return 10; }
+
+    i = -16;
+    t = 0;
+    while (i < 16) {
+        if ((i & 7) != 5) { t += 1; }
+        i += 1;
+    }
+    if (i != 16 || t != 28) { return 11; }
+    return 0;
+}
+
+private i32 Limits() {
+    mut i32 i = 5;
+    mut i32 sum = 99;
+    while (i < 5) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 5 || sum != 99) { return 1; }
+
+    i = -5;
+    sum = 99;
+    while (i < -10) {
+        sum += i;
+        i += 1;
+    }
+    if (i != -5 || sum != 99) { return 2; }
+
+    mut i32 limit = 10;
+    limit = 33;
+    i = 0;
+    sum = 0;
+    while (i < limit) {
+        sum += i;
+        i += 1;
+    }
+    if (i != 33 || sum != 528) { return 3; }
+    return 0;
+}
+
+public i32 Main() {
+    if (CheckSumN(0, 0) != 0) { return 1; }
+    if (CheckSumN(1, 0) != 0) { return 2; }
+    if (CheckSumN(2, 3) != 0) { return 3; }
+    if (CheckSumN(3, 10) != 0) { return 4; }
+    if (CheckSumN(4, 20) != 0) { return 5; }
+    if (CheckSumN(5, 34) != 0) { return 6; }
+    if (CheckSumN(6, 51) != 0) { return 7; }
+    if (CheckSumN(7, 72) != 0) { return 8; }
+    if (CheckSumN(8, 96) != 0) { return 9; }
+    if (CheckSumN(9, 124) != 0) { return 10; }
+    if (CheckSumN(10, 155) != 0) { return 11; }
+    if (CheckSumN(11, 190) != 0) { return 12; }
+    if (CheckSumN(12, 228) != 0) { return 13; }
+    if (CheckSumN(13, 270) != 0) { return 14; }
+    if (CheckSumN(14, 315) != 0) { return 15; }
+    if (CheckSumN(15, 364) != 0) { return 16; }
+    if (CheckSumN(16, 416) != 0) { return 17; }
+    if (CheckSumN(17, 472) != 0) { return 18; }
+
+    if (CheckCondN(0, 0) != 0) { return 19; }
+    if (CheckCondN(1, 1) != 0) { return 20; }
+    if (CheckCondN(2, 1) != 0) { return 21; }
+    if (CheckCondN(3, 1) != 0) { return 22; }
+    if (CheckCondN(4, 1) != 0) { return 23; }
+    if (CheckCondN(5, 2) != 0) { return 24; }
+    if (CheckCondN(6, 2) != 0) { return 25; }
+    if (CheckCondN(7, 2) != 0) { return 26; }
+    if (CheckCondN(8, 2) != 0) { return 27; }
+    if (CheckCondN(9, 3) != 0) { return 28; }
+    if (CheckCondN(10, 3) != 0) { return 29; }
+    if (CheckCondN(11, 3) != 0) { return 30; }
+    if (CheckCondN(12, 3) != 0) { return 31; }
+    if (CheckCondN(13, 4) != 0) { return 32; }
+    if (CheckCondN(14, 4) != 0) { return 33; }
+    if (CheckCondN(15, 4) != 0) { return 34; }
+    if (CheckCondN(16, 4) != 0) { return 35; }
+    if (CheckCondN(17, 5) != 0) { return 36; }
+
+    if (NegEdges() != 0) { return 37; }
+    if (Arithmetic() != 0) { return 38; }
+    if (DivMod() != 0) { return 39; }
+    if (Fallbacks() != 0) { return 40; }
+    if (Conditions() != 0) { return 41; }
+    if (Limits() != 0) { return 42; }
+    return 0;
+}

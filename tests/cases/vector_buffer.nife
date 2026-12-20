@@ -1,0 +1,247 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private i32 CheckFillSum(i32 n, i32 want) {
+    mut buffer data = Buffer.New(n);
+    mut i32 i = 0;
+    while (i < n) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    if (i != n) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < n) {
+        sum += Buffer.ReadByte(in data, i);
+        i += 1;
+    }
+    if (i != n) { return 2; }
+    return sum == want ? 0 : 3;
+}
+
+private i32 CheckIndexFillSum(i32 n, i32 want) {
+    mut buffer data = Buffer.New(n);
+    mut i32 i = 0;
+    while (i < n) {
+        data[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    if (i != n) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < n) {
+        sum += data[i];
+        i += 1;
+    }
+    if (i != n) { return 2; }
+    return sum == want ? 0 : 3;
+}
+
+private i32 CheckSamples() {
+    mut buffer data = Buffer.New(37);
+    mut i32 i = 0;
+    while (i < 37) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    if (i != 37) { return 1; }
+    if (data[0] != 7) { return 2; }
+    if (data[1] != 38) { return 3; }
+    if (data[8] != 255) { return 4; }
+    if (data[16] != 247) { return 5; }
+    if (data[17] != 22) { return 6; }
+    if (data[31] != 200) { return 7; }
+    if (data[32] != 231) { return 8; }
+    if (data[33] != 6) { return 9; }
+    if (data[36] != 99) { return 10; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < 37) {
+        sum += data[i];
+        i += 1;
+    }
+    if (i != 37 || sum != 4521) { return 11; }
+    return 0;
+}
+
+private i32 CheckLiteralLimit() {
+    mut buffer data = Buffer.New(100);
+    mut i32 i = 0;
+    while (i < 100) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    if (i != 100) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < 100) {
+        sum += Buffer.ReadByte(in data, i);
+        i += 1;
+    }
+    if (i != 100 || sum != 12838) { return 2; }
+    return 0;
+}
+
+private i32 CheckAlias() {
+    mut i32 size = 65;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    if (i != 65) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < size) {
+        sum += data[i];
+        i += 1;
+    }
+    if (i != 65 || sum != 8359) { return 2; }
+    return 0;
+}
+
+private i32 CheckOtherPatterns() {
+    mut buffer linear = Buffer.New(257);
+    mut i32 i = 0;
+    while (i < 257) {
+        Buffer.WriteByte(ref linear, i, (i * 1 + 0) & 255);
+        i += 1;
+    }
+    if (i != 257 || linear[255] != 255 || linear[256] != 0) { return 1; }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < 257) {
+        sum += Buffer.ReadByte(in linear, i);
+        i += 1;
+    }
+    if (i != 257 || sum != 32640) { return 2; }
+
+    mut buffer constant = Buffer.New(1000);
+    i = 0;
+    while (i < 1000) {
+        constant[i] = (i * 0 + 200) & 255;
+        i += 1;
+    }
+    if (i != 1000 || constant[0] != 200 || constant[999] != 200) { return 3; }
+    sum = 0;
+    i = 0;
+    while (i < 1000) {
+        sum += constant[i];
+        i += 1;
+    }
+    if (i != 1000 || sum != 200000) { return 4; }
+
+    mut buffer stride = Buffer.New(513);
+    i = 0;
+    while (i < 513) {
+        stride[i] = (i * 257 + 3) & 255;
+        i += 1;
+    }
+    if (i != 513 || stride[0] != 3 || stride[511] != 2) { return 5; }
+    sum = 0;
+    i = 0;
+    while (i < 513) {
+        sum += stride[i];
+        i += 1;
+    }
+    if (i != 513 || sum != 65283) { return 6; }
+    return 0;
+}
+
+private i32 CheckSumForms() {
+    mut buffer data = Buffer.New(1000);
+    mut i32 i = 0;
+    while (i < 1000) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    if (i != 1000) { return 1; }
+    mut i32 sum = 2147480000;
+    i = 0;
+    while (i < 1000) {
+        sum += data[i];
+        i += 1;
+    }
+    if (i != 1000 || sum != -2147359892) { return 2; }
+
+    mut buffer other = Buffer.New(77);
+    i = 0;
+    while (i < 77) {
+        other[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    if (i != 77) { return 3; }
+    sum = 12345;
+    i = 0;
+    while (i < 77) {
+        sum = sum + Buffer.ReadByte(in other, i);
+        i += 1;
+    }
+    if (i != 77 || sum != 22182) { return 4; }
+
+    mut buffer third = Buffer.New(77);
+    i = 0;
+    while (i < 77) {
+        third[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    if (i != 77) { return 5; }
+    sum = 0;
+    i = 0;
+    while (i < 77) {
+        sum = Buffer.ReadByte(in third, i) + sum;
+        i += 1;
+    }
+    if (i != 77 || sum != 9837) { return 6; }
+    return 0;
+}
+
+private i32 CheckQuietNegative() {
+    mut buffer data = Buffer.New(64);
+    mut i32 i = -5;
+    while (i < -10) {
+        Buffer.WriteByte(ref data, i, (i * 31 + 7) & 255);
+        i += 1;
+    }
+    if (i != -5) { return 1; }
+    mut i32 sum = 123;
+    while (i < -10) {
+        sum += Buffer.ReadByte(in data, i);
+        i += 1;
+    }
+    if (i != -5 || sum != 123) { return 2; }
+    return 0;
+}
+
+public i32 Main() {
+    if (CheckFillSum(0, 0) != 0) { return 1; }
+    if (CheckFillSum(1, 7) != 0) { return 2; }
+    if (CheckFillSum(2, 45) != 0) { return 3; }
+    if (CheckFillSum(7, 700) != 0) { return 4; }
+    if (CheckFillSum(15, 1824) != 0) { return 5; }
+    if (CheckFillSum(16, 2040) != 0) { return 6; }
+    if (CheckFillSum(17, 2287) != 0) { return 7; }
+    if (CheckFillSum(31, 3880) != 0) { return 8; }
+    if (CheckFillSum(32, 4080) != 0) { return 9; }
+    if (CheckFillSum(33, 4311) != 0) { return 10; }
+    if (CheckFillSum(63, 7992) != 0) { return 11; }
+    if (CheckFillSum(64, 8160) != 0) { return 12; }
+    if (CheckFillSum(65, 8359) != 0) { return 13; }
+    if (CheckFillSum(100, 12838) != 0) { return 14; }
+    if (CheckFillSum(1000, 127404) != 0) { return 15; }
+    if (CheckFillSum(100000, 12750000) != 0) { return 16; }
+    if (CheckFillSum(1000000, 127500000) != 0) { return 17; }
+    if (CheckIndexFillSum(8, 924) != 0) { return 18; }
+    if (CheckIndexFillSum(33, 4311) != 0) { return 19; }
+    if (CheckIndexFillSum(37, 4521) != 0) { return 20; }
+    if (CheckIndexFillSum(129, 16455) != 0) { return 21; }
+    if (CheckSamples() != 0) { return 22; }
+    if (CheckLiteralLimit() != 0) { return 23; }
+    if (CheckAlias() != 0) { return 24; }
+    if (CheckOtherPatterns() != 0) { return 25; }
+    if (CheckSumForms() != 0) { return 26; }
+    if (CheckQuietNegative() != 0) { return 27; }
+    return 0;
+}

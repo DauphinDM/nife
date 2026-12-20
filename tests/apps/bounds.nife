@@ -372,6 +372,66 @@ public i32 Main() {
         four[b] = 1;
         return 0;
     }
+    if (op == "vector-fill-negative-start") {
+        mut buffer vecDataNeg = Buffer.New(64);
+        mut i32 vecIndex = 0;
+        vecIndex = -1;
+        while (vecIndex < 64) {
+            Buffer.WriteByte(ref vecDataNeg, vecIndex, (vecIndex * 31 + 7) & 255);
+            vecIndex += 1;
+        }
+        return 0;
+    }
+    if (op == "vector-fill-limit-over-length") {
+        mut buffer vecDataOver = Buffer.New(70);
+        mut i32 vecIndex = 0;
+        while (vecIndex < 100) {
+            Buffer.WriteByte(ref vecDataOver, vecIndex, (vecIndex * 31 + 7) & 255);
+            vecIndex += 1;
+        }
+        return 0;
+    }
+    if (op == "vector-fill-mutated-alias") {
+        mut i32 vecSize = 4;
+        mut buffer vecDataAlias = Buffer.New(vecSize);
+        vecSize = 64;
+        mut i32 vecIndex = 0;
+        while (vecIndex < vecSize) {
+            Buffer.WriteByte(ref vecDataAlias, vecIndex, (vecIndex * 31 + 7) & 255);
+            vecIndex += 1;
+        }
+        return 0;
+    }
+    if (op == "vector-fill-tail-crossing") {
+        mut buffer vecDataTail = Buffer.New(33);
+        mut i32 vecIndex = 0;
+        while (vecIndex < 34) {
+            Buffer.WriteByte(ref vecDataTail, vecIndex, (vecIndex * 31 + 7) & 255);
+            vecIndex += 1;
+        }
+        return 0;
+    }
+    if (op == "vector-sum-limit-over-length") {
+        mut buffer vecDataSum = Buffer.New(40);
+        mut i32 vecSum = 0;
+        mut i32 vecIndex = 0;
+        while (vecIndex < 64) {
+            vecSum += Buffer.ReadByte(in vecDataSum, vecIndex);
+            vecIndex += 1;
+        }
+        return vecSum;
+    }
+    if (op == "vector-sum-negative-start") {
+        mut buffer vecDataSumNeg = Buffer.New(64);
+        mut i32 vecSum = 0;
+        mut i32 vecIndex = 0;
+        vecIndex = -1;
+        while (vecIndex < 64) {
+            vecSum += Buffer.ReadByte(in vecDataSumNeg, vecIndex);
+            vecIndex += 1;
+        }
+        return vecSum;
+    }
     mut i32 i = 0;
     while (i < 2) {
         if (op == "wide") { if (Buffer.Read32(in data, i) != 0) { return 1; } }
