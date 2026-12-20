@@ -1,0 +1,5 @@
+// expect-error: E0405
+namespace Bad;
+public enum Color { Red, Blue, public mut void Set(Color c) { this = c; } }
+private i32 Read(in Color c) { c.Set(Color.Blue); return 0; }
+public i32 Main() { Color c = Color.Red; return Read(in c); }

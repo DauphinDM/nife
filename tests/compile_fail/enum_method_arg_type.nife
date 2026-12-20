@@ -1,0 +1,4 @@
+// expect-error: E0310
+namespace Bad;
+public enum Color { Red, public i32 Add(i32 d) => d; }
+public i32 Main() { Color c = Color.Red; return c.Add("bad"); }

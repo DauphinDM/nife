@@ -1405,10 +1405,10 @@ public i32 Main() => 0;
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); return a.X; }",
                "E0412");
-    expectCode("payload enum method call rejected",
+    expectCode("unknown payload enum method rejected",
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); return a.Missing(); }",
-               "E0412");
+               "E0403");
     expectCode("payload enum unknown variant rejected",
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Bogus; return 0; }", "E0412");
@@ -1537,6 +1537,47 @@ public i32 Main() => 0;
                     "public i32 Main() { Color a = Color.Red; Color b = Color.Green; "
                     "Color c = a == b ? Color.Blue : Color.Green; "
                     "return c == Color.Green ? 0 : 1; }");
+
+    // Payload enum methods inspect payloads through match(this), guards, and
+    // whole-receiver assignment; field access remains E0412.
+    expectClean("payload enum methods with match guards and whole assignment",
+                prelude +
+                    "public enum Result { Ok(i32, str), Err(i32), None, "
+                    "public i32 Score() => match (this) { "
+                    "Result.Ok(n, s) if n > 10 => n + Str.Length(s) + 100, "
+                    "Result.Ok(n, s) => n + Str.Length(s), "
+                    "Result.Err(e) => e, Result.None => -1, }; "
+                    "public bool IsOk() => match (this) { Result.Ok(v, s) => true, else => false, }; "
+                    "public mut void Clear() { this = Result.None; } "
+                    "public mut void Reset(i32 n, str s) { this = Result.Ok(n, s); } } "
+                    "public i32 Main() { mut Result r = Result.Ok(4, \"ab\"); "
+                    "if (!r.IsOk() || r.Score() != 6) { return 1; } "
+                    "r.Clear(); if (r.IsOk() || r.Score() != -1) { return 2; } "
+                    "r.Reset(11, \"xyz\"); if (r.Score() != 114) { return 3; } return 0; }");
+    expectCode("payload enum readonly this fields rejected",
+               prelude +
+                   "public enum Result { Ok(i32, str), None, "
+                   "public i32 Bad() => this.Ok; } public i32 Main() => 0;",
+               "E0412");
+    expectCode("payload enum method receiver assignment readonly",
+               prelude +
+                   "public enum Result { Ok(i32, str), None, "
+                   "public i32 Bad() { this = Result.None; return 0; } } "
+                   "public i32 Main() => 0;",
+               "E0407");
+    expectCode("payload enum mut method on immutable local",
+               prelude +
+                   "public enum Result { Ok(i32, str), None, "
+                   "public mut void Clear() { this = Result.None; } } "
+                   "public i32 Main() { Result r = Result.None; r.Clear(); return 0; }",
+               "E0405");
+    expectCode("payload enum method match binding immutable",
+               prelude +
+                   "public enum Result { Ok(i32, str), None, "
+                   "public i32 Bad() { match (this) { Result.Ok(x, s) => { x = 2; return x; } "
+                   "Result.None => { return 0; } } return 0; } } "
+                   "public i32 Main() => 0;",
+               "E0320");
 
     if (failures != 0) {
         std::cerr << failures << " payload enum test failure(s)\n";

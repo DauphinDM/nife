@@ -1,0 +1,4 @@
+// expect-error: E0363
+namespace Bad;
+public enum Color { Red, public mut void Combine(ref Color o) { } }
+public i32 Main() { mut Color p = Color.Red; p.Combine(ref p); return 0; }

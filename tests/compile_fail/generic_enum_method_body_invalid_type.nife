@@ -1,0 +1,7 @@
+// expect-error: E0310
+namespace Bad;
+public enum Option<T> {
+    None, Some(T),
+    public str AsText() => match (this) { Option.None => "x", Option.Some(v) => v, };
+}
+public i32 Main() { Option<i32> o = Option::<i32>.Some(1); str s = o.AsText(); return 0; }

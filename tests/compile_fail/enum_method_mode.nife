@@ -1,0 +1,4 @@
+// expect-error: E0360
+namespace Bad;
+public enum Color { Red, Blue, public i32 AddIn(in Color o) => 0; }
+public i32 Main() { mut Color p = Color.Red; mut Color q = Color.Blue; return p.AddIn(ref q); }

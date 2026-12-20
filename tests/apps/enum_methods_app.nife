@@ -1,0 +1,155 @@
+using std;
+
+public enum Color {
+    Red, Green, Blue,
+    public i32 Code() => match (this) { Color.Red => 0, Color.Green => 1, else => 2, };
+    public mut void Set(Color c) { this = c; }
+    public Color Next() => match (this) {
+        Color.Red => Color.Green,
+        Color.Green => Color.Blue,
+        Color.Blue => Color.Red,
+    };
+}
+
+public enum Result {
+    Ok(i32, str), Err(i32), None,
+    public i32 Score() => match (this) {
+        Result.Ok(n, s) if n > 5 => n + Str.Length(s) + 10,
+        Result.Ok(n, s) => n + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => -1,
+    };
+    public mut void Clear() { this = Result.None; }
+}
+
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+    public mut void Replace(T v) { this = Option::<T>.Some(v); }
+    public i32 Depth() => match (this) { Option.Some(v) => 1, Option.None => 0, };
+}
+
+public struct Probe {
+    public u64 Ptr;
+    public i32 Value;
+    public str Label;
+}
+
+public enum Reader {
+    At(i32), None,
+    public i32 Read(in buffer data) => match (this) {
+        Reader.At(i) => Buffer.ReadByte(in data, i),
+        Reader.None => 0,
+    };
+    public i32 LoopRead(in buffer data) {
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < 2) {
+            total = total + match (this) {
+                Reader.At(idx) => Buffer.ReadByte(in data, idx + i),
+                else => 1,
+            };
+            i = i + 1;
+        }
+        return total;
+    }
+    public void Write(ref buffer data, i32 idx, i32 v) {
+        match (this) {
+            Reader.At(i) => { data[idx + i] = v; }
+            Reader.None => { }
+        }
+    }
+    public i32 Scratch() {
+        mut buffer temp = Buffer.New(64);
+        temp[0] = 7;
+        temp[1] = 9;
+        return temp[0] + temp[1];
+    }
+}
+
+public enum OwnerOp {
+    Make,
+    public Probe AllocLocal() {
+        mut buffer temp = Buffer.New(64);
+        temp[0] = 11;
+        return Probe(Buffer.Pointer(in temp), temp[0], "enum-local");
+    }
+    public i32 UseOwned(mut buffer data) {
+        data[0] = 21;
+        return data[0];
+    }
+}
+
+private i32 RunNormal() {
+    mut Color c = Color.Red;
+    if (c.Code() != 0) { return 1; }
+    Color next = c.Next();
+    if (next != Color.Green) { return 2; }
+    c.Set(Color.Blue);
+    if (c.Code() != 2 || c.Next() != Color.Red) { return 3; }
+
+    Result r = Result.Ok(7, "ab");
+    if (r.Score() != 19) { return 4; }
+    mut Result mr = Result.Err(3);
+    if (mr.Score() != 3) { return 5; }
+    mr.Clear();
+    if (mr.Score() != -1) { return 6; }
+
+    mut Option<i32> o = Option::<i32>.Some(11);
+    if (o.UnwrapOr(0) != 11 || o.Depth() != 1) { return 7; }
+    o.Replace(13);
+    if (o.UnwrapOr(0) != 13) { return 8; }
+    opt_clear(ref o);
+    if (o.UnwrapOr(4) != 4 || o.Depth() != 0) { return 9; }
+    Option<str> os = Option::<str>.Some("ok");
+    if (os.UnwrapOr("x") != "ok") { return 10; }
+
+    mut buffer data = Buffer.New(4);
+    data[0] = 10; data[1] = 20; data[2] = 30; data[3] = 40;
+    Reader at = Reader.At(2);
+    if (at.Read(in data) != 30) { return 11; }
+    if (at.LoopRead(in data) != 70) { return 12; }
+    at.Write(ref data, 1, 99);
+    if (data[3] != 99) { return 13; }
+    if (at.Scratch() != 16) { return 14; }
+    OwnerOp first = OwnerOp.Make;
+    Probe probe = first.AllocLocal();
+    if (probe.Value != 11 || probe.Ptr == 0 || probe.Label != "enum-local") { return 15; }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != probe.Ptr || reused[0] != 0) { return 16; }
+    reused[0] = 77;
+    OwnerOp owned = OwnerOp.Make;
+    mut buffer moved = Buffer.New(4);
+    if (owned.UseOwned(moved) != 21 || reused[0] != 77) { return 17; }
+    return 0;
+}
+
+private void opt_clear(ref Option<i32> o) {
+    match (o) {
+        Option.Some(v) => { o = Option::<i32>.None; }
+        Option.None => { }
+    }
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    mut buffer data = Buffer.New(4);
+    data[0] = 1; data[1] = 2; data[2] = 3; data[3] = 4;
+    if (op == "bounds-method") {
+        Reader r = Reader.At(9);
+        return r.Read(in data);
+    }
+    if (op == "bounds-loop-method") {
+        Reader r = Reader.At(3);
+        return r.LoopRead(in data);
+    }
+    if (op == "bounds-write-method") {
+        Reader r = Reader.At(2);
+        r.Write(ref data, 2, 5);
+        return 0;
+    }
+    return RunNormal();
+}

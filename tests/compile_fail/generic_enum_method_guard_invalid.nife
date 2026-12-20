@@ -1,0 +1,11 @@
+// expect-error: E0311
+namespace Bad;
+public enum Option<T> {
+    None, Some(T),
+    public i32 Score() => match (this) {
+        Option.Some(v) if v > 0 => 1,
+        Option.Some(v) => 2,
+        Option.None => 0,
+    };
+}
+public i32 Main() { Option<str> o = Option::<str>.Some("x"); return o.Score(); }

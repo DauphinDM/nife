@@ -1,0 +1,4 @@
+// expect-error: E0408
+namespace Bad;
+public enum Color { mut Red, Green }
+public i32 Main() => 0;

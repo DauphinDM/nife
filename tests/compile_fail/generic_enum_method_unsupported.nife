@@ -1,7 +1,0 @@
-// expect-error: E0412
-namespace Bad;
-public enum Option<T> { None, Some(T) }
-public i32 Main() {
-    Option<i32> o = Option::<i32>.None;
-    return o.Unwrap();
-}

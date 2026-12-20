@@ -1,0 +1,224 @@
+// expect-exit: 42
+namespace TestsEnumMethods;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+
+public enum Color {
+    Red, Green, Blue,
+    public i32 Code() => match (this) {
+        Color.Red => 0,
+        Color.Green => 1,
+        else => 2,
+    };
+    public bool IsRed() { return this == Color.Red; }
+    public mut void Set(Color c) { this = c; }
+    private i32 Secret() => this.Code() + 100;
+    public i32 ViaSecret() => this.Secret();
+    public i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    public i32 MutualA(i32 n) => n <= 0 ? 0 : 1 + this.MutualB(n - 1);
+    public i32 MutualB(i32 n) => n <= 0 ? 10 : 2 + this.MutualA(n - 1);
+    public i32 Guarded(i32 threshold) => match (this) {
+        Color.Red if threshold > 10 => 100,
+        Color.Red => 10,
+        Color.Green if threshold > 0 => 20,
+        Color.Green => 2,
+        else => 30,
+    };
+    public Color Pass() => this;
+    public Color Choose(in Color other) => this == Color.Red ? other : this;
+    public i32 TakeIn(in Color other) => this.Code() + other.Code();
+    public mut void SwapWith(ref Color other) {
+        Color tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 Combine(i32 a, i32 b) => a * 10 + b;
+}
+
+public enum Inner {
+    One(i32), None,
+    public i32 Value() => match (this) { Inner.One(v) => v, Inner.None => -1, };
+}
+
+public enum Shape {
+    Dot(i32), Pair(i32, str), Rect(Point), Nested(Inner), Empty,
+    public i32 Score() => match (this) {
+        Shape.Dot(n) => n,
+        Shape.Pair(n, s) if n > 10 => n + Str.Length(s) + 100,
+        Shape.Pair(n, s) => n + Str.Length(s),
+        Shape.Rect(p) => p.Sum(),
+        Shape.Nested(inner) => inner.Value(),
+        Shape.Empty => -1,
+    };
+    public bool IsEmpty() {
+        match (this) {
+            Shape.Empty => { return true; }
+            else => { return false; }
+        }
+        return false;
+    }
+    public mut void Clear() { this = Shape.Empty; }
+    public mut void Reset(i32 n) { this = Shape.Dot(n); }
+    public Shape Pass() => this;
+    public Shape Combine(in Shape other) => match (this) {
+        Shape.Empty => other,
+        else => this,
+    };
+    public i32 TakeIn(in Shape other) => this.Score() + other.Score();
+    public mut void SwapWith(ref Shape other) {
+        Shape tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public mut void Bump(i32 d) {
+        this = match (this) {
+            Shape.Dot(n) => Shape.Dot(n + d),
+            Shape.Pair(n, s) => Shape.Pair(n + d, s),
+            Shape.Rect(p) => Shape.Rect(Point(p.X + d, p.Y + d)),
+            Shape.Nested(inner) => Shape.Nested(Inner.One(inner.Value() + d)),
+            Shape.Empty => Shape.Dot(d),
+        };
+    }
+    public i32 NestedScore() => match (this) {
+        Shape.Nested(inner) => match (inner) {
+            Inner.One(v) => v * 2,
+            Inner.None => -7,
+        },
+        Shape.Rect(p) => p.Sum() * 3,
+        else => 0,
+    };
+    public Point Center() => match (this) {
+        Shape.Rect(p) => p,
+        Shape.Dot(n) => Point(n, n + 1),
+        else => Point(0, 0),
+    };
+    public i32 Countdown() {
+        match (this) {
+            Shape.Dot(n) if n <= 0 => { return 0; }
+            Shape.Dot(n) => {
+                Shape next = Shape.Dot(n - 1);
+                return n + next.Countdown();
+            }
+            else => { return 0; }
+        }
+        return 0;
+    }
+}
+
+public struct Holder {
+    public Color Mode;
+    public Shape Body;
+    public i32 Total() => Mode.Code() + Body.Score();
+    public i32 ImplicitMode() => Mode.Code();
+    public mut void Next() {
+        Mode.Set(Color.Green);
+        Body.Reset(3);
+    }
+    public mut void SetMode(Color c) { Mode.Set(c); }
+    public mut void SwapBody(ref Shape s) { Body.SwapWith(ref s); }
+    public Color Current() => Mode.Pass();
+}
+
+private i32 CallSecret(Color c) => c.Secret();
+private Color PickIn(in Color a, Color b) => a == Color.Red ? b : a;
+private Shape EchoShapeIn(in Shape s) => s;
+private Shape ForwardShape(Shape s) => s;
+private void ReplaceShape(ref Shape s, Shape v) { s = v; }
+
+private i32 Note(ref i32 trace, i32 v) {
+    trace = trace + 1;
+    return v;
+}
+
+public enum Marked {
+    None, Some(i32),
+    public mut i32 Mark(ref i32 trace, i32 v) {
+        trace = trace + 1;
+        match (this) {
+            Marked.Some(x) => { return x + v + trace; }
+            Marked.None => { return v + trace; }
+        }
+    }
+    public i32 PairSum(i32 a, i32 b) => a * 10 + b;
+}
+
+private i32 RunNormal() {
+    mut Color c = Color.Red;
+    if (c.Code() != 0 || !c.IsRed() || c.ViaSecret() != 100 || CallSecret(c) != 100) { return 1; }
+    if (c.Fact(5) != 120 || c.MutualA(3) != 14) { return 2; }
+    if (c.Guarded(20) != 100 || c.Guarded(5) != 10) { return 3; }
+    c.Set(Color.Green);
+    if (c != Color.Green || c.Guarded(1) != 20 || c.Guarded(0) != 2) { return 4; }
+    Color pass = c.Pass();
+    if (pass != Color.Green) { return 5; }
+    mut Color other = Color.Blue;
+    if (c.TakeIn(in other) != 3 || c.Choose(in other) != Color.Green) { return 6; }
+    c.SwapWith(ref other);
+    if (c != Color.Blue || other != Color.Green) { return 7; }
+    if (PickIn(in other, Color.Red) != other) { return 8; }
+
+    mut Shape s = Shape.Pair(4, "xy");
+    if (s.Score() != 6 || s.IsEmpty()) { return 9; }
+    Shape big = Shape.Pair(11, "abc");
+    if (big.Score() != 114) { return 10; }
+    mut Shape r = Shape.Rect(Point(3, 4));
+    if (r.Score() != 7 || r.NestedScore() != 21) { return 11; }
+    Point center = r.Center();
+    if (center.X != 3 || center.Y != 4) { return 12; }
+    r.Bump(2);
+    if (r.Score() != 11) { return 13; }
+    Shape nested = Shape.Nested(Inner.One(5));
+    if (nested.Score() != 5 || nested.NestedScore() != 10) { return 14; }
+    Shape noneNested = Shape.Nested(Inner.None);
+    if (noneNested.NestedScore() != -7) { return 15; }
+    mut Shape dot = Shape.Dot(4);
+    if (dot.Countdown() != 10) { return 16; }
+    Shape echoed = EchoShapeIn(in dot);
+    Shape forwarded = ForwardShape(echoed);
+    if (forwarded.Score() != 4) { return 17; }
+    Shape combined = dot.Combine(in s);
+    if (dot.TakeIn(in s) != 10 || combined.Score() != 4) { return 18; }
+    ReplaceShape(ref dot, Shape.Empty);
+    if (!dot.IsEmpty() || dot.Score() != -1) { return 19; }
+    dot.Reset(9);
+    if (dot.IsEmpty() || dot.Score() != 9) { return 20; }
+    dot.Clear();
+    if (!dot.IsEmpty()) { return 21; }
+    Shape copy = s.Pass();
+    mut Shape swapped = Shape.Empty;
+    s.SwapWith(ref swapped);
+    if (s.Score() != -1 || swapped.Score() != 6 || copy.Score() != 6) { return 22; }
+    swapped.Bump(3);
+    if (swapped.Score() != 9) { return 23; }
+
+    mut Holder h = Holder(Color.Red, Shape.Dot(5));
+    if (h.Total() != 5 || h.ImplicitMode() != 0) { return 24; }
+    h.Next();
+    if (h.Total() != 4 || h.ImplicitMode() != 1) { return 25; }
+    Color cur = h.Current();
+    if (cur != Color.Green) { return 26; }
+    h.SetMode(Color.Blue);
+    if (h.ImplicitMode() != 2) { return 27; }
+    mut Shape outside = Shape.Dot(2);
+    h.Body.SwapWith(ref outside);
+    if (h.Body.Score() != 2 || outside.Score() != 3) { return 28; }
+    h.SwapBody(ref outside);
+    if (h.Body.Score() != 3 || outside.Score() != 2) { return 29; }
+
+    mut i32 trace = 0;
+    mut Marked marked = Marked.Some(3);
+    i32 pair = marked.PairSum(Note(ref trace, 2), Note(ref trace, 4));
+    if (pair != 24 || trace != 2) { return 30; }
+    trace = 0;
+    i32 markedValue = marked.Mark(ref trace, Note(ref trace, 5));
+    if (markedValue != 10 || trace != 2) { return 31; }
+    if (c.Combine(3, 4) != 34) { return 32; }
+    return 42;
+}
+
+public i32 Main() => RunNormal();

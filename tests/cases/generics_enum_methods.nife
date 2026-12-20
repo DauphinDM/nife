@@ -1,0 +1,183 @@
+// expect-exit: 42
+namespace TestsGenericsEnumMethods;
+using std;
+
+public enum Color { Red, Green, Blue }
+
+public struct Box<T> {
+    public T V;
+    public T Get() => V;
+    public mut void Set(T v) { V = v; }
+}
+
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+    public bool IsSome() => match (this) {
+        Option.Some(v) => true,
+        Option.None => false,
+    };
+    public i32 Score(i32 bonus) => match (this) {
+        Option.Some(v) if v > bonus => 100,
+        Option.Some(v) => v,
+        Option.None => -1,
+    };
+    public i32 TextScore() => match (this) {
+        Option.Some(s) if Str.Length(s) > 1 => 100,
+        Option.Some(s) => Str.Length(s),
+        Option.None => -1,
+    };
+    public i32 Flag() => match (this) {
+        Option.Some(v) if v => 10,
+        Option.Some(v) => 20,
+        Option.None => 30,
+    };
+    public Option<T> OrElse(Option<T> other) => match (this) {
+        Option.Some(v) => this,
+        Option.None => other,
+    };
+    public Option<T> Double() => match (this) {
+        Option.None => Option::<T>.None,
+        Option.Some(v) => Option.Some(v),
+    };
+    public T Twice(T fallback) => this.UnwrapOr(fallback);
+    public Option<Box<T>> WrapBox() => match (this) {
+        Option.None => Option::<Box<T>>.None,
+        Option.Some(v) => Option::<Box<T>>.Some(Box::<T>(v)),
+    };
+    public mut void Clear() { this = Option::<T>.None; }
+    public mut void Replace(T v) { this = Option::<T>.Some(v); }
+    public i32 Depth() => match (this) {
+        Option.Some(v) => 1,
+        Option.None => 0,
+    };
+    public i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    public i32 MutualA(i32 n) => n <= 0 ? 0 : 1 + this.MutualB(n - 1);
+    public i32 MutualB(i32 n) => n <= 0 ? 10 : 2 + this.MutualA(n - 1);
+    private T Hidden(T fallback) => this.UnwrapOr(fallback);
+    public T Reveal(T fallback) => this.Hidden(fallback);
+}
+
+public enum Result<T, E> {
+    Ok(T), Err(E),
+    public T OrElse(T fallback) => match (this) {
+        Result.Ok(v) => v,
+        Result.Err(e) => fallback,
+    };
+    public Result<T, E> Keep() => this;
+    public Result<E, T> Swap() => match (this) {
+        Result.Ok(v) => Result::<E, T>.Err(v),
+        Result.Err(e) => Result::<E, T>.Ok(e),
+    };
+    public i32 ErrorLength() => match (this) {
+        Result.Ok(v) => 0,
+        Result.Err(e) => Str.Length(e),
+    };
+}
+
+public enum Unit<T> {
+    A, B,
+    public bool IsA() => this == Unit::<T>.A;
+    public Unit<T> Other() => this == Unit::<T>.A ? Unit::<T>.B : Unit::<T>.A;
+    public mut void Flip() { this = this == Unit::<T>.A ? Unit::<T>.B : Unit::<T>.A; }
+}
+
+public struct Holder<T> {
+    public Option<T> O;
+    public T Or(T fallback) => O.UnwrapOr(fallback);
+    public Option<T> OrImplicit(T fallback) => O.OrElse(Option::<T>.None);
+    public mut void Put(T v) { O.Replace(v); }
+    public i32 Depth() => O.Depth();
+}
+
+private T RevealWrap<T>(Option<T> o, T fallback) => o.Reveal(fallback);
+
+private i32 RunNormal() {
+    mut Option<i32> some = Option::<i32>.Some(7);
+    Option<i32> none = Option::<i32>.None;
+    if (some.UnwrapOr(0) != 7 || none.UnwrapOr(5) != 5 || !some.IsSome() || none.IsSome()) { return 1; }
+    if (some.Score(5) != 100 || some.Score(8) != 7 || none.Score(0) != -1) { return 2; }
+    if (some.Twice(0) != 7 || none.Twice(4) != 4) { return 3; }
+    if (some.Fact(5) != 120 || some.MutualA(3) != 14) { return 4; }
+    if (some.Depth() != 1 || none.Depth() != 0) { return 5; }
+    Option<i32> doubled = some.Double();
+    if (doubled.UnwrapOr(0) != 7) { return 6; }
+    Option<i32> alt = none.OrElse(some);
+    Option<i32> alt2 = some.OrElse(none);
+    if (alt.UnwrapOr(0) != 7 || alt2.UnwrapOr(0) != 7) { return 7; }
+    Option<Box<i32>> wrapped = some.WrapBox();
+    Box<i32> boxed = wrapped.UnwrapOr(Box::<i32>(0));
+    if (boxed.V != 7 || boxed.Get() != 7) { return 8; }
+    Option<i32> extra = none.Double();
+    if (extra.IsSome()) { return 9; }
+    some.Clear();
+    if (some.IsSome() || some.UnwrapOr(9) != 9) { return 10; }
+    some.Replace(11);
+    if (!some.IsSome() || some.UnwrapOr(0) != 11 || some.Reveal(3) != 11) { return 11; }
+    if (RevealWrap(none, 6) != 6) { return 12; }
+
+    Option<str> os = Option::<str>.Some("hello");
+    Option<str> os1 = Option::<str>.Some("a");
+    Option<str> on = Option::<str>.None;
+    if (os.UnwrapOr("x") != "hello" || os.Twice("y") != "hello") { return 13; }
+    if (os.TextScore() != 100 || os1.TextScore() != 1 || on.TextScore() != -1) { return 14; }
+    if (os.Reveal("z") != "hello") { return 15; }
+    Option<str> osAlt = on.OrElse(os);
+    if (osAlt.UnwrapOr("q") != "hello") { return 16; }
+
+    Option<bool> ob = Option::<bool>.Some(true);
+    Option<bool> obFalse = Option::<bool>.Some(false);
+    Option<bool> obNone = Option::<bool>.None;
+    if (ob.Flag() != 10 || obFalse.Flag() != 20 || obNone.Flag() != 30) { return 17; }
+    if (!ob.UnwrapOr(false)) { return 18; }
+
+    Option<Option<i32>> nested = Option::<Option<i32>>.Some(Option::<i32>.Some(5));
+    Option<i32> inner = nested.UnwrapOr(Option::<i32>.None);
+    if (inner.UnwrapOr(0) != 5 || nested.Depth() != 1) { return 19; }
+
+    Option<Color> oc = Option::<Color>.Some(Color.Blue);
+    if (oc.UnwrapOr(Color.Red) != Color.Blue) { return 20; }
+
+    Result<i32, str> ok = Result::<i32, str>.Ok(9);
+    Result<i32, str> err = Result::<i32, str>.Err("abcd");
+    if (ok.OrElse(1) != 9 || err.OrElse(2) != 2) { return 21; }
+    if (ok.ErrorLength() != 0 || err.ErrorLength() != 4) { return 22; }
+    Result<i32, str> kept = err.Keep();
+    if (kept.ErrorLength() != 4) { return 23; }
+    Result<str, i32> swappedErr = ok.Swap();
+    i32 swappedValue = match (swappedErr) {
+        Result.Ok(v) => -1,
+        Result.Err(e) => e,
+    };
+    if (swappedValue != 9) { return 24; }
+    Result<str, i32> swappedOk = err.Swap();
+    str swappedText = match (swappedOk) {
+        Result.Ok(v) => v,
+        Result.Err(e) => "bad",
+    };
+    if (swappedText != "abcd") { return 25; }
+
+    mut Unit<i32> u = Unit::<i32>.A;
+    if (!u.IsA()) { return 26; }
+    Unit<i32> ub = u.Other();
+    if (ub != Unit::<i32>.B || ub.IsA()) { return 27; }
+    u.Flip();
+    if (u.IsA() || u != Unit::<i32>.B) { return 28; }
+    Unit<str> us = Unit::<str>.B;
+    if (us.IsA() || us.Other() != Unit::<str>.A) { return 29; }
+
+    mut Holder<i32> h = Holder::<i32>(Option::<i32>.Some(4));
+    if (h.Or(0) != 4 || h.Depth() != 1) { return 30; }
+    Option<i32> same = h.OrImplicit(0);
+    if (same.UnwrapOr(0) != 4) { return 31; }
+    h.Put(8);
+    if (h.Or(0) != 8) { return 32; }
+    Holder<str> hs = Holder::<str>(Option::<str>.None);
+    if (hs.Or("fallback") != "fallback" || hs.Depth() != 0) { return 33; }
+    return 42;
+}
+
+public i32 Main() => RunNormal();

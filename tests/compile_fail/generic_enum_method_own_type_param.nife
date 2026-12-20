@@ -1,0 +1,4 @@
+// expect-error: E0508
+namespace Bad;
+public enum Option<T> { None, Some(T), public U Convert<U>(U x) => x; }
+public i32 Main() => 0;

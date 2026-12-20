@@ -1,0 +1,8 @@
+// expect-error: E0402
+namespace Bad;
+public enum Color {
+    Red,
+    public i32 Code() => 0;
+    private i32 Code() => 1;
+}
+public i32 Main() => 0;

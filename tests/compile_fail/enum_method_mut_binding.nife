@@ -1,0 +1,12 @@
+// expect-error: E0405
+namespace Bad;
+public enum Inner { A, B, public mut void Set(Inner x) { this = x; } }
+public enum Wrap { W(Inner), N }
+public i32 Main() {
+    Wrap w = Wrap.W(Inner.A);
+    match (w) {
+        Wrap.W(v) => { v.Set(Inner.B); }
+        Wrap.N => { }
+    }
+    return 0;
+}

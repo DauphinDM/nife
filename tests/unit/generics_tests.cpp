@@ -2336,9 +2336,9 @@ void testGenericEnumDiagnostics() {
     expectCode("generic enum nonexhaustive match",
                "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.Some(1); return match (o) { Option.Some(v) => v, }; }",
                "E0423");
-    expectCode("generic enum member method rejected",
+    expectCode("generic enum unknown method rejected",
                "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.None; return o.Unwrap(); }",
-               "E0412");
+               "E0403");
     expectCode("generic enum buffer payload template",
                "namespace B; public enum Bad<T> { V(buffer), O(T) } public i32 Main() => 0;",
                "E0426");
@@ -2830,6 +2830,621 @@ public i32 Main() {
                "E0423");
 }
 
+const Expr* findCallBySymbolInExpr(const Expr& expr, int symbol) {
+    if (expr.kind == Expr::Kind::Call && expr.symbol == symbol) return &expr;
+    if (expr.a) {
+        if (const Expr* found = findCallBySymbolInExpr(*expr.a, symbol)) return found;
+    }
+    if (expr.b) {
+        if (const Expr* found = findCallBySymbolInExpr(*expr.b, symbol)) return found;
+    }
+    if (expr.c) {
+        if (const Expr* found = findCallBySymbolInExpr(*expr.c, symbol)) return found;
+    }
+    for (const auto& arg : expr.args) {
+        if (arg) {
+            if (const Expr* found = findCallBySymbolInExpr(*arg, symbol)) return found;
+        }
+    }
+    for (const auto& arm : expr.matchArms) {
+        if (arm.guard) {
+            if (const Expr* found = findCallBySymbolInExpr(*arm.guard, symbol)) return found;
+        }
+        if (arm.body) {
+            if (const Expr* found = findCallBySymbolInExpr(*arm.body, symbol)) return found;
+        }
+    }
+    return nullptr;
+}
+
+const Expr* findCallBySymbolInStmt(const Stmt& stmt, int symbol) {
+    if (stmt.expr) {
+        if (const Expr* found = findCallBySymbolInExpr(*stmt.expr, symbol)) return found;
+    }
+    for (const auto& child : stmt.stmts) {
+        if (child) {
+            if (const Expr* found = findCallBySymbolInStmt(*child, symbol)) return found;
+        }
+    }
+    if (stmt.thenBranch) {
+        if (const Expr* found = findCallBySymbolInStmt(*stmt.thenBranch, symbol)) return found;
+    }
+    if (stmt.elseBranch) {
+        if (const Expr* found = findCallBySymbolInStmt(*stmt.elseBranch, symbol)) return found;
+    }
+    for (const auto& arm : stmt.arms) {
+        if (arm.guard) {
+            if (const Expr* found = findCallBySymbolInExpr(*arm.guard, symbol)) return found;
+        }
+        if (arm.body) {
+            if (const Expr* found = findCallBySymbolInStmt(*arm.body, symbol)) return found;
+        }
+    }
+    return nullptr;
+}
+
+const Expr* findThisAssignmentInExpr(const Expr& expr) {
+    if (expr.kind == Expr::Kind::Assign && expr.a && expr.a->kind == Expr::Kind::Var &&
+        expr.a->name == "this") {
+        return &expr;
+    }
+    if (expr.a) {
+        if (const Expr* found = findThisAssignmentInExpr(*expr.a)) return found;
+    }
+    if (expr.b) {
+        if (const Expr* found = findThisAssignmentInExpr(*expr.b)) return found;
+    }
+    if (expr.c) {
+        if (const Expr* found = findThisAssignmentInExpr(*expr.c)) return found;
+    }
+    for (const auto& arg : expr.args) {
+        if (arg) {
+            if (const Expr* found = findThisAssignmentInExpr(*arg)) return found;
+        }
+    }
+    for (const auto& arm : expr.matchArms) {
+        if (arm.guard) {
+            if (const Expr* found = findThisAssignmentInExpr(*arm.guard)) return found;
+        }
+        if (arm.body) {
+            if (const Expr* found = findThisAssignmentInExpr(*arm.body)) return found;
+        }
+    }
+    return nullptr;
+}
+
+const Expr* findThisAssignmentInStmt(const Stmt& stmt) {
+    if (stmt.expr) {
+        if (const Expr* found = findThisAssignmentInExpr(*stmt.expr)) return found;
+    }
+    for (const auto& child : stmt.stmts) {
+        if (child) {
+            if (const Expr* found = findThisAssignmentInStmt(*child)) return found;
+        }
+    }
+    if (stmt.thenBranch) {
+        if (const Expr* found = findThisAssignmentInStmt(*stmt.thenBranch)) return found;
+    }
+    if (stmt.elseBranch) {
+        if (const Expr* found = findThisAssignmentInStmt(*stmt.elseBranch)) return found;
+    }
+    for (const auto& arm : stmt.arms) {
+        if (arm.guard) {
+            if (const Expr* found = findThisAssignmentInExpr(*arm.guard)) return found;
+        }
+        if (arm.body) {
+            if (const Expr* found = findThisAssignmentInStmt(*arm.body)) return found;
+        }
+    }
+    return nullptr;
+}
+
+void testGenericEnumMethods() {
+    const std::string source = R"(
+namespace GEM;
+using std;
+public struct Box<T> {
+    public T V;
+    public T Get() => V;
+}
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+    public i32 Score(i32 bonus) => match (this) {
+        Option.Some(v) if v > bonus => 100,
+        Option.Some(v) => v,
+        Option.None => -1,
+    };
+    public Option<T> OrElse(Option<T> other) => match (this) {
+        Option.None => other,
+        Option.Some(v) => this,
+    };
+    public Option<Box<T>> WrapBox() => match (this) {
+        Option.None => Option::<Box<T>>.None,
+        Option.Some(v) => Option::<Box<T>>.Some(Box::<T>(v)),
+    };
+    public mut void Clear() { this = Option::<T>.None; }
+    public T Twice(T fallback) => this.UnwrapOr(fallback);
+    public i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    public i32 MutualA(i32 n) => n <= 0 ? 0 : 1 + this.MutualB(n - 1);
+    public i32 MutualB(i32 n) => n <= 0 ? 10 : 2 + this.MutualA(n - 1);
+    public Option<T> Unused() => this;
+}
+public enum Result<T, E> {
+    Ok(T), Err(E),
+    public T OrElse(T fallback) => match (this) {
+        Result.Ok(v) => v,
+        Result.Err(e) => fallback,
+    };
+    public Result<T, E> Keep() => this;
+}
+public enum Unit<T> {
+    A, B,
+    public bool IsA() => this == Unit::<T>.A;
+    public mut void Flip() { this = this == Unit::<T>.A ? Unit::<T>.B : Unit::<T>.A; }
+}
+public struct Holder<T> {
+    public Option<T> O;
+    public T Or(T fallback) => O.UnwrapOr(fallback);
+}
+private i64 Dead(i64 x) {
+    Option<i64> o = Option::<i64>.Some(x);
+    return o.UnwrapOr(0);
+}
+public i32 Main() {
+    mut Option<i32> a = Option::<i32>.Some(3);
+    i32 b = a.Twice(0);
+    Result<i32, str> r = Result::<i32, str>.Ok(b);
+    Option<str> s = Option::<str>.Some("xy");
+    Option<str> none = Option::<str>.None;
+    Option<str> alt = none.OrElse(s);
+    Option<i32> noneI = Option::<i32>.None;
+    Option<i32> altI = noneI.OrElse(a);
+    str twice = s.Twice("z");
+    i32 p = a.Score(1);
+    Option<Box<i32>> wrapped = a.WrapBox();
+    Box<i32> boxed = wrapped.UnwrapOr(Box::<i32>(0));
+    a.Clear();
+    i32 fact = a.Fact(5);
+    i32 mutual = a.MutualA(3);
+    mut Unit<i32> u = Unit::<i32>.A;
+    bool flag = u.IsA();
+    u.Flip();
+    Holder<i32> h = Holder::<i32>(Option::<i32>.Some(4));
+    i32 held = h.Or(0);
+    i32 kept = r.OrElse(0);
+    Result<i32, str> rk = r.Keep();
+    i32 keepVal = match (rk) { Result.Ok(v) => v, Result.Err(e) => 0, };
+    return p + fact + mutual + (flag ? 1 : 0) + held + kept + boxed.Get() + keepVal +
+           (alt.UnwrapOr("x") == "xy" ? 1 : 0) + (twice == "xy" ? 1 : 0) +
+           (altI.UnwrapOr(0) == 3 ? 1 : 0);
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic enum methods source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+    auto functionIndex = [&](const Function* target) -> int {
+        for (std::size_t i = 0; i < program.functions.size(); ++i) {
+            if (program.functions[i].get() == target) return static_cast<int>(i);
+        }
+        return -1;
+    };
+
+    const EnumDef* optTmpl = templateEnum(program, "Option");
+    const EnumDef* optI = concreteEnum(program, "Option", {"i32"});
+    const EnumDef* optS = concreteEnum(program, "Option", {"str"});
+    const EnumDef* optI64 = concreteEnum(program, "Option", {"i64"});
+    const EnumDef* optBox = concreteEnum(program, "Option", {"Box<i32>"});
+    const EnumDef* resIS = concreteEnum(program, "Result", {"i32", "str"});
+    const EnumDef* unitI = concreteEnum(program, "Unit", {"i32"});
+    check(optTmpl && optI && optS && optI64 && optBox && resIS && unitI,
+          "generic enum method concrete instances present");
+    if (!(optTmpl && optI && optS && optI64 && optBox && resIS && unitI)) return;
+
+    check(optI->typeParams.empty() && optI->methods.empty(),
+          "concrete enum method clone storage cleared");
+    const Function* tmplScore = nullptr;
+    const Function* tmplUnwrap = nullptr;
+    const Function* tmplUnused = nullptr;
+    for (const auto& method : optTmpl->methods) {
+        if (!method) continue;
+        if (method->name == "Score") tmplScore = method.get();
+        if (method->name == "UnwrapOr") tmplUnwrap = method.get();
+        if (method->name == "Unused") tmplUnused = method.get();
+    }
+    check(tmplScore && tmplUnwrap && tmplUnused, "Option template retains method templates");
+    if (tmplUnwrap) {
+        check(tmplUnwrap->isMethod && tmplUnwrap->ownerIsEnum,
+              "Option template method enum owner flags");
+        check(tmplUnwrap->ownerName == "Option" && tmplUnwrap->ownerTemplateIndex >= 0,
+              "Option template method owner metadata");
+    }
+
+    const Function* unwrapI = methodClone(program, optI->id, "UnwrapOr");
+    const Function* unwrapS = methodClone(program, optS->id, "UnwrapOr");
+    const Function* unwrapI64 = methodClone(program, optI64->id, "UnwrapOr");
+    const Function* scoreI = methodClone(program, optI->id, "Score");
+    const Function* twiceI = methodClone(program, optI->id, "Twice");
+    const Function* orElseI = methodClone(program, optI->id, "OrElse");
+    const Function* wrapBoxI = methodClone(program, optI->id, "WrapBox");
+    const Function* clearI = methodClone(program, optI->id, "Clear");
+    const Function* factI = methodClone(program, optI->id, "Fact");
+    const Function* mutualA = methodClone(program, optI->id, "MutualA");
+    const Function* mutualB = methodClone(program, optI->id, "MutualB");
+    const Function* resOrElse = methodClone(program, resIS->id, "OrElse");
+    const Function* resKeep = methodClone(program, resIS->id, "Keep");
+    const Function* unitIsA = methodClone(program, unitI->id, "IsA");
+    const Function* unitFlip = methodClone(program, unitI->id, "Flip");
+    check(unwrapI && unwrapS && unwrapI64 && scoreI && twiceI && orElseI && wrapBoxI &&
+              clearI && factI && mutualA && mutualB && resOrElse && resKeep && unitIsA &&
+              unitFlip,
+          "expected generic enum method clones present");
+    if (!(unwrapI && unwrapS && unwrapI64 && scoreI && twiceI && orElseI && wrapBoxI &&
+          clearI && factI && mutualA && mutualB && resOrElse && resKeep && unitIsA &&
+          unitFlip)) {
+        return;
+    }
+    check(methodClone(program, optI->id, "Unused") == nullptr,
+          "unused generic enum method never cloned");
+    check(methodClone(program, optS->id, "Score") == nullptr,
+          "Score not instantiated for Option<str>");
+    checkEq(countMethodClones(program, optI->id, "UnwrapOr"), 1,
+            "Option<i32>.UnwrapOr cached once");
+    checkEq(countMethodClones(program, optI->id, "Twice"), 1, "Option<i32>.Twice cached once");
+    checkEq(countMethodClones(program, optI->id, "Fact"), 1, "Option<i32>.Fact cached once");
+
+    check(unwrapI->linkName() == "GEM.Option$g1$I$UnwrapOr", "Option<i32>.UnwrapOr link name");
+    check(unwrapS->linkName() == "GEM.Option$g1$S$UnwrapOr", "Option<str>.UnwrapOr link name");
+    check(unwrapI64->linkName() == "GEM.Option$g1$L$UnwrapOr", "Option<i64>.UnwrapOr link name");
+    check(resOrElse->linkName() == "GEM.Result$g2$IS$OrElse", "Result<i32,str>.OrElse link name");
+    check(unitIsA->linkName() == "GEM.Unit$g1$I$IsA", "Unit<i32>.IsA link name");
+    check(wrapBoxI->linkName() == "GEM.Option$g1$I$WrapBox",
+          "Option<i32>.WrapBox link name");
+    check(optBox != nullptr, "Option<Box<i32>> concrete instance present");
+    check(functionByLinkName(program, "GEM.Option$g1$I$UnwrapOr") == unwrapI,
+          "link name resolves Option<i32>.UnwrapOr clone");
+    check(functionByLinkName(program, "GEM.Result$g2$IS$OrElse") == resOrElse,
+          "link name resolves Result<i32,str>.OrElse clone");
+
+    check(unwrapI->isMethod && unwrapI->ownerIsEnum && !unwrapI->mutatesReceiver,
+          "Option<i32>.UnwrapOr owner/mut flags");
+    check(unwrapI->ownerName == "Option" && unwrapI->ownerId == optI->id,
+          "Option<i32>.UnwrapOr concrete owner");
+    checkEq(unwrapI->params.size(), 2, "Option<i32>.UnwrapOr receiver plus fallback");
+    if (unwrapI->params.size() == 2) {
+        const Param& receiver = unwrapI->params[0];
+        check(receiver.name == "this" && receiver.mode == Mode::In,
+              "Option<i32>.UnwrapOr hidden receiver");
+        check(receiver.type.isPayloadEnum() && receiver.type.enumId == optI->id &&
+                  receiver.type.typeArgs.size() == 1 && receiver.type.typeArgs[0] == Type::I32,
+              "Option<i32>.UnwrapOr receiver concrete enum type");
+        check(unwrapI->params[1].name == "fallback" && unwrapI->params[1].type == Type::I32,
+              "Option<i32>.UnwrapOr fallback substituted i32");
+    }
+    check(unwrapI->returnType == Type::I32, "Option<i32>.UnwrapOr return substituted i32");
+    check(unwrapS->returnType == Type::Str, "Option<str>.UnwrapOr return substituted str");
+    check(unwrapS->params.size() == 2 && unwrapS->params[1].type == Type::Str,
+          "Option<str>.UnwrapOr fallback substituted str");
+
+    const Expr* unwrapIMatch = returnedMatchInFunction(unwrapI);
+    const Expr* unwrapSMatch = returnedMatchInFunction(unwrapS);
+    check(unwrapIMatch && unwrapIMatch->matchArms.size() == 2 &&
+              unwrapIMatch->matchArms[1].patterns.size() == 1 &&
+              unwrapIMatch->matchArms[1].patterns[0].bindings.size() == 1 &&
+              unwrapIMatch->matchArms[1].patterns[0].bindings[0].type == Type::I32,
+          "Option<i32>.UnwrapOr match binding substituted i32");
+    check(unwrapSMatch && unwrapSMatch->matchArms.size() == 2 &&
+              unwrapSMatch->matchArms[1].patterns.size() == 1 &&
+              unwrapSMatch->matchArms[1].patterns[0].bindings.size() == 1 &&
+              unwrapSMatch->matchArms[1].patterns[0].bindings[0].type == Type::Str,
+          "Option<str>.UnwrapOr match binding substituted str");
+
+    const Expr* tmplScoreMatch = returnedMatchInFunction(tmplScore);
+    const Expr* scoreIMatch = returnedMatchInFunction(scoreI);
+    check(tmplScoreMatch && tmplScoreMatch->matchArms.size() == 3 &&
+              tmplScoreMatch->matchArms[0].guard,
+          "Option.Score template retains guard");
+    check(scoreIMatch && scoreIMatch->matchArms.size() == 3 &&
+              scoreIMatch->matchArms[0].guard,
+          "Option<i32>.Score clone keeps guard");
+    if (tmplScoreMatch && scoreIMatch && tmplScoreMatch->matchArms[0].guard &&
+        scoreIMatch->matchArms[0].guard) {
+        const Expr* v = findGuardVar(*scoreIMatch->matchArms[0].guard, "v");
+        check(v && v->type == Type::I32, "Option<i32>.Score guard binding substituted i32");
+        check(scoreIMatch->matchArms[0].guard.get() !=
+                  tmplScoreMatch->matchArms[0].guard.get(),
+              "Option<i32>.Score guard clone does not alias template");
+    }
+
+    const Expr* resOrElseMatch = returnedMatchInFunction(resOrElse);
+    check(resOrElseMatch && resOrElseMatch->matchArms.size() == 2,
+          "Result<i32,str>.OrElse match expression cloned");
+    if (resOrElseMatch && resOrElseMatch->matchArms.size() == 2) {
+        const Pattern& okPattern = resOrElseMatch->matchArms[0].patterns[0];
+        const Pattern& errPattern = resOrElseMatch->matchArms[1].patterns[0];
+        check(okPattern.bindings.size() == 1 && okPattern.bindings[0].type == Type::I32,
+              "Result<i32,str>.OrElse Ok binding i32");
+        check(errPattern.bindings.size() == 1 && errPattern.bindings[0].type == Type::Str,
+              "Result<i32,str>.OrElse Err binding str");
+        check(okPattern.enumId == resIS->id && errPattern.enumId == resIS->id,
+              "Result<i32,str>.OrElse patterns concrete enum id");
+    }
+    check(resOrElse->returnType == Type::I32 && resOrElse->params.size() == 2 &&
+              resOrElse->params[1].type == Type::I32,
+          "Result<i32,str>.OrElse signature substituted");
+
+    const Expr* twiceCall = twiceI->body ? findCallBySymbolInStmt(*twiceI->body,
+                                                                  functionIndex(unwrapI)) : nullptr;
+    check(twiceCall && twiceCall->args.size() == 2 && twiceCall->args[0] &&
+              twiceCall->args[0]->kind == Expr::Kind::Var &&
+              twiceCall->args[0]->name == "this",
+          "Twice clone calls same-instance UnwrapOr with hidden receiver this");
+    check(factI->body && findCallBySymbolInStmt(*factI->body, functionIndex(factI)) != nullptr,
+          "Fact clone recursive call reuses same clone");
+    check(mutualA->body && findCallBySymbolInStmt(*mutualA->body, functionIndex(mutualB)) != nullptr,
+          "MutualA clone calls MutualB clone");
+    check(mutualB->body && findCallBySymbolInStmt(*mutualB->body, functionIndex(mutualA)) != nullptr,
+          "MutualB clone calls MutualA clone");
+    check(orElseI->body != nullptr && wrapBoxI->body != nullptr && resKeep->body != nullptr,
+          "cloned generic enum method bodies retained");
+
+    check(clearI->mutatesReceiver && clearI->isMethod && clearI->ownerIsEnum,
+          "Option<i32>.Clear mut receiver flags");
+    check(clearI->params.size() == 1 && clearI->params[0].mode == Mode::Ref,
+          "Option<i32>.Clear hidden receiver Ref");
+    const Expr* thisAssign = clearI->body ? findThisAssignmentInStmt(*clearI->body) : nullptr;
+    check(thisAssign && thisAssign->b && thisAssign->b->kind == Expr::Kind::EnumConstruct &&
+              thisAssign->b->enumId == optI->id && thisAssign->b->name == "None",
+          "Option<i32>.Clear assigns concrete Option<i32>.None to this");
+
+    check(unitIsA->params.size() == 1 && unitIsA->params[0].mode == Mode::In &&
+              unitIsA->params[0].type.kind == Type::Kind::Enum &&
+              unitIsA->params[0].type.enumId == unitI->id &&
+              unitIsA->params[0].type.typeArgs.size() == 1 &&
+              unitIsA->params[0].type.typeArgs[0] == Type::I32,
+          "Unit<i32>.IsA scalar enum receiver concrete");
+    check(unitFlip->mutatesReceiver && unitFlip->params.size() == 1 &&
+              unitFlip->params[0].mode == Mode::Ref,
+          "Unit<i32>.Flip mut Ref receiver");
+
+    const StructDef* boxI = concreteStruct(program, "Box", {"i32"});
+    const Function* boxGet = boxI ? methodClone(program, boxI->id, "Get") : nullptr;
+    check(boxGet && boxGet->linkName() == "GEM.Box$g1$I$Get",
+          "struct generic method clone present for collision comparison");
+    if (boxGet) {
+        check(unwrapI->linkName() != boxGet->linkName() &&
+                  resOrElse->linkName() != boxGet->linkName(),
+              "generic enum method links distinct from generic struct method links");
+    }
+    check(optBox != nullptr, "Option<Box<i32>> concrete instance present");
+
+    for (Target target : {Target::LinuxX64, Target::WindowsX64}) {
+        const std::string targetName = target == Target::LinuxX64 ? "linux" : "windows";
+        Diagnostics codegenDiags;
+        Codegen codegen(program, codegenDiags, target, false);
+        const MachineModule module = codegen.generate();
+        check(!codegenDiags.hasErrors(), "generic enum method codegen clean on " + targetName);
+        std::set<std::string> symbols;
+        for (const auto& symbol : module.symbols) symbols.insert(symbol.name);
+        check(symbols.count("GEM.Main") == 1, targetName + " generic enum method Main emitted");
+        check(symbols.count("GEM.Option$g1$I$UnwrapOr") == 1,
+              targetName + " Option<i32>.UnwrapOr symbol emitted");
+        check(symbols.count("GEM.Option$g1$S$UnwrapOr") == 1,
+              targetName + " Option<str>.UnwrapOr symbol emitted");
+        check(symbols.count("GEM.Option$g1$I$Score") == 1,
+              targetName + " Option<i32>.Score symbol emitted");
+        check(symbols.count("GEM.Result$g2$IS$OrElse") == 1,
+              targetName + " Result<i32,str>.OrElse symbol emitted");
+        check(symbols.count("GEM.Unit$g1$I$IsA") == 1,
+              targetName + " Unit<i32>.IsA symbol emitted");
+        check(symbols.count("GEM.Option$g1$L$UnwrapOr") == 0,
+              targetName + " unreachable Option<i64>.UnwrapOr symbol absent");
+        check(symbols.count("GEM.Dead") == 0, targetName + " dead function symbol absent");
+        check(symbols.count("GEM.Option$g1$I$Unused") == 0,
+              targetName + " unused generic enum method symbol absent");
+        check(symbols.count("GEM.Option$g1$S$Score") == 0,
+              targetName + " non-instantiated Score symbol absent");
+    }
+
+    expectClean("unused generic enum method body not checked", R"(
+namespace Good;
+using std;
+public enum Option<T> {
+    None, Some(T),
+    public str Broken() => match (this) { Option.None => "x", Option.Some(v) => v, };
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return o.UnwrapOr(0);
+}
+)");
+    expectClean("generic enum method per-instance valid selection", R"(
+namespace Good;
+using std;
+public enum Option<T> {
+    None, Some(T),
+    public i32 Score(i32 bonus) => match (this) {
+        Option.Some(v) if v > bonus => 1,
+        Option.Some(v) => 0,
+        Option.None => -1,
+    };
+    public i32 TextScore() => match (this) {
+        Option.Some(v) => Str.Length(v),
+        Option.None => -1,
+    };
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+}
+public i32 Main() {
+    Option<i32> a = Option::<i32>.Some(2);
+    Option<str> s = Option::<str>.Some("abc");
+    return a.Score(1) + s.TextScore() +
+           (a.UnwrapOr(0) > 0 ? 1 : 0) + (s.UnwrapOr("x") == "abc" ? 1 : 0);
+}
+)");
+    expectCode("generic enum method invalid body per instantiation", R"(
+namespace Bad;
+using std;
+public enum Option<T> {
+    None, Some(T),
+    public str AsText() => match (this) {
+        Option.None => "x",
+        Option.Some(v) => v,
+    };
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    str s = o.AsText();
+    return 0;
+}
+)", "E0310");
+    expectCode("generic enum method invalid guard per instantiation", R"(
+namespace Bad;
+using std;
+public enum Option<T> {
+    None, Some(T),
+    public i32 Score() => match (this) {
+        Option.Some(v) if v > 0 => 1,
+        Option.Some(v) => 2,
+        Option.None => 0,
+    };
+}
+public i32 Main() {
+    Option<str> o = Option::<str>.Some("x");
+    return o.Score();
+}
+)", "E0311");
+    expectCode("generic enum method own type parameter", R"(
+namespace B;
+public enum Option<T> { None, Some(T), public U Id<U>(U x) => x; }
+public i32 Main() => 0;
+)", "E0508");
+    {
+        Diagnostics ownDiags;
+        analyze("namespace B; using std; public enum Option<T> { None, Some(T), "
+                "public U Id<U>(U x) => x; } public i32 Main() { Option<i32> o = Option::<i32>.None; "
+                "return o.Id(1); }", ownDiags);
+        check(hasCode(ownDiags, "E0508"), "generic enum own type param call reports E0508");
+        check(!hasCode(ownDiags, "E0403"),
+              "invalid generic enum method call does not cascade E0403");
+    }
+    expectCode("growing generic enum method cycle", R"(
+namespace B;
+public struct Box<T> { public T V; }
+public enum Option<T> {
+    None, Some(T),
+    public i32 Loop() {
+        Option<Box<T>> b = Option::<Box<T>>.None;
+        return b.Loop();
+    }
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    return o.Loop();
+}
+)", "E0506");
+    expectCode("cached generic enum method cycle", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public i32 Recurse() {
+        Option<i32> fixed = Option::<i32>.None;
+        return fixed.Recurse();
+    }
+}
+public i32 Main() {
+    Option<i32> a = Option::<i32>.None;
+    Option<i64> b = Option::<i64>.None;
+    return a.Recurse() + b.Recurse();
+}
+)", "E0506");
+    expectCode("generic enum method explicit type args", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => fallback;
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    return o.UnwrapOr::<i32>(0);
+}
+)", "E0502");
+    expectCode("generic enum method type receiver", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => fallback;
+}
+public i32 Main() => Option::<i32>.UnwrapOr(0);
+)", "E0406");
+    expectCode("generic enum method field access", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => fallback;
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    return o.UnwrapOr;
+}
+)", "E0412");
+    expectCode("generic enum mut method on immutable local", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public mut void Clear() { this = Option::<T>.None; }
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    o.Clear();
+    return 0;
+}
+)", "E0405");
+    expectCode("generic enum readonly this assignment", R"(
+namespace B;
+public enum Option<T> {
+    None, Some(T),
+    public i32 Bad() { this = Option::<T>.None; return 0; }
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    return o.Bad();
+}
+)", "E0407");
+    expectCode("generic enum method unknown enum path member stays E0412", R"(
+namespace B;
+public enum Option<T> { None, Some(T), public T UnwrapOr(T fallback) => fallback; }
+public i32 Main() { Option<i32> o = Option::<i32>.Bogus; return 0; }
+)", "E0412");
+
+    expectFileClean("private generic enum method same namespace across files",
+                    {"namespace Lib; public enum Option<T> { None, Some(T), "
+                     "private T Hidden(T fallback) => fallback; "
+                     "public T Expose(T fallback) => this.Hidden(fallback); }",
+                     "namespace Lib; public i32 Peer(Option<i32> o) => o.Hidden(0);",
+                     "namespace App; using Lib; public i32 Main() { "
+                     "Option<i32> o = Option::<i32>.None; return o.Expose(1) + Peer(o); }"});
+    expectFileCode("private generic enum method across namespaces",
+                   {"namespace Lib; public enum Option<T> { None, Some(T), "
+                    "private T Hidden(T fallback) => fallback; }",
+                    "namespace App; using Lib; public i32 Main() { "
+                    "Option<i32> o = Option::<i32>.None; return o.Hidden(0); }"},
+                   "E0404");
+}
+
 } // namespace
 
 int main() {
@@ -2843,6 +3458,7 @@ int main() {
     testGenericEnumDiagnostics();
     testGenericEnumCodegenSymbols();
     testGenericEnumReviewRegressions();
+    testGenericEnumMethods();
     testMatchGuardClones();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";

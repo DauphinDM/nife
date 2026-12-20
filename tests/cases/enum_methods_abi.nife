@@ -1,0 +1,244 @@
+// expect-exit: 42
+namespace TestsEnumMethodsAbi;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+
+public enum Color {
+    Red, Green, Blue,
+    public i32 Code() => match (this) { Color.Red => 0, Color.Green => 1, else => 2, };
+    public mut void Set(Color c) { this = c; }
+    public Color Next() => match (this) {
+        Color.Red => Color.Green,
+        Color.Green => Color.Blue,
+        Color.Blue => Color.Red,
+    };
+    public mut i32 TakeMixed(i32 a, in Color inColor, ref Color outColor, i32 b) {
+        outColor = inColor;
+        return a + b + this.Code() + inColor.Code();
+    }
+}
+
+public enum E8 {
+    A(i32), B(i32),
+    public i32 Get() => match (this) { E8.A(v) => v, E8.B(v) => v + 100, };
+    public mut void Set(i32 v) { this = E8.A(v); }
+    public E8 Pass() => this;
+    public E8 EchoIn(in E8 other) => other;
+    public mut void SwapWith(ref E8 other) {
+        E8 tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 TakeMixed(i32 a, in E8 inOther, ref E8 outOther, i32 b) {
+        outOther = inOther;
+        return a + b + this.Get() + inOther.Get();
+    }
+}
+
+public enum E16 {
+    A(i64), B,
+    public i64 Get() => match (this) { E16.A(v) => v, E16.B => -1, };
+    public mut void Set(i64 v) { this = E16.A(v); }
+    public E16 Pass() => this;
+    public E16 EchoIn(in E16 other) => other;
+    public mut void SwapWith(ref E16 other) {
+        E16 tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 TakeMixed(i32 a, in E16 inOther, ref E16 outOther, i32 b) {
+        outOther = inOther;
+        i64 v = this.Get() + inOther.Get();
+        return a + b + (v as i32);
+    }
+}
+
+public enum E24 {
+    A(i64, i64), B,
+    public i64 Get() => match (this) { E24.A(x, y) => x + y, E24.B => -1, };
+    public mut void Set(i64 x, i64 y) { this = E24.A(x, y); }
+    public E24 Pass() => this;
+    public E24 EchoIn(in E24 other) => other;
+    public mut void SwapWith(ref E24 other) {
+        E24 tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 TakeMixed(i32 a, in E24 inOther, ref E24 outOther, i32 b) {
+        outOther = inOther;
+        i64 v = this.Get() + inOther.Get();
+        return a + b + (v as i32);
+    }
+}
+
+public enum E32 {
+    A(i64, i64, i64), B,
+    public i64 Get() => match (this) { E32.A(x, y, z) => x + y + z, E32.B => -1, };
+    public mut void Set(i64 x, i64 y, i64 z) { this = E32.A(x, y, z); }
+    public E32 Pass() => this;
+    public E32 EchoIn(in E32 other) => other;
+    public mut void SwapWith(ref E32 other) {
+        E32 tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 TakeMixed(i32 a, in E32 inOther, ref E32 outOther, i32 b) {
+        outOther = inOther;
+        i64 v = this.Get() + inOther.Get();
+        return a + b + (v as i32);
+    }
+}
+
+public enum Nested {
+    Box(Point, str), Rec(Point), Empty,
+    public Point Origin() => match (this) {
+        Nested.Box(p, s) => p,
+        Nested.Rec(p) => p,
+        Nested.Empty => Point(-1, -1),
+    };
+    public Nested Pass() => this;
+    public Nested EchoIn(in Nested other) => other;
+    public mut void SwapWith(ref Nested other) {
+        Nested tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public i32 Score() => match (this) {
+        Nested.Box(p, s) if Str.Length(s) > 1 => p.Sum() + Str.Length(s) + 10,
+        Nested.Box(p, s) => p.Sum() + Str.Length(s),
+        Nested.Rec(p) => p.Sum() * 2,
+        Nested.Empty => 0,
+    };
+    public mut void Move(i32 dx, i32 dy) {
+        this = match (this) {
+            Nested.Box(p, s) => Nested.Box(Point(p.X + dx, p.Y + dy), s),
+            Nested.Rec(p) => Nested.Rec(Point(p.X + dx, p.Y + dy)),
+            Nested.Empty => Nested.Empty,
+        };
+    }
+}
+
+private Color NextColor(Color c) => c.Next();
+private E8 Echo8(E8 v) => v;
+private E8 Echo8In(in E8 v) => v;
+private E16 Echo16(E16 v) => v;
+private E16 Echo16In(in E16 v) => v;
+private E24 Echo24(E24 v) => v;
+private E24 Echo24In(in E24 v) => v;
+private E32 Echo32(E32 v) => v;
+private E32 Echo32In(in E32 v) => v;
+private Nested EchoNested(Nested v) => v;
+private Nested EchoNestedIn(in Nested v) => v;
+private Point OriginOf(in Nested n) => n.Origin();
+
+public i32 Main() {
+    mut Color c = Color.Red;
+    Color next = c.Next();
+    if (next != Color.Green || NextColor(next) != Color.Blue) { return 1; }
+    mut Color outColor = Color.Red;
+    Color inColor = Color.Blue;
+    i32 mixed = c.TakeMixed(10, in inColor, ref outColor, 20);
+    if (mixed != 32 || outColor != Color.Blue) { return 2; }
+    c.Set(Color.Blue);
+
+    mut E8 e8 = E8.A(5);
+    if (e8.Get() != 5) { return 3; }
+    e8.Set(7);
+    if (e8.Get() != 7) { return 4; }
+    E8 e8p = e8.Pass();
+    E8 e8in = e8p.EchoIn(in e8);
+    E8 e8val = Echo8(e8in);
+    E8 e8in2 = Echo8In(in e8val);
+    if (e8in2.Get() != 7) { return 5; }
+    mut E8 e8b = E8.B(3);
+    if (e8b.Get() != 103) { return 6; }
+    e8.SwapWith(ref e8b);
+    if (e8b.Get() != 7 || e8.Get() != 103) { return 7; }
+    mut E8 e8out = E8.B(0);
+    E8 e8arg = E8.A(2);
+    i32 m8 = e8.TakeMixed(1, in e8arg, ref e8out, 3);
+    if (m8 != 109 || e8out.Get() != 2) { return 8; }
+
+    mut E16 e16 = E16.A(10000000000);
+    if (e16.Get() != 10000000000) { return 9; }
+    e16.Set(20000000000);
+    if (e16.Get() != 20000000000) { return 10; }
+    E16 e16p = e16.Pass();
+    E16 e16in = e16p.EchoIn(in e16);
+    E16 e16val = Echo16(e16in);
+    E16 e16in2 = Echo16In(in e16val);
+    if (e16in2.Get() != 20000000000) { return 11; }
+    E16 e16none = E16.B;
+    if (e16none.Get() != -1) { return 12; }
+    mut E16 e16swap = E16.A(5);
+    e16.SwapWith(ref e16swap);
+    if (e16.Get() != 5 || e16swap.Get() != 20000000000) { return 13; }
+    mut E16 e16out = E16.B;
+    E16 e16arg = E16.A(7);
+    i32 m16 = e16.TakeMixed(2, in e16arg, ref e16out, 4);
+    if (m16 != 18 || e16out.Get() != 7) { return 14; }
+
+    mut E24 e24 = E24.A(10000000000, 20000000000);
+    if (e24.Get() != 30000000000) { return 15; }
+    e24.Set(5, 7);
+    if (e24.Get() != 12) { return 16; }
+    E24 e24p = e24.Pass();
+    E24 e24in = e24p.EchoIn(in e24);
+    E24 e24val = Echo24(e24in);
+    E24 e24in2 = Echo24In(in e24val);
+    if (e24in2.Get() != 12) { return 17; }
+    mut E24 e24swap = E24.A(30, 40);
+    e24.SwapWith(ref e24swap);
+    if (e24.Get() != 70 || e24swap.Get() != 12) { return 18; }
+    mut E24 e24out = E24.B;
+    E24 e24arg = E24.A(4, 5);
+    i32 m24 = e24.TakeMixed(3, in e24arg, ref e24out, 6);
+    if (m24 != 88 || e24out.Get() != 9) { return 19; }
+
+    mut E32 e32 = E32.A(1, 2, 30000000000);
+    if (e32.Get() != 30000000003) { return 20; }
+    e32.Set(10, 20, 30);
+    if (e32.Get() != 60) { return 21; }
+    E32 e32p = e32.Pass();
+    E32 e32in = e32p.EchoIn(in e32);
+    E32 e32val = Echo32(e32in);
+    E32 e32in2 = Echo32In(in e32val);
+    if (e32in2.Get() != 60) { return 22; }
+    E32 e32none = E32.B;
+    if (e32none.Get() != -1) { return 23; }
+    mut E32 e32swap = E32.A(100, 200, 300);
+    e32.SwapWith(ref e32swap);
+    if (e32.Get() != 600 || e32swap.Get() != 60) { return 24; }
+    mut E32 e32out = E32.B;
+    E32 e32arg = E32.A(1, 2, 3);
+    i32 m32 = e32.TakeMixed(5, in e32arg, ref e32out, 7);
+    if (m32 != 618 || e32out.Get() != 6) { return 25; }
+
+    mut Nested n = Nested.Box(Point(3, 4), "ab");
+    if (n.Score() != 19) { return 26; }
+    Point origin = n.Origin();
+    if (origin.Sum() != 7) { return 27; }
+    Nested np = n.Pass();
+    Nested nin = np.EchoIn(in n);
+    Nested nval = EchoNested(nin);
+    Nested nin2 = EchoNestedIn(in nval);
+    Point origin2 = OriginOf(in nin2);
+    if (origin2.X != 3 || origin2.Y != 4) { return 28; }
+    n.Move(2, 3);
+    Point moved = n.Origin();
+    if (moved.X != 5 || moved.Y != 7 || n.Score() != 24) { return 29; }
+    mut Nested other = Nested.Rec(Point(1, 2));
+    n.SwapWith(ref other);
+    if (n.Score() != 6 || other.Score() != 24) { return 30; }
+    other.SwapWith(ref n);
+    if (n.Score() != 24 || other.Score() != 6) { return 31; }
+    Nested empty = Nested.Empty;
+    Point none = empty.Origin();
+    if (none.X != -1 || none.Y != -1 || empty.Score() != 0) { return 32; }
+    return 42;
+}

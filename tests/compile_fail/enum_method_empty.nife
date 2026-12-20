@@ -1,0 +1,4 @@
+// expect-error: E0414
+namespace Bad;
+public enum Empty { public i32 Get() => 0; }
+public i32 Main() => 0;

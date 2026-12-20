@@ -226,7 +226,15 @@ int main() {
 namespace Meta;
 using std;
 
-public enum Color { Red, Green = 5, Blue }
+public enum Color {
+    Red, Green = 5, Blue,
+    public i32 Code() => match (this) {
+        Color.Red => 0,
+        Color.Green => 5,
+        else => 6,
+    };
+    public mut void Set(Color c) { this = c; }
+}
 private enum Code { Ok, Failed = -1, Min = -2147483648, Max = 2147483647 }
 public enum Seq { Base = 5, Next, Reset = -2, AfterReset }
 
@@ -321,6 +329,51 @@ public i32 Main() { return 0; }
             check(green->hasExplicitValue, "Color.Green explicit");
             checkEq(static_cast<std::uint32_t>(blue->value), 6, "Color.Blue value");
             check(!blue->hasExplicitValue, "Color.Blue implicit after explicit");
+        }
+        check(color->methods.empty(), "concrete enum does not retain template method storage");
+        const Function* codeMethod = findMethod(metadata, "Color", "Code");
+        const Function* setMethod = findMethod(metadata, "Color", "Set");
+        check(codeMethod && setMethod, "Color methods registered as functions");
+        if (codeMethod) {
+            check(codeMethod->isMethod && codeMethod->ownerIsEnum, "Color.Code enum method flags");
+            check(!codeMethod->mutatesReceiver && codeMethod->isPublic, "Color.Code read-only public");
+            check(codeMethod->ownerName == "Color" && codeMethod->ownerId == colorId,
+                  "Color.Code owner metadata");
+            checkEq(codeMethod->params.size(), 1, "Color.Code hidden receiver count");
+            if (!codeMethod->params.empty()) {
+                check(codeMethod->params[0].name == "this" &&
+                          codeMethod->params[0].mode == Mode::In,
+                      "Color.Code hidden receiver In this");
+                check(codeMethod->params[0].type.isEnum() &&
+                          codeMethod->params[0].type.enumId == colorId,
+                      "Color.Code hidden receiver enum type");
+            }
+            check(codeMethod->returnType == Type::I32, "Color.Code return type");
+            check(codeMethod->linkName() == "Meta.Color$Code", "Color.Code link name");
+            const Stmt* ret = findStmt(*codeMethod, Stmt::Kind::Return);
+            check(ret && ret->expr && ret->expr->kind == Expr::Kind::Match &&
+                      ret->expr->type == Type::I32 && ret->expr->exhaustive &&
+                      ret->expr->matchArms.size() == 3,
+                  "Color.Code match(this) expression");
+            if (ret && ret->expr && ret->expr->a) {
+                check(ret->expr->a->kind == Expr::Kind::Var && ret->expr->a->name == "this",
+                      "Color.Code match scrutinee is this");
+            }
+        }
+        if (setMethod) {
+            check(setMethod->isMethod && setMethod->ownerIsEnum && setMethod->mutatesReceiver,
+                  "Color.Set mut enum method flags");
+            checkEq(setMethod->params.size(), 2, "Color.Set receiver plus parameter");
+            if (setMethod->params.size() == 2) {
+                check(setMethod->params[0].name == "this" &&
+                          setMethod->params[0].mode == Mode::Ref,
+                      "Color.Set hidden receiver Ref this");
+                check(setMethod->params[1].name == "c" &&
+                          setMethod->params[1].type.isEnum() &&
+                          setMethod->params[1].type.enumId == colorId,
+                      "Color.Set explicit enum parameter");
+            }
+            check(setMethod->linkName() == "Meta.Color$Set", "Color.Set link name");
         }
 
         check(!code->isPublic, "Code is private");
@@ -585,7 +638,22 @@ public i32 Main() { return 0; }
                    "Color c = Color.Red; return c.X; }", "E0412");
     expectEnumDiag("method call on enum value",
                    "namespace Bad; public enum Color { Red } public i32 Main() { "
-                   "Color c = Color.Red; return c.Missing(); }", "E0412");
+                   "Color c = Color.Red; return c.Missing(); }", "E0403");
+    expectClean("enum method guarded match",
+                "namespace Good; public enum Color { Red, Green, "
+                "public i32 Score() => match (this) { Color.Red => 1, "
+                "Color.Green if true => 2, else => 3, }; } "
+                "public i32 Main() { Color c = Color.Green; return c.Score() == 2 ? 0 : 1; }");
+    expectEnumDiag("enum method match non-exhaustive",
+                   "namespace Bad; public enum Color { Red, Blue, "
+                   "public i32 Bad() => match (this) { Color.Red => 0 }; } "
+                   "public i32 Main() => 0;", "E0423");
+    expectEnumDiag("enum method unknown still E0403",
+                   "namespace Bad; public enum Color { Red, public i32 Code() => 0; } "
+                   "public i32 Main() { Color c = Color.Red; return c.Missing(); }", "E0403");
+    expectEnumDiag("enum method field access remains E0412",
+                   "namespace Bad; public enum Color { Red, public i32 Code() => 0; } "
+                   "public i32 Main() { Color c = Color.Red; return c.Code; }", "E0412");
 
     {
         Diagnostics privateDiags;

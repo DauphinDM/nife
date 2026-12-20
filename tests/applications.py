@@ -388,6 +388,7 @@ def suite(nifec, target, cwd, env, runner):
         "enums_app": [APPS / "enums_app.nife"],
         "payload_enums_app": [APPS / "payload_enums_app.nife"],
         "match_guards_app": [APPS / "match_guards_app.nife"],
+        "enum_methods_app": [APPS / "enum_methods_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -521,6 +522,190 @@ def suite(nifec, target, cwd, env, runner):
     generic_exported = shared_export_names(generic_shared_lib.read_bytes(), target)
     check(generic_exported == {"GenericApi"},
           f"{target}: expected only GenericApi export, got {sorted(generic_exported)}")
+
+    enum_methods_prelude = cwd / "enum_methods_prelude.nife"
+    enum_methods_lib = cwd / "enum_methods_lib.nife"
+    enum_methods_peer = cwd / "enum_methods_peer.nife"
+    enum_methods_client = cwd / "enum_methods_client.nife"
+    enum_methods_prelude.write_text(
+        "namespace EnumMethodsPrelude;\n"
+        "using std;\n"
+        "public enum Boxed<T> {\n"
+        "    Empty, Full(T),\n"
+        "    public T Or(T fallback) => match (this) {\n"
+        "        Boxed.Empty => fallback,\n"
+        "        Boxed.Full(v) => v,\n"
+        "    };\n"
+        "    public mut void Fill(T v) { this = Boxed.Full(v); }\n"
+        "}\n", encoding="utf-8")
+    enum_methods_lib.write_text(
+        "namespace EnumMethodsLib;\n"
+        "using std;\n"
+        "public enum Color {\n"
+        "    Red, Green, Blue,\n"
+        "    public i32 Code() => match (this) { Color.Red => 0, Color.Green => 1, else => 2, };\n"
+        "    public mut void Set(Color c) { this = c; }\n"
+        "    public Color Next() => match (this) {\n"
+        "        Color.Red => Color.Green,\n"
+        "        Color.Green => Color.Blue,\n"
+        "        Color.Blue => Color.Red,\n"
+        "    };\n"
+        "    private i32 Secret() => this.Code() + 40;\n"
+        "    public i32 Expose() => this.Secret();\n"
+        "}\n"
+        "public enum Result {\n"
+        "    Ok(i32, str), Err(i32), None,\n"
+        "    public i32 Score() => match (this) {\n"
+        "        Result.Ok(n, s) => n + Str.Length(s),\n"
+        "        Result.Err(e) => e,\n"
+        "        Result.None => -1,\n"
+        "    };\n"
+        "    public mut void Clear() { this = Result.None; }\n"
+        "}\n"
+        "public enum Option<T> {\n"
+        "    None, Some(T),\n"
+        "    public T UnwrapOr(T fallback) => match (this) {\n"
+        "        Option.None => fallback,\n"
+        "        Option.Some(v) => v,\n"
+        "    };\n"
+        "    public Option<T> Pass() => this;\n"
+        "    public mut void Reset(T v) { this = Option::<T>.Some(v); }\n"
+        "    private T Hidden(T fallback) => this.UnwrapOr(fallback);\n"
+        "    public T Expose(T fallback) => this.Hidden(fallback);\n"
+        "}\n"
+        "public struct Holder {\n"
+        "    public Color Mode;\n"
+        "    public Result R;\n"
+        "    public i32 Total() => Mode.Code() + R.Score();\n"
+        "    public mut void Paint(Color c) { Mode.Set(c); }\n"
+        "}\n", encoding="utf-8")
+    enum_methods_peer.write_text(
+        "namespace EnumMethodsLib;\n"
+        "using std;\n"
+        "public i32 PeerSecret(Color c) => c.Secret() + c.Code();\n"
+        "public i32 PeerGeneric(Option<i32> o) => o.Hidden(0);\n", encoding="utf-8")
+    enum_methods_client.write_text(
+        "namespace EnumMethodsClient;\n"
+        "using EnumMethodsLib;\n"
+        "using EnumMethodsPrelude;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    mut Color c = Color.Red;\n"
+        "    if (c.Code() != 0 || c.Expose() != 40 || PeerSecret(c) != 40) { return 1; }\n"
+        "    Color n = c.Next();\n"
+        "    if (n != Color.Green) { return 2; }\n"
+        "    c.Set(Color.Blue);\n"
+        "    if (c.Code() != 2 || c.Expose() != 42) { return 3; }\n"
+        "    mut Result r = Result.Ok(7, \"ab\");\n"
+        "    if (r.Score() != 9) { return 4; }\n"
+        "    r.Clear();\n"
+        "    if (r.Score() != -1) { return 5; }\n"
+        "    mut Option<i32> o = Option::<i32>.Some(5);\n"
+        "    if (o.UnwrapOr(0) != 5 || o.Expose(1) != 5 || PeerGeneric(o) != 5) { return 6; }\n"
+        "    Option<i32> p = o.Pass();\n"
+        "    if (p.UnwrapOr(0) != 5) { return 7; }\n"
+        "    o.Reset(8);\n"
+        "    if (o.UnwrapOr(0) != 8) { return 8; }\n"
+        "    Option<str> os = Option::<str>.Some(\"hi\");\n"
+        "    if (os.UnwrapOr(\"x\") != \"hi\" || os.Expose(\"z\") != \"hi\") { return 9; }\n"
+        "    mut Holder h = Holder(Color.Red, Result.Ok(3, \"xy\"));\n"
+        "    if (h.Total() != 5) { return 10; }\n"
+        "    h.Paint(Color.Blue);\n"
+        "    if (h.Total() != 7) { return 11; }\n"
+        "    mut Boxed<i32> b = Boxed::<i32>.Empty;\n"
+        "    if (b.Or(4) != 4) { return 12; }\n"
+        "    b.Fill(9);\n"
+        "    if (b.Or(0) != 9) { return 13; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "enum_methods_multi" + suffix, enum_methods_prelude,
+         enum_methods_lib, enum_methods_peer, enum_methods_client], cwd, env)
+    enum_private_client = cwd / "enum_methods_private_client.nife"
+    enum_private_client.write_text(
+        "namespace EnumMethodsPrivateClient;\n"
+        "using EnumMethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Color c = Color.Red;\n"
+        "    return c.Secret();\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", enum_methods_prelude, enum_methods_lib,
+                  enum_private_client], cwd, env, status=1)
+    check(enum_private_client.name.encode() in result.stderr and b"error[E0404]" in result.stderr,
+          f"E0404: private enum method call was accepted: {result.stderr!r}")
+    enum_generic_private_client = cwd / "enum_methods_generic_private_client.nife"
+    enum_generic_private_client.write_text(
+        "namespace EnumMethodsGenericPrivateClient;\n"
+        "using EnumMethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Option<i32> o = Option::<i32>.None;\n"
+        "    return o.Hidden(0);\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", enum_methods_prelude, enum_methods_lib,
+                  enum_generic_private_client], cwd, env, status=1)
+    check(enum_generic_private_client.name.encode() in result.stderr and
+          b"error[E0404]" in result.stderr,
+          f"E0404: private generic enum method call was accepted: {result.stderr!r}")
+
+    enum_methods_shared_lib = cwd / ("libenummethods.so" if target == "linux-x64"
+                                     else "enummethods.dll")
+    enum_methods_shared_client = cwd / ("enum_methods_shared" + suffix)
+    enum_methods_shared_lib_source = cwd / "enum_methods_shared_lib.nife"
+    enum_methods_shared_client_source = cwd / "enum_methods_shared_client.nife"
+    enum_methods_shared_lib_source.write_text(
+        "namespace EnumMethodsShared;\n"
+        "using std;\n"
+        "public enum Color {\n"
+        "    Red, Green, Blue,\n"
+        "    public i32 Code() => match (this) { Color.Red => 0, Color.Green => 1, else => 2, };\n"
+        "    public mut void Set(Color c) { this = c; }\n"
+        "    private i32 Secret() => this.Code() + 10;\n"
+        "    public i32 Via() => this.Secret();\n"
+        "}\n"
+        "public enum Option<T> {\n"
+        "    None, Some(T),\n"
+        "    public T UnwrapOr(T fallback) => match (this) {\n"
+        "        Option.None => fallback,\n"
+        "        Option.Some(v) => v,\n"
+        "    };\n"
+        "}\n"
+        "public enum Result<T, E> {\n"
+        "    Ok(T), Err(E),\n"
+        "    public T OrElse(T fallback) => match (this) {\n"
+        "        Result.Ok(v) => v,\n"
+        "        Result.Err(e) => fallback,\n"
+        "    };\n"
+        "}\n"
+        "export i32 EnumMethodApi(i32 start, i32 delta) {\n"
+        "    mut Color c = Color.Red;\n"
+        "    c.Set(Color.Green);\n"
+        "    Option<i32> o = Option::<i32>.Some(start);\n"
+        "    Result<i32, str> r = Result::<i32, str>.Ok(o.UnwrapOr(0));\n"
+        "    i32 value = match (r) {\n"
+        "        Result.Ok(v) => v,\n"
+        "        Result.Err(s) => 0 - Str.Length(s),\n"
+        "    };\n"
+        "    return c.Via() + value + delta;\n"
+        "}\n", encoding="utf-8")
+    enum_methods_shared_client_source.write_text(
+        "namespace EnumMethodsSharedClient;\n"
+        "using std;\n"
+        'extern("libenummethods.so", "enummethods.dll") i32 EnumMethodApi(i32 start, i32 delta);\n'
+        "public i32 Main() {\n"
+        "    unsafe {\n"
+        "        if (EnumMethodApi(10, 3) != 24) { return 1; }\n"
+        "        if (EnumMethodApi(0, 4) != 15) { return 2; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "--shared", "-o", enum_methods_shared_lib,
+         enum_methods_shared_lib_source], cwd, env)
+    run([*compiler, "-o", enum_methods_shared_client,
+         enum_methods_shared_client_source], cwd, env)
+    enum_exported = shared_export_names(enum_methods_shared_lib.read_bytes(), target)
+    check(enum_exported == {"EnumMethodApi"},
+          f"{target}: expected only EnumMethodApi enum export, got {sorted(enum_exported)}")
 
     enums_lib = cwd / "enums_lib.nife"
     enums_peer = cwd / "enums_peer.nife"
@@ -691,16 +876,24 @@ def suite(nifec, target, cwd, env, runner):
         app("payload_enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
     app("match_guards_app")
     app("match_guards_app", "bounds-guard", stderr=b"buffer index out of bounds\n", status=101)
+    app("enum_methods_app")
+    app("enum_methods_app", "bounds-method", stderr=b"buffer index out of bounds\n", status=101)
+    app("enum_methods_app", "bounds-loop-method", stderr=b"buffer index out of bounds\n",
+        status=101)
+    app("enum_methods_app", "bounds-write-method", stderr=b"buffer index out of bounds\n",
+        status=101)
     app("methods_multi")
     app("enums_multi")
     app("generics_app")
     app("payload_multi")
+    app("enum_methods_multi")
     shared_env = env.copy()
     if target == "linux-x64":
         shared_env["LD_LIBRARY_PATH"] = str(cwd) + (
             ":" + shared_env["LD_LIBRARY_PATH"] if shared_env.get("LD_LIBRARY_PATH") else "")
     run([*runner, shared_client], cwd, shared_env)
     run([*runner, generic_shared_client], cwd, shared_env)
+    run([*runner, enum_methods_shared_client], cwd, shared_env)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"

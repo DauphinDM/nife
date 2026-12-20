@@ -1,0 +1,4 @@
+// expect-error: E0403
+namespace Bad;
+public enum Option<T> { None, Some(T), public T UnwrapOr(T f) => f; }
+public i32 Main() { Option<i32> o = Option::<i32>.None; return o.Missing(); }

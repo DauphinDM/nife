@@ -1,0 +1,257 @@
+// expect-exit: 42
+namespace TestsGenericsEnumMethodsAbi;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+public struct Triple {
+    public i64 A;
+    public i64 B;
+    public i64 C;
+}
+
+public enum Option<T> {
+    None, Some(T),
+    public Option<T> Pass() => this;
+    public Option<T> EchoIn(in Option<T> other) => other;
+    public mut void SwapWith(ref Option<T> other) {
+        Option<T> tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+    public T TakeIn(in Option<T> other, T fallback) => match (this) {
+        Option.None => other.UnwrapOr(fallback),
+        Option.Some(v) => v,
+    };
+    public mut void Replace(T v) { this = Option::<T>.Some(v); }
+    public mut void Clear() { this = Option::<T>.None; }
+    public i32 TakeMixed(i32 a, in Option<T> inOther, ref Option<T> outOther, i32 b) {
+        outOther = inOther;
+        return a + b + this.Depth() * 10 + inOther.Depth();
+    }
+    public i32 Depth() => match (this) {
+        Option.Some(v) => 1,
+        Option.None => 0,
+    };
+}
+
+public enum Result<T, E> {
+    Ok(T), Err(E),
+    public Result<T, E> Pass() => this;
+    public Result<T, E> EchoIn(in Result<T, E> other) => other;
+    public mut void SwapWith(ref Result<T, E> other) {
+        Result<T, E> tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public Result<E, T> Swap() => match (this) {
+        Result.Ok(v) => Result::<E, T>.Err(v),
+        Result.Err(e) => Result::<E, T>.Ok(e),
+    };
+    public T OrElse(T fallback) => match (this) {
+        Result.Ok(v) => v,
+        Result.Err(e) => fallback,
+    };
+    public i32 TakeMixed(i32 a, in Result<T, E> inOther, ref Result<T, E> outOther, i32 b) {
+        outOther = inOther;
+        return a + b + this.Kind() * 10 + inOther.Kind();
+    }
+    public i32 Kind() => match (this) {
+        Result.Ok(v) => 1,
+        Result.Err(e) => 2,
+    };
+}
+
+public enum Tuple3<A, B, C> {
+    V(A, B, C), N,
+    public Tuple3<A, B, C> Pass() => this;
+    public Tuple3<A, B, C> EchoIn(in Tuple3<A, B, C> other) => other;
+    public mut void SwapWith(ref Tuple3<A, B, C> other) {
+        Tuple3<A, B, C> tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public C Third() => match (this) {
+        Tuple3.V(a, b, c) => c,
+        Tuple3.N => 0 as C,
+    };
+    public i32 TakeMixed(i32 a, in Tuple3<A, B, C> inOther, ref Tuple3<A, B, C> outOther, i32 b) {
+        outOther = inOther;
+        return a + b + this.Kind() * 10 + inOther.Kind();
+    }
+    public i32 Kind() => match (this) {
+        Tuple3.V(a, b, c) => 1,
+        Tuple3.N => 2,
+    };
+    public mut void Replace(A a, B b, C c) { this = Tuple3::<A, B, C>.V(a, b, c); }
+}
+
+public enum Span<T> {
+    V(T), Empty,
+    public T UnwrapOr(T fallback) => match (this) {
+        Span.V(v) => v,
+        Span.Empty => fallback,
+    };
+    public Span<T> Pass() => this;
+    public Span<T> EchoIn(in Span<T> other) => other;
+    public mut void SwapWith(ref Span<T> other) {
+        Span<T> tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public mut void Clear() { this = Span::<T>.Empty; }
+}
+
+public enum MaybePoint {
+    Has(Point), None,
+    public Point Pass() => match (this) {
+        MaybePoint.Has(p) => p,
+        MaybePoint.None => Point(-1, -1),
+    };
+    public Point EchoIn(in MaybePoint other) => match (other) {
+        MaybePoint.Has(p) => p,
+        MaybePoint.None => Point(-2, -2),
+    };
+}
+
+private Option<T> MakeSome<T>(T v) => Option::<T>.Some(v);
+private Option<T> EchoOption<T>(Option<T> o) => o;
+private Option<T> EchoOptionIn<T>(in Option<T> o) => o;
+private Tuple3<A, B, C> EchoTuple<A, B, C>(Tuple3<A, B, C> t) => t;
+private Tuple3<A, B, C> EchoTupleIn<A, B, C>(in Tuple3<A, B, C> t) => t;
+
+public i32 Main() {
+    mut Option<i64> oi = Option::<i64>.Some(10000000000);
+    if (oi.UnwrapOr(0) != 10000000000) { return 1; }
+    Option<i64> oiPass = oi.Pass();
+    Option<i64> oiIn = oiPass.EchoIn(in oi);
+    Option<i64> oiVal = EchoOption(oiIn);
+    Option<i64> oiIn2 = EchoOptionIn(in oiVal);
+    if (oiIn2.UnwrapOr(0) != 10000000000) { return 2; }
+    mut Option<i64> oiOther = Option::<i64>.Some(7);
+    oi.SwapWith(ref oiOther);
+    if (oi.UnwrapOr(0) != 7 || oiOther.UnwrapOr(0) != 10000000000) { return 3; }
+    oi.Replace(20000000000);
+    if (oi.UnwrapOr(0) != 20000000000) { return 4; }
+    oi.Clear();
+    if (oi.UnwrapOr(5) != 5) { return 5; }
+    mut Option<i64> oiOut = Option::<i64>.None;
+    Option<i64> oiArg = Option::<i64>.Some(3);
+    i32 mi = oiOther.TakeMixed(2, in oiArg, ref oiOut, 4);
+    if (mi != 17 || oiOut.UnwrapOr(0) != 3) { return 6; }
+
+    mut Option<Point> op = Option::<Point>.Some(Point(3, 4));
+    Option<Point> opPass = op.Pass();
+    Option<Point> opIn = opPass.EchoIn(in op);
+    Point opv = opIn.UnwrapOr(Point(0, 0));
+    if (opv.Sum() != 7) { return 7; }
+    mut Option<Point> opOther = Option::<Point>.Some(Point(8, 9));
+    op.SwapWith(ref opOther);
+    Point p2 = op.UnwrapOr(Point(0, 0));
+    if (p2.Sum() != 17) { return 8; }
+
+    Option<str> os = Option::<str>.Some("abc");
+    Option<str> osPass = os.Pass();
+    Option<str> osIn = osPass.EchoIn(in os);
+    if (osIn.TakeIn(in os, "z") != "abc") { return 9; }
+    Option<str> osNone = Option::<str>.None;
+    if (osNone.TakeIn(in os, "z") != "abc") { return 10; }
+    Option<str> osCalled = MakeSome("xy");
+    if (osCalled.UnwrapOr("") != "xy") { return 11; }
+
+    mut Result<i64, str> r = Result::<i64, str>.Ok(30000000000);
+    if (r.OrElse(0) != 30000000000 || r.Kind() != 1) { return 12; }
+    Result<i64, str> rPass = r.Pass();
+    Result<i64, str> rIn = rPass.EchoIn(in r);
+    if (rIn.OrElse(0) != 30000000000) { return 13; }
+    Result<str, i64> rSwap = r.Swap();
+    i64 swapped = match (rSwap) {
+        Result.Ok(v) => -1,
+        Result.Err(e) => e,
+    };
+    if (swapped != 30000000000) { return 14; }
+    mut Result<i64, str> rOther = Result::<i64, str>.Err("bad");
+    r.SwapWith(ref rOther);
+    if (r.Kind() != 2 || r.OrElse(4) != 4 || rOther.OrElse(0) != 30000000000) { return 15; }
+    mut Result<i64, str> rOut = Result::<i64, str>.Ok(0);
+    Result<i64, str> rArg = Result::<i64, str>.Err("e");
+    i32 mr = rOther.TakeMixed(1, in rArg, ref rOut, 2);
+    if (mr != 15 || rOut.Kind() != 2) { return 16; }
+
+    Result<Point, str> rp = Result::<Point, str>.Ok(Point(10, 20));
+    Result<Point, str> rpPass = rp.Pass();
+    Result<Point, str> rpIn = rpPass.EchoIn(in rp);
+    Point rpv = rpIn.OrElse(Point(0, 0));
+    if (rpv.Sum() != 30) { return 17; }
+
+    mut Tuple3<i64, i64, i64> t3 = Tuple3::<i64, i64, i64>.V(1, 2, 30000000000);
+    if (t3.Third() != 30000000000 || t3.Kind() != 1) { return 18; }
+    Tuple3<i64, i64, i64> t3Pass = t3.Pass();
+    Tuple3<i64, i64, i64> t3In = t3Pass.EchoIn(in t3);
+    Tuple3<i64, i64, i64> t3Val = EchoTuple(t3In);
+    Tuple3<i64, i64, i64> t3In2 = EchoTupleIn(in t3Val);
+    if (t3In2.Third() != 30000000000) { return 19; }
+    mut Tuple3<i64, i64, i64> t3Other = Tuple3::<i64, i64, i64>.N;
+    t3.SwapWith(ref t3Other);
+    if (t3.Kind() != 2 || t3Other.Kind() != 1 || t3Other.Third() != 30000000000) { return 20; }
+    t3.Replace(4, 5, 6);
+    if (t3.Kind() != 1 || t3.Third() != 6) { return 21; }
+    mut Tuple3<i64, i64, i64> t3Out = Tuple3::<i64, i64, i64>.N;
+    Tuple3<i64, i64, i64> t3Arg = Tuple3::<i64, i64, i64>.V(7, 8, 9);
+    i32 mt = t3.TakeMixed(2, in t3Arg, ref t3Out, 3);
+    if (mt != 16 || t3Out.Kind() != 1 || t3Out.Third() != 9) { return 22; }
+
+    mut Span<i64> s64 = Span::<i64>.V(40000000000);
+    if (s64.UnwrapOr(0) != 40000000000) { return 23; }
+    Span<i64> s64Pass = s64.Pass();
+    Span<i64> s64In = s64Pass.EchoIn(in s64);
+    if (s64In.UnwrapOr(0) != 40000000000) { return 24; }
+    mut Span<i64> s64Other = Span::<i64>.V(5);
+    s64.SwapWith(ref s64Other);
+    if (s64.UnwrapOr(0) != 5 || s64Other.UnwrapOr(0) != 40000000000) { return 25; }
+    s64.Clear();
+    if (s64.UnwrapOr(9) != 9) { return 26; }
+
+    mut Span<Pair<i64, i64>> sp = Span::<Pair<i64, i64>>.V(Pair::<i64, i64>(100, 200));
+    Pair<i64, i64> pv = sp.UnwrapOr(Pair::<i64, i64>(0, 0));
+    if (pv.First != 100 || pv.Second != 200) { return 27; }
+    Span<Pair<i64, i64>> spPass = sp.Pass();
+    Span<Pair<i64, i64>> spIn = spPass.EchoIn(in sp);
+    Pair<i64, i64> pv2 = spIn.UnwrapOr(Pair::<i64, i64>(0, 0));
+    if (pv2.First != 100 || pv2.Second != 200) { return 28; }
+    mut Span<Pair<i64, i64>> spOther = Span::<Pair<i64, i64>>.Empty;
+    sp.SwapWith(ref spOther);
+    Pair<i64, i64> spAfter = sp.UnwrapOr(Pair::<i64, i64>(9, 9));
+    Pair<i64, i64> spOtherVal = spOther.UnwrapOr(Pair::<i64, i64>(0, 0));
+    if (spAfter.First != 9 || spOtherVal.First != 100) { return 29; }
+
+    mut Span<Triple> st = Span::<Triple>.V(Triple(1, 2, 3));
+    Triple tv = st.UnwrapOr(Triple(0, 0, 0));
+    if (tv.A != 1 || tv.B != 2 || tv.C != 3) { return 30; }
+    Span<Triple> stPass = st.Pass();
+    Span<Triple> stIn = stPass.EchoIn(in st);
+    Triple tv2 = stIn.UnwrapOr(Triple(0, 0, 0));
+    if (tv2.A != 1 || tv2.B != 2 || tv2.C != 3) { return 31; }
+
+    mut MaybePoint mp = MaybePoint.Has(Point(5, 6));
+    Point mpPass = mp.Pass();
+    Point mpIn = mp.EchoIn(in mp);
+    if (mpPass.Sum() != 11 || mpIn.Sum() != 11) { return 32; }
+    MaybePoint mpNone = MaybePoint.None;
+    Point mpNonePass = mpNone.Pass();
+    if (mpNonePass.X != -1 || mpNonePass.Y != -1) { return 33; }
+    return 42;
+}
