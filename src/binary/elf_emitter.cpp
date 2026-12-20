@@ -24,6 +24,7 @@ constexpr std::size_t kHeaderSize = 64;
 constexpr std::size_t kProgramHeaderSize = 56;
 constexpr std::size_t kSectionHeaderSize = 64;
 constexpr std::string_view kInterpreter = "/lib64/ld-linux-x86-64.so.2";
+constexpr std::string_view kRunPath = "$ORIGIN";
 
 std::size_t alignUp(std::size_t value, std::size_t alignment) {
     return (value + alignment - 1) / alignment * alignment;
@@ -100,6 +101,7 @@ DynamicLayout emitImports(const MachineModule& module, ByteBuffer& out, Sections
         if (libraries.insert(library).second) needed.push_back(appendString(strings, library));
         symbols.push_back(appendString(strings, name));
     }
+    const auto runPath = appendString(strings, kRunPath);
 
     DynamicLayout layout;
     layout.interpreter = appendString(out, kInterpreter);
@@ -162,6 +164,7 @@ DynamicLayout emitImports(const MachineModule& module, ByteBuffer& out, Sections
         out.u64(value);
     };
     for (auto library : needed) tag(1, library);
+    tag(29, runPath);
     tag(4, kBaseAddress + hash);
     tag(5, kBaseAddress + strtab);
     tag(6, kBaseAddress + symtab);

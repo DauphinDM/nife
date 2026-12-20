@@ -9,6 +9,7 @@
 #include "frontend/sema.h"
 #include "support/diagnostics.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -20,6 +21,15 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #ifndef NIFE_VERSION
 #define NIFE_VERSION "0.0.0"
@@ -37,6 +47,7 @@ struct Options {
     std::vector<std::string> inputs;
     std::vector<std::string> libraries;
     fs::path libraryDir;
+    fs::path nativeDir;
     bool listLibraries = false;
     bool shared = false;
     bool help = false;
@@ -45,7 +56,7 @@ struct Options {
 
 void printUsage(std::ostream& out) {
     out << "usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] "
-           "[--lib-dir DIR] [--lib Name ...] <input.nife> [other.nife ...]\n"
+           "[--lib-dir DIR] [--native-dir DIR] [--lib Name ...] <input.nife> [other.nife ...]\n"
            "       nifec --list-libs [--lib-dir DIR]\n";
 }
 
@@ -84,7 +95,7 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
             opts.listLibraries = true;
             continue;
         }
-        if (arg == "--lib" || arg == "--lib-dir") {
+        if (arg == "--lib" || arg == "--lib-dir" || arg == "--native-dir") {
             if (i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
                 error = "missing value after " + arg;
                 return false;
@@ -92,6 +103,8 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
             const std::string value = argv[++i];
             if (arg == "--lib-dir") {
                 opts.libraryDir = value;
+            } else if (arg == "--native-dir") {
+                opts.nativeDir = value;
             } else if (validLibraryName(value)) {
                 opts.libraries.push_back(value);
             } else {
@@ -131,7 +144,8 @@ bool parseOptions(int argc, char** argv, Options& opts, std::string& error) {
         opts.inputs.push_back(arg);
     }
     if (opts.listLibraries) {
-        if (opts.target || opts.shared || !opts.output.empty() || !opts.inputs.empty() || !opts.libraries.empty()) {
+        if (opts.target || opts.shared || !opts.output.empty() || !opts.inputs.empty() || !opts.libraries.empty() ||
+            !opts.nativeDir.empty()) {
             error = "--list-libs only accepts --lib-dir";
             return false;
         }
@@ -218,6 +232,210 @@ fs::path libraryDir(const char* command) {
     return root / libraries;
 }
 
+fs::path nativeDir(const char* command, Target target) {
+    const auto dir = executableDir(command);
+    if (dir.empty()) return {};
+    const fs::path natives = fs::path("share/nife/native") / (target == Target::LinuxX64 ? "linux-x64" : "windows-x64");
+    if (dir.filename() != "bin" || fs::is_directory(dir / natives)) return dir / natives;
+    const auto root = dir.parent_path();
+    const auto marker = root / ".default";
+    if (fs::is_regular_file(marker)) {
+        const auto version = readFile(marker);
+        if (version == NIFE_VERSION || version == NIFE_VERSION "\n" || version == NIFE_VERSION "\r\n") {
+            return root / NIFE_VERSION / natives;
+        }
+    }
+    return root / natives;
+}
+
+bool validNativeLibraryName(const std::string& name) {
+    if (name.empty() || name == "." || name == "..") return false;
+    return name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+_") ==
+           std::string::npos;
+}
+
+fs::path resolvedPath(const fs::path& path) {
+    std::error_code ec;
+    auto resolved = fs::weakly_canonical(path, ec);
+    if (!ec) return resolved;
+    auto absolute = fs::absolute(path, ec);
+    return ec ? path.lexically_normal() : absolute.lexically_normal();
+}
+
+bool samePath(const fs::path& a, const fs::path& b) {
+    if (resolvedPath(a) == resolvedPath(b)) return true;
+    std::error_code ec;
+    return fs::exists(a, ec) && fs::exists(b, ec) && fs::equivalent(a, b, ec);
+}
+
+bool writeFileExclusive(const fs::path& path, const std::string& data, int& error) {
+    error = 0;
+#ifdef _WIN32
+    const int fd = ::_open(path.string().c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
+                           _S_IREAD | _S_IWRITE);
+#else
+    int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    const int fd = ::open(path.c_str(), flags, 0666);
+#endif
+    if (fd < 0) {
+        error = errno;
+        return false;
+    }
+    std::size_t written = 0;
+    bool ok = true;
+    while (written < data.size()) {
+        const std::size_t remaining = data.size() - written;
+        const std::size_t chunk = remaining > 0x7FFFFFFF ? 0x7FFFFFFF : remaining;
+#ifdef _WIN32
+        const int count = ::_write(fd, data.data() + written, static_cast<unsigned>(chunk));
+#else
+        const auto count = ::write(fd, data.data() + written, chunk);
+#endif
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        if (count == 0) {
+            ok = false;
+            break;
+        }
+        written += static_cast<std::size_t>(count);
+    }
+#ifdef _WIN32
+    if (::_close(fd) != 0) ok = false;
+#else
+    if (::close(fd) != 0) ok = false;
+#endif
+    if (!ok) {
+        error = errno;
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+    return ok;
+}
+
+struct NativeStage {
+    fs::path source;
+    fs::path destination;
+    std::string data;
+};
+
+bool prepareNativeStaging(const fs::path& outputPath, const std::vector<std::string>& imports,
+                          const fs::path& nativeRoot, const std::vector<std::string>& inputs,
+                          std::vector<NativeStage>& stages, std::string& error) {
+    if (nativeRoot.empty() || imports.empty()) return true;
+    const fs::path outputDir = outputPath.has_parent_path() ? outputPath.parent_path() : fs::path(".");
+    std::set<std::string> seen;
+    for (const auto& key : imports) {
+        const auto sep = key.find('!');
+        if (sep == std::string::npos) continue;
+        const auto library = key.substr(0, sep);
+        if (!validNativeLibraryName(library)) {
+            error = "invalid native library name '" + library + "'";
+            return false;
+        }
+        if (!seen.insert(library).second) continue;
+        const fs::path source = nativeRoot / library;
+        std::error_code ec;
+        const auto status = fs::symlink_status(source, ec);
+        if (ec) {
+            if (ec == std::errc::no_such_file_or_directory) continue;
+            error = "cannot inspect native library '" + source.string() + "'";
+            return false;
+        }
+        if (status.type() == fs::file_type::not_found || status.type() == fs::file_type::none) continue;
+        if (status.type() != fs::file_type::regular) continue;
+        const auto bytes = readFile(source);
+        if (!bytes) {
+            error = "cannot read native library '" + source.string() + "'";
+            return false;
+        }
+        const fs::path destination = outputDir / library;
+        if (samePath(destination, outputPath)) {
+            error = "native library '" + library + "' conflicts with output file '" + outputPath.string() + "'";
+            return false;
+        }
+        for (const auto& input : inputs) {
+            if (samePath(destination, input)) {
+                error = "native library '" + library + "' conflicts with input file '" + input + "'";
+                return false;
+            }
+        }
+        std::error_code destEc;
+        const auto destStatus = fs::symlink_status(destination, destEc);
+        if (destEc && destEc != std::errc::no_such_file_or_directory) {
+            error = "cannot inspect native library destination '" + destination.string() + "'";
+            return false;
+        }
+        if (!destEc && destStatus.type() != fs::file_type::not_found &&
+            destStatus.type() != fs::file_type::none) {
+            if (destStatus.type() != fs::file_type::regular) {
+                error = "native library destination '" + destination.string() + "' is not a regular file";
+                return false;
+            }
+            const auto existing = readFile(destination);
+            if (!existing) {
+                error = "cannot read native library destination '" + destination.string() + "'";
+                return false;
+            }
+            if (*existing != *bytes) {
+                error = "native library destination '" + destination.string() + "' differs from toolchain copy";
+                return false;
+            }
+            continue;
+        }
+        stages.push_back({source, destination, *bytes});
+    }
+    return true;
+}
+
+void removeStagedFiles(const std::vector<fs::path>& staged) {
+    for (const auto& path : staged) {
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+}
+
+bool stageNativeLibraries(const std::vector<NativeStage>& stages, std::vector<fs::path>& staged,
+                          std::string& error) {
+    for (const auto& stage : stages) {
+        fs::path temp;
+        bool written = false;
+        int openError = 0;
+        for (int attempt = 0; attempt < 1000; ++attempt) {
+            temp = stage.destination;
+            temp += ".nifec-tmp-" + std::to_string(attempt);
+            if (writeFileExclusive(temp, stage.data, openError)) {
+                written = true;
+                break;
+            }
+            if (openError != EEXIST) break;
+        }
+        if (!written) {
+            removeStagedFiles(staged);
+            staged.clear();
+            error = "cannot stage native library '" + stage.source.string() + "'";
+            return false;
+        }
+        std::error_code ec;
+        fs::rename(temp, stage.destination, ec);
+        if (ec) {
+            std::error_code removeEc;
+            fs::remove(temp, removeEc);
+            removeStagedFiles(staged);
+            staged.clear();
+            error = "cannot stage native library '" + stage.source.string() + "'";
+            return false;
+        }
+        staged.push_back(stage.destination);
+    }
+    return true;
+}
+
 bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
                std::set<std::string>& provided, std::vector<std::string>& libraries,
                const std::string& expected = {}) {
@@ -278,6 +496,10 @@ int runDriver(int argc, char** argv) try {
 
     if (!opts.libraryDir.empty() && !fs::is_directory(opts.libraryDir)) {
         std::cerr << "nifec: not a library directory: '" << opts.libraryDir.string() << "'\n";
+        return 1;
+    }
+    if (!opts.nativeDir.empty() && !fs::is_directory(opts.nativeDir)) {
+        std::cerr << "nifec: not a native directory: '" << opts.nativeDir.string() << "'\n";
         return 1;
     }
     if (opts.listLibraries) {
@@ -355,7 +577,24 @@ int runDriver(int argc, char** argv) try {
             }
         }
     }
+
+    std::vector<NativeStage> nativeStages;
+    std::vector<fs::path> stagedFiles;
+    if (!opts.shared && !module.imports.empty()) {
+        const fs::path nativeRoot = opts.nativeDir.empty() ? nativeDir(argv[0], target) : opts.nativeDir;
+        std::string stagingError;
+        if (!prepareNativeStaging(outputPath, module.imports, nativeRoot, opts.inputs, nativeStages, stagingError)) {
+            std::cerr << "nifec: " << stagingError << "\n";
+            return 1;
+        }
+        if (!stageNativeLibraries(nativeStages, stagedFiles, stagingError)) {
+            std::cerr << "nifec: " << stagingError << "\n";
+            return 1;
+        }
+    }
+
     if (!writeFile(outputPath, image)) {
+        removeStagedFiles(stagedFiles);
         std::cerr << "nifec: cannot write output file '" << opts.output << "'\n";
         return 1;
     }
