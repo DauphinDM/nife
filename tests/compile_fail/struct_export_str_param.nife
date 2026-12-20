@@ -1,0 +1,5 @@
+// expect-error: E0393
+namespace Bad;
+public struct StrParam { public str Text; public i32 X; }
+export public i32 Take(StrParam p) => p.X;
+public i32 Main() { return 0; }

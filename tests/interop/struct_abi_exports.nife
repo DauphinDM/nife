@@ -1,0 +1,93 @@
+namespace StructAbiExports;
+using std;
+
+public struct I32Box { public i32 V; }
+public struct PairU32 { public u32 A; public u32 B; }
+public struct PairU64 { public u64 A; public u64 B; }
+public struct PairI32 { public i32 A; public i32 B; }
+public struct PairF32 { public f32 A; public f32 B; }
+public struct MixedF32I32 { public f32 F; public i32 I; }
+public struct ThreeI32 { public i32 A; public i32 B; public i32 C; }
+public struct PairI64 { public i64 A; public i64 B; }
+public struct PairF64 { public f64 A; public f64 B; }
+public struct PairF64I64 { public f64 F; public i64 I; }
+public struct PairI64F64 { public i64 I; public f64 F; }
+public struct NestedMixed { public PairI32 P; public f64 D; }
+public struct NestedF32 { public PairF32 Lo; public PairF32 Hi; }
+public struct NestedI32 { public PairI32 Lo; public PairI32 Hi; }
+public struct TripleI32 { public i32 A; public i64 B; public i32 C; }
+
+extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_add_pair_i64(PairI64 a, PairI64 b);
+
+export I32Box AddI32Box(I32Box a, I32Box b) => I32Box(a.V + b.V);
+export i32 SumI32Box(I32Box v, i32 k) => v.V + k;
+
+export PairU32 AddPairU32(PairU32 a, PairU32 b) => PairU32(a.A + b.A, a.B + b.B);
+export PairU64 AddPairU64(PairU64 a, PairU64 b) => PairU64(a.A + b.A, a.B + b.B);
+
+export PairI32 AddPairI32(PairI32 a, PairI32 b) => PairI32(a.A + b.A, a.B + b.B);
+export i32 SumPairI32(PairI32 p) => p.A + p.B;
+export PairI32 MutateParamCopy(PairI32 p) => PairI32(p.A + 100, p.B + 200);
+
+export PairF32 SwapPairF32(PairF32 p) => PairF32(p.B, p.A);
+export PairF32 AddPairF32(PairF32 a, PairF32 b) => PairF32(a.A + b.A, a.B + b.B);
+export f32 SumPairF32(PairF32 p) => p.A + p.B;
+
+export MixedF32I32 AdjustMixed(MixedF32I32 v, i32 delta) =>
+    MixedF32I32(v.F + (delta as f32), v.I + delta);
+export f32 MixWeight(MixedF32I32 v) => v.F + v.F + (v.I as f32);
+
+export ThreeI32 TouchThree(ThreeI32 v, i32 delta) =>
+    ThreeI32(v.A + delta, v.B + delta, v.C + delta);
+export i64 SumThree(ThreeI32 v) => (v.A as i64) + (v.B as i64) + (v.C as i64);
+
+export PairI64 AddPairI64(PairI64 a, PairI64 b) => PairI64(a.A + b.A, a.B + b.B);
+export PairI64 ScalePairI64(PairI64 p, i64 k) => PairI64(p.A * k, p.B * k);
+export i64 SumPairI64(PairI64 p) => p.A + p.B;
+
+export unsafe PairI64 RoundTripPairI64(PairI64 a, PairI64 b) => c_add_pair_i64(a, b);
+
+export PairF64 SwapPairF64(PairF64 p) => PairF64(p.B, p.A);
+export PairF64 AddPairF64(PairF64 a, PairF64 b) => PairF64(a.A + b.A, a.B + b.B);
+export f64 SumPairF64(PairF64 p) => p.A + p.B;
+
+export PairF64I64 MakeF64I64(f64 f, i64 i) => PairF64I64(f, i);
+export f64 MixF64I64(PairF64I64 v) => v.F + (v.I as f64) * 0.25;
+export PairI64F64 MakeI64F64(i64 i, f64 f) => PairI64F64(i, f);
+export f64 MixI64F64(PairI64F64 v) => (v.I as f64) + v.F * 2.0;
+
+export NestedMixed AdjustNested(NestedMixed v, i64 delta) =>
+    NestedMixed(PairI32(v.P.A + (delta as i32), v.P.B - (delta as i32)),
+                v.D + (delta as f64) * 0.5);
+export f64 NestedValue(NestedMixed v) => ((v.P.A + v.P.B) as f64) + v.D;
+
+export NestedF32 MakeNestedF32(f32 a, f32 b, f32 c, f32 d) =>
+    NestedF32(PairF32(a, b), PairF32(c, d));
+export NestedF32 SwapNestedF32(NestedF32 v) => NestedF32(v.Hi, v.Lo);
+
+export NestedI32 MakeNestedI32(i32 a, i32 b, i32 c, i32 d) =>
+    NestedI32(PairI32(a, b), PairI32(c, d));
+export i32 SumNestedI32(NestedI32 v) => v.Lo.A + v.Lo.B + v.Hi.A + v.Hi.B;
+
+export TripleI32 MakeTriple(i32 a, i64 b, i32 c) => TripleI32(a, b, c);
+export TripleI32 EchoTriple(TripleI32 v) => v;
+export i64 SumTriple(TripleI32 v) => (v.A as i64) + v.B + (v.C as i64);
+export TripleI32 SretShift(i32 tag, PairI64 p, f64 f, i32 tail) =>
+    TripleI32(tag, p.A + p.B + ((f * 4.0) as i64), tail);
+
+export i64 GprRollback(i32 a, i32 b, i32 c, i32 d, i32 e, PairI64 p, i32 tail) =>
+    (a as i64) + (b as i64) * 10 + (c as i64) * 100 + (d as i64) * 1000 +
+    (e as i64) * 10000 + p.A * 100000 + p.B * 1000000 + (tail as i64) * 10000000;
+export f64 XmmRollback(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, PairF64 p, f64 tail) =>
+    a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 +
+    p.A * 8.0 + p.B * 9.0 + tail * 10.0;
+
+export f64 GprFailMixed(i32 a0, i32 a1, i32 a2, i32 a3, i32 a4, i32 a5, PairI64F64 m,
+                        f64 tail) =>
+    ((a0 + a1 * 2 + a2 * 3 + a3 * 4 + a4 * 5 + a5 * 6) as f64) + (m.I as f64) +
+    m.F * 10.0 + tail * 100.0;
+
+export f64 XmmFailMixed(f64 x0, f64 x1, f64 x2, f64 x3, f64 x4, f64 x5, f64 x6, f64 x7,
+                        PairI64F64 m, i32 tail) =>
+    x0 + x1 * 2.0 + x2 * 3.0 + x3 * 4.0 + x4 * 5.0 + x5 * 6.0 + x6 * 7.0 + x7 * 8.0 +
+    (m.I as f64) + m.F + (tail as f64) * 100.0;

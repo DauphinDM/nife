@@ -1,0 +1,5 @@
+// expect-error: E0385
+namespace Bad;
+public struct BoolParam { public bool Flag; public i32 X; }
+extern("libc.so.6", "msvcrt.dll") void Take(BoolParam p);
+public i32 Main() { return 0; }

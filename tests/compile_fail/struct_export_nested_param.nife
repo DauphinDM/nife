@@ -1,0 +1,6 @@
+// expect-error: E0393
+namespace Bad;
+public struct Inner { public str Label; public i32 N; }
+public struct Outer { public Inner Entry; public i32 X; }
+export public i32 Take(Outer o) => o.X;
+public i32 Main() { return 0; }

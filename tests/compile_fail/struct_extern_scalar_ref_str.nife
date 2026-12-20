@@ -1,0 +1,4 @@
+// expect-error: E0383
+namespace Bad;
+extern("libc.so.6", "msvcrt.dll") void Take(ref str s);
+public i32 Main() { return 0; }

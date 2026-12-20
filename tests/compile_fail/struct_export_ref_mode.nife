@@ -1,0 +1,5 @@
+// expect-error: E0392
+namespace Bad;
+public struct P { public i32 X; public i32 Y; }
+export public i32 Take(ref P p) => p.X + p.Y;
+public i32 Main() { return 0; }

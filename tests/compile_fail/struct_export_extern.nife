@@ -1,0 +1,5 @@
+// expect-error: E0390
+namespace Bad;
+public struct P { public i32 X; public i32 Y; }
+export extern("libc.so.6", "msvcrt.dll") P Copy(P p);
+public i32 Main() { return 0; }

@@ -1,0 +1,6 @@
+// expect-error: E0385
+namespace Bad;
+public struct Inner { public bool Flag; public i32 N; }
+public struct Outer { public Inner Entry; public i32 X; }
+extern("libc.so.6", "msvcrt.dll") void Take(Outer o);
+public i32 Main() { return 0; }

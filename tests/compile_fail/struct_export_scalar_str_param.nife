@@ -1,0 +1,4 @@
+// expect-error: E0393
+namespace Bad;
+export public i32 Take(str s) => 0;
+public i32 Main() { return 0; }

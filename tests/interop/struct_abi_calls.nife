@@ -1,0 +1,206 @@
+namespace StructAbiCalls;
+using std;
+
+public struct I32Box { public i32 V; }
+public struct PairU32 { public u32 A; public u32 B; }
+public struct PairU64 { public u64 A; public u64 B; }
+public struct PairI32 { public i32 A; public i32 B; }
+public struct PairF32 { public f32 A; public f32 B; }
+public struct MixedF32I32 { public f32 F; public i32 I; }
+public struct ThreeI32 { public i32 A; public i32 B; public i32 C; }
+public struct PairI64 { public i64 A; public i64 B; }
+public struct PairF64 { public f64 A; public f64 B; }
+public struct PairF64I64 { public f64 F; public i64 I; }
+public struct PairI64F64 { public i64 I; public f64 F; }
+public struct NestedMixed { public PairI32 P; public f64 D; }
+public struct NestedF32 { public PairF32 Lo; public PairF32 Hi; }
+public struct NestedI32 { public PairI32 Lo; public PairI32 Hi; }
+public struct TripleI32 { public i32 A; public i64 B; public i32 C; }
+
+extern("libstruct_abi.so", "struct_abi.dll") I32Box c_add_i32_box(I32Box a, I32Box b);
+extern("libstruct_abi.so", "struct_abi.dll") i32 c_sum_i32_box(I32Box v, i32 k);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairU32 c_add_pair_u32(PairU32 a, PairU32 b);
+extern("libstruct_abi.so", "struct_abi.dll") PairU64 c_add_pair_u64(PairU64 a, PairU64 b);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairI32 c_add_pair_i32(PairI32 a, PairI32 b);
+extern("libstruct_abi.so", "struct_abi.dll") i32 c_sum_pair_i32(PairI32 p);
+extern("libstruct_abi.so", "struct_abi.dll") PairI32 c_mutate_param_copy(PairI32 p);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairF32 c_swap_pair_f32(PairF32 p);
+extern("libstruct_abi.so", "struct_abi.dll") PairF32 c_add_pair_f32(PairF32 a, PairF32 b);
+extern("libstruct_abi.so", "struct_abi.dll") f32 c_sum_pair_f32(PairF32 p);
+
+extern("libstruct_abi.so", "struct_abi.dll") MixedF32I32 c_adjust_mixed(MixedF32I32 v, i32 delta);
+extern("libstruct_abi.so", "struct_abi.dll") f32 c_mix_weight(MixedF32I32 v);
+
+extern("libstruct_abi.so", "struct_abi.dll") ThreeI32 c_touch_three(ThreeI32 v, i32 delta);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_three(ThreeI32 v);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_add_pair_i64(PairI64 a, PairI64 b);
+extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_scale_pair_i64(PairI64 p, i64 k);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_pair_i64(PairI64 p);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_read_pair_i64_ptr(in PairI64 p);
+extern("libstruct_abi.so", "struct_abi.dll") void c_add_pair_i64_ptr(ref PairI64 p, i64 delta);
+extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_copy_pair_i64_ptr(in PairI64 p);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_pointer_mix(i32 tag, in PairI64 p,
+                                                              PairI64 byVal, i32 tail);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairF64 c_swap_pair_f64(PairF64 p);
+extern("libstruct_abi.so", "struct_abi.dll") PairF64 c_add_pair_f64(PairF64 a, PairF64 b);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_sum_pair_f64(PairF64 p);
+
+extern("libstruct_abi.so", "struct_abi.dll") PairF64I64 c_make_f64_i64(f64 f, i64 i);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_mix_f64_i64(PairF64I64 v);
+extern("libstruct_abi.so", "struct_abi.dll") PairI64F64 c_make_i64_f64(i64 i, f64 f);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_mix_i64_f64(PairI64F64 v);
+
+extern("libstruct_abi.so", "struct_abi.dll") NestedMixed c_adjust_nested(NestedMixed v, i64 delta);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_nested_value(NestedMixed v);
+extern("libstruct_abi.so", "struct_abi.dll") NestedF32 c_make_nested_f32(f32 a, f32 b, f32 c, f32 d);
+extern("libstruct_abi.so", "struct_abi.dll") NestedF32 c_swap_nested_f32(NestedF32 v);
+extern("libstruct_abi.so", "struct_abi.dll") NestedI32 c_make_nested_i32(i32 a, i32 b, i32 c, i32 d);
+extern("libstruct_abi.so", "struct_abi.dll") i32 c_sum_nested_i32(NestedI32 v);
+
+extern("libstruct_abi.so", "struct_abi.dll") TripleI32 c_make_triple(i32 a, i64 b, i32 c);
+extern("libstruct_abi.so", "struct_abi.dll") TripleI32 c_echo_triple(TripleI32 v);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_triple(TripleI32 v);
+extern("libstruct_abi.so", "struct_abi.dll") TripleI32 c_sret_shift(i32 tag, PairI64 p, f64 f,
+                                                                  i32 tail);
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_triple_ptr(in TripleI32 v);
+extern("libstruct_abi.so", "struct_abi.dll") void c_bump_triple_ref(ref TripleI32 v);
+
+extern("libstruct_abi.so", "struct_abi.dll") i64 c_gpr_rollback(
+    i32 a, i32 b, i32 c, i32 d, i32 e, PairI64 p, i32 tail);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_xmm_rollback(
+    f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, PairF64 p, f64 tail);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_gpr_fail_mixed(
+    i32 a0, i32 a1, i32 a2, i32 a3, i32 a4, i32 a5, PairI64F64 m, f64 tail);
+extern("libstruct_abi.so", "struct_abi.dll") f64 c_xmm_fail_mixed(
+    f64 x0, f64 x1, f64 x2, f64 x3, f64 x4, f64 x5, f64 x6, f64 x7, PairI64F64 m, i32 tail);
+
+private unsafe i32 RunCalls() {
+    I32Box ib = I32Box(11);
+    I32Box ib2 = I32Box(31);
+    I32Box ibr = c_add_i32_box(ib, ib2);
+    if (ibr.V != 42 || ib.V != 11 || ib2.V != 31) { return 1; }
+    if (c_sum_i32_box(ib, 31) != 42) { return 2; }
+
+    PairU32 ua = PairU32(100, 200);
+    PairU32 ub = PairU32(300, 400);
+    PairU32 ur = c_add_pair_u32(ua, ub);
+    if (ur.A != 400 || ur.B != 600 || ua.A != 100 || ub.B != 400) { return 3; }
+
+    PairU64 u64a = PairU64(0x100000000, 7);
+    PairU64 u64b = PairU64(3, 0x200000000);
+    PairU64 u64r = c_add_pair_u64(u64a, u64b);
+    if (u64r.A != 0x100000003 || u64r.B != 0x200000007) { return 4; }
+
+    PairI32 p = PairI32(3, 4);
+    PairI32 q = PairI32(10, 20);
+    PairI32 r = c_add_pair_i32(p, q);
+    if (r.A != 13 || r.B != 24 || p.A != 3 || p.B != 4 || q.A != 10 || q.B != 20) { return 5; }
+    if (c_sum_pair_i32(r) != 37) { return 6; }
+    PairI32 neg = PairI32(-5, 2);
+    if (c_sum_pair_i32(neg) != -3) { return 7; }
+    PairI32 mutated = c_mutate_param_copy(p);
+    if (mutated.A != 103 || mutated.B != 204 || p.A != 3 || p.B != 4) { return 8; }
+
+    PairF32 fa = PairF32(1.5, -2.25);
+    PairF32 fs = c_swap_pair_f32(fa);
+    if (fs.A != -2.25 || fs.B != 1.5 || fa.A != 1.5 || fa.B != -2.25) { return 9; }
+    PairF32 f1 = PairF32(1.5, 2.5);
+    PairF32 f2 = PairF32(0.25, -0.5);
+    PairF32 fc = c_add_pair_f32(f1, f2);
+    if (fc.A != 1.75 || fc.B != 2.0 || f1.A != 1.5 || f2.B != -0.5) { return 10; }
+    if (c_sum_pair_f32(fc) != 3.75) { return 11; }
+
+    MixedF32I32 mv = MixedF32I32(1.5, 10);
+    MixedF32I32 ma = c_adjust_mixed(mv, 4);
+    if (ma.F != 5.5 || ma.I != 14 || mv.F != 1.5 || mv.I != 10) { return 12; }
+    if (c_mix_weight(ma) != 25.0) { return 13; }
+
+    ThreeI32 tv = ThreeI32(1, 2, 3);
+    ThreeI32 tt = c_touch_three(tv, 10);
+    if (tt.A != 11 || tt.B != 12 || tt.C != 13 || tv.A != 1 || tv.C != 3) { return 14; }
+    if (c_sum_three(tt) != 36) { return 15; }
+
+    PairI64 ia = PairI64(0x1122334455667788, -9000000000);
+    PairI64 ibig = PairI64(0x10, 32);
+    PairI64 isum = c_add_pair_i64(ia, ibig);
+    if (isum.A != 0x1122334455667798 || isum.B != -8999999968 ||
+        ia.A != 0x1122334455667788 || ibig.B != 32) { return 16; }
+    PairI64 iscale = c_scale_pair_i64(PairI64(10000000000, -20000000000), 3);
+    if (iscale.A != 30000000000 || iscale.B != -60000000000) { return 17; }
+    if (c_sum_pair_i64(PairI64(10000000000, -20000000000)) != -10000000000) { return 18; }
+
+    PairI64 ptrVal = PairI64(5, -3);
+    if (c_read_pair_i64_ptr(in ptrVal) != 7) { return 19; }
+    PairI64 copied = c_copy_pair_i64_ptr(in ptrVal);
+    if (copied.A != 5 || copied.B != -3 || ptrVal.A != 5 || ptrVal.B != -3) { return 20; }
+    if (c_pointer_mix(1, in ptrVal, PairI64(1000, 2000), 7) != 3010) { return 21; }
+    mut PairI64 mutVal = PairI64(5, -3);
+    c_add_pair_i64_ptr(ref mutVal, 10);
+    if (mutVal.A != 15 || mutVal.B != 17) { return 22; }
+
+    PairF64 ds = c_swap_pair_f64(PairF64(1.5, -2.25));
+    if (ds.A != -2.25 || ds.B != 1.5) { return 23; }
+    PairF64 d1 = PairF64(1.5, 2.25);
+    PairF64 d2 = PairF64(0.5, -0.75);
+    PairF64 d3 = c_add_pair_f64(d1, d2);
+    if (d3.A != 2.0 || d3.B != 1.5 || d1.A != 1.5 || d2.B != -0.75) { return 24; }
+    if (c_sum_pair_f64(d3) != 3.5) { return 25; }
+
+    PairF64I64 fi = c_make_f64_i64(2.5, 10000000000);
+    if (fi.F != 2.5 || fi.I != 10000000000) { return 26; }
+    if (c_mix_f64_i64(fi) != 2500000002.5) { return 27; }
+    PairI64F64 ifv = c_make_i64_f64(-7, 4.25);
+    if (ifv.I != -7 || ifv.F != 4.25) { return 28; }
+    if (c_mix_i64_f64(ifv) != 1.5) { return 29; }
+
+    NestedMixed nm = NestedMixed(PairI32(10, 20), 3.5);
+    NestedMixed na = c_adjust_nested(nm, 4);
+    if (na.P.A != 14 || na.P.B != 16 || na.D != 5.5 ||
+        nm.P.A != 10 || nm.P.B != 20 || nm.D != 3.5) { return 30; }
+    if (c_nested_value(na) != 35.5) { return 31; }
+
+    NestedF32 nf = c_make_nested_f32(0.25, 0.5, 0.75, 1.0);
+    if (nf.Lo.A != 0.25 || nf.Lo.B != 0.5 || nf.Hi.A != 0.75 || nf.Hi.B != 1.0) { return 32; }
+    NestedF32 nfs = c_swap_nested_f32(nf);
+    if (nfs.Lo.A != 0.75 || nfs.Lo.B != 1.0 || nfs.Hi.A != 0.25 || nfs.Hi.B != 0.5) { return 33; }
+
+    NestedI32 ni = c_make_nested_i32(1, 2, 3, 4);
+    if (ni.Lo.A != 1 || ni.Lo.B != 2 || ni.Hi.A != 3 || ni.Hi.B != 4) { return 34; }
+    if (c_sum_nested_i32(ni) != 10) { return 35; }
+
+    TripleI32 tri = c_make_triple(7, 100000000000, -9);
+    if (tri.A != 7 || tri.B != 100000000000 || tri.C != -9) { return 36; }
+    TripleI32 triEcho = c_echo_triple(tri);
+    if (triEcho.A != 7 || triEcho.B != 100000000000 || triEcho.C != -9) { return 37; }
+    if (c_sum_triple(tri) != 99999999998) { return 38; }
+    TripleI32 shifted = c_sret_shift(5, PairI64(1000, 2000), 2.25, 77);
+    if (shifted.A != 5 || shifted.B != 3009 || shifted.C != 77) { return 39; }
+    if (c_sum_triple_ptr(in tri) != 99999999998) { return 40; }
+    mut TripleI32 tb = TripleI32(1, 2, 3);
+    c_bump_triple_ref(ref tb);
+    if (tb.A != 2 || tb.B != 4 || tb.C != 6) { return 41; }
+
+    if (c_gpr_rollback(1, 2, 3, 4, 5, PairI64(6, 7), 8) != 87654321) { return 42; }
+    if (c_xmm_rollback(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, PairF64(16.25, -32.5), 64.75) != 639.0) {
+        return 43;
+    }
+    if (c_gpr_fail_mixed(1, 2, 3, 4, 5, 6, PairI64F64(1000, 9.75), 4.5) != 1638.5) {
+        return 44;
+    }
+    if (c_xmm_fail_mixed(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5,
+                         PairI64F64(2000, 11.25), 7) != 2933.25) {
+        return 45;
+    }
+    return 0;
+}
+
+public i32 Main() {
+    mut i32 code = 0;
+    unsafe { code = RunCalls(); }
+    return code;
+}

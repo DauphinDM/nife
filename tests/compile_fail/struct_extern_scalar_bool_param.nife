@@ -1,0 +1,4 @@
+// expect-error: E0384
+namespace Bad;
+extern("libc.so.6", "msvcrt.dll") void Take(bool x);
+public i32 Main() { return 0; }
