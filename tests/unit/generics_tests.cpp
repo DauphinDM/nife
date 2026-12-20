@@ -2479,6 +2479,81 @@ public i32 Main() => 0;
     }
 }
 
+void testGenericEnumReviewRegressions() {
+    expectCode("orphan generic enum cycle through unused struct signature", R"(
+namespace B;
+public struct Tag<U> { public i32 X; }
+public enum Loop<T> { V(Loop<T>), None }
+public struct Outer<T> { public Tag<Loop<T>> Value; }
+private i32 Unused(Outer<i32> v) => 0;
+public i32 Main() => 0;
+)",
+               "E0506");
+    expectCode("orphan generic struct cycle through unused enum signature", R"(
+namespace B;
+public struct Tag<U> { public i32 X; }
+public struct Loop<T> { public T V; public Loop<T> Next; }
+public enum Outer<T> { V(Tag<Loop<T>>), None }
+private i32 Unused(Outer<i32> v) => 0;
+public i32 Main() => 0;
+)",
+               "E0506");
+    expectClean("finite phantom generic enum and struct controls in unused signatures", R"(
+namespace B;
+public struct Tag<U> { public i32 X; }
+public enum Inner<T> { V(T), None }
+public struct InnerStruct<T> { public T V; }
+public struct StructOuter<T> { public Tag<Inner<T>> Value; }
+public enum EnumOuter<T> { V(Tag<InnerStruct<T>>), None }
+public struct Phantom<U> { public i32 X; }
+public enum PhantomEnum<T> { V(Phantom<PhantomEnum<T>>), None }
+private i32 UnusedStruct(StructOuter<i32> v) => 0;
+private i32 UnusedEnum(EnumOuter<i32> v) => 0;
+private i32 UnusedPhantom(PhantomEnum<i32> v) => 0;
+public i32 Main() => 0;
+)");
+
+    expectFileCode("imported generic enum template and concrete enum ambiguous A then B",
+                   {"namespace A; public enum Color<T> { Red }",
+                    "namespace B; public enum Color { Red }",
+                    "namespace C; using A; using B; public i32 Main() { return Color.Red == Color.Red ? 1 : 0; }"},
+                   "E0332");
+    expectFileCode("imported concrete enum and generic enum template ambiguous B then A",
+                   {"namespace A; public enum Color<T> { Red }",
+                    "namespace B; public enum Color { Red }",
+                    "namespace C; using B; using A; public i32 Main() { return Color.Red == Color.Red ? 1 : 0; }"},
+                   "E0332");
+    expectFileClean("concrete enum import without generic template unambiguous",
+                    {"namespace A; public enum Color<T> { Red }",
+                     "namespace B; public enum Color { Red }",
+                     "namespace C; using B; public i32 Main() { return Color.Red == Color.Red ? 1 : 0; }"});
+
+    expectCode("duplicate type arguments on qualified generic enum variant call",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i64> o = Option::<i32>.Some::<i64>(41); return 0; }",
+               "E0502");
+    expectCode("misplaced type arguments on qualified generic enum variant call",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i64> o = Option.Some::<i64>(41); return 0; }",
+               "E0502");
+    expectCode("duplicate type arguments on bare generic enum variant",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i64> o = Option::<i32>.None::<i64>; return 0; }",
+               "E0502");
+    expectCode("misplaced type arguments on bare generic enum variant",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i64> o = Option.None::<i64>; return 0; }",
+               "E0502");
+    expectClean("qualified generic enum variant argument controls", R"(
+namespace B;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<i32> a = Option::<i32>.Some(41);
+    Option<i32> b = Option::<i32>.None;
+    Option<i32> c = Option.Some(41);
+    Option<i32> d = B.Option::<i32>.Some(42);
+    Option<i32> e = B.Option::<i32>.None;
+    return 0;
+}
+)");
+}
+
 } // namespace
 
 int main() {
@@ -2491,6 +2566,7 @@ int main() {
     testGenericEnumSubstitutionAndLayout();
     testGenericEnumDiagnostics();
     testGenericEnumCodegenSymbols();
+    testGenericEnumReviewRegressions();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";
     }
