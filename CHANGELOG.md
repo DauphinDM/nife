@@ -52,6 +52,30 @@ extracted by `packaging/release_notes.py`.
   the staged tag per arm with bindings copied before guard evaluation;
   guard-free matches keep their existing lowering, and enum layout, internal
   ABI, and C ABI are unchanged.
+- Enum methods (issue #5): methods may be declared inside scalar, payload, and
+  generic enum bodies alongside variants (`public`/`private` default private,
+  optional `mut`, block or `=> expression;` body). Methods receive a hidden
+  first `this` pointer (`In` for read-only, `Ref` for `mut`) and may read,
+  match, pass, return, or call other methods on it; whole-receiver assignment
+  `this = value;` is allowed only in `mut` methods, and payload enums have no
+  fields so payloads are inspected through `match (this)` with immutable
+  bindings and existing guard rules. Calls require lvalue roots, borrow as
+  `in`/`ref`, respect namespace visibility, and report `E0403` for unknown
+  enum methods, `E0402` for duplicate names/variant collisions, `E0404` for
+  private cross-namespace calls, `E0405`/`E0406`/`E0407` for receiver
+  mutability, lvalue, and read-only assignment errors, `E0408` for invalid
+  modifiers/field-shaped members, and `E0502`/`E0508` for method type
+  arguments or own type parameters. Methods use internal
+  `Namespace.Enum$Method` symbols (generic:
+  `Namespace.Enum$g<argCount>$<encodedArgs>$Method`), are excluded from free
+  lookup/entry/export/inlining, and add no enum layout, C ABI, ownership,
+  view, or codegen changes. Generic enum methods use the owner enum's type
+  parameters, instantiate lazily and cache one clone per concrete enum and
+  method, substitute signatures/bodies/patterns/guards, reuse ordinary
+  recursion, and report `E0506` for growing re-entrant instantiation; unused
+  template methods and instances produce no clones or symbols. Enum C ABI
+  rejection remains unchanged (`E0391`/`E0393`/`E0385`, generic-derived
+  `E0507`).
 - Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
   postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
   native `macos-arm64` later).
@@ -133,6 +157,29 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
+- Enum-method coverage (issue #5): new `enum_method_unit` CTest target and
+  14 C++ unit targets total (24 default CTest targets: 14 unit plus 10
+  Python-driven); four positive cases (`tests/cases/enum_methods.nife`,
+  `enum_methods_abi.nife`, `generics_enum_methods.nife`,
+  `generics_enum_methods_abi.nife`); `tests/apps/enum_methods_app.nife`
+  with `bounds-method`/`bounds-loop-method`/`bounds-write-method` status-101
+  exact-stderr operations; and multi-file namespace/private (`E0404`) and
+  shared-wrapper export checks in `tests/applications.py`. Added 32
+  compile-fail fixtures (25 `enum_method_*` and 7
+  `generic_enum_method_*`) covering `E0402`, `E0403`, `E0405`, `E0406`,
+  `E0407`, `E0408`, `E0412`, `E0414`, `E0502`, `E0508`, `E0506`, `E0310`,
+  `E0311`, `E0331`, `E0360`, `E0361`, and `E0363`, repurposed
+  `enum_member_method.nife`/`enum_payload_method.nife` to `E0403`, and
+  removed `generic_enum_method_unsupported.nife`; private `E0404` is covered
+  by multi-file unit/app tests because single-file compile-fail cases cannot
+  declare two namespaces. Verified on Linux and Windows/Wine (native Windows
+  execution remains unverified): focused eight C++ unit targets pass;
+  `run_tests.py --filter enum_method --require-windows` 95 passed/0 failures
+  (91 passed/0 with `--no-windows`); filtered `generic` 202, `payload` 103,
+  `match_guard` 53, `memory_view` 123, `enum` 299 (`--require-windows`), and
+  `method` 155 (`--require-windows`); `applications.py --require-windows`
+  Linux+Windows pass; `struct_abi.py --require-windows` PASS
+  Linux+Windows. Full default CTest remains pending/not yet claimed.
 - Match-guard coverage (issue #4): new `match_guard_unit` CTest target and
   13 C++ unit targets total (23 default CTest targets: 13 unit plus 10
   Python-driven); three positive cases (`tests/cases/match_guards.nife`,
