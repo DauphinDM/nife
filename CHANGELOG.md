@@ -24,6 +24,8 @@ extracted by `packaging/release_notes.py`.
   the best-language scoreboard, plus baseline memory benchmarks (`mem_moves`,
   `mem_view_copy`, `mem_slice_copy`, and the paired frame baseline/arena
   fixtures).
+- `CHANGELOG.md` plus `packaging/release_notes.py`: each GitHub release now
+  uses its curated changelog section instead of an empty auto-generated body.
 
 ### Performance
 

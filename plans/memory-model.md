@@ -355,6 +355,10 @@ All comparisons must use the same machine, compiler revision baseline, library s
 - `tests/bench/mem_view_copy.nife` (baseline), `mem_view_parse.nife` (view version), and, if Gate 2B passes, `mem_slice_scan.nife`: scan/parse a large fixed buffer once by copying source buffers (current style) versus passing a whole-buffer view or slice without allocation. Target for views alone: generated code for whole-buffer/struct views within 1% and no new allocations. Target for slices, if implemented: at least **1.5x** faster than the copy baseline on a 1 MiB scanning fixture and zero `Buffer.New` calls in the measured loop, with invalid-range failures exiting 101 and exact stderr.
 - `tests/bench/mem_shared_probe.nife` (for Gate G3 only): quantify the copy/borrow patterns a class/string RC type would need versus manual owned/unsafe baselines; it does not add RC syntax.
 
+### Wave 0 baseline results (WP0.1, 2026-12-20)
+
+`e78f7e1` added `tests/bench/mem_moves.nife`, `mem_view_copy.nife`, and `mem_slice_copy.nife` using only pre-Wave-1 syntax, all verified on Linux and Windows/Wine. Screening with `tests/bench.py --runs 5 --warmup 2 --no-examples`: `mem_moves` 16.837 ms median (3,536 B binary, 1.29 ms compile), `mem_view_copy` 24.517 ms (13,304 B, 3.30 ms compile), `mem_slice_copy` 5.667 ms (3,072 B, 1.11 ms compile). The frame pair measures 49.025–51.631 ms baseline vs 58.468–60.156 ms Arena as recorded under G-Arena. These are the comparison baselines for Wave 1 affine lowering and Wave 2 views/slices.
+
 ### Acceptance budgets
 
 - **Correctness:** all existing CTest-eligible tests pass; `run_tests.py`, `applications.py`, `libraries.py` pass on Linux and Windows/Wine (`--require-windows` where Wine is available); new unit tests pass. Existing valid programs keep identical stdout/exit/artifact hashes.

@@ -306,6 +306,7 @@ GitHub renders the README in each directory as you browse it. The main ones are:
 
 | Directory | Contents |
 | --- | --- |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release changelog; each section feeds the matching GitHub release notes |
 | [`engine/`](engine/README.md) | Unity-style C# engine host, Nife gameplay plugin, plugin ABI, and Unity notes |
 | [`examples/`](examples/README.md) | Commands, controls, and notes for the ten sample programs |
 | [`lib/`](lib/README.md) | Built-ins, buffer rules, native calls, and reusable libraries |
