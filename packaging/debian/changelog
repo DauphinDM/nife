@@ -1,4 +1,4 @@
-nife (0.9.0-1) unstable; urgency=medium
+nife (0.8.1-1) unstable; urgency=medium
 
   * Add pass 73 vector/fast-return optimizations, payload enums with binding patterns and match expressions, the Arena library with 43 modules in 8 groups, and curated release notes.
 

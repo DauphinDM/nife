@@ -2,10 +2,10 @@
 
 ## Project release configuration
 
-- Version source: root `VERSION` (currently `0.9.0`).
+- Version source: root `VERSION` (currently `0.8.1`).
 - Changelog source: root `CHANGELOG.md`; `packaging/release_notes.py <tag>` extracts the matching `## [<version>]` section for GitHub release notes. Every release must have a non-empty section.
 - Default release branch: `main`; prepare changes on `feature/library-catalog` and fast-forward `main` before tagging.
-- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.9.0` / `Nife 0.9.0`).
+- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.8.1` / `Nife 0.8.1`).
 - Tag commit requirement: the tag must point at the commit whose `VERSION` matches the tag.
 - Release automation: `.github/workflows/release.yml` (workflow name `Release`).
 - Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`.

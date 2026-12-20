@@ -1,13 +1,13 @@
 pkgbase = nife
 	pkgdesc = Compiler for the Nife programming language
-	pkgver = 0.9.0
+	pkgver = 0.8.1
 	pkgrel = 1
 	url = https://github.com/DauphinDM/nife
 	arch = x86_64
 	license = LicenseRef-Nife
 	makedepends = cmake
 	depends = gcc-libs
-	source = nife-0.9.0.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0.tar.gz
-	sha256sums = b244d0a2f5843696f9f3717a7ab974525ddc54df9c7178ad7fd9e03c2c27f7ed
+	source = nife-0.8.1.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1.tar.gz
+	sha256sums = f9e9238da532d1f2edeca068e44976f9f6b19879022814a3cdca238ecd2fb2b6
 
 pkgname = nife
