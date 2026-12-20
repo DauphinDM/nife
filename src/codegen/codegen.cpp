@@ -28,6 +28,7 @@ public:
 
     x64::Assembler emit() {
         const FastReturnPlan fastReturn = analyzeFastReturn();
+        if (fn_.body) collectBindingSlots(*fn_.body, bindingSlots_);
         allocateLoopSlots();
         if (needsHiddenSret(fn_.returnType)) {
             // Codegen-only slot outside fn.localCount: survives owner drops and
@@ -469,7 +470,7 @@ private:
     bool needsHiddenSret(const Type& type) const {
         if (!type.isAggregate()) return false;
         if (target_ == Target::WindowsX64) {
-            return !abi::windowsDirectAggregateSize(sizeOf(type));
+            return !abi::classifyWindowsAggregate(type, program_).direct;
         }
         return abi::classifySysVAggregate(type, program_).memory;
     }
@@ -486,6 +487,13 @@ private:
 
     const StructDef& defOf(const Type& t) const {
         return *program_.structs.at(static_cast<std::size_t>(t.structId));
+    }
+
+    const EnumDef* enumDefOf(const Type& t) const {
+        if (t.enumId < 0 || static_cast<std::size_t>(t.enumId) >= program_.enums.size()) {
+            return nullptr;
+        }
+        return program_.enums[static_cast<std::size_t>(t.enumId)].get();
     }
 
     std::uint32_t sizeOf(const Type& t) const {
@@ -505,6 +513,10 @@ private:
                     return program_.structs[static_cast<std::size_t>(t.structId)]->size;
                 }
                 return 0;
+            case Type::Kind::PayloadEnum: {
+                const EnumDef* def = enumDefOf(t);
+                return def ? def->size : 0;
+            }
             default: return 0;
         }
     }
@@ -668,6 +680,224 @@ private:
         invalidateForCall();
     }
 
+    void emitEnumConstruct(Expr& e) {
+        const EnumDef* def = enumDefOf(e.type);
+        if (!def) throw std::logic_error("invalid payload enum constructor");
+        if (e.variant < 0 || static_cast<std::size_t>(e.variant) >= def->variants.size()) {
+            throw std::logic_error("invalid payload enum variant");
+        }
+        const EnumVariant& variant = def->variants[static_cast<std::size_t>(e.variant)];
+        const std::uint32_t size = def->size;
+        const int slots = std::max(1, static_cast<int>((size + 7u) / 8u));
+        const int tempSlot = nextSlot_;
+        nextSlot_ += slots;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        const int tempEnd = nextSlot_;
+        const std::int32_t tempDisp = slotDisp(tempSlot + slots - 1);
+        if (size != 0) {
+            asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+            emitZeroBytes(x64::Reg::R10, size);
+        }
+        // Store the i32 tag at offset 0.
+        asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+        asm_.movRi(x64::Reg::RAX, static_cast<std::uint32_t>(variant.value), false);
+        asm_.movStore(x64::Reg::RAX, x64::Reg::R10, 0, false);
+        for (std::size_t i = 0; i < e.args.size() && i < variant.payloadTypes.size(); ++i) {
+            const Expr* arg = e.args[i].get();
+            if (!arg) continue;
+            nextSlot_ = tempEnd;
+            const Type& payloadType = variant.payloadTypes[i];
+            const std::uint32_t relative =
+                i < variant.payloadOffsets.size() ? variant.payloadOffsets[i] : 0u;
+            const std::uint32_t offset = def->payloadOffset + relative;
+            if (payloadType.isAggregate()) {
+                emitStructValue(*e.args[i]);
+                asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+                if (offset != 0) {
+                    asm_.lea(x64::Reg::R10, x64::Reg::R10, static_cast<std::int32_t>(offset));
+                }
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(payloadType));
+            } else {
+                genExpr(*e.args[i]);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+                storeField(x64::Reg::RAX, x64::Reg::R10, static_cast<std::int32_t>(offset),
+                           payloadType);
+            }
+            nextSlot_ = tempEnd;
+        }
+        asm_.lea(x64::Reg::RAX, x64::Reg::RBP, tempDisp);
+        nextSlot_ = tempEnd;
+        invalidateForCall();
+    }
+
+    template <typename Arm>
+    void emitMatchArmTests(const std::vector<Arm>& arms,
+                           const std::vector<std::uint32_t>& armLabels,
+                           int& elseIndex) {
+        for (std::size_t i = 0; i < arms.size(); ++i) {
+            const Arm& arm = arms[i];
+            if (arm.isElse) {
+                elseIndex = static_cast<int>(i);
+                continue;
+            }
+            if (arm.patterns.empty()) throw std::logic_error("match arm without pattern");
+            for (const Pattern& pattern : arm.patterns) {
+                if (pattern.malformed || pattern.enumId < 0 || pattern.variant < 0) {
+                    throw std::logic_error("unlowered match pattern");
+                }
+                asm_.cmpImm(x64::Reg::RAX, pattern.discriminant, false);
+                asm_.jccLabel(x64::Cond::E, armLabels[i]);
+            }
+        }
+    }
+
+    void stageMatchScrutinee(Expr& scrutinee, const Type& type, int& slotOut, int& slotsOut) {
+        if (type.isAggregate()) {
+            slotsOut = std::max(1, static_cast<int>((sizeOf(type) + 7u) / 8u));
+            slotOut = nextSlot_;
+            nextSlot_ += slotsOut;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            const int end = nextSlot_;
+            const std::uint32_t size = sizeOf(type);
+            emitStructValue(scrutinee);
+            asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+            asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(slotOut, type));
+            if (size != 0) emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+            nextSlot_ = end;
+            return;
+        }
+        slotsOut = 1;
+        slotOut = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        genExpr(scrutinee);
+        asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(slotOut), false);
+    }
+
+    void loadMatchTag(const Type& type, int slot) {
+        const std::int32_t disp =
+            type.isAggregate() ? structBaseDisp(slot, type) : slotDisp(slot);
+        asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, disp, false);
+    }
+
+    void emitPatternBindings(const Type& scrutineeType, int scrutineeSlot,
+                             const std::vector<Pattern>& patterns) {
+        const Pattern* bindingPattern = nullptr;
+        for (const Pattern& pattern : patterns) {
+            if (!pattern.bindings.empty()) {
+                bindingPattern = &pattern;
+                break;
+            }
+        }
+        if (!bindingPattern) return;
+        if (scrutineeType.kind != Type::Kind::PayloadEnum) {
+            throw std::logic_error("binding pattern on non-payload enum");
+        }
+        const EnumDef* def = enumDefOf(scrutineeType);
+        if (!def) throw std::logic_error("binding pattern on invalid payload enum");
+        if (bindingPattern->variant < 0 ||
+            static_cast<std::size_t>(bindingPattern->variant) >= def->variants.size()) {
+            throw std::logic_error("binding pattern has invalid variant");
+        }
+        const EnumVariant& variant =
+            def->variants[static_cast<std::size_t>(bindingPattern->variant)];
+        const std::int32_t stagedDisp = structBaseDisp(scrutineeSlot, scrutineeType);
+        for (std::size_t i = 0; i < bindingPattern->bindings.size(); ++i) {
+            const PatternBinding& binding = bindingPattern->bindings[i];
+            if (binding.slot < 0) throw std::logic_error("unlowered pattern binding slot");
+            if (binding.type == Type::Error || binding.type == Type::Void ||
+                binding.type == Type::Buffer) {
+                throw std::logic_error("invalid pattern binding type");
+            }
+            if (i >= variant.payloadTypes.size() || i >= variant.payloadOffsets.size()) {
+                throw std::logic_error("pattern binding arity exceeds payload");
+            }
+            const std::uint32_t offset64 = def->payloadOffset + variant.payloadOffsets[i];
+            if (offset64 > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+                throw std::logic_error("pattern binding offset overflow");
+            }
+            const std::int32_t offset = static_cast<std::int32_t>(offset64);
+            if (binding.type.isAggregate()) {
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
+                if (offset != 0) asm_.lea(x64::Reg::R10, x64::Reg::R10, offset);
+                asm_.lea(x64::Reg::R11, x64::Reg::RBP,
+                         structBaseDisp(binding.slot, binding.type));
+                emitCopyBytes(x64::Reg::R11, x64::Reg::R10, sizeOf(binding.type));
+            } else {
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
+                loadField(x64::Reg::RAX, x64::Reg::R10, offset, binding.type);
+                storeSlotTyped(x64::Reg::RAX, binding.slot, binding.type);
+            }
+            invalidateSlot(binding.slot);
+        }
+    }
+
+    void emitMatchExpression(Expr& e) {
+        if (!e.a) throw std::logic_error("match expression without scrutinee");
+        const Type resultType = e.type;
+        if (resultType == Type::Error || resultType == Type::Void ||
+            resultType == Type::Buffer) {
+            throw std::logic_error("invalid match expression result type");
+        }
+        const bool aggregateResult = resultType.isAggregate();
+        const int base = nextSlot_;
+        const int resultSlots =
+            aggregateResult ? std::max(1, static_cast<int>((sizeOf(resultType) + 7u) / 8u)) : 1;
+        const int resultSlot = nextSlot_;
+        nextSlot_ += resultSlots;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        const int resultEnd = nextSlot_;
+        const Type scrutineeType = e.a->type;
+        int scrutineeSlot = -1;
+        int scrutineeSlots = 0;
+        stageMatchScrutinee(*e.a, scrutineeType, scrutineeSlot, scrutineeSlots);
+        const int armBase = nextSlot_;
+
+        clearCodegenState();
+        loadMatchTag(scrutineeType, scrutineeSlot);
+        std::vector<std::uint32_t> armLabels;
+        armLabels.reserve(e.matchArms.size());
+        for (std::size_t i = 0; i < e.matchArms.size(); ++i) armLabels.push_back(asm_.newLabel());
+        int elseIndex = -1;
+        emitMatchArmTests(e.matchArms, armLabels, elseIndex);
+        const std::uint32_t endLabel = asm_.newLabel();
+        if (elseIndex >= 0) {
+            asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
+        } else {
+            asm_.jmpLabel(endLabel);
+        }
+        for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
+            const MatchExprArm& arm = e.matchArms[i];
+            asm_.bind(armLabels[i]);
+            clearCodegenState();
+            nextSlot_ = armBase;
+            if (!arm.isElse) emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
+            if (!arm.body) throw std::logic_error("match expression arm without body");
+            if (aggregateResult) {
+                emitStructValue(*arm.body);
+                asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP,
+                         structBaseDisp(resultSlot, resultType));
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(resultType));
+            } else {
+                genExpr(*arm.body);
+                storeSlotTyped(x64::Reg::RAX, resultSlot, resultType);
+            }
+            clearCodegenState();
+            nextSlot_ = armBase;
+            asm_.jmpLabel(endLabel);
+        }
+        asm_.bind(endLabel);
+        clearCodegenState();
+        if (aggregateResult) {
+            asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(resultSlot, resultType));
+            nextSlot_ = resultEnd;
+        } else {
+            loadSlot(x64::Reg::RAX, resultSlot, resultType);
+            nextSlot_ = base;
+        }
+    }
+
     void emitStructValue(Expr& e) {
         switch (e.kind) {
             case Expr::Kind::Var:
@@ -676,6 +906,18 @@ private:
                 break;
             case Expr::Kind::Construct:
                 emitConstruct(e);
+                break;
+            case Expr::Kind::EnumConstruct:
+                if (!e.type.isAggregate()) {
+                    throw std::logic_error("scalar enum construct is not an aggregate value");
+                }
+                emitEnumConstruct(e);
+                break;
+            case Expr::Kind::Match:
+                if (!e.type.isAggregate()) {
+                    throw std::logic_error("scalar match expression is not an aggregate value");
+                }
+                emitMatchExpression(e);
                 break;
             case Expr::Kind::Call:
                 if (!e.type.isAggregate()) throw std::logic_error("call is not a struct value");
@@ -699,36 +941,73 @@ private:
         }
     }
 
+    static void collectBindingSlots(const Expr& e, std::unordered_set<int>& out) {
+        if (e.kind == Expr::Kind::Match) {
+            for (const auto& arm : e.matchArms) {
+                for (const auto& pattern : arm.patterns) {
+                    for (const auto& binding : pattern.bindings) {
+                        if (binding.slot >= 0) out.insert(binding.slot);
+                    }
+                }
+                if (arm.body) collectBindingSlots(*arm.body, out);
+            }
+        }
+        if (e.a) collectBindingSlots(*e.a, out);
+        if (e.b) collectBindingSlots(*e.b, out);
+        if (e.c) collectBindingSlots(*e.c, out);
+        for (const auto& arg : e.args) {
+            if (arg) collectBindingSlots(*arg, out);
+        }
+    }
+
+    static void collectBindingSlots(const Stmt& s, std::unordered_set<int>& out) {
+        if (s.expr) collectBindingSlots(*s.expr, out);
+        if (s.thenBranch) collectBindingSlots(*s.thenBranch, out);
+        if (s.elseBranch) collectBindingSlots(*s.elseBranch, out);
+        for (const auto& child : s.stmts) {
+            if (child) collectBindingSlots(*child, out);
+        }
+        for (const auto& arm : s.arms) {
+            for (const auto& pattern : arm.patterns) {
+                for (const auto& binding : pattern.bindings) {
+                    if (binding.slot >= 0) out.insert(binding.slot);
+                }
+            }
+            if (arm.body) collectBindingSlots(*arm.body, out);
+        }
+    }
+
     static void countLoopUses(const Expr& e, bool inLoop, std::vector<int>& uses,
-                              bool countAll) {
+                              bool countAll, const std::unordered_set<int>& excluded) {
         if (e.kind == Expr::Kind::Var && e.symbol >= 0 &&
-            static_cast<std::size_t>(e.symbol) < uses.size()) {
+            static_cast<std::size_t>(e.symbol) < uses.size() &&
+            !excluded.contains(e.symbol)) {
             auto& count = uses[static_cast<std::size_t>(e.symbol)];
             if (e.type.isAggregate() || (e.type != Type::Buffer && (e.indirect || e.mode != Mode::Value))) count = -1;
             else if ((countAll || inLoop) && count >= 0) ++count;
         }
-        if (e.a) countLoopUses(*e.a, inLoop, uses, countAll);
-        if (e.b) countLoopUses(*e.b, inLoop, uses, countAll);
-        if (e.c) countLoopUses(*e.c, inLoop, uses, countAll);
+        if (e.a) countLoopUses(*e.a, inLoop, uses, countAll, excluded);
+        if (e.b) countLoopUses(*e.b, inLoop, uses, countAll, excluded);
+        if (e.c) countLoopUses(*e.c, inLoop, uses, countAll, excluded);
         for (const auto& arg : e.args) {
-            if (arg) countLoopUses(*arg, inLoop, uses, countAll);
+            if (arg) countLoopUses(*arg, inLoop, uses, countAll, excluded);
+        }
+        for (const auto& arm : e.matchArms) {
+            if (arm.body) countLoopUses(*arm.body, inLoop, uses, countAll, excluded);
         }
     }
 
     static void countLoopUses(const Stmt& s, bool inLoop, std::vector<int>& uses,
-                              bool countAll) {
+                              bool countAll, const std::unordered_set<int>& excluded) {
         inLoop = inLoop || s.kind == Stmt::Kind::While;
-        if (s.expr) countLoopUses(*s.expr, inLoop, uses, countAll);
-        if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses, countAll);
-        if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses, countAll);
+        if (s.expr) countLoopUses(*s.expr, inLoop, uses, countAll, excluded);
+        if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses, countAll, excluded);
+        if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses, countAll, excluded);
         for (const auto& child : s.stmts) {
-            if (child) countLoopUses(*child, inLoop, uses, countAll);
+            if (child) countLoopUses(*child, inLoop, uses, countAll, excluded);
         }
         for (const auto& arm : s.arms) {
-            for (const auto& pattern : arm.patterns) {
-                if (pattern) countLoopUses(*pattern, inLoop, uses, countAll);
-            }
-            if (arm.body) countLoopUses(*arm.body, inLoop, uses, countAll);
+            if (arm.body) countLoopUses(*arm.body, inLoop, uses, countAll, excluded);
         }
     }
 
@@ -737,7 +1016,7 @@ private:
             x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14, x64::Reg::R15};
         if (fn_.localCount) {
             std::vector<int> uses(fn_.localCount);
-            countLoopUses(*fn_.body, false, uses, false);
+            countLoopUses(*fn_.body, false, uses, false, bindingSlots_);
             for (auto reg : pool) {
                 const auto hottest = std::max_element(uses.begin(), uses.end());
                 if (*hottest <= 0) break;
@@ -747,7 +1026,7 @@ private:
             // Fill remaining callee-saved registers with direct non-loop uses;
             // two uses amortize the prologue/epilogue save pair.
             std::vector<int> nonLoopUses(fn_.localCount);
-            countLoopUses(*fn_.body, false, nonLoopUses, true);
+            countLoopUses(*fn_.body, false, nonLoopUses, true, bindingSlots_);
             for (const auto& entry : registers_) nonLoopUses[static_cast<std::size_t>(entry.first)] = 0;
             for (auto reg : pool) {
                 bool taken = false;
@@ -905,7 +1184,8 @@ private:
                 return true;
             case Expr::Kind::Var: {
                 if (!allowVars || !stateEnabled() || e.indirect || e.take ||
-                    e.mode != Mode::Value || e.symbol < 0) {
+                    e.mode != Mode::Value || e.symbol < 0 ||
+                    bindingSlots_.contains(e.symbol)) {
                     return false;
                 }
                 const auto it = constantValues_.find(e.symbol);
@@ -1061,6 +1341,8 @@ private:
                 return true;
             case Expr::Kind::Member:
             case Expr::Kind::Construct:
+            case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Match:
                 return true;
             case Expr::Kind::Assign:
             case Expr::Kind::MethodCall:
@@ -1081,7 +1363,10 @@ private:
                 if (e.intOverflow || e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) return std::nullopt;
                 return static_cast<std::int64_t>(e.intValue);
             case Expr::Kind::Var: {
-                if (!allowVarBounds || e.indirect || e.take || e.symbol < 0) return std::nullopt;
+                if (!allowVarBounds || e.indirect || e.take || e.symbol < 0 ||
+                    bindingSlots_.contains(e.symbol)) {
+                    return std::nullopt;
+                }
                 const auto it = valueBounds_.find(e.symbol);
                 if (it == valueBounds_.end()) return std::nullopt;
                 return it->second;
@@ -1157,7 +1442,10 @@ private:
     }
 
     static bool exprHasLoopEffect(const Expr& e) {
-        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct) return true;
+        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
+            e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
+            return true;
+        }
         if (e.kind == Expr::Kind::Call && !safeLoopCall(e)) return true;
         if (e.a && exprHasLoopEffect(*e.a)) return true;
         if (e.b && exprHasLoopEffect(*e.b)) return true;
@@ -1196,7 +1484,8 @@ private:
 
     static void scanExprMutations(const Expr& e, LoopMutationScan& scan, bool inCondition) {
         if (scan.invalid) return;
-        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct) {
+        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
+            e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
             scan.invalid = true;
             return;
         }
@@ -1224,7 +1513,7 @@ private:
 
     static void scanStmtMutations(const Stmt& s, LoopMutationScan& scan) {
         if (scan.invalid) return;
-        if (s.unsafeBlock) {
+        if (s.unsafeBlock || s.kind == Stmt::Kind::Match) {
             scan.invalid = true;
             return;
         }
@@ -1233,12 +1522,6 @@ private:
         if (s.elseBranch) scanStmtMutations(*s.elseBranch, scan);
         for (const auto& child : s.stmts) {
             if (child) scanStmtMutations(*child, scan);
-        }
-        for (const auto& arm : s.arms) {
-            for (const auto& pattern : arm.patterns) {
-                if (pattern) scanExprMutations(*pattern, scan, false);
-            }
-            if (arm.body) scanStmtMutations(*arm.body, scan);
         }
     }
 
@@ -1579,7 +1862,7 @@ private:
 
     const std::string* trackedString(const Expr& e) const {
         if (!stateEnabled() || e.kind != Expr::Kind::Var || e.type != Type::Str ||
-            e.indirect || e.take || e.symbol < 0) {
+            e.indirect || e.take || e.symbol < 0 || bindingSlots_.contains(e.symbol)) {
             return nullptr;
         }
         const auto it = stringLiterals_.find(e.symbol);
@@ -1917,6 +2200,9 @@ private:
                 return true;
             case Expr::Kind::Var:
                 return !e.take;
+            case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Match:
+                return false;
             default:
                 return false;
         }
@@ -1932,6 +2218,9 @@ private:
             case Expr::Kind::StringLit:
             case Expr::Kind::EnumValue:
                 return true;
+            case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Match:
+                return false;
             case Expr::Kind::Var:
                 return !e.take;
             case Expr::Kind::Unary:
@@ -1983,6 +2272,14 @@ private:
             case Expr::Kind::EnumValue:
                 asm_.movRi(dst, static_cast<std::uint32_t>(e.discriminant), false);
                 break;
+            case Expr::Kind::EnumConstruct:
+                if (e.type.isAggregate()) {
+                    throw std::logic_error("aggregate enum construct requires emitStructValue");
+                }
+                asm_.movRi(dst, static_cast<std::uint32_t>(e.discriminant), false);
+                break;
+            case Expr::Kind::Match:
+                throw std::logic_error("match expression is not a leaf");
             case Expr::Kind::StringLit:
                 asm_.leaString(dst, e.name);
                 break;
@@ -2409,6 +2706,9 @@ private:
         for (const auto& arg : e.args) {
             if (arg && exprAssignsSlot(*arg, slot)) return true;
         }
+        for (const auto& arm : e.matchArms) {
+            if (arm.body && exprAssignsSlot(*arm.body, slot)) return true;
+        }
         return false;
     }
 
@@ -2422,6 +2722,9 @@ private:
                 return false;
             case Expr::Kind::Var:
                 return e.type.isAggregate() || e.take;
+            case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Match:
+                return true;
             case Expr::Kind::Unary:
                 return !e.a || exprClobbersRcx(*e.a);
             case Expr::Kind::Cast:
@@ -2864,7 +3167,8 @@ private:
 
     void recordQuotient(int quotientSlot, int operandSlot, Type t, std::uint64_t divisor) {
         if (!stateEnabled() || inlineCall_ || quotientSlot < 0 || operandSlot < 0 ||
-            quotientSlot == operandSlot || !isInteger(t)) {
+            quotientSlot == operandSlot || !isInteger(t) ||
+            bindingSlots_.contains(quotientSlot) || bindingSlots_.contains(operandSlot)) {
             return;
         }
         divisor = maskInteger(divisor, t);
@@ -2893,6 +3197,9 @@ private:
                 return !a.intOverflow && !b.intOverflow && a.intValue == b.intValue;
             case Expr::Kind::EnumValue:
                 return a.enumId == b.enumId && a.discriminant == b.discriminant;
+            case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Match:
+                return false;
             case Expr::Kind::Var:
                 return !a.indirect && !b.indirect && !a.take && !b.take &&
                        a.mode == Mode::Value && b.mode == Mode::Value &&
@@ -3561,6 +3868,18 @@ private:
                 break;
             case Expr::Kind::Construct:
                 emitConstruct(e);
+                break;
+            case Expr::Kind::EnumConstruct:
+                if (e.type.isAggregate()) {
+                    throw std::logic_error("aggregate enum construct requires emitStructValue");
+                }
+                asm_.movRi(x64::Reg::RAX, static_cast<std::uint32_t>(e.discriminant), false);
+                break;
+            case Expr::Kind::Match:
+                if (e.type.isAggregate()) {
+                    throw std::logic_error("aggregate match expression requires emitStructValue");
+                }
+                emitMatchExpression(e);
                 break;
             case Expr::Kind::Cast:
                 genExpr(*e.a);
@@ -5777,40 +6096,37 @@ private:
             case Stmt::Kind::Match: {
                 if (!s.expr) throw std::logic_error("match without scrutinee");
                 const int base = nextSlot_;
-                const int scrutineeSlot = nextSlot_++;
-                maxSlots_ = std::max(maxSlots_, nextSlot_);
-                genExpr(*s.expr);
-                asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(scrutineeSlot), false);
+                const Type scrutineeType = s.expr->type;
+                int scrutineeSlot = -1;
+                int scrutineeSlots = 0;
+                stageMatchScrutinee(*s.expr, scrutineeType, scrutineeSlot, scrutineeSlots);
+                const int armBase = nextSlot_;
                 // Arm bodies start from no proof facts: any arm may mutate a
                 // local, return, or break/continue out of an enclosing loop.
                 clearCodegenState();
-                loadSlot(x64::Reg::RAX, scrutineeSlot, Type::I32);
+                loadMatchTag(scrutineeType, scrutineeSlot);
                 std::vector<std::uint32_t> armLabels;
                 armLabels.reserve(s.arms.size());
                 for (std::size_t i = 0; i < s.arms.size(); ++i) armLabels.push_back(asm_.newLabel());
                 int elseIndex = -1;
+                emitMatchArmTests(s.arms, armLabels, elseIndex);
+                const std::uint32_t endLabel = asm_.newLabel();
+                if (elseIndex >= 0) {
+                    asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
+                } else {
+                    asm_.jmpLabel(endLabel);
+                }
                 for (std::size_t i = 0; i < s.arms.size(); ++i) {
                     const MatchArm& arm = s.arms[i];
-                    if (arm.isElse) {
-                        elseIndex = static_cast<int>(i);
-                        continue;
-                    }
-                    for (const auto& pattern : arm.patterns) {
-                        if (!pattern || pattern->kind != Expr::Kind::EnumValue) {
-                            throw std::logic_error("unlowered match pattern");
-                        }
-                        asm_.cmpImm(x64::Reg::RAX, pattern->discriminant, false);
-                        asm_.jccLabel(x64::Cond::E, armLabels[i]);
-                    }
-                }
-                const std::uint32_t endLabel = asm_.newLabel();
-                if (elseIndex >= 0) asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
-                else asm_.jmpLabel(endLabel);
-                for (std::size_t i = 0; i < s.arms.size(); ++i) {
                     asm_.bind(armLabels[i]);
                     clearCodegenState();
-                    if (s.arms[i].body) genScope(*s.arms[i].body);
+                    nextSlot_ = armBase;
+                    if (!arm.isElse) {
+                        emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
+                    }
+                    if (arm.body) genScope(*arm.body);
                     clearCodegenState();
+                    nextSlot_ = armBase;
                     asm_.jmpLabel(endLabel);
                 }
                 asm_.bind(endLabel);
@@ -5832,6 +6148,7 @@ private:
     int maxSlots_;
     int maxOutgoing_ = 0;
     std::vector<std::pair<int, x64::Reg>> registers_;
+    std::unordered_set<int> bindingSlots_;
     std::uint32_t epilogue_ = 0;
     std::vector<int> owners_;
     std::vector<LoopLabels> loops_;

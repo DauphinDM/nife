@@ -130,6 +130,58 @@ inline bool validStruct(const Program& program, int structId) {
            program.structs[static_cast<std::size_t>(structId)] != nullptr;
 }
 
+inline std::uint32_t payloadEnumSize(const Type& type, const Program& program) {
+    if (type.kind != Type::Kind::PayloadEnum || type.enumId < 0 ||
+        static_cast<std::size_t>(type.enumId) >= program.enums.size() ||
+        program.enums[static_cast<std::size_t>(type.enumId)] == nullptr) {
+        return 0;
+    }
+    return program.enums[static_cast<std::size_t>(type.enumId)]->size;
+}
+
+inline bool structContainsPayloadEnum(const StructDef& def, const Program& program,
+                                      std::vector<const StructDef*>& active) {
+    if (std::find(active.begin(), active.end(), &def) != active.end()) {
+        // A recursive struct layout is unsupported in every ABI; be conservative.
+        return true;
+    }
+    active.push_back(&def);
+    bool contains = false;
+    for (const StructField& field : def.fields) {
+        switch (field.type.kind) {
+            case Type::Kind::PayloadEnum:
+                contains = true;
+                break;
+            case Type::Kind::Struct:
+                if (!validStruct(program, field.type.structId)) {
+                    contains = true;
+                    break;
+                }
+                contains = structContainsPayloadEnum(
+                    *program.structs[static_cast<std::size_t>(field.type.structId)],
+                    program, active);
+                break;
+            case Type::Kind::Bool:
+            case Type::Kind::I32:
+            case Type::Kind::I64:
+            case Type::Kind::U32:
+            case Type::Kind::U64:
+            case Type::Kind::F32:
+            case Type::Kind::F64:
+            case Type::Kind::Str:
+            case Type::Kind::Enum:
+                break;
+            default:
+                // Unsupported/unknown field kinds are never passed directly.
+                contains = true;
+                break;
+        }
+        if (contains) break;
+    }
+    active.pop_back();
+    return contains;
+}
+
 inline void markSysVFields(const StructDef& def, const Program& program,
                            std::uint32_t baseOffset, std::uint32_t totalSize,
                            std::vector<SysVClass>& chunks,
@@ -158,6 +210,12 @@ inline void markSysVFields(const StructDef& def, const Program& program,
         }
     };
     for (const StructField& field : def.fields) {
+        if (field.type.kind == Type::Kind::PayloadEnum) {
+            // Payload enums are always MEMORY-class; never field-classify
+            // their tag/payload union or recursively inline them.
+            unsupported = true;
+            break;
+        }
         if (field.type.isAggregate()) {
             if (!validStruct(program, field.type.structId)) {
                 unsupported = true;
@@ -220,6 +278,12 @@ inline SysVClassification classifySysVAggregate(const StructDef& def, const Prog
 }
 
 inline SysVClassification classifySysVAggregate(const Type& type, const Program& program) {
+    if (type.kind == Type::Kind::PayloadEnum) {
+        SysVClassification result;
+        result.size = detail::payloadEnumSize(type, program);
+        result.memory = true;
+        return result;
+    }
     if (!type.isAggregate() || !detail::validStruct(program, type.structId)) {
         SysVClassification result;
         result.size = 0;
@@ -237,16 +301,26 @@ inline SysVClassification classifySysV(const Type& type, const Program& program)
     return classifySysVAggregate(type, program);
 }
 
-inline WindowsClassification classifyWindowsAggregate(const StructDef& def, const Program&) {
+inline WindowsClassification classifyWindowsAggregate(const StructDef& def, const Program& program) {
     WindowsClassification result;
     result.size = def.size;
-    result.direct = windowsDirectAggregateSize(def.size);
+    std::vector<const StructDef*> active;
+    const bool containsPayloadEnum = detail::structContainsPayloadEnum(def, program, active);
+    result.direct = !containsPayloadEnum && windowsDirectAggregateSize(def.size);
     result.byReference = !result.direct;
     result.sret = !result.direct;
     return result;
 }
 
 inline WindowsClassification classifyWindowsAggregate(const Type& type, const Program& program) {
+    if (type.kind == Type::Kind::PayloadEnum) {
+        WindowsClassification result;
+        result.size = detail::payloadEnumSize(type, program);
+        result.direct = false;
+        result.byReference = true;
+        result.sret = true;
+        return result;
+    }
     if (!type.isAggregate() || !detail::validStruct(program, type.structId)) {
         WindowsClassification result;
         result.size = 0;
