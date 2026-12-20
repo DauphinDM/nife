@@ -1090,6 +1090,133 @@ public void Main() {}
               "E0605");
 }
 
+void testMatchGuardViews() {
+    expectClean("guard view read releases loan before owner reuse", prelude + R"(
+private i32 GuardRelease() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if Buffer.Length(in v) > 0 => 1,
+        else => 0,
+    };
+    b = Buffer.New(4);
+    return r + Buffer.Length(in b);
+}
+public i32 Main() => GuardRelease();
+)");
+    expectClean("guard view last use allows owner mutation in arm body", prelude + R"(
+private i32 GuardArmMutation() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    mut i32 r = 0;
+    match (s) {
+        Side.Left if Buffer.Length(in v) > 0 => {
+            b[0] = 7;
+            r = b[0];
+        }
+        else => {}
+    }
+    return r;
+}
+public i32 Main() => GuardArmMutation();
+)");
+    expectClean("guard arm local view ends with arm scope", prelude + R"(
+private i32 GuardArmView() {
+    mut Point p = Point(1, 2);
+    Side s = Side.Left;
+    mut i32 r = 0;
+    match (s) {
+        Side.Left if p.X > 0 => {
+            in Point pv = p;
+            r = pv.X + pv.Y;
+        }
+        else => {}
+    }
+    p.X = 9;
+    return r + p.X;
+}
+public i32 Main() => GuardArmView();
+)");
+    expectOne("owner mutation after guard view use conflicts", prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if Buffer.Length(in v) > 0 => 1,
+        else => 0,
+    };
+    b[0] = 1;
+    return r + Buffer.Length(in v);
+}
+)", "E0605");
+    expectOne("mutating call in guard conflicts with live view", prelude + R"(
+private bool Bump(ref buffer b) { b[0] = b[0] + 1; return true; }
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if Bump(b) => 1,
+        else => 0,
+    };
+    return r + Buffer.Length(in v);
+}
+)", "E0605");
+    expectCode("owner move in guard while borrowed by live view", prelude + R"(
+private bool Take(buffer b) => Buffer.Length(b) > 0;
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if Take(b) => 1,
+        else => 0,
+    };
+    return r + Buffer.Length(in v);
+}
+)", "E0603");
+    expectOne("guard owned struct use from view", prelude + R"(
+private bool CheckOwned(Point p) => p.X > 0;
+public i32 Main() {
+    Point p = Point(1, 2);
+    in Point pv = p;
+    Side s = Side.Left;
+    return match (s) {
+        Side.Left if CheckOwned(pv) => 1,
+        else => 0,
+    };
+}
+)", "E0608");
+    expectOne("guard owned buffer use from view", prelude + R"(
+private bool CheckBuffer(buffer b) => Buffer.Length(b) > 0;
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    return match (s) {
+        Side.Left if CheckBuffer(v) => 1,
+        else => 0,
+    };
+}
+)", "E0608");
+    expectOne("guard ref borrow of shared view", prelude + R"(
+private bool BumpShared(ref buffer b) { b[0] = b[0] + 1; return true; }
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if BumpShared(v) => 1,
+        else => 0,
+    };
+    return r + Buffer.Length(in v);
+}
+)", "E0362");
+}
+
 void testSlotCountAndAst() {
     Diagnostics diags;
     const std::string source = R"(
@@ -1180,6 +1307,7 @@ int main() {
     testCallsAndReborrow();
     testEscapesAndOwnedUses();
     testControlFlowAndMovedPriority();
+    testMatchGuardViews();
     testSlotCountAndAst();
     testMiscClean();
     if (failures != 0) {

@@ -1,0 +1,10 @@
+// expect-error: E0434
+namespace Bad;
+public enum Color { Red, Green }
+private i32 Pick(Color c) {
+    match (c) {
+        Color.Red => return 1;
+        else if true => return 0;
+    }
+}
+public i32 Main() { return Pick(Color.Red); }

@@ -1337,14 +1337,14 @@ public i32 Main() => 0;
                    "Color.Red => continue, else => 0 }; } return 0; } "
                    "public i32 Main() => 0;", "E0433");
 
-    expectCode("statement match guard",
-               prelude + colorResult +
-                   "private i32 F(Color c) { match (c) { Color.Red if true => return 0; "
-                   "else => return 1; } } public i32 Main() => 0;", "E0434");
-    expectCode("expression match guard",
-               prelude + colorResult +
-                   "private i32 F(Color c) => match (c) { Color.Red if true => 0, else => 1 }; "
-                   "public i32 Main() => 0;", "E0434");
+    expectClean("statement match guard",
+                prelude + colorResult +
+                    "private i32 F(Color c) { match (c) { Color.Red if true => return 0; "
+                    "else => return 1; } } public i32 Main() => 0;");
+    expectClean("expression match guard",
+                prelude + colorResult +
+                    "private i32 F(Color c) => match (c) { Color.Red if true => 0, else => 1 }; "
+                    "public i32 Main() => 0;");
     expectCode("else guard",
                prelude + colorResult +
                    "private i32 F(Color c) { match (c) { Color.Red => return 0; "

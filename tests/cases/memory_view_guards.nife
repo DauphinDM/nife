@@ -1,0 +1,170 @@
+// expect-exit: 0
+namespace TestsMemoryViewGuards;
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum Result { Ok(i32), Err(i32), None }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+
+private i32 ReadView(in buffer data) => Buffer.ReadByte(in data, 0);
+private i32 ReadLength(in buffer data) => Buffer.Length(in data);
+private bool CheckRead(in buffer data, i32 want) => Buffer.ReadByte(in data, 0) == want;
+private bool NonEmpty(in buffer data) => Buffer.Length(in data) > 0;
+
+private Result MakeResult(i32 which) {
+    if (which == 0) { return Result.Ok(1); }
+    if (which == 1) { return Result.Err(2); }
+    return Result.None;
+}
+
+private i32 ArmDropGuard(i32 which) {
+    mut u64 ptr = 0;
+    mut i32 out = 0;
+    Result r = MakeResult(which);
+    match (r) {
+        Result.Ok(n) if n > 5 => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 1;
+            ptr = Buffer.Pointer(in temp);
+            out = 10;
+        }
+        Result.Ok(n) if n == 1 => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 9;
+            ptr = Buffer.Pointer(in temp);
+            out = 20 + temp[0];
+        }
+        Result.Ok(n) => { out = 30; }
+        Result.Err(e) if e > 5 => { out = 40; }
+        Result.Err(e) => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 7;
+            ptr = Buffer.Pointer(in temp);
+            out = 50 + temp[0];
+        }
+        Result.None => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 3;
+            ptr = Buffer.Pointer(in temp);
+            out = 60 + temp[0];
+        }
+    }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != ptr) { return -1; }
+    if (reused[0] != 0) { return -2; }
+    return out;
+}
+
+private i32 GuardViewReads() {
+    mut buffer owner = Buffer.New(16);
+    owner[0] = 17;
+    in buffer v = owner;
+    Color c = Color.Green;
+    mut i32 picked = 0;
+    match (c) {
+        Color.Green if Buffer.ReadByte(in v, 0) == 99 => { picked = 1; }
+        Color.Green if CheckRead(in v, 17) && ReadLength(in v) == 16 => { picked = 2; }
+        Color.Green => { picked = 3; }
+        else => { picked = 4; }
+    }
+    if (picked != 2) { return 1; }
+    owner = Buffer.New(8);
+    owner[0] = 3;
+    if (Buffer.Length(in owner) != 8 || owner[0] != 3) { return 2; }
+    return 0;
+}
+
+private i32 GuardLooksLike() {
+    mut buffer owner = Buffer.New(4);
+    owner[0] = 5;
+    in buffer v = owner;
+    Color c = Color.Red;
+    i32 picked = match (c) {
+        Color.Red if Buffer.ReadByte(in v, 0) == 5 && Buffer.Length(in v) == 99 => 1,
+        Color.Red if Buffer.ReadByte(in v, 0) == 5 && Buffer.Length(in v) == 4 => 2,
+        Color.Red => 3,
+        else => 4,
+    };
+    if (picked != 2) { return 1; }
+    owner[0] = 9;
+    if (owner[0] != 9) { return 2; }
+    drop owner;
+    return 0;
+}
+
+private i32 GuardedArmViews() {
+    mut Point p = Point(3, 4);
+    Color c = Color.Red;
+    mut i32 sum = 0;
+    match (c) {
+        Color.Red if p.X + p.Y == 7 => {
+            in Point pv = p;
+            sum = sum + pv.X + pv.Y;
+        }
+        else => {}
+    }
+    match (c) {
+        Color.Red if p.Y == 4 => {
+            ref Point pr = p;
+            pr.X = 30;
+        }
+        else => {}
+    }
+    p.Y = 40;
+    if (sum != 7 || p.X != 30 || p.Y != 40) { return 1; }
+    return 0;
+}
+
+private i32 GuardOwnedArmDrop() {
+    mut buffer owned = Buffer.New(8);
+    owned[0] = 2;
+    Color c = Color.Green;
+    mut i32 seen = 0;
+    match (c) {
+        Color.Green if NonEmpty(in owned) && owned[0] == 2 => {
+            mut buffer temp = Buffer.New(32);
+            temp[0] = 7;
+            seen = temp[0];
+        }
+        Color.Green if NonEmpty(in owned) => { seen = 100; }
+        else => { seen = 200; }
+    }
+    if (seen != 7) { return 1; }
+    drop owned;
+    return 0;
+}
+
+private i32 GuardLoopView() {
+    mut buffer data = Buffer.New(16);
+    data[0] = 1;
+    in buffer view = data;
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < 4) {
+        Color c = i % 2 == 0 ? Color.Red : Color.Green;
+        match (c) {
+            Color.Red if Buffer.ReadByte(in view, 0) + i > 2 => { sum = sum + i; }
+            Color.Green if ReadLength(in view) == 16 => { sum = sum + 10; }
+            else => { sum = sum + 100; }
+        }
+        i = i + 1;
+    }
+    if (sum != 122) { return 1; }
+    data = Buffer.New(4);
+    return Buffer.Length(in data);
+}
+
+public i32 Main() {
+    if (ArmDropGuard(0) != 29 || ArmDropGuard(1) != 57 || ArmDropGuard(2) != 63) { return 1; }
+    if (GuardViewReads() != 0) { return 2; }
+    if (GuardLooksLike() != 0) { return 3; }
+    if (GuardedArmViews() != 0) { return 4; }
+    if (GuardOwnedArmDrop() != 0) { return 5; }
+    if (GuardLoopView() != 4) { return 6; }
+    return 0;
+}

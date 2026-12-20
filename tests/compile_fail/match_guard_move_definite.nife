@@ -1,0 +1,16 @@
+// expect-error: E0373
+namespace Bad;
+using std;
+public enum Color { Red, Green, Blue }
+private bool Take(buffer b) => Buffer.Length(b) > 0;
+private i32 Size(buffer b) => Buffer.Length(b);
+public void Main() {
+    Color c = Color.Red;
+    buffer b = Buffer.New(4);
+    match (c) {
+        Color.Red if Take(b) => {}
+        Color.Red => {}
+        Color.Green, Color.Blue => { drop b; }
+    }
+    Size(b);
+}

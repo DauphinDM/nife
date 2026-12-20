@@ -1,0 +1,15 @@
+// expect-error: E0608
+namespace Bad;
+using std;
+public struct Point { public i32 X; }
+public enum Color { Red, Green }
+private bool Check(Point p) => p.X > 0;
+public i32 Main() {
+    Color c = Color.Red;
+    Point p = Point(1);
+    in Point pv = p;
+    return match (c) {
+        Color.Red if Check(pv) => 1,
+        else => 0,
+    };
+}

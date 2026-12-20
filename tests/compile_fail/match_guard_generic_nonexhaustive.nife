@@ -1,0 +1,12 @@
+// expect-error: E0423
+namespace Bad;
+using std;
+public enum Option<T> { None, Some(T) }
+private i32 Score<T>(Option<T> o) => match (o) {
+    Option.Some(v) if true => 1,
+    Option.None => 0,
+};
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return Score(o);
+}

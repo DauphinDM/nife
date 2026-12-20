@@ -1,0 +1,285 @@
+// expect-exit: 42
+namespace TestsMatchGuardsAbi;
+using std;
+
+public enum Small { A(bool), B(i32) }
+public enum Result { Ok(i32, str), Err(i32), None }
+public enum Nested { Wrap(Result), SmallWrap(Small), Empty }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+
+public struct Pair {
+    public Point P;
+    public Result R;
+    public Nested N;
+    public i32 Tag;
+    public i32 Score() => P.Sum() + ScoreResult(R) + ScoreNested(N) + Tag;
+}
+
+public struct Holder {
+    public i32 Base;
+    public Result R;
+    public Point P;
+
+    public i32 Score() => match (R) {
+        Result.Ok(n, s) if n > Base => n + Str.Length(s) + 1000,
+        Result.Ok(n, s) if Str.Length(s) == 2 => n + Base + 200,
+        Result.Ok(n, s) => n + Base + 10,
+        Result.Err(e) if e > Base => e + 500,
+        Result.Err(e) => e + Base,
+        Result.None => -1,
+    };
+
+    public Result Swap(in Result other, ref i32 bumped) {
+        bumped = bumped + 1;
+        return match (R) {
+            Result.Ok(n, s) if n > Base => Result.Ok(n + Str.Length(s), s),
+            Result.Ok(n, s) if n > 0 => Result.Ok(n, "ok"),
+            Result.Ok(n, s) => other,
+            Result.Err(e) if e > Base => Result.Err(e + 1),
+            Result.Err(e) => Result.Err(e + Base),
+            Result.None if Base < 0 => Result.Ok(9, "neg"),
+            Result.None => Result.None,
+        };
+    }
+
+    public Point PickPoint(Point q, in Point third, ref i32 bumped) {
+        bumped = bumped + 2;
+        return match (R) {
+            Result.Ok(n, s) if n > Base => Point(n + Base, q.Y),
+            Result.Ok(n, s) => Point(q.X, q.Y),
+            Result.Err(e) if e == 0 => third,
+            Result.Err(e) => Point(e, Base),
+            Result.None => Point(0, 0),
+        };
+    }
+
+    public mut void Set(Result r, Point p) {
+        R = r;
+        P = p;
+    }
+}
+
+private i32 ScoreSmall(Small v) {
+    match (v) {
+        Small.A(b) => return b ? 1 : 0;
+        Small.B(n) => return n;
+    }
+}
+
+private i32 ScoreResult(Result v) {
+    match (v) {
+        Result.Ok(n, s) => return n + Str.Length(s);
+        Result.Err(e) => return e;
+        Result.None => return -1;
+    }
+}
+
+private i32 ScoreNested(Nested v) {
+    match (v) {
+        Nested.Wrap(r) => return ScoreResult(r) + 10000;
+        Nested.SmallWrap(s) => return ScoreSmall(s) + 20000;
+        Nested.Empty => return 30000;
+    }
+}
+
+private Result MakeResult(i32 which, i32 n, str s) {
+    if (which == 0) { return Result.Ok(n, s); }
+    if (which == 1) { return Result.Err(n); }
+    return Result.None;
+}
+
+private Nested MakeNested(i32 which, i32 n, str s) {
+    if (which == 0) { return Nested.Wrap(MakeResult(0, n, s)); }
+    if (which == 1) { return Nested.SmallWrap(Small.B(n)); }
+    return Nested.Empty;
+}
+
+private Result GuardedResult(Result r, i32 threshold, in Result alt, ref i32 calls) {
+    calls = calls + 1;
+    return match (r) {
+        Result.Ok(n, s) if n > threshold => Result.Ok(n + Str.Length(s), s),
+        Result.Ok(n, s) if n > 0 => Result.Ok(n, "ok"),
+        Result.Ok(n, s) => alt,
+        Result.Err(e) if e > threshold => Result.Err(e + 2),
+        Result.Err(e) => Result.Err(e - 1),
+        Result.None if threshold < 0 => Result.Ok(77, "th"),
+        Result.None => Result.None,
+    };
+}
+
+private Nested GuardedNested(Nested n, in Result alt, ref i32 touched) {
+    touched = touched + 1;
+    return match (n) {
+        Nested.Wrap(r) if ScoreResult(r) > 0 => Nested.Wrap(match (r) {
+            Result.Ok(v, s) if v > 10 => Result.Ok(v + 1, s),
+            Result.Ok(v, s) => Result.Ok(v, "g"),
+            Result.Err(e) => Result.Err(e),
+            Result.None => Result.None,
+        }),
+        Nested.Wrap(r) if ScoreResult(r) <= 0 => Nested.Wrap(alt),
+        Nested.Wrap(r) => n,
+        Nested.SmallWrap(s) if ScoreSmall(s) > 10 => Nested.SmallWrap(Small.B(ScoreSmall(s) + 1)),
+        Nested.SmallWrap(s) => Nested.SmallWrap(s),
+        Nested.Empty if touched > 0 => Nested.SmallWrap(Small.A(true)),
+        Nested.Empty => n,
+    };
+}
+
+private i32 GuardedArgs(Result r, in Result other, ref i32 acc, in Point p, Point q) {
+    match (r) {
+        Result.Ok(n, s) if n > acc => { acc = acc + n; }
+        Result.Ok(n, s) if Str.Length(s) == 2 => { acc = acc + Str.Length(s) + p.X; }
+        Result.Ok(n, s) => { acc = acc + q.Y; }
+        Result.Err(e) if e > 0 => { acc = acc + ScoreResult(other) + e; }
+        Result.Err(e) => { acc = acc + p.X + q.X; }
+        Result.None => { acc = acc - 1; }
+    }
+    return acc;
+}
+
+private Point GuardedPoint(Point p, in Point q, bool useOk, ref i32 trace) {
+    trace = trace + 1;
+    return match (MakeResult(useOk ? 0 : 1, p.X, "ok")) {
+        Result.Ok(n, s) if n > 0 => Point(n + p.X, q.Y),
+        Result.Ok(n, s) => Point(q.X, q.Y),
+        Result.Err(e) if e > 0 => Point(e, q.Y + 1),
+        Result.Err(e) => Point(p.X, p.Y),
+        Result.None => Point(0, 0),
+    };
+}
+
+private Pair GuardedPair(bool flag, Point p, in Result r, ref i32 calls) {
+    calls = calls + 1;
+    return match (MakeResult(flag ? 0 : 1, p.X, "pq")) {
+        Result.Ok(n, s) if n > 0 => Pair(Point(n, p.Y), Result.Ok(n + 1, s), Nested.Wrap(r), 7),
+        Result.Ok(n, s) => Pair(p, Result.Ok(0, "z"), Nested.Empty, 8),
+        Result.Err(e) if e > 0 => Pair(Point(e, e), r, Nested.SmallWrap(Small.B(e)), 9),
+        Result.Err(e) => Pair(Point(0, 0), Result.None, Nested.Empty, 10),
+        Result.None => Pair(p, r, Nested.Empty, 11),
+    };
+}
+
+private Result GuardedRecursive(i32 n) {
+    if (n <= 0) { return Result.None; }
+    if (n == 1) { return Result.Ok(1, "x"); }
+    Result prev = GuardedRecursive(n - 1);
+    return match (prev) {
+        Result.Ok(v, s) if v >= 0 => Result.Ok(v + n, s),
+        Result.Ok(v, s) => Result.Err(v),
+        Result.Err(e) if e > 0 => Result.Err(e + n),
+        Result.Err(e) => Result.None,
+        Result.None => Result.None,
+    };
+}
+
+public i32 Main() {
+    mut i32 calls = 0;
+    Result alt = Result.Err(42);
+
+    if (ScoreResult(GuardedResult(Result.Ok(5, "ab"), 3, in alt, ref calls)) != 9 ||
+        ScoreResult(GuardedResult(Result.Ok(2, "abcd"), 3, in alt, ref calls)) != 4 ||
+        ScoreResult(GuardedResult(Result.Ok(0, "abcd"), 3, in alt, ref calls)) != 42 ||
+        ScoreResult(GuardedResult(Result.Err(2), 0, in alt, ref calls)) != 4 ||
+        ScoreResult(GuardedResult(Result.Err(-3), 0, in alt, ref calls)) != -4 ||
+        ScoreResult(GuardedResult(Result.None, -1, in alt, ref calls)) != 79 ||
+        ScoreResult(GuardedResult(Result.None, 5, in alt, ref calls)) != -1 ||
+        calls != 7) { return 1; }
+
+    mut i32 touched = 0;
+    if (ScoreNested(GuardedNested(MakeNested(0, 12, "xy"), in alt, ref touched)) != 10015 ||
+        ScoreNested(GuardedNested(MakeNested(0, 5, "xy"), in alt, ref touched)) != 10006 ||
+        ScoreNested(GuardedNested(MakeNested(0, -4, "xy"), in alt, ref touched)) != 10042 ||
+        ScoreNested(GuardedNested(MakeNested(1, 12, ""), in alt, ref touched)) != 20013 ||
+        ScoreNested(GuardedNested(MakeNested(1, 4, ""), in alt, ref touched)) != 20004 ||
+        ScoreNested(GuardedNested(MakeNested(2, 0, ""), in alt, ref touched)) != 20001 ||
+        touched != 6) { return 2; }
+
+    mut Holder h = Holder(10, Result.Ok(3, "ab"), Point(2, 4));
+    if (h.Score() != 213) { return 3; }
+    h.Set(Result.Ok(15, "abc"), Point(1, 1));
+    if (h.Score() != 1018) { return 4; }
+    h.Set(Result.Ok(5, "abc"), Point(1, 1));
+    if (h.Score() != 25) { return 5; }
+    h.Set(Result.Err(11), Point(1, 1));
+    if (h.Score() != 511) { return 6; }
+    h.Set(Result.Err(7), Point(1, 1));
+    if (h.Score() != 17) { return 7; }
+    h.Set(Result.None, Point(1, 1));
+    if (h.Score() != -1) { return 8; }
+
+    mut i32 bumped = 0;
+    h.Set(Result.Ok(15, "abc"), Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != 21 || bumped != 1) { return 9; }
+    h.Set(Result.Ok(5, "abcd"), Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != 7 || bumped != 2) { return 10; }
+    h.Set(Result.Ok(0, "abcd"), Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != 42 || bumped != 3) { return 11; }
+    h.Set(Result.Err(11), Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != 12 || bumped != 4) { return 12; }
+    h.Set(Result.Err(7), Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != 17 || bumped != 5) { return 13; }
+    h.Set(Result.None, Point(2, 4));
+    if (ScoreResult(h.Swap(in alt, ref bumped)) != -1 || bumped != 6) { return 14; }
+    Holder neg = Holder(-2, Result.None, Point(0, 0));
+    if (ScoreResult(neg.Swap(in alt, ref bumped)) != 12 || bumped != 7) { return 15; }
+
+    Point third = Point(8, 9);
+    h.Set(Result.Ok(15, "abc"), Point(2, 4));
+    Point picked1 = h.PickPoint(Point(3, 7), in third, ref bumped);
+    if (picked1.Sum() != 32 || bumped != 9) { return 16; }
+    h.Set(Result.Ok(5, "x"), Point(2, 4));
+    Point picked2 = h.PickPoint(Point(3, 7), in third, ref bumped);
+    if (picked2.Sum() != 10 || bumped != 11) { return 17; }
+    h.Set(Result.Err(0), Point(2, 4));
+    Point picked3 = h.PickPoint(Point(3, 7), in third, ref bumped);
+    if (picked3.Sum() != 17 || bumped != 13) { return 18; }
+    h.Set(Result.Err(4), Point(2, 4));
+    Point picked4 = h.PickPoint(Point(3, 7), in third, ref bumped);
+    if (picked4.Sum() != 14 || bumped != 15) { return 19; }
+    h.Set(Result.None, Point(2, 4));
+    Point picked5 = h.PickPoint(Point(3, 7), in third, ref bumped);
+    if (picked5.Sum() != 0 || bumped != 17) { return 20; }
+
+    Point p = Point(2, 9);
+    Point q = Point(4, 6);
+    Result other = Result.Ok(2, "a");
+    mut i32 acc = 5;
+    if (GuardedArgs(Result.Ok(7, "xy"), in other, ref acc, in p, q) != 12) { return 21; }
+    acc = 5;
+    if (GuardedArgs(Result.Ok(3, "xy"), in other, ref acc, in p, q) != 9) { return 22; }
+    acc = 5;
+    if (GuardedArgs(Result.Ok(3, "abc"), in other, ref acc, in p, q) != 11) { return 23; }
+    acc = 5;
+    if (GuardedArgs(Result.Err(4), in other, ref acc, in p, q) != 12) { return 24; }
+    acc = 5;
+    if (GuardedArgs(Result.Err(0), in other, ref acc, in p, q) != 11) { return 25; }
+    acc = 5;
+    if (GuardedArgs(Result.None, in other, ref acc, in p, q) != 4) { return 26; }
+
+    mut i32 trace = 0;
+    Point gp1 = GuardedPoint(Point(3, 4), in q, true, ref trace);
+    if (gp1.Sum() != 12 || trace != 1) { return 27; }
+    Point gp2 = GuardedPoint(Point(3, 4), in q, false, ref trace);
+    if (gp2.Sum() != 10 || trace != 2) { return 28; }
+    Point gp3 = GuardedPoint(Point(0, 4), in q, false, ref trace);
+    if (gp3.Sum() != 4 || trace != 3) { return 29; }
+
+    mut i32 pairCalls = 0;
+    Pair pair1 = GuardedPair(true, Point(2, 5), in alt, ref pairCalls);
+    if (pair1.Score() != 10061 || pairCalls != 1) { return 30; }
+    Pair pair2 = GuardedPair(false, Point(2, 5), in alt, ref pairCalls);
+    if (pair2.Score() != 20057 || pairCalls != 2) { return 31; }
+    Pair pair3 = GuardedPair(false, Point(0, 5), in alt, ref pairCalls);
+    if (pair3.Score() != 30009 || pairCalls != 3) { return 32; }
+
+    if (ScoreResult(GuardedRecursive(3)) != 7 ||
+        ScoreResult(GuardedRecursive(1)) != 2 ||
+        ScoreResult(GuardedRecursive(0)) != -1) { return 33; }
+
+    return 42;
+}

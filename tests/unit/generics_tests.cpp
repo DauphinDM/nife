@@ -2560,6 +2560,276 @@ public i32 Main() {
                "E0502");
 }
 
+const Expr* findGuardVar(const Expr& expr, std::string_view name) {
+    if (expr.kind == Expr::Kind::Var && expr.name == name) return &expr;
+    if (expr.a) {
+        if (const Expr* found = findGuardVar(*expr.a, name)) return found;
+    }
+    if (expr.b) {
+        if (const Expr* found = findGuardVar(*expr.b, name)) return found;
+    }
+    if (expr.c) {
+        if (const Expr* found = findGuardVar(*expr.c, name)) return found;
+    }
+    for (const auto& arg : expr.args) {
+        if (!arg) continue;
+        if (const Expr* found = findGuardVar(*arg, name)) return found;
+    }
+    for (const auto& arm : expr.matchArms) {
+        if (arm.guard) {
+            if (const Expr* found = findGuardVar(*arm.guard, name)) return found;
+        }
+        if (arm.body) {
+            if (const Expr* found = findGuardVar(*arm.body, name)) return found;
+        }
+    }
+    return nullptr;
+}
+
+const Expr* returnedMatchInFunction(const Function* fn) {
+    if (!fn || !fn->body || fn->body->stmts.empty()) return nullptr;
+    const Stmt* ret = fn->body->stmts[0].get();
+    if (!ret || ret->kind != Stmt::Kind::Return || !ret->expr ||
+        ret->expr->kind != Expr::Kind::Match) {
+        return nullptr;
+    }
+    return ret->expr.get();
+}
+
+void testMatchGuardClones() {
+    const std::string source = R"(
+namespace GGuards;
+using std;
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+public struct Box<T> {
+    public T Value;
+    public i32 Score(Option<T> o, bool flag) => match (o) {
+        Option.Some(v) if flag && v == Value => 10,
+        Option.Some(v) if flag => 20,
+        Option.Some(v) => 30,
+        Option.None => 0,
+    };
+    public i32 ErrText(Result<T, str> r) => match (r) {
+        Result.Err(e) if Str.Length(e) > 0 => 10,
+        Result.Err(e) => 20,
+        Result.Ok(v) => 30,
+    };
+}
+private i32 ScoreOpt<T>(Option<T> o, T fallback, bool flag) => match (o) {
+    Option.Some(v) if flag && v == fallback => 10,
+    Option.Some(v) => 20,
+    Option.None => 30,
+};
+private i32 ScoreEither<T, E>(Result<T, E> r, bool flag) => match (r) {
+    Result.Ok(v) if flag && v == v => 1,
+    Result.Ok(v) => 2,
+    Result.Err(e) if flag && e == e => 3,
+    Result.Err(e) => 4,
+};
+private i32 ScoreErr<T>(Result<T, i32> r, bool flag) => match (r) {
+    Result.Err(e) if flag && e > 0 => 10,
+    Result.Err(e) => 20,
+    Result.Ok(v) => 30,
+};
+public i32 Main() {
+    Box<i32> bi = Box::<i32>(5);
+    Box<str> bs = Box::<str>("x");
+    Option<i32> oi = Option.Some(5);
+    Option<str> os = Option.Some("y");
+    Result<i32, str> ris = Result::<i32, str>.Ok(3);
+    Result<str, str> rss = Result::<str, str>.Err("ab");
+    Result<i32, i32> rii = Result::<i32, i32>.Ok(3);
+    Result<str, i32> rsi = Result::<str, i32>.Err(4);
+    return bi.Score(oi, true) + bs.Score(os, false) + bi.ErrText(ris) + bs.ErrText(rss) +
+           ScoreOpt(oi, 5, true) + ScoreOpt(os, "y", true) +
+           ScoreEither(ris, true) + ScoreEither(rss, false) + ScoreEither(rsi, true) +
+           ScoreErr(rii, true) + ScoreErr(rsi, false);
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic guarded match source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+
+    const StructDef* boxTemplate = templateStruct(program, "Box");
+    const Function* scoreTemplate = nullptr;
+    const Function* textTemplate = nullptr;
+    if (boxTemplate) {
+        for (const auto& method : boxTemplate->methods) {
+            if (!method) continue;
+            if (method->name == "Score") scoreTemplate = method.get();
+            if (method->name == "ErrText") textTemplate = method.get();
+        }
+    }
+    const Expr* templateScoreMatch = returnedMatchInFunction(scoreTemplate);
+    const Expr* templateTextMatch = returnedMatchInFunction(textTemplate);
+    check(templateScoreMatch && templateScoreMatch->matchArms.size() == 4 &&
+              templateScoreMatch->matchArms[0].guard,
+          "generic struct method template retains guard");
+    check(templateTextMatch && templateTextMatch->matchArms.size() == 3 &&
+              templateTextMatch->matchArms[0].guard,
+          "generic struct method template retains second guard");
+
+    const StructDef* boxI = concreteStruct(program, "Box", {"i32"});
+    const StructDef* boxS = concreteStruct(program, "Box", {"str"});
+    check(boxI && boxS, "generic Box clones present");
+    if (boxI && boxS) {
+        const Function* scoreI = methodClone(program, boxI->id, "Score");
+        const Function* scoreS = methodClone(program, boxS->id, "Score");
+        const Function* textI = methodClone(program, boxI->id, "ErrText");
+        const Function* textS = methodClone(program, boxS->id, "ErrText");
+        const Expr* matchI = returnedMatchInFunction(scoreI);
+        const Expr* matchS = returnedMatchInFunction(scoreS);
+        const Expr* textMatchI = returnedMatchInFunction(textI);
+        const Expr* textMatchS = returnedMatchInFunction(textS);
+        check(matchI && matchI->matchArms.size() == 4 && matchI->matchArms[0].guard,
+              "Box<i32>.Score clone keeps guard");
+        check(matchS && matchS->matchArms.size() == 4 && matchS->matchArms[0].guard,
+              "Box<str>.Score clone keeps guard");
+        check(textMatchI && textMatchI->matchArms[0].guard,
+              "Box<i32>.ErrText clone keeps guard");
+        check(textMatchS && textMatchS->matchArms[0].guard,
+              "Box<str>.ErrText clone keeps guard");
+        if (matchI && matchS && matchI->matchArms[0].guard && matchS->matchArms[0].guard) {
+            const Expr* vI = findGuardVar(*matchI->matchArms[0].guard, "v");
+            const Expr* vS = findGuardVar(*matchS->matchArms[0].guard, "v");
+            check(vI && vI->type == Type::I32,
+                  "Box<i32>.Score guard binding substituted to i32");
+            check(vS && vS->type == Type::Str,
+                  "Box<str>.Score guard binding substituted to str");
+            check(matchI->matchArms[0].guard.get() != matchS->matchArms[0].guard.get(),
+                  "Box method guard clones are independent copies");
+            if (templateScoreMatch && templateScoreMatch->matchArms[0].guard) {
+                check(matchI->matchArms[0].guard.get() !=
+                          templateScoreMatch->matchArms[0].guard.get() &&
+                          matchS->matchArms[0].guard.get() !=
+                          templateScoreMatch->matchArms[0].guard.get(),
+                      "Box method guard clones do not alias template guard");
+            }
+        }
+        if (textMatchI && textMatchS && textMatchI->matchArms[0].guard &&
+            textMatchS->matchArms[0].guard && templateTextMatch &&
+            templateTextMatch->matchArms[0].guard) {
+            const Expr* eI = findGuardVar(*textMatchI->matchArms[0].guard, "e");
+            const Expr* eS = findGuardVar(*textMatchS->matchArms[0].guard, "e");
+            check(eI && eI->type == Type::Str && eS && eS->type == Type::Str,
+                  "Box.ErrText guard binding resolves str");
+            check(textMatchI->matchArms[0].guard.get() !=
+                      templateTextMatch->matchArms[0].guard.get(),
+                  "Box.ErrText guard clone does not alias template");
+        }
+    }
+
+    const Function* optTemplate = nullptr;
+    for (const auto& fn : program.functionTemplates) {
+        if (fn && fn->name == "ScoreOpt") optTemplate = fn.get();
+    }
+    const Expr* optTemplateMatch = returnedMatchInFunction(optTemplate);
+    check(optTemplateMatch && optTemplateMatch->matchArms[0].guard,
+          "generic function ScoreOpt template retains guard");
+    const Function* optI = concreteFunction(program, "ScoreOpt", {"i32"});
+    const Function* optS = concreteFunction(program, "ScoreOpt", {"str"});
+    const Expr* optIMatch = returnedMatchInFunction(optI);
+    const Expr* optSMatch = returnedMatchInFunction(optS);
+    check(optIMatch && optIMatch->matchArms[0].guard &&
+              optSMatch && optSMatch->matchArms[0].guard,
+          "generic ScoreOpt clones retain guards");
+    if (optIMatch && optSMatch && optIMatch->matchArms[0].guard &&
+        optSMatch->matchArms[0].guard) {
+        const Expr* vI = findGuardVar(*optIMatch->matchArms[0].guard, "v");
+        const Expr* vS = findGuardVar(*optSMatch->matchArms[0].guard, "v");
+        check(vI && vI->type == Type::I32, "ScoreOpt<i32> guard binding i32");
+        check(vS && vS->type == Type::Str, "ScoreOpt<str> guard binding str");
+        check(optIMatch->matchArms[0].guard.get() != optSMatch->matchArms[0].guard.get(),
+              "generic function guard clones are independent");
+        if (optTemplateMatch && optTemplateMatch->matchArms[0].guard) {
+            check(optIMatch->matchArms[0].guard.get() !=
+                      optTemplateMatch->matchArms[0].guard.get(),
+                  "ScoreOpt guard clone does not alias template");
+        }
+    }
+
+    const Function* eitherIS = concreteFunction(program, "ScoreEither", {"i32", "str"});
+    const Function* eitherSI = concreteFunction(program, "ScoreEither", {"str", "i32"});
+    const Expr* eitherISMatch = returnedMatchInFunction(eitherIS);
+    const Expr* eitherSIMatch = returnedMatchInFunction(eitherSI);
+    check(eitherISMatch && eitherISMatch->matchArms.size() == 4 &&
+              eitherISMatch->matchArms[0].guard && eitherISMatch->matchArms[2].guard,
+          "ScoreEither<i32, str> guards present");
+    check(eitherSIMatch && eitherSIMatch->matchArms.size() == 4 &&
+              eitherSIMatch->matchArms[0].guard && eitherSIMatch->matchArms[2].guard,
+          "ScoreEither<str, i32> guards present");
+    if (eitherISMatch && eitherSIMatch &&
+        eitherISMatch->matchArms[0].guard && eitherISMatch->matchArms[2].guard &&
+        eitherSIMatch->matchArms[0].guard && eitherSIMatch->matchArms[2].guard) {
+        const Expr* okIS = findGuardVar(*eitherISMatch->matchArms[0].guard, "v");
+        const Expr* errIS = findGuardVar(*eitherISMatch->matchArms[2].guard, "e");
+        const Expr* okSI = findGuardVar(*eitherSIMatch->matchArms[0].guard, "v");
+        const Expr* errSI = findGuardVar(*eitherSIMatch->matchArms[2].guard, "e");
+        check(okIS && okIS->type == Type::I32 && errIS && errIS->type == Type::Str,
+              "Result<i32, str> guard substitutions");
+        check(okSI && okSI->type == Type::Str && errSI && errSI->type == Type::I32,
+              "Result<str, i32> guard substitutions");
+    }
+
+    const Function* errS = concreteFunction(program, "ScoreErr", {"str"});
+    const Expr* errSMatch = returnedMatchInFunction(errS);
+    check(errSMatch && errSMatch->matchArms[0].guard,
+          "ScoreErr<str> clone keeps guard");
+    if (errSMatch && errSMatch->matchArms[0].guard) {
+        const Expr* e = findGuardVar(*errSMatch->matchArms[0].guard, "e");
+        check(e && e->type == Type::I32, "ScoreErr<str> guard error binding stays i32");
+    }
+
+    expectCode("generic guard non-bool re-checked after substitution", R"(
+namespace Bad;
+using std;
+public enum Option<T> { None, Some(T) }
+private i32 Bad<T>(Option<T> o) => match (o) {
+    Option.Some(v) if v => 1,
+    Option.Some(v) => 2,
+    Option.None => 3,
+};
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return Bad(o);
+}
+)",
+               "E0310");
+    expectClean("generic guard bool accepted after bool substitution", R"(
+namespace Good;
+using std;
+public enum Option<T> { None, Some(T) }
+private i32 Gate<T>(Option<T> o) => match (o) {
+    Option.Some(v) if v => 1,
+    Option.Some(v) => 2,
+    Option.None => 3,
+};
+public i32 Main() {
+    Option<bool> o = Option::<bool>.Some(true);
+    return Gate(o);
+}
+)");
+    expectCode("generic guarded match non-exhaustiveness", R"(
+namespace Bad;
+using std;
+public enum Option<T> { None, Some(T) }
+private i32 Score<T>(Option<T> o) => match (o) {
+    Option.Some(v) if true => 1,
+    Option.None => 0,
+};
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return Score(o);
+}
+)",
+               "E0423");
+}
+
 } // namespace
 
 int main() {
@@ -2573,6 +2843,7 @@ int main() {
     testGenericEnumDiagnostics();
     testGenericEnumCodegenSymbols();
     testGenericEnumReviewRegressions();
+    testMatchGuardClones();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";
     }

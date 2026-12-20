@@ -1,0 +1,100 @@
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum Result { Ok(i32, str), Err(i32), None }
+public enum Op { Normal, BoundsGuard }
+
+public struct Lookup {
+    public i32 Index;
+    public i32 Threshold;
+
+    public i32 ReadVia(Op op, in buffer data) {
+        match (op) {
+            Op.BoundsGuard if Index > 0 => {
+                return Buffer.ReadByte(in data, Index);
+            }
+            Op.BoundsGuard => { return 0; }
+            Op.Normal => { return 0; }
+        }
+        return 0;
+    }
+}
+
+private Result MakeResult(i32 which, i32 n) {
+    if (which == 0) { return Result.Ok(n, "ab"); }
+    if (which == 1) { return Result.Err(n); }
+    return Result.None;
+}
+
+private bool Note(ref i32 trace, bool value) {
+    trace = trace + 1;
+    return value;
+}
+
+private i32 ScoreResult(Result r) {
+    return match (r) {
+        Result.Ok(n, s) if n > 10 => n + Str.Length(s),
+        Result.Ok(n, s) if n > 0 => n,
+        Result.Ok(n, s) => -n,
+        Result.Err(e) if e > 0 => e + 1,
+        Result.Err(e) => e,
+        Result.None => -1,
+    };
+}
+
+private i32 GuardLoop(i32 n) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        Result r = MakeResult(i % 2 == 0 ? 0 : 1, i);
+        match (r) {
+            Result.Ok(v, s) if v >= 2 => { sum = sum + v * 2; }
+            Result.Ok(v, s) => { sum = sum + v; }
+            Result.Err(e) if e >= 2 => { sum = sum + e + 10; }
+            Result.Err(e) => { sum = sum + e; }
+            Result.None => { sum = sum + 1; }
+        }
+        i = i + 1;
+    }
+    return sum;
+}
+
+private i32 RunNormal() {
+    if (ScoreResult(Result.Ok(15, "abc")) != 18) { return 1; }
+    if (ScoreResult(Result.Ok(5, "abc")) != 5) { return 2; }
+    if (ScoreResult(Result.Ok(-2, "")) != 2) { return 3; }
+    if (ScoreResult(Result.Err(3)) != 4) { return 4; }
+    if (ScoreResult(Result.Err(0)) != 0) { return 5; }
+    if (ScoreResult(Result.None) != -1) { return 6; }
+
+    mut i32 trace = 0;
+    i32 picked = match (Color.Green) {
+        Color.Red, Color.Green if Note(ref trace, true) => 10,
+        Color.Red, Color.Green => 20,
+        Color.Blue => 30,
+    };
+    if (picked != 10 || trace != 1) { return 7; }
+
+    trace = 0;
+    i32 fallback = match (Color.Green) {
+        Color.Red, Color.Green if Note(ref trace, false) => 10,
+        Color.Red, Color.Green => 20,
+        Color.Blue => 30,
+    };
+    if (fallback != 20 || trace != 1) { return 8; }
+
+    if (GuardLoop(4) != 18) { return 9; }
+    return 0;
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    mut buffer data = Buffer.New(4);
+    data[0] = 1;
+    data[1] = 2;
+    data[2] = 3;
+    data[3] = 4;
+    Lookup lookup = Lookup(9, 1);
+    if (op == "bounds-guard") { return lookup.ReadVia(Op.BoundsGuard, in data); }
+    return RunNormal();
+}

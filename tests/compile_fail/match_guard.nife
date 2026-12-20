@@ -1,9 +1,9 @@
-// expect-error: E0434
+// expect-error: E0310
 namespace Bad;
 public enum Color { Red, Green }
 private i32 Pick(Color c) {
     match (c) {
-        Color.Red if true => return 1;
+        Color.Red if 1 => return 1;
         else => return 0;
     }
 }

@@ -1,0 +1,16 @@
+// expect-error: E0605
+namespace Bad;
+using std;
+public enum Color { Red, Green }
+private bool Bump(ref buffer b) { b[0] = b[0] + 1; return true; }
+public i32 Main() {
+    Color c = Color.Red;
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    mut i32 r = 0;
+    match (c) {
+        Color.Red if Bump(b) => { r = 1; }
+        else => { r = 2; }
+    }
+    return r + Buffer.Length(in v);
+}

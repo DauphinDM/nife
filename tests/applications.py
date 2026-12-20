@@ -387,6 +387,7 @@ def suite(nifec, target, cwd, env, runner):
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "enums_app": [APPS / "enums_app.nife"],
         "payload_enums_app": [APPS / "payload_enums_app.nife"],
+        "match_guards_app": [APPS / "match_guards_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -688,6 +689,8 @@ def suite(nifec, target, cwd, env, runner):
     for op in ("bounds-bind", "bounds-expr", "bounds-loop", "bounds-method",
                "bounds-loop-method"):
         app("payload_enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("match_guards_app")
+    app("match_guards_app", "bounds-guard", stderr=b"buffer index out of bounds\n", status=101)
     app("methods_multi")
     app("enums_multi")
     app("generics_app")

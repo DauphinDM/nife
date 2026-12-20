@@ -514,6 +514,34 @@ private void F(mut buffer b, bool p, Side side) {
     expectOne("bare buffer", body("Buffer.New(1);"), "E0376");
     expectOne("buffer conditional", body("b = p ? Buffer.New(1) : Buffer.New(2);"), "E0375");
     expectOne("buffer match", body("b = match (side) { else => Buffer.New(1) };"), "E0432");
+    expectClean("guard move does not leak into disjoint variant",
+                body("match (side) { Side.Left if Take(b) => {} Side.Left => {} "
+                     "Side.Right => { Size(b); } }"));
+    expectClean("guard read then fallback drops owner",
+                body("match (side) { Side.Left if Buffer.Length(in b) > 0 => {} "
+                     "Side.Left => { drop b; } Side.Right => { drop b; } }"));
+    expectClean("reassignment restores owner after guarded move",
+                body("match (side) { Side.Left if Take(b) => {} else => {} } "
+                     "b = Buffer.New(4); Size(b);"));
+    expectOne("guard move makes owner maybe moved",
+              body("match (side) { Side.Left if Take(b) => {} else => {} } Size(b);"),
+              "E0600");
+    expectOne("guard move definitely consumes owner on all paths",
+              body("match (side) { Side.Left if Take(b) => {} Side.Left => {} "
+                   "Side.Right => { drop b; } } Size(b);"),
+              "E0373");
+    expectOne("later same-variant arm sees guard move",
+              body("match (side) { Side.Left if Take(b) => {} "
+                   "Side.Left => { Size(b); } Side.Right => {} }"),
+              "E0373");
+    expectOne("else path sees guard move",
+              body("match (side) { Side.Left if Take(b) => {} else => { Size(b); } }"),
+              "E0600");
+    expectOne("guard move used by matching arm body",
+              body("match (side) { Side.Left if Take(b) => { Size(b); } "
+                   "Side.Left => {} Side.Right => {} }"),
+              "E0373");
+
     for (const std::string mode : {"in", "ref"}) {
         const std::string param = bad + "private void F(" + mode + " buffer b) { ";
         expectOne("drop " + mode, param + "drop b; } public void Main() {}", "E0601");

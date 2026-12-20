@@ -1,0 +1,227 @@
+// expect-exit: 42
+namespace TestsMatchGuards;
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum Mode { Fast, Safe, Slow }
+public enum Result { Ok(i32, str), Err(i32), None }
+
+private bool TraceBool(ref i32 trace, i32 tag, bool value) {
+    trace = trace * 10 + tag;
+    return value;
+}
+
+private Result MakeResult(i32 which, i32 n, str s) {
+    if (which == 0) { return Result.Ok(n, s); }
+    if (which == 1) { return Result.Err(n); }
+    return Result.None;
+}
+
+private Result Observe(ref i32 count, i32 which, i32 n, str s) {
+    count = count + 1;
+    return MakeResult(which, n, s);
+}
+
+private i32 ScoreTrace(Result r, ref i32 trace) {
+    return match (r) {
+        Result.Ok(n, s) if TraceBool(ref trace, 1, n > 3) => n * 10 + Str.Length(s),
+        Result.Ok(n, s) if TraceBool(ref trace, 2, Str.Length(s) == 2) => n + 100,
+        Result.Ok(n, s) => n + 200,
+        Result.Err(e) if TraceBool(ref trace, 3, e == 4) => e + 300,
+        Result.Err(e) => e + 400,
+        Result.None if TraceBool(ref trace, 4, false) => -1,
+        Result.None => 0,
+    };
+}
+
+private i32 PickMode(Mode m, ref i32 trace) {
+    return match (m) {
+        Mode.Fast, Mode.Safe if TraceBool(ref trace, 1, m == Mode.Fast) => 10,
+        Mode.Fast, Mode.Safe => 20,
+        Mode.Slow => 30,
+    };
+}
+
+private i32 SingleScrutinee() {
+    mut i32 count = 0;
+    i32 v = match (Observe(ref count, 0, 5, "ab")) {
+        Result.Ok(n, s) if n > 0 => n + Str.Length(s),
+        Result.Ok(n, s) => n,
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    if (count != 1 || v != 7) { return 1; }
+    mut i32 total = 0;
+    match (Observe(ref count, 1, 9, "")) {
+        Result.Ok(n, s) => { total = 99; }
+        Result.Err(e) if e > 0 => { total = e; }
+        Result.Err(e) => { total = 0; }
+        Result.None => { total = -1; }
+    }
+    if (count != 2 || total != 9) { return 2; }
+    return 0;
+}
+
+private i32 MutateScrutineeSource() {
+    mut i32 n = 5;
+    mut i32 observed = 0;
+    i32 out = match (Observe(ref observed, 0, n, "x")) {
+        Result.Ok(v, s) if (n = 99) > 0 => v + n,
+        Result.Ok(v, s) => v,
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    if (observed != 1 || out != 104 || n != 99) { return 1; }
+    return 0;
+}
+
+private i32 Bindings(Result r) {
+    i32 n = 1000;
+    str s = "outer";
+    return match (r) {
+        Result.Ok(n, s) if n > 0 && Str.Length(s) == 2 => n + Str.Length(s),
+        Result.Ok(n, s) if Str.Length(s) == 0 => n,
+        Result.Ok(n, s) => n + 50 + Str.Length(s),
+        Result.Err(e) => e + n,
+        Result.None => 7,
+    };
+}
+
+private i32 Nested(Result r, Color c) {
+    return match (c) {
+        Color.Red if match (r) {
+            Result.Ok(n, s) => n > 0 && Str.Length(s) > 0,
+            Result.Err(e) => e == 7,
+            Result.None => false,
+        } => 1,
+        Color.Green => match (r) {
+            Result.Ok(n, s) => n + Str.Length(s) + 10,
+            Result.Err(e) => e + 20,
+            Result.None => 30,
+        },
+        else => 0,
+    };
+}
+
+private i32 UnitGuards(Color c, ref i32 trace) {
+    mut i32 out = 0;
+    match (c) {
+        Color.Red, Color.Green if TraceBool(ref trace, 1, c == Color.Red) => { out = 10; }
+        Color.Green if TraceBool(ref trace, 2, true) => { out = 20; }
+        Color.Green => { out = 30; }
+        Color.Blue if TraceBool(ref trace, 3, false) => { out = 40; }
+        else => { out = 50; }
+    }
+    return out;
+}
+
+private bool ShortGuard(bool a, bool b, bool c, bool d, ref i32 trace) {
+    return match (Color.Red) {
+        Color.Red if TraceBool(ref trace, 1, a) && TraceBool(ref trace, 2, b) => true,
+        Color.Red if TraceBool(ref trace, 3, c) || TraceBool(ref trace, 4, d) => true,
+        else => false,
+    };
+}
+
+private i32 LoopGuards(i32 n) {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        Result r = MakeResult(i % 2 == 0 ? 0 : 1, i, "ab");
+        match (r) {
+            Result.Ok(v, s) if v >= 3 => { total = total + v * 10; }
+            Result.Ok(v, s) if Str.Length(s) == 2 => { total = total + v + 1; }
+            Result.Ok(v, s) => { total = total + v; }
+            Result.Err(e) if e > 2 => { total = total + e + 100; }
+            Result.Err(e) => { total = total + e; }
+            Result.None => { total = total + 1; }
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+private i32 RecursiveGuard(i32 n, ref i32 depth) {
+    if (n <= 0) { return 0; }
+    depth = depth + 1;
+    Result r = MakeResult(n > 2 ? 0 : 1, n, "xyz");
+    return match (r) {
+        Result.Ok(v, s) if Str.Length(s) == 3 => v + RecursiveGuard(v - 1, ref depth),
+        Result.Ok(v, s) => v,
+        Result.Err(e) if e > 0 => e * 10 + RecursiveGuard(e - 1, ref depth),
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+}
+
+private i32 GuardFree(Result r) {
+    match (r) {
+        Result.Ok(n, s) => return n + Str.Length(s);
+        Result.Err(e) => return e;
+        Result.None => return -1;
+    }
+}
+
+public i32 Main() {
+    mut i32 trace = 0;
+    if (ScoreTrace(Result.Ok(5, "ab"), ref trace) != 52 || trace != 1) { return 1; }
+    trace = 0;
+    if (ScoreTrace(Result.Ok(2, "ab"), ref trace) != 102 || trace != 12) { return 2; }
+    trace = 0;
+    if (ScoreTrace(Result.Ok(2, "abc"), ref trace) != 202 || trace != 12) { return 3; }
+    trace = 0;
+    if (ScoreTrace(Result.Err(4), ref trace) != 304 || trace != 3) { return 4; }
+    trace = 0;
+    if (ScoreTrace(Result.Err(5), ref trace) != 405 || trace != 3) { return 5; }
+    trace = 0;
+    if (ScoreTrace(Result.None, ref trace) != 0 || trace != 4) { return 6; }
+
+    trace = 0;
+    if (PickMode(Mode.Fast, ref trace) != 10 || trace != 1) { return 7; }
+    trace = 0;
+    if (PickMode(Mode.Safe, ref trace) != 20 || trace != 1) { return 8; }
+    trace = 0;
+    if (PickMode(Mode.Slow, ref trace) != 30 || trace != 0) { return 9; }
+
+    if (SingleScrutinee() != 0) { return 10; }
+    if (MutateScrutineeSource() != 0) { return 11; }
+
+    if (Bindings(Result.Ok(3, "ab")) != 5 ||
+        Bindings(Result.Ok(4, "")) != 4 ||
+        Bindings(Result.Ok(2, "xyz")) != 55 ||
+        Bindings(Result.Err(1)) != 1001 ||
+        Bindings(Result.None) != 7) { return 12; }
+
+    if (Nested(Result.Ok(1, "a"), Color.Red) != 1 ||
+        Nested(Result.Err(7), Color.Red) != 1 ||
+        Nested(Result.Err(8), Color.Red) != 0 ||
+        Nested(Result.None, Color.Red) != 0 ||
+        Nested(Result.Ok(2, "ab"), Color.Green) != 14 ||
+        Nested(Result.Err(3), Color.Green) != 23 ||
+        Nested(Result.None, Color.Green) != 30 ||
+        Nested(Result.Ok(9, "z"), Color.Blue) != 0) { return 13; }
+
+    trace = 0;
+    if (UnitGuards(Color.Red, ref trace) != 10 || trace != 1) { return 14; }
+    trace = 0;
+    if (UnitGuards(Color.Green, ref trace) != 20 || trace != 12) { return 15; }
+    trace = 0;
+    if (UnitGuards(Color.Blue, ref trace) != 50 || trace != 3) { return 16; }
+
+    trace = 0;
+    if (ShortGuard(false, true, false, false, ref trace) || trace != 134) { return 17; }
+    trace = 0;
+    if (!ShortGuard(true, true, false, false, ref trace) || trace != 12) { return 18; }
+    trace = 0;
+    if (!ShortGuard(false, true, true, true, ref trace) || trace != 13) { return 19; }
+    trace = 0;
+    if (ShortGuard(true, false, false, false, ref trace) || trace != 1234) { return 20; }
+
+    if (LoopGuards(6) != 253) { return 21; }
+    mut i32 depth = 0;
+    if (RecursiveGuard(4, ref depth) != 37 || depth != 4) { return 22; }
+    if (GuardFree(Result.Ok(3, "ab")) != 5 ||
+        GuardFree(Result.Err(9)) != 9 ||
+        GuardFree(Result.None) != -1) { return 23; }
+    return 42;
+}
