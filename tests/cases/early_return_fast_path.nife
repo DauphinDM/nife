@@ -1,0 +1,296 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+private i32 Fib(i32 n) => n < 2 ? n : Fib(n - 1) + Fib(n - 2);
+
+private i32 I32Leaf(i32 x) {
+    if (x < 0) { return x; }
+    return x + 10;
+}
+
+private i32 I32Zero(i32 x) {
+    if (x == 0) { return 0; }
+    return x * 2;
+}
+
+private i32 I32Edges(i32 x) {
+    if (x == -2147483647 - 1) { return x; }
+    if (x == 2147483647) { return 2147483647; }
+    return 0;
+}
+
+private i32 I32MinLit(i32 x) {
+    if (x != 0) { return -2147483647 - 1; }
+    return 0;
+}
+
+private i32 I32MaxLit(i32 x) {
+    if (x == 1) { return 2147483647; }
+    return -1;
+}
+
+private i32 NoBraces(i32 n) {
+    if (n == 9) return 99;
+    return 0;
+}
+
+private i32 LitLeft(i32 x) {
+    if (7 < x) { return x; }
+    return 0;
+}
+
+private i64 I64Leaf(i64 x) {
+    if (x <= -1) { return x; }
+    return x + 1;
+}
+
+private i64 I64Edges(i64 x) {
+    if (x == -9223372036854775807 - 1) { return x; }
+    if (x == 9223372036854775807) { return x; }
+    return 0;
+}
+
+private i64 I64MinLit(i64 x) {
+    if (x != 0) { return -9223372036854775807 - 1; }
+    return 0;
+}
+
+private i64 I64LargeLitLeft(i64 x) {
+    if (9223372036854775806 < x) { return 1; }
+    return 0;
+}
+
+private u32 U32Leaf(u32 x) {
+    if (x > 2147483648) { return x; }
+    return 0;
+}
+
+private u32 U32Edges(u32 x) {
+    if (x == 4294967295) { return x; }
+    return 7;
+}
+
+private u32 U32LtMax(u32 x) {
+    if (x < 4294967295) { return 1; }
+    return 0;
+}
+
+private u32 U32MaxLit(u32 x) {
+    if (x == 0) { return 4294967295; }
+    return x;
+}
+
+private u64 U64Leaf(u64 x) {
+    if (x >= 9223372036854775808) { return x; }
+    return 0;
+}
+
+private u64 U64Edges(u64 x) {
+    if (x == 18446744073709551615) { return x; }
+    return 5;
+}
+
+private u64 U64LargeLitLeft(u64 x) {
+    if (18446744073709551613 < x) { return x; }
+    return 0;
+}
+
+private u64 U64MaxLit(u64 x) {
+    if (x == 0) { return 18446744073709551615; }
+    return x;
+}
+
+private bool BoolNotCond(bool b) {
+    if (!b) { return true; }
+    return false;
+}
+
+private bool BoolDirect(bool flag, bool other) {
+    if (flag) { return other; }
+    return false;
+}
+
+private bool BoolEqCond(bool a, bool b) {
+    if (a == b) { return a; }
+    return b;
+}
+
+private bool BoolNeqLit(bool a) {
+    if (a != true) { return false; }
+    return true;
+}
+
+private bool BoolLitReturn(i32 x) {
+    if (x == 0) { return true; }
+    return false;
+}
+
+private i32 CmpNeg(i32 x) {
+    if (x < -5) { return x; }
+    return 0;
+}
+
+private i32 CmpLeNeg(i32 x) {
+    if (x <= -5) { return x; }
+    return 0;
+}
+
+private i32 ManyArgs(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f) {
+    if (f == 123456) { return e; }
+    return a + b + c + d + e + f;
+}
+
+private i32 FourArgs(i32 a, i32 b, i32 c, i32 d) {
+    if (d == 7) { return d; }
+    return a + b + c + d;
+}
+
+private i32 PickFalseLeaf(i32 x) => x == 0 ? SlowCall(x) : 5;
+
+private i32 AbsExpr(i32 x) => x >= 0 ? x : -x;
+
+private i32 DoubleExpr(i32 x) => x * 2;
+
+private i32 SlowCall(i32 x) => x + 100;
+
+private i32 Triple(i32 x) => x * 3;
+
+private i32 LoopCall(i32 n) {
+    if (n < 2) { return n; }
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        total += Triple(i);
+        i += 1;
+    }
+    return total;
+}
+
+private i32 BranchAnd(i32 n) {
+    if (n > 0 && n < 10) { return n; }
+    return -n;
+}
+
+private i32 Bump(ref i32 counter, i32 delta) {
+    counter += delta;
+    return counter;
+}
+
+private i32 SideEffectEarly(i32 n, ref i32 counter) {
+    if (n < 0) { return Bump(ref counter, n); }
+    return Bump(ref counter, n + 1);
+}
+
+private i32 PipeCall(i32 x, i32 extra) => x + extra;
+
+private i32 TrueCond(i32 x) {
+    if (true) { return x; }
+    return 0;
+}
+
+private i32 FalseCond(i32 x) {
+    if (false) { return x; }
+    return 0;
+}
+
+private i32 NotCmp(i32 x) {
+    if (!(x < 0)) { return x; }
+    return -1;
+}
+
+public i32 Main() {
+    if (Fib(0) != 0 || Fib(1) != 1) { return 1; }
+    if (Fib(2) != 1 || Fib(10) != 55) { return 2; }
+    if (Fib(15) != 610) { return 3; }
+
+    if (I32Leaf(-2147483647 - 1) != -2147483647 - 1) { return 4; }
+    if (I32Leaf(-1) != -1) { return 5; }
+    if (I32Leaf(0) != 10) { return 6; }
+    if (I32Leaf(2147483647) != -2147483639) { return 7; }
+    if (I32Zero(0) != 0 || I32Zero(5) != 10) { return 8; }
+    if (I32Edges(-2147483647 - 1) != -2147483647 - 1) { return 9; }
+    if (I32Edges(2147483647) != 2147483647) { return 10; }
+    if (I32Edges(1) != 0) { return 11; }
+    if (I32MinLit(-1) != -2147483647 - 1 || I32MinLit(0) != 0) { return 12; }
+    if (I32MaxLit(1) != 2147483647 || I32MaxLit(2) != -1) { return 13; }
+    if (NoBraces(9) != 99 || NoBraces(8) != 0) { return 14; }
+    if (LitLeft(7) != 0 || LitLeft(8) != 8) { return 15; }
+
+    if (I64Leaf(-9223372036854775807 - 1) != -9223372036854775807 - 1) { return 16; }
+    if (I64Leaf(-1) != -1 || I64Leaf(0) != 1) { return 17; }
+    if (I64Leaf(9223372036854775807) != -9223372036854775808) { return 18; }
+    if (I64Edges(-9223372036854775807 - 1) != -9223372036854775807 - 1) { return 19; }
+    if (I64Edges(9223372036854775807) != 9223372036854775807) { return 20; }
+    if (I64Edges(7) != 0) { return 21; }
+    if (I64MinLit(1) != -9223372036854775807 - 1 || I64MinLit(0) != 0) { return 22; }
+    if (I64LargeLitLeft(9223372036854775807) != 1) { return 23; }
+    if (I64LargeLitLeft(9223372036854775806) != 0) { return 24; }
+    if (I64LargeLitLeft(-1) != 0) { return 25; }
+
+    if (U32Leaf(0) != 0 || U32Leaf(2147483648) != 0) { return 26; }
+    if (U32Leaf(2147483649) != 2147483649) { return 27; }
+    if (U32Leaf(4294967295) != 4294967295) { return 28; }
+    if (U32Edges(4294967295) != 4294967295 || U32Edges(0) != 7) { return 29; }
+    if (U32LtMax(0) != 1 || U32LtMax(4294967295) != 0) { return 30; }
+    if (U32MaxLit(0) != 4294967295 || U32MaxLit(3) != 3) { return 31; }
+
+    if (U64Leaf(0) != 0 || U64Leaf(9223372036854775807) != 0) { return 32; }
+    if (U64Leaf(9223372036854775808) != 9223372036854775808) { return 33; }
+    if (U64Leaf(18446744073709551615) != 18446744073709551615) { return 34; }
+    if (U64Edges(18446744073709551615) != 18446744073709551615) { return 35; }
+    if (U64Edges(1) != 5) { return 36; }
+    if (U64LargeLitLeft(18446744073709551612) != 0) { return 37; }
+    if (U64LargeLitLeft(18446744073709551614) != 18446744073709551614) { return 38; }
+    if (U64LargeLitLeft(18446744073709551615) != 18446744073709551615) { return 39; }
+    if (U64MaxLit(0) != 18446744073709551615 || U64MaxLit(9) != 9) { return 40; }
+
+    if (BoolNotCond(false) != true || BoolNotCond(true) != false) { return 41; }
+    if (BoolDirect(false, true) != false) { return 42; }
+    if (BoolDirect(true, false) != false) { return 43; }
+    if (BoolDirect(true, true) != true) { return 44; }
+    if (BoolEqCond(false, false) != false || BoolEqCond(true, true) != true) { return 45; }
+    if (BoolEqCond(true, false) != false || BoolEqCond(false, true) != true) { return 46; }
+    if (BoolNeqLit(false) != false || BoolNeqLit(true) != true) { return 47; }
+    if (BoolLitReturn(0) != true || BoolLitReturn(1) != false) { return 48; }
+
+    if (CmpNeg(-6) != -6 || CmpNeg(-5) != 0 || CmpNeg(0) != 0) { return 49; }
+    if (CmpLeNeg(-5) != -5 || CmpLeNeg(-4) != 0) { return 50; }
+    if (ManyArgs(1, 2, 3, 4, 5, 123456) != 5) { return 51; }
+    if (ManyArgs(1, 2, 3, 4, 5, 6) != 21) { return 52; }
+    if (FourArgs(1, 2, 3, 7) != 7 || FourArgs(1, 2, 3, 4) != 10) { return 53; }
+
+    if (PickFalseLeaf(0) != 100 || PickFalseLeaf(4) != 5) { return 54; }
+    if (AbsExpr(-5) != 5 || AbsExpr(0) != 0 || AbsExpr(7) != 7) { return 55; }
+    if (DoubleExpr(-3) != -6 || DoubleExpr(8) != 16) { return 56; }
+    if (LoopCall(0) != 0 || LoopCall(1) != 1 || LoopCall(5) != 30) { return 57; }
+    if (BranchAnd(5) != 5 || BranchAnd(0) != 0 || BranchAnd(11) != -11) { return 58; }
+
+    mut i32 counter = 0;
+    if (SideEffectEarly(-3, ref counter) != -3 || counter != -3) { return 59; }
+    if (SideEffectEarly(4, ref counter) != 2 || counter != 2) { return 60; }
+
+    mut i32 keepA = 3;
+    mut i32 keepB = 7;
+    mut i32 keepC = 11;
+    mut i32 keepD = 13;
+    mut i32 keepSum = 0;
+    mut i32 k = 0;
+    while (k < 4) {
+        keepA += PipeCall(Fib(k), k);
+        keepB += PipeCall(I32Leaf(k - 2), k);
+        keepC += PipeCall(k == 0 ? 0 : 1, k);
+        keepD += PipeCall(LoopCall(k), k);
+        keepSum += keepA + keepB + keepC + keepD;
+        k += 1;
+    }
+    if (keepA != 13) { return 61; }
+    if (keepB != 31) { return 62; }
+    if (keepC != 20) { return 63; }
+    if (keepD != 32) { return 64; }
+    if (keepSum != 227) { return 65; }
+    if (TrueCond(-3) != -3 || TrueCond(8) != 8) { return 66; }
+    if (FalseCond(-3) != 0 || FalseCond(8) != 0) { return 67; }
+    if (NotCmp(4) != 4 || NotCmp(-4) != -1) { return 68; }
+    return 42;
+}

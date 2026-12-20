@@ -27,6 +27,7 @@ public:
         : program_(program), fn_(fn), target_(target), maxSlots_(fn.localCount) {}
 
     x64::Assembler emit() {
+        const FastReturnPlan fastReturn = analyzeFastReturn();
         allocateLoopSlots();
         if (needsHiddenSret(fn_.returnType)) {
             // Codegen-only slot outside fn.localCount: survives owner drops and
@@ -49,6 +50,19 @@ public:
         }
         asm_.finalizeLabels();
 
+        x64::Assembler fast;
+        if (fastReturn.active) {
+            const std::uint32_t slowLabel = fast.newLabel();
+            fastEmitCondJump(fast, *fastReturn.cond, !fastReturn.branchWhenTrue, slowLabel,
+                             fastReturn);
+            fastEmitLeafReturn(fast, *fastReturn.leaf, fastReturn);
+            fast.bind(slowLabel);
+            fast.finalizeLabels();
+            if (!fast.calls.empty() || !fast.iatFixups.empty() || !fast.dataFixups.empty()) {
+                throw std::logic_error("fast return path emitted fixups");
+            }
+        }
+
         x64::Assembler prologue;
         const auto bytes = (static_cast<std::uint32_t>(maxSlots_) * 8u + maxOutgoing_ + 15u) & ~15u;
         enterFrame(prologue, 0);
@@ -58,8 +72,12 @@ public:
             }
         }
         if (bytes != 0) prologue.subRspImm32(bytes);
-        const auto prefix = static_cast<std::uint32_t>(prologue.code.size());
-        asm_.code.insert(asm_.code.begin(), prologue.code.begin(), prologue.code.end());
+        const auto prefix = static_cast<std::uint32_t>(fast.code.size() + prologue.code.size());
+        std::vector<std::uint8_t> header;
+        header.reserve(prefix);
+        header.insert(header.end(), fast.code.begin(), fast.code.end());
+        header.insert(header.end(), prologue.code.begin(), prologue.code.end());
+        asm_.code.insert(asm_.code.begin(), header.begin(), header.end());
         for (auto& c : asm_.calls) c.dispOffset += prefix;
         for (auto& f : asm_.iatFixups) f.dispOffset += prefix;
         for (auto& f : asm_.dataFixups) f.dispOffset += prefix;
@@ -71,6 +89,21 @@ private:
         std::uint32_t breakLabel = 0;
         std::uint32_t continueLabel = 0;
         std::size_t ownerCount = 0;
+    };
+
+    struct FastParamInfo {
+        int slot = -1;
+        Type type = Type::Error;
+        x64::Reg reg = x64::Reg::RAX;
+        bool inRegister = false;
+    };
+
+    struct FastReturnPlan {
+        bool active = false;
+        const Expr* cond = nullptr;
+        const Expr* leaf = nullptr;
+        bool branchWhenTrue = true;
+        std::vector<FastParamInfo> params;
     };
 
     enum class ArgKind {
@@ -170,6 +203,268 @@ private:
             return loc;
         }
     };
+
+    static bool fastScalarType(const Type& t) {
+        return t == Type::I32 || t == Type::U32 || t == Type::I64 ||
+               t == Type::U64 || t == Type::Bool;
+    }
+
+    static bool fastIntLiteralBits(const Expr& e, Type t, std::uint64_t& bits) {
+        if (!isInteger(t) || e.type != t) return false;
+        std::uint64_t raw = 0;
+        if (negativeIntLiteral(e, raw)) {
+            bits = maskInteger(raw, t);
+            return true;
+        }
+        if (e.kind != Expr::Kind::IntLit || e.intOverflow) return false;
+        bits = maskInteger(e.intValue, t);
+        return true;
+    }
+
+    const FastParamInfo* fastFindParam(const FastReturnPlan& plan, int slot) const {
+        for (const auto& p : plan.params) {
+            if (p.slot == slot) return &p;
+        }
+        return nullptr;
+    }
+
+    bool fastParamOperand(const Expr& e, const FastReturnPlan& plan,
+                          const FastParamInfo*& out) const {
+        out = nullptr;
+        if (e.kind != Expr::Kind::Var || e.indirect || e.take || e.symbol < 0) return false;
+        const FastParamInfo* p = fastFindParam(plan, e.symbol);
+        if (!p || !p->inRegister || p->type != e.type) return false;
+        out = p;
+        return true;
+    }
+
+    bool fastLeafSupported(const Expr& e, const FastReturnPlan& plan) const {
+        const Type rt = fn_.returnType;
+        if (e.type != rt) return false;
+        if (e.kind == Expr::Kind::Var) {
+            const FastParamInfo* p = nullptr;
+            return fastParamOperand(e, plan, p) && p->type == rt;
+        }
+        if (rt == Type::Bool) return e.kind == Expr::Kind::BoolLit;
+        std::uint64_t bits = 0;
+        return fastIntLiteralBits(e, rt, bits);
+    }
+
+    bool fastCondSupported(const Expr& e, const FastReturnPlan& plan) const {
+        if (e.kind == Expr::Kind::Unary && e.op == TokenKind::Bang && e.a) {
+            return e.type == Type::Bool && fastCondSupported(*e.a, plan);
+        }
+        if (e.kind == Expr::Kind::BoolLit) return e.type == Type::Bool;
+        if (e.kind == Expr::Kind::Var && e.type == Type::Bool) {
+            const FastParamInfo* p = nullptr;
+            return fastParamOperand(e, plan, p) && p->type == Type::Bool;
+        }
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b || e.type != Type::Bool) return false;
+        if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq &&
+            e.op != TokenKind::Lt && e.op != TokenKind::Le &&
+            e.op != TokenKind::Gt && e.op != TokenKind::Ge) {
+            return false;
+        }
+        const Type t = e.a->type;
+        if (e.b->type != t) return false;
+        if (t == Type::Bool) {
+            if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq) return false;
+            const auto boolOperandOk = [&](const Expr& x) {
+                if (x.kind == Expr::Kind::BoolLit) return true;
+                if (x.kind != Expr::Kind::Var || x.type != Type::Bool) return false;
+                const FastParamInfo* p = nullptr;
+                return fastParamOperand(x, plan, p) && p->type == Type::Bool;
+            };
+            if (!boolOperandOk(*e.a) || !boolOperandOk(*e.b)) return false;
+            return e.a->kind != Expr::Kind::BoolLit || e.b->kind != Expr::Kind::BoolLit;
+        }
+        if (!isInteger(t)) return false;
+        const auto intOperandOk = [&](const Expr& x) {
+            std::uint64_t bits = 0;
+            if (fastIntLiteralBits(x, t, bits)) return true;
+            const FastParamInfo* p = nullptr;
+            return fastParamOperand(x, plan, p) && p->type == t;
+        };
+        if (!intOperandOk(*e.a) || !intOperandOk(*e.b)) return false;
+        std::uint64_t lhsBits = 0;
+        std::uint64_t rhsBits = 0;
+        const bool lhsLit = fastIntLiteralBits(*e.a, t, lhsBits);
+        const bool rhsLit = fastIntLiteralBits(*e.b, t, rhsBits);
+        return !(lhsLit && rhsLit);
+    }
+
+    FastReturnPlan analyzeFastReturn() const {
+        FastReturnPlan plan;
+        if (fn_.isUnsafe || fn_.isExport || fn_.isMethod || fn_.isExternal() || !fn_.body) {
+            return plan;
+        }
+        if (fn_.body->kind != Stmt::Kind::Block || fn_.body->unsafeBlock ||
+            fn_.body->stmts.empty()) {
+            return plan;
+        }
+        if (!fastScalarType(fn_.returnType)) return plan;
+
+        ArgLayout layout(target_, shadowSpace(), false);
+        for (const auto& p : fn_.params) {
+            if (p.mode != Mode::Value || !fastScalarType(p.type) || p.slot < 0) return plan;
+            const auto loc = layout.next(p.type, p.mode);
+            FastParamInfo info;
+            info.slot = p.slot;
+            info.type = p.type;
+            info.inRegister = loc.stackOffset < 0;
+            if (info.inRegister) info.reg = argReg(target_, loc.reg);
+            plan.params.push_back(info);
+        }
+
+        const Stmt* first = fn_.body->stmts.front().get();
+        if (!first) return plan;
+        const Expr* cond = nullptr;
+        const Expr* leaf = nullptr;
+        bool branchWhenTrue = true;
+        if (first->kind == Stmt::Kind::If) {
+            if (first->elseBranch || !first->expr || !first->thenBranch) return plan;
+            const Stmt* thenStmt = first->thenBranch.get();
+            if (thenStmt->kind == Stmt::Kind::Block) {
+                if (thenStmt->unsafeBlock || thenStmt->stmts.size() != 1 ||
+                    !thenStmt->stmts[0]) {
+                    return plan;
+                }
+                thenStmt = thenStmt->stmts[0].get();
+            }
+            if (!thenStmt || thenStmt->kind != Stmt::Kind::Return || !thenStmt->expr) {
+                return plan;
+            }
+            cond = first->expr.get();
+            leaf = thenStmt->expr.get();
+            branchWhenTrue = true;
+        } else if (first->kind == Stmt::Kind::Return && first->expr &&
+                   first->expr->kind == Expr::Kind::Ternary) {
+            const Expr& tern = *first->expr;
+            if (!tern.a || !tern.b || !tern.c) return plan;
+            cond = tern.a.get();
+            if (fastLeafSupported(*tern.b, plan)) {
+                leaf = tern.b.get();
+                branchWhenTrue = true;
+            } else if (fastLeafSupported(*tern.c, plan)) {
+                leaf = tern.c.get();
+                branchWhenTrue = false;
+            } else {
+                return plan;
+            }
+        } else {
+            return plan;
+        }
+        if (!cond || !leaf || !fastCondSupported(*cond, plan) ||
+            !fastLeafSupported(*leaf, plan)) {
+            return plan;
+        }
+        plan.active = true;
+        plan.cond = cond;
+        plan.leaf = leaf;
+        plan.branchWhenTrue = branchWhenTrue;
+        return plan;
+    }
+
+    void fastEmitCondJump(x64::Assembler& a, const Expr& e, bool jumpWhenTrue,
+                          std::uint32_t label, const FastReturnPlan& plan) const {
+        if (e.kind == Expr::Kind::Unary && e.op == TokenKind::Bang && e.a) {
+            fastEmitCondJump(a, *e.a, !jumpWhenTrue, label, plan);
+            return;
+        }
+        if (e.kind == Expr::Kind::BoolLit) {
+            if (e.boolValue == jumpWhenTrue) a.jmpLabel(label);
+            return;
+        }
+        if (e.kind == Expr::Kind::Var && e.type == Type::Bool) {
+            const FastParamInfo* p = nullptr;
+            if (!fastParamOperand(e, plan, p)) {
+                throw std::logic_error("invalid fast return condition");
+            }
+            a.testRr(p->reg, false);
+            if (jumpWhenTrue) a.jnzLabel(label);
+            else a.jzLabel(label);
+            return;
+        }
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) {
+            throw std::logic_error("invalid fast return condition");
+        }
+        const Type t = e.a->type;
+        if (t == Type::Bool) {
+            const FastParamInfo* pa = nullptr;
+            const FastParamInfo* pb = nullptr;
+            const bool aLit = e.a->kind == Expr::Kind::BoolLit;
+            const bool bLit = e.b->kind == Expr::Kind::BoolLit;
+            if ((aLit && bLit) ||
+                (!aLit && !fastParamOperand(*e.a, plan, pa)) ||
+                (!bLit && !fastParamOperand(*e.b, plan, pb))) {
+                throw std::logic_error("invalid fast return condition");
+            }
+            if (!aLit && !bLit) {
+                a.cmpRr(pa->reg, pb->reg, false);
+            } else {
+                const bool value = aLit ? e.a->boolValue : e.b->boolValue;
+                const x64::Reg reg = aLit ? pb->reg : pa->reg;
+                a.cmpImm(reg, value ? 1 : 0, false);
+            }
+            x64::Cond cond = comparisonCond(e.op, false);
+            if (!jumpWhenTrue) cond = inverseCond(cond);
+            a.jccLabel(cond, label);
+            return;
+        }
+        std::uint64_t lhsBits = 0;
+        std::uint64_t rhsBits = 0;
+        const bool lhsLit = fastIntLiteralBits(*e.a, t, lhsBits);
+        const bool rhsLit = fastIntLiteralBits(*e.b, t, rhsBits);
+        const FastParamInfo* pa = nullptr;
+        const FastParamInfo* pb = nullptr;
+        if ((!lhsLit && !fastParamOperand(*e.a, plan, pa)) ||
+            (!rhsLit && !fastParamOperand(*e.b, plan, pb)) || (lhsLit && rhsLit)) {
+            throw std::logic_error("invalid fast return condition");
+        }
+        const bool w = is64Bit(t);
+        if (!lhsLit && !rhsLit) {
+            a.cmpRr(pa->reg, pb->reg, w);
+        } else if (!lhsLit) {
+            std::uint32_t immBits = 0;
+            if (immediate32(*e.b, t, immBits)) {
+                a.cmpImm(pa->reg, static_cast<std::int32_t>(immBits), w);
+            } else {
+                a.movRi(x64::Reg::R10, rhsBits, w);
+                a.cmpRr(pa->reg, x64::Reg::R10, w);
+            }
+        } else {
+            a.movRi(x64::Reg::R10, lhsBits, w);
+            a.cmpRr(x64::Reg::R10, pb->reg, w);
+        }
+        x64::Cond cond = comparisonCond(e.op, isSigned(t));
+        if (!jumpWhenTrue) cond = inverseCond(cond);
+        a.jccLabel(cond, label);
+    }
+
+    void fastEmitLeafReturn(x64::Assembler& a, const Expr& leaf,
+                            const FastReturnPlan& plan) const {
+        const Type rt = fn_.returnType;
+        if (leaf.kind == Expr::Kind::Var) {
+            const FastParamInfo* p = nullptr;
+            if (!fastParamOperand(leaf, plan, p)) {
+                throw std::logic_error("invalid fast return leaf");
+            }
+            a.movRr(x64::Reg::RAX, p->reg, is64Bit(rt));
+            a.ret();
+            return;
+        }
+        std::uint64_t bits = 0;
+        if (rt == Type::Bool) {
+            if (leaf.kind != Expr::Kind::BoolLit) {
+                throw std::logic_error("invalid fast return leaf");
+            }
+            bits = leaf.boolValue ? 1u : 0u;
+        } else if (!fastIntLiteralBits(leaf, rt, bits)) {
+            throw std::logic_error("invalid fast return leaf");
+        }
+        a.movRi(x64::Reg::RAX, bits, is64Bit(rt));
+        a.ret();
+    }
 
     bool needsHiddenSret(const Type& type) const {
         if (!type.isAggregate()) return false;
