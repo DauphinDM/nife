@@ -14,5 +14,6 @@ Publish Nife 0.8.0 covering Rust-gap phases 1-2 plus 64-bit magic division/expre
 
 ## Result
 
-- Local checks: full non-GPU CTest 15/15 (895.97 s) with 0.8.0 + WP3; Linux packages all + Nix build; Windows installer with 7 versions (0.8.0 latest, 0.7.0/0.6.2/0.6.1/0.6.0 granular, 0.5.0/0.4.0 bundles) with compact sidebar layout; portable ZIP + checksum; Wine CLI/GUI tests passed; AUR checksum refreshed to final tree.
-- Remote release/tag verification pending.
+- Prepared `31d4d92`, pushed both branches, annotated tag `v0.8.0` -> `0bf39a78ff5496005532e58499f660b1497809bb` (commit `31d4d92`).
+- Local checks: full non-GPU CTest 15/15 (895.97 s); Linux packages all + Nix build; AUR checksum `ee8e8edaa2e0723b1a5e600fe2d30b65f6e3096290ef68b10c9f9aeb2a2577ba` matched rebuilt source tar; Windows installer with 7 versions (0.8.0 latest, 0.7.0/0.6.2/0.6.1/0.6.0 granular, 0.5.0/0.4.0 bundles) and compact 7-row sidebar, portable ZIP + checksum, Wine CLI/GUI tests passed.
+- Release workflow `50590883548` succeeded all 6 jobs (arch, windows, linux, rpm, release, aur-publish skipped without `AUR_SSH_PRIVATE_KEY`); 9 assets published at https://github.com/DauphinDM/nife/releases/tag/v0.8.0; `v0.5.0`/`v0.6.0`/`v0.6.1`/`v0.6.2`/`v0.7.0` untouched.
