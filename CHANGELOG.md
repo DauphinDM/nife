@@ -6,6 +6,8 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
 ### Added
 
 - Structs M3.3: payload enums with positional payload fields and deterministic
@@ -20,6 +22,7 @@ extracted by `packaging/release_notes.py`.
 - `Arena` library: fixed-capacity checkpoint allocations over one owned buffer
   slab (`Create`, `Alloc`, `AllocZeroed`, `Mark`, `ResetTo`, `Reset`, `Used`,
   `Capacity`). It is an ergonomics library, not a measured performance win.
+  The library catalog now holds 43 libraries in 8 groups.
 - Language roadmap plans for the memory model, generics, an optimizing IR, and
   the best-language scoreboard, plus baseline memory benchmarks (`mem_moves`,
   `mem_view_copy`, `mem_slice_copy`, and the paired frame baseline/arena
@@ -54,6 +57,8 @@ extracted by `packaging/release_notes.py`.
 - Full `tests/run_tests.py --require-windows` 528 passed; applications and
   `struct_abi.py` passed on Linux and Windows/Wine; CTest now has 16 default
   targets (9 C++ unit, 7 Python-driven) plus optional OpenGL/Vulkan tests.
+- Windows installer expanded to an 8-release catalog (0.9.0 latest plus
+  granular 0.8.0/0.7.0/0.6.2/0.6.1/0.6.0 and bundles for 0.5.0/0.4.0).
 
 ### Notes
 
@@ -226,7 +231,8 @@ extracted by `packaging/release_notes.py`.
 - Windows runtime checks are performed under Wine in CI/local tests; AUR
   publication is on hold.
 
-[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/DauphinDM/nife/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/DauphinDM/nife/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/DauphinDM/nife/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/DauphinDM/nife/compare/v0.6.1...v0.6.2

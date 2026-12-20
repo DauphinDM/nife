@@ -1175,7 +1175,7 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.8.0)\n"
+    L"  <version>     Release id from --list (for example 0.9.0)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
     L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
     L"                Required libraries are included automatically.\n"
@@ -1489,6 +1489,7 @@ struct Layout {
     RECT sidebarFooterLine{};
     RECT sidebarFooterTitle{};
     RECT sidebarFooterSub{};
+    bool denseSidebar = false;
     int contentX = 0;
     int contentW = 0;
     int contentRight = 0;
@@ -1509,9 +1510,11 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     L.brandIcon = {P(24), P(26), P(58), P(60)};
     L.brandText = {P(68), P(22), P(236), P(64)};
     L.releasesLabel = {P(24), P(110), P(228), P(128)};
+    const bool denseSidebar = !picking && sidebar_count > 7;
+    L.denseSidebar = denseSidebar;
     const bool compactSidebar = !picking && sidebar_count > 6;
-    const int sidebarPitch = picking ? 50 : (compactSidebar ? 68 : 78);
-    const int sidebarHeight = picking ? 44 : (compactSidebar ? 58 : 68);
+    const int sidebarPitch = picking ? 50 : (denseSidebar ? 60 : (compactSidebar ? 68 : 78));
+    const int sidebarHeight = picking ? 44 : (denseSidebar ? 52 : (compactSidebar ? 58 : 68));
     for (size_t i = 0; i < sidebar_count; ++i) {
         const int top = P(144) + static_cast<int>(i) * P(sidebarPitch);
         L.sidebarRows.push_back({P(16), top, P(236), top + P(sidebarHeight)});
@@ -2744,18 +2747,18 @@ private:
                 continue;
             }
             const Version& version = catalog.versions[static_cast<size_t>(i)];
-            RECT title_rect{r.left + L.px(16), r.top + L.px(8), r.right - L.px(12),
-                            r.top + L.px(32)};
+            RECT title_rect{r.left + L.px(16), r.top + L.px(L.denseSidebar ? 4 : 8),
+                            r.right - L.px(12), r.top + L.px(L.denseSidebar ? 25 : 32)};
             if (version.latest) {
                 const int pw = pill_width(dc, L"Latest", fonts.badge);
-                draw_pill(dc, r.right - L.px(12) - pw, r.top + L.px(10), L"Latest",
-                          fonts.badge, kLatestBg, kLatestFg);
+                draw_pill(dc, r.right - L.px(12) - pw, r.top + L.px(L.denseSidebar ? 4 : 10),
+                          L"Latest", fonts.badge, kLatestBg, kLatestFg);
                 title_rect.right = r.right - L.px(12) - pw - L.px(6);
             }
             draw_text(dc, version.id, title_rect, fonts.version, kText);
 
             int x = r.left + L.px(16);
-            const int badge_y = r.top + L.px(37);
+            const int badge_y = r.top + L.px(L.denseSidebar ? 28 : 37);
             const bool is_def = !default_version.empty() && default_version == version.id;
             const bool is_inst = version_installed[static_cast<size_t>(i)];
             if (is_def) {

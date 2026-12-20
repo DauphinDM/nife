@@ -2,10 +2,10 @@
 
 ## Project release configuration
 
-- Version source: root `VERSION` (currently `0.8.0`).
+- Version source: root `VERSION` (currently `0.9.0`).
 - Changelog source: root `CHANGELOG.md`; `packaging/release_notes.py <tag>` extracts the matching `## [<version>]` section for GitHub release notes. Every release must have a non-empty section.
 - Default release branch: `main`; prepare changes on `feature/library-catalog` and fast-forward `main` before tagging.
-- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.8.0` / `Nife 0.8.0`).
+- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.9.0` / `Nife 0.9.0`).
 - Tag commit requirement: the tag must point at the commit whose `VERSION` matches the tag.
 - Release automation: `.github/workflows/release.yml` (workflow name `Release`).
 - Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`.
@@ -50,5 +50,5 @@ AUR publication is currently on hold. Do not configure `AUR_SSH_PRIVATE_KEY` or 
 ## Verification rules
 
 - Do not claim a release exists until the remote tag, successful Release workflow, GitHub release, and expected assets are verified.
-- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, and all previously published tags/releases untouched; each release adds a new tag.
+- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.8.0`, and all previously published tags/releases untouched; each release adds a new tag.
 - `main` and tag commits must match; rerun checks rather than moving a published tag.

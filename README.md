@@ -10,7 +10,7 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
 
-This checkout builds **0.8.0** for local development. It includes 43 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
+This checkout builds **0.9.0** for local development. It includes 43 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
 
 ## Examples
 
@@ -140,17 +140,17 @@ Compile times for small programs stay around 1-2 ms. `nifec` statically links it
 
 ## Install and packages
 
-This checkout and the [packaging scripts](packaging/README.md) target **0.8.0**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.8.0** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
+This checkout and the [packaging scripts](packaging/README.md) target **0.9.0**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.9.0** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
 
 | Format | Build / artifact |
 | --- | --- |
-| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.8.0-1-x86_64.pkg.tar.zst` |
-| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.8.0-1_amd64.deb` |
-| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.8.0-1.x86_64.rpm` |
-| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.8.0-x86_64.AppImage` |
+| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.9.0-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.9.0-1_amd64.deb` |
+| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.9.0-1.x86_64.rpm` |
+| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.9.0-x86_64.AppImage` |
 | Nix | root `flake.nix` + `nix/package.nix`; `nix build .#nife` |
-| Portable Linux | `dist/linux/nife-0.8.0-linux-x64.tar.gz` |
-| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
+| Portable Linux | `dist/linux/nife-0.9.0-linux-x64.tar.gz` |
+| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.9.0`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
 
 ```sh
 python3 packaging/build_linux.py --format all --update-aur-checksum
@@ -173,8 +173,8 @@ On Windows, choose libraries in the installer or use Command Prompt with a fresh
 
 ```bat
 dist\windows\NifeInstaller.exe --list
-dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.8.0 compiler,lib-ppm
-"%LOCALAPPDATA%\NifeDev\0.8.0\bin\nifec.exe" --list-libs
+dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.9.0 compiler,lib-ppm
+"%LOCALAPPDATA%\NifeDev\0.9.0\bin\nifec.exe" --list-libs
 ```
 
 ### Package repositories and indexes
@@ -288,7 +288,7 @@ usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir 
 ./build/nifec --lib-dir ./lib --target windows-x64 -o codec.exe examples/codec.nife
 ```
 
-Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`) or numeric-only structs by value (transitively containing only `i32`, `u32`, `i64`, `u64`, `f32`, and `f64` fields or nested numeric-only structs); C-like enums (including payload enums) and enum-containing structs are rejected at the C ABI boundary, and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.8.0` in this checkout).
+Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`) or numeric-only structs by value (transitively containing only `i32`, `u32`, `i64`, `u64`, `f32`, and `f64` fields or nested numeric-only structs); C-like enums (including payload enums) and enum-containing structs are rejected at the C ABI boundary, and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.9.0` in this checkout).
 
 Exit status is `0` on success, `1` for a compile, emission, or file write error, and `2` for an invalid command line. Compiler diagnostics look like `path:line:column: error[Ecode]: message`. The driver will not overwrite an input file, including through a symlink or hard link.
 
