@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -934,15 +935,35 @@ struct Sema::OwnershipFlow {
                 }
             }
         }
+        auto moveDiagRank = [](const std::string& code) -> int {
+            if (code == "E0373") return 3;
+            if (code == "E0600") return 2;
+            if (code == "E0603") return 1;
+            return 0;
+        };
+        std::map<std::tuple<int, int, std::size_t>, int> movePriority;
+        auto noteMoveDiag = [&](const SourceLoc& loc, const std::string& code) {
+            const int rank = moveDiagRank(code);
+            if (rank == 0) return;
+            int& best = movePriority[std::make_tuple(loc.line, loc.col, loc.offset)];
+            best = std::max(best, rank);
+        };
         std::set<std::tuple<int, int, std::size_t, std::string>> seen;
         for (const auto& d : sema.diags_.items()) {
             seen.emplace(d.loc.line, d.loc.col, d.loc.offset, d.code);
+            noteMoveDiag(d.loc, d.code);
         }
+        for (const auto& d : pending) noteMoveDiag(d.loc, d.code);
         std::stable_sort(pending.begin(), pending.end(), [](const PendingDiag& a, const PendingDiag& b) {
             if (a.seq != b.seq) return a.seq < b.seq;
             return a.code < b.code;
         });
         for (const auto& d : pending) {
+            const int rank = moveDiagRank(d.code);
+            if (rank != 0) {
+                const auto best = movePriority.find(std::make_tuple(d.loc.line, d.loc.col, d.loc.offset));
+                if (best != movePriority.end() && rank < best->second) continue;
+            }
             auto key = std::make_tuple(d.loc.line, d.loc.col, d.loc.offset, d.code);
             if (!seen.insert(key).second) continue;
             sema.reportError(d.loc, d.code, d.message);

@@ -541,6 +541,14 @@ private void F(mut buffer b, bool p, Side side) {
               body("match (side) { Side.Left if Take(b) => { Size(b); } "
                    "Side.Left => {} Side.Right => {} }"),
               "E0373");
+    expectOne("multi-pattern guard collapses moved and maybe-moved paths",
+              body("match (side) { Side.Left if Take(b) => {} "
+                   "Side.Right if p && Take(b) => {} "
+                   "Side.Left, Side.Right if Size(b) > 0 => {} else => {} }"),
+              "E0373");
+    expectClean("multi-pattern guard borrows live owner",
+                body("match (side) { Side.Left, Side.Right if Buffer.Length(in b) > 0 => { drop b; } "
+                     "else => { drop b; } }"));
 
     for (const std::string mode : {"in", "ref"}) {
         const std::string param = bad + "private void F(" + mode + " buffer b) { ";
