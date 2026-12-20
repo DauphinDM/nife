@@ -129,6 +129,107 @@ const char* opSpelling(TokenKind k) {
     }
 }
 
+using ProvenanceContext = std::unordered_map<std::string, BoundProvenance>;
+
+bool provenanceHasInfo(const BoundProvenance& provenance) {
+    if (provenance.hasOrigin || !provenance.interfaces.empty()) return true;
+    for (const auto& child : provenance.typeArgs) {
+        if (provenanceHasInfo(child)) return true;
+    }
+    return false;
+}
+
+void mergeProvenance(BoundProvenance& into, const BoundProvenance& add) {
+    if (add.hasOrigin || !add.interfaces.empty()) into.hasOrigin = true;
+    for (const int id : add.interfaces) {
+        if (std::find(into.interfaces.begin(), into.interfaces.end(), id) == into.interfaces.end()) {
+            into.interfaces.push_back(id);
+        }
+    }
+    if (add.typeArgs.size() > into.typeArgs.size()) into.typeArgs.resize(add.typeArgs.size());
+    for (std::size_t i = 0; i < add.typeArgs.size(); ++i) {
+        mergeProvenance(into.typeArgs[i], add.typeArgs[i]);
+    }
+}
+
+BoundProvenance directProvenanceFromBounds(const std::vector<TypeBound>& bounds) {
+    BoundProvenance origin;
+    for (const auto& bound : bounds) {
+        if (bound.interfaceId < 0) continue;
+        if (std::find(origin.interfaces.begin(), origin.interfaces.end(), bound.interfaceId) ==
+            origin.interfaces.end()) {
+            origin.interfaces.push_back(bound.interfaceId);
+        }
+    }
+    if (!origin.interfaces.empty()) origin.hasOrigin = true;
+    return origin;
+}
+
+ProvenanceContext templateProvenanceContext(const std::vector<TypeParam>& params,
+                                             const BoundProvenance* receiver) {
+    ProvenanceContext context;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        BoundProvenance origin = directProvenanceFromBounds(params[i].bounds);
+        if (receiver && i < receiver->typeArgs.size()) {
+            mergeProvenance(origin, receiver->typeArgs[i]);
+        }
+        context[params[i].name] = std::move(origin);
+    }
+    return context;
+}
+
+BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceContext& context) {
+    if (type.isTypeParam()) {
+        const auto it = context.find(type.name);
+        if (it == context.end()) return BoundProvenance{};
+        return it->second;
+    }
+    BoundProvenance provenance;
+    if (type.typeArgs.empty()) return provenance;
+    provenance.typeArgs.resize(type.typeArgs.size());
+    bool any = false;
+    for (std::size_t i = 0; i < type.typeArgs.size(); ++i) {
+        provenance.typeArgs[i] = provenanceForTemplateType(type.typeArgs[i], context);
+        if (provenanceHasInfo(provenance.typeArgs[i])) any = true;
+    }
+    if (!any) provenance.typeArgs.clear();
+    return provenance;
+}
+
+template <typename UpdateLocal>
+void composePatternBindingProvenance(const Program& program, const EnumDef* def,
+                                     const BoundProvenance& scrutineeProvenance,
+                                     std::vector<Pattern>& patterns, UpdateLocal&& updateLocal) {
+    if (!def || def->templateOrigin < 0 ||
+        static_cast<std::size_t>(def->templateOrigin) >= program.enumTemplates.size()) {
+        return;
+    }
+    const EnumDef& tmpl =
+        *program.enumTemplates[static_cast<std::size_t>(def->templateOrigin)];
+    const ProvenanceContext context =
+        templateProvenanceContext(tmpl.typeParams, &scrutineeProvenance);
+    for (auto& pattern : patterns) {
+        if (pattern.variant < 0 ||
+            static_cast<std::size_t>(pattern.variant) >= tmpl.variants.size() ||
+            static_cast<std::size_t>(pattern.variant) >= def->variants.size()) {
+            continue;
+        }
+        const EnumVariant& tmplVariant =
+            tmpl.variants[static_cast<std::size_t>(pattern.variant)];
+        for (std::size_t i = 0; i < pattern.bindings.size() && i < tmplVariant.payloadTypes.size();
+             ++i) {
+            PatternBinding& binding = pattern.bindings[i];
+            BoundProvenance composed =
+                provenanceForTemplateType(tmplVariant.payloadTypes[i], context);
+            mergeProvenance(composed, binding.provenance);
+            binding.provenance = composed;
+            if (!binding.name.empty() && binding.name != "_") {
+                updateLocal(binding.name, composed);
+            }
+        }
+    }
+}
+
 }
 
 Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
@@ -359,9 +460,7 @@ bool Sema::isTargetTypeAccessible(const Type& type, const std::string& namespace
 bool Sema::exprRootedAtThis(const Expr* expr) const {
     if (!expr) return false;
     if (expr->kind == Expr::Kind::Var) return expr->name == "this";
-    if (expr->kind == Expr::Kind::Member || expr->kind == Expr::Kind::MethodCall) {
-        return exprRootedAtThis(expr->a.get());
-    }
+    if (expr->kind == Expr::Kind::Member) return exprRootedAtThis(expr->a.get());
     return false;
 }
 
@@ -4939,6 +5038,19 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             e.field = fieldIndex;
             actual = field.type;
             e.provenance = field.provenance;
+            if (def.templateOrigin >= 0 &&
+                static_cast<std::size_t>(def.templateOrigin) < program_.structTemplates.size()) {
+                const StructDef& tmpl =
+                    *program_.structTemplates[static_cast<std::size_t>(def.templateOrigin)];
+                if (static_cast<std::size_t>(fieldIndex) < tmpl.fields.size()) {
+                    const ProvenanceContext context = templateProvenanceContext(
+                        tmpl.typeParams, e.a ? &e.a->provenance : nullptr);
+                    BoundProvenance composed = provenanceForTemplateType(
+                        tmpl.fields[static_cast<std::size_t>(fieldIndex)].type, context);
+                    mergeProvenance(composed, field.provenance);
+                    e.provenance = std::move(composed);
+                }
+            }
             break;
         }
         case Expr::Kind::Construct:
@@ -5507,6 +5619,8 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
         allowSyntheticThisValue_ = true;
     }
     const Type scrutineeType = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
+    const BoundProvenance scrutineeProvenance =
+        s.expr ? s.expr->provenance : BoundProvenance{};
     allowSyntheticThisValue_ = savedAllowThis;
     const EnumDef* def = nullptr;
     if (defaultThisScrutinee) {
@@ -5544,6 +5658,12 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
         if (!arm.isElse) {
             checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
                                   arm.guard != nullptr);
+            composePatternBindingProvenance(
+                program_, def, scrutineeProvenance, arm.patterns,
+                [&](const std::string& name, const BoundProvenance& provenance) {
+                    const auto found = scopes_.back().find(name);
+                    if (found != scopes_.back().end()) found->second.provenance = provenance;
+                });
             if (arm.guard) checkExpr(*arm.guard, Type::Bool);
         }
         if (arm.body) checkStmt(*arm.body, fn);
@@ -5577,6 +5697,7 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         allowSyntheticThisValue_ = true;
     }
     const Type scrutineeType = e.a ? checkExpr(*e.a, Type::Error) : Type::Error;
+    const BoundProvenance scrutineeProvenance = e.a ? e.a->provenance : BoundProvenance{};
     allowSyntheticThisValue_ = savedAllowThis;
     const EnumDef* def = nullptr;
     if (defaultThisScrutinee) {
@@ -5619,6 +5740,12 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         if (!arm.isElse) {
             checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
                                   arm.guard != nullptr);
+            composePatternBindingProvenance(
+                program_, def, scrutineeProvenance, arm.patterns,
+                [&](const std::string& name, const BoundProvenance& provenance) {
+                    const auto found = scopes_.back().find(name);
+                    if (found != scopes_.back().end()) found->second.provenance = provenance;
+                });
             if (arm.guard) checkExpr(*arm.guard, Type::Bool);
         }
         if (arm.body) {

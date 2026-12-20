@@ -164,6 +164,72 @@ public i32 UseOption(in Option<i32> o) => o.Score();
 
 public i32 UseNested(in Box<Outer> box) => box.Score();
 
+public interface NestedBase {
+    i32 BaseVal();
+}
+
+public interface NestedSub : NestedBase {
+    i32 SubVal();
+}
+
+public struct NestedInner<U: NestedBase> {
+    public U V;
+}
+
+public struct NestedOuter<T: NestedSub> {
+    public NestedInner<T> I;
+    public i32 Run() => this.I.V.SubVal();
+}
+
+impl NestedBase for Player {
+    i32 BaseVal() => this.score;
+}
+
+impl NestedSub for Player {
+    i32 SubVal() => this.score + 5;
+}
+
+public i32 UseNestedOuter<T: NestedSub>(in NestedOuter<T> o) => o.I.V.SubVal();
+
+public enum LooseWrap<T> {
+    Empty, Full(T),
+}
+
+public enum Status {
+    Ok, Bad,
+}
+
+public interface DefaultStatus {
+    Status GetStatus();
+    i32 DefaultCode() => match (this.GetStatus()) {
+        Status.Ok => 7,
+        Status.Bad => 9,
+    };
+}
+
+public struct DefaultStatusTarget {
+    public i32 x;
+}
+
+impl DefaultStatus for DefaultStatusTarget {
+    Status GetStatus() => Status.Ok;
+}
+
+public i32 ReadLooseBox<T: Named>(in T t) {
+    Box<T> b = Box::<T>(t);
+    return b.Value.Score();
+}
+
+public i32 ReadLooseWrap<T: Named>(in LooseWrap<T> w) => match (w) {
+    LooseWrap.Empty => 0,
+    LooseWrap.Full(v) => v.Score(),
+};
+
+public i32 ConcreteLooseWrap(in LooseWrap<Tricky> w) => match (w) {
+    LooseWrap.Empty => 0,
+    LooseWrap.Full(v) => v.Score(),
+};
+
 public i32 Main() {
     Player p = Player(43);
     if (Describe::<Player>(p) != 43) { return 1; }
@@ -210,5 +276,17 @@ public i32 Main() {
     Outer outer = Outer(leaf);
     Box<Outer> nested = Box::<Outer>(outer);
     if (nested.Score() != 222 || UseNested(in nested) != 222) { return 21; }
+
+    if (ReadLooseBox::<Tricky>(tricky) != 8) { return 22; }
+    Box<Tricky> concreteBox = Box::<Tricky>(tricky);
+    if (concreteBox.Value.Score() != 1007) { return 23; }
+    LooseWrap<Tricky> lw = LooseWrap::<Tricky>.Full(tricky);
+    if (ReadLooseWrap::<Tricky>(in lw) != 8) { return 24; }
+    if (ConcreteLooseWrap(in lw) != 1007) { return 25; }
+    NestedInner<Player> ni = NestedInner::<Player>(p);
+    NestedOuter<Player> no = NestedOuter::<Player>(ni);
+    if (no.Run() != 48 || UseNestedOuter::<Player>(in no) != 48) { return 26; }
+    DefaultStatusTarget dst = DefaultStatusTarget(1);
+    if (dst.DefaultCode() != 7) { return 27; }
     return 0;
 }

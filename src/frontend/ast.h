@@ -141,6 +141,9 @@ struct MatchExprArm;
 struct BoundProvenance {
     bool hasOrigin = false;
     std::vector<int> interfaces;
+    // Origins of nested generic type arguments, aligned with the value's static
+    // type arguments so unbounded wrappers can forward outer bound origins.
+    std::vector<BoundProvenance> typeArgs;
 };
 
 struct PatternBinding {

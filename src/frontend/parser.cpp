@@ -483,7 +483,8 @@ void Parser::recoverMalformedDeclaration() {
 void Parser::skipNestedDeclaration() {
     const Token kw = advance();
     errorAt(kw, "E0222", "'" + kw.text + "' declarations must be top-level");
-    while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon)) {
+    while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon) &&
+           !at(TokenKind::RBrace)) {
         if (at(TokenKind::Public) || at(TokenKind::Private) || at(TokenKind::Export) ||
             at(TokenKind::Static) || at(TokenKind::Unsafe) || at(TokenKind::Extern) ||
             at(TokenKind::Namespace) || at(TokenKind::Using) || at(TokenKind::Struct) ||

@@ -6,30 +6,48 @@ namespace nife {
 
 namespace {
 
-using BoundMap = std::unordered_map<std::string, std::vector<int>>;
+using ProvenanceContext = std::unordered_map<std::string, BoundProvenance>;
 
 std::string qualifyName(const std::string& ns, const std::string& name) {
     return ns.empty() ? name : ns + "." + name;
 }
 
-BoundMap collectBoundMap(const std::vector<TypeParam>& params) {
-    BoundMap out;
+bool provenanceHasInfo(const BoundProvenance& provenance) {
+    if (provenance.hasOrigin || !provenance.interfaces.empty()) return true;
+    for (const auto& child : provenance.typeArgs) {
+        if (provenanceHasInfo(child)) return true;
+    }
+    return false;
+}
+
+ProvenanceContext collectBoundContext(const std::vector<TypeParam>& params) {
+    ProvenanceContext out;
     for (const auto& param : params) {
-        auto& ids = out[param.name];
+        BoundProvenance origin;
         for (const auto& bound : param.bounds) {
-            if (bound.interfaceId >= 0) ids.push_back(bound.interfaceId);
+            if (bound.interfaceId >= 0) origin.interfaces.push_back(bound.interfaceId);
         }
+        if (!origin.interfaces.empty()) origin.hasOrigin = true;
+        out[param.name] = std::move(origin);
     }
     return out;
 }
 
-BoundProvenance provenanceForTemplateType(const Type& type, const BoundMap& bounds) {
+BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceContext& bounds) {
+    if (type.isTypeParam()) {
+        const auto it = bounds.find(type.name);
+        if (it == bounds.end()) return BoundProvenance{};
+        return it->second;
+    }
     BoundProvenance provenance;
-    if (!type.isTypeParam()) return provenance;
-    const auto it = bounds.find(type.name);
-    if (it == bounds.end() || it->second.empty()) return provenance;
-    provenance.hasOrigin = true;
-    provenance.interfaces = it->second;
+    if (type.typeArgs.empty()) return provenance;
+    provenance.typeArgs.resize(type.typeArgs.size());
+    bool any = false;
+    for (std::size_t i = 0; i < type.typeArgs.size(); ++i) {
+        provenance.typeArgs[i] = provenanceForTemplateType(type.typeArgs[i], bounds);
+        if (provenanceHasInfo(provenance.typeArgs[i])) any = true;
+    }
+    if (!any) provenance.typeArgs.clear();
     return provenance;
 }
 
@@ -109,7 +127,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
 
 std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
                                 const std::unordered_map<std::string, Type>& bindings,
-                                const BoundMap& boundMap) {
+                                const ProvenanceContext& boundMap) {
     auto out = std::make_unique<Stmt>();
     out->kind = src.kind;
     out->loc = src.loc;
@@ -118,7 +136,7 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     out->exhaustive = false;
     out->declaredType = substituteTypeParams(src.declaredType, bindings);
     out->provenance = provenanceForTemplateType(src.declaredType, boundMap);
-    if (!out->provenance.hasOrigin) out->provenance = src.provenance;
+    if (!provenanceHasInfo(out->provenance)) out->provenance = src.provenance;
     out->name = src.name;
     out->localSlot = -1;
     if (src.expr) out->expr = cloneExpr(*src.expr, bindings);
@@ -274,7 +292,7 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
     out->usings = tmpl.usings;
     out->isPublic = tmpl.isPublic;
     out->loc = tmpl.loc;
-    const BoundMap boundMap = collectBoundMap(tmpl.typeParams);
+    const ProvenanceContext boundMap = collectBoundContext(tmpl.typeParams);
     out->fields.reserve(tmpl.fields.size());
     for (const auto& field : tmpl.fields) {
         StructField copy;
@@ -284,7 +302,7 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
         copy.loc = field.loc;
         copy.offset = 0;
         copy.provenance = provenanceForTemplateType(field.type, boundMap);
-        if (!copy.provenance.hasOrigin) copy.provenance = field.provenance;
+        if (!provenanceHasInfo(copy.provenance)) copy.provenance = field.provenance;
         out->fields.push_back(std::move(copy));
     }
     out->size = 0;
@@ -306,7 +324,7 @@ std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     out->usings = tmpl.usings;
     out->isPublic = tmpl.isPublic;
     out->loc = tmpl.loc;
-    const BoundMap boundMap = collectBoundMap(tmpl.typeParams);
+    const ProvenanceContext boundMap = collectBoundContext(tmpl.typeParams);
     out->variants.reserve(tmpl.variants.size());
     for (const auto& variant : tmpl.variants) {
         EnumVariant copy;
@@ -320,7 +338,7 @@ std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
             const Type& payloadType = variant.payloadTypes[pi];
             copy.payloadTypes.push_back(substituteTypeParams(payloadType, bindings));
             BoundProvenance provenance = provenanceForTemplateType(payloadType, boundMap);
-            if (!provenance.hasOrigin && pi < variant.payloadProvenance.size()) {
+            if (!provenanceHasInfo(provenance) && pi < variant.payloadProvenance.size()) {
                 provenance = variant.payloadProvenance[pi];
             }
             copy.payloadProvenance.push_back(std::move(provenance));
@@ -348,7 +366,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
     int ownerId, const std::vector<TypeParam>* ownerTypeParams) {
     auto out = std::make_unique<Function>();
-    const BoundMap boundMap = collectBoundMap(ownerTypeParams ? *ownerTypeParams : tmpl.typeParams);
+    const ProvenanceContext boundMap = collectBoundContext(ownerTypeParams ? *ownerTypeParams : tmpl.typeParams);
     out->name = tmpl.name;
     out->namespaceName = tmpl.namespaceName;
     out->usings = tmpl.usings;
@@ -380,7 +398,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
         copy.slot = -1;
         copy.isMut = param.isMut;
         copy.provenance = provenanceForTemplateType(param.type, boundMap);
-        if (!copy.provenance.hasOrigin) copy.provenance = param.provenance;
+        if (!provenanceHasInfo(copy.provenance)) copy.provenance = param.provenance;
         out->params.push_back(std::move(copy));
     }
     if (tmpl.body) out->body = cloneStmt(*tmpl.body, bindings, boundMap);

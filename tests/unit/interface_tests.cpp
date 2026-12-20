@@ -1106,11 +1106,66 @@ public i32 Main() {
         printErrors(defaultNsDiags);
     }
 
-    expectClean("public default UFCS on private struct with field I",
-                "namespace DefField; public interface I { i32 M(); i32 Call() => I.M(this); } "
-                "private struct S { public i32 I; } "
-                "impl I for S { i32 M() => this.I; } "
-                "public i32 Run() { S s = S(7); return s.Call(); } public i32 Main() => 0;");
+    const std::string privateDefaultInterface = R"(
+namespace IfaceNs;
+public interface I { i32 M(); i32 Call() => I.M(this); }
+)";
+    const std::string privateDefaultType = R"(
+namespace TypeNs;
+using IfaceNs;
+private struct S { public i32 I; }
+impl IfaceNs.I for S { i32 M() => this.I; }
+public i32 Run() { S s = S(7); return s.Call(); }
+)";
+    const std::string privateDefaultCaller = R"(
+namespace App;
+using TypeNs;
+public i32 Main() => Run();
+)";
+    expectFileClean("public default UFCS on private struct in another namespace with field I",
+                    {privateDefaultInterface, privateDefaultType, privateDefaultCaller});
+    Diagnostics privateDefaultDiags;
+    Program privateDefault = analyzeFiles(
+        {privateDefaultInterface, privateDefaultType, privateDefaultCaller}, privateDefaultDiags);
+    if (!privateDefaultDiags.hasErrors()) {
+        const Function* callDefault = findImplMethod(
+            privateDefault, "IfaceNs.I", "S", "Call", MethodKind::SynthesizedDefault);
+        const StructDef* target = structNamed(privateDefault, "S");
+        const Function* run = findFree(privateDefault, "Run");
+        check(callDefault && target && run, "cross-namespace private default clones present");
+        if (callDefault && target) {
+            check(callDefault->namespaceName == "IfaceNs",
+                  "synthesized default uses public interface namespace");
+            check(!target->isPublic && target->namespaceName == "TypeNs" &&
+                      target->namespaceName != callDefault->namespaceName,
+                  "default target type is private in another namespace");
+        }
+        if (run && callDefault) {
+            const std::vector<int> calls = callSymbolsNamed(run, "Call");
+            checkEq(calls.size(), 1, "Run calls default Call once");
+            if (!calls.empty()) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(calls[0])),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(privateDefault, callDefault))),
+                        "Run dispatches synthesized default in interface namespace");
+            }
+        }
+    } else {
+        printErrors(privateDefaultDiags);
+    }
+
+    expectClean("default match on interface method result",
+                "namespace Good; public enum Color { Red, Green } "
+                "public interface I { Color Get(); i32 Code() => match (this.Get()) { "
+                "Color.Red => 1, Color.Green => 2, }; } "
+                "public struct S { public i32 x; } "
+                "impl I for S { Color Get() => Color.Red; } "
+                "public i32 Main() { S s = S(0); return s.Code(); }");
+    expectCode("default match on field rooted at this rejected",
+               "namespace Bad; public enum Color { Red } "
+               "public interface I { i32 F() => match (this.color) { Color.Red => 1, }; } "
+               "public struct S { public Color color; } impl I for S {} public i32 Main() => 0;",
+               "E0403");
 }
 
 void testConcreteResolutionAndReceivers() {
@@ -1635,6 +1690,162 @@ public i32 Main() {
     } catch (const std::exception& ex) {
         check(false, std::string("nested Box<Outer> impl threw: ") + ex.what());
     }
+
+    const std::string composedSource = R"(
+namespace Composed;
+public interface Base { i32 BaseM(); }
+public interface Sub : Base { i32 SubM(); }
+public interface Named { i32 Score(); }
+public struct Player { public i32 score; public i32 Score() => 1000; }
+impl Named for Player { i32 Score() => 5; }
+public struct Box<T> { public T V; public T Get() => this.V; }
+public i32 Read<T: Named>(in T t) {
+    Box<T> b = Box::<T>(t);
+    T got = b.Get();
+    return b.V.Score() + got.Score();
+}
+public i32 Concrete(in Box<Player> b) => b.V.Score();
+public enum Wrap<T> { Empty, Full(T) }
+public i32 ReadWrap<T: Named>(in Wrap<T> w) => match (w) {
+    Wrap.Empty => 0,
+    Wrap.Full(v) => v.Score(),
+};
+public i32 ConcreteWrap(in Wrap<Player> w) => match (w) {
+    Wrap.Empty => 0,
+    Wrap.Full(v) => v.Score(),
+};
+public i32 ReadNested<T: Named>(in Wrap<Box<T>> w) => match (w) {
+    Wrap.Empty => 0,
+    Wrap.Full(v) => v.V.Score(),
+};
+public struct Inner<U: Base> { public U V; }
+public struct Outer<T: Sub> { public Inner<T> I; public i32 Run() => this.I.V.SubM(); }
+public i32 UseOuter<T: Sub>(in Outer<T> o) => o.I.V.SubM();
+public struct P { public i32 x; }
+impl Base for P { i32 BaseM() => this.x; }
+impl Sub for P { i32 SubM() => this.x + 1; }
+public i32 Main() {
+    Player p = Player(3);
+    Box<Player> b = Box::<Player>(p);
+    Wrap<Player> w = Wrap::<Player>.Full(p);
+    Wrap<Box<Player>> wb = Wrap::<Box<Player>>.Empty;
+    P q = P(4);
+    Inner<P> i = Inner::<P>(q);
+    Outer<P> o = Outer::<P>(i);
+    return Read::<Player>(p) + Concrete(in b) + ReadWrap::<Player>(in w) +
+           ConcreteWrap(in w) + ReadNested::<Player>(in wb) + o.Run() +
+           UseOuter::<P>(in o);
+}
+)";
+    Diagnostics composedDiags;
+    Program composed = analyze(composedSource, composedDiags);
+    check(!composedDiags.hasErrors(), "nested generic provenance composition source analyzes cleanly");
+    if (composedDiags.hasErrors()) {
+        printErrors(composedDiags);
+    } else {
+        const Function* read = findClone(composed, "Read", {"Player"});
+        const Function* concrete = findFree(composed, "Concrete");
+        const Function* readWrap = findClone(composed, "ReadWrap", {"Player"});
+        const Function* concreteWrap = findFree(composed, "ConcreteWrap");
+        const Function* readNested = findClone(composed, "ReadNested", {"Player"});
+        const Function* namedImpl =
+            findImplMethod(composed, "Composed.Named", "Player", "Score");
+        const Function* inherent = findMethod(composed, "Player", "Score");
+        const Function* boxGet = findOwnerMethodClone(composed, "Box", "Get", {"Player"});
+        const Function* subImpl = findImplMethod(composed, "Composed.Sub", "P", "SubM");
+        const Function* outerRun = findOwnerMethodClone(composed, "Outer", "Run", {"P"});
+        const Function* useOuter = findClone(composed, "UseOuter", {"P"});
+        check(read && concrete && readWrap && concreteWrap && readNested && namedImpl &&
+                  inherent && boxGet && subImpl && outerRun && useOuter,
+              "nested provenance composition clones present");
+        if (read && namedImpl) {
+            const std::vector<int> calls = callSymbolsNamed(read, "Score");
+            checkEq(calls.size(), 2, "Read<Player> has two Score calls");
+            for (const int symbol : calls) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(symbol)),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, namedImpl))),
+                        "unbounded Box field carries Named provenance");
+            }
+        }
+        if (read && boxGet) {
+            const std::vector<int> calls = callSymbolsNamed(read, "Get");
+            checkEq(calls.size(), 1, "Read<Player> calls Box.Get once");
+            if (!calls.empty()) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(calls[0])),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, boxGet))),
+                        "compound Box provenance still resolves concrete method");
+            }
+        }
+        if (concrete && inherent && namedImpl) {
+            const std::vector<int> calls = callSymbolsNamed(concrete, "Score");
+            checkEq(calls.size(), 1, "Concrete Box<Player> has one Score call");
+            if (!calls.empty()) {
+                const int symbol = calls[0];
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(symbol)),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, inherent))),
+                        "concrete Box<Player> keeps inherent dispatch");
+                check(symbol != functionIndex(composed, namedImpl),
+                      "concrete Box<Player> is not poisoned by generic origin");
+            }
+        }
+        if (readWrap && namedImpl) {
+            const std::vector<int> calls = callSymbolsNamed(readWrap, "Score");
+            checkEq(calls.size(), 1, "ReadWrap<Player> has one Score call");
+            if (!calls.empty()) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(calls[0])),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, namedImpl))),
+                        "unbounded enum payload carries Named provenance");
+            }
+        }
+        if (concreteWrap && inherent && namedImpl) {
+            const std::vector<int> calls = callSymbolsNamed(concreteWrap, "Score");
+            checkEq(calls.size(), 1, "ConcreteWrap has one Score call");
+            if (!calls.empty()) {
+                const int symbol = calls[0];
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(symbol)),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, inherent))),
+                        "concrete Wrap<Player> keeps inherent dispatch");
+                check(symbol != functionIndex(composed, namedImpl),
+                      "concrete Wrap<Player> is not poisoned by generic origin");
+            }
+        }
+        if (readNested && namedImpl) {
+            const std::vector<int> calls = callSymbolsNamed(readNested, "Score");
+            checkEq(calls.size(), 1, "ReadNested<Player> has one Score call");
+            if (!calls.empty()) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(calls[0])),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, namedImpl))),
+                        "nested enum/struct provenance carries Named");
+            }
+        }
+        for (const Function* fn : {outerRun, useOuter}) {
+            if (!fn || !subImpl) continue;
+            const std::vector<int> calls = callSymbolsNamed(fn, "SubM");
+            checkEq(calls.size(), 1, "Outer SubM call present");
+            if (!calls.empty()) {
+                checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(calls[0])),
+                        static_cast<std::uint64_t>(
+                            static_cast<std::uint32_t>(functionIndex(composed, subImpl))),
+                        "Outer<T: Sub> Inner<T> field retains Sub bound");
+            }
+        }
+    }
+    expectCode("multi-parameter generic field keeps own origin",
+               "namespace Cross; public interface A { i32 AM(); } "
+               "public interface B { i32 BM(); } "
+               "public struct P1 { public i32 x; } public struct P2 { public i32 x; } "
+               "impl A for P1 { i32 AM() => 1; } impl B for P2 { i32 BM() => 2; } "
+               "public struct Pair<X, Y> { public X x; public Y y; } "
+               "public i32 Read<TA: A, TB: B>(in Pair<TA, TB> p) => p.x.BM(); "
+               "public i32 Main() { P1 a = P1(1); P2 b = P2(2); "
+               "Pair<P1, P2> p = Pair::<P1, P2>(a, b); return Read::<P1, P2>(in p); }",
+               "E0403");
 }
 
 void testDiagnosticsAndRetirement() {
@@ -1645,6 +1856,29 @@ void testDiagnosticsAndRetirement() {
                "namespace Bad; public struct S { public i32 x; interface I { i32 F(); } } "
                "public i32 Main() => 0;",
                "E0222");
+    const std::string nestedHeaderRecovery = R"(
+namespace NestedHeaderRecovery;
+public struct S { interface I }
+public i32 Main() => 0;
+)";
+    Diagnostics nestedHeaderDiags;
+    Program nestedHeaderProgram = analyze(nestedHeaderRecovery, nestedHeaderDiags);
+    check(hasCode(nestedHeaderDiags, "E0222"),
+          "nested declaration without body reports E0222");
+    check(findFree(nestedHeaderProgram, "Main") != nullptr,
+          "nested declaration without body keeps following Main");
+    check(!hasCode(nestedHeaderDiags, "E0200"),
+          "nested declaration without body does not consume enclosing brace");
+    const std::string nestedHeaderWithBodyRecovery = R"(
+namespace NestedBodyRecovery;
+public struct S { public i32 x; interface I { i32 F(); } }
+public i32 Main() => 0;
+)";
+    Diagnostics nestedBodyDiags;
+    Program nestedBodyProgram = analyze(nestedHeaderWithBodyRecovery, nestedBodyDiags);
+    check(hasCode(nestedBodyDiags, "E0222"), "nested declaration with body reports E0222");
+    check(findFree(nestedBodyProgram, "Main") != nullptr,
+          "nested declaration with body keeps following Main");
     expectCode("nested enum declaration E0222",
                "namespace Bad; public i32 Main() { enum E { A, B } return 0; }",
                "E0222");
