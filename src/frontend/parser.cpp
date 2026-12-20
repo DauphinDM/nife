@@ -130,6 +130,7 @@ Type Parser::parseType() {
         return Type::Error;
     }
     std::string name = tok.text;
+    bool qualified = false;
     while (match(TokenKind::Dot)) {
         if (!at(TokenKind::Identifier)) {
             errorHere("E0202", "expected identifier after '.'");
@@ -137,8 +138,160 @@ Type Parser::parseType() {
         }
         name += ".";
         name += advance().text;
+        qualified = true;
     }
-    return Type::structType(-1, std::move(name));
+    std::vector<Type> typeArgs;
+    bool hasExplicitTypeArgs = false;
+    if (at(TokenKind::Lt)) {
+        hasExplicitTypeArgs = true;
+        parseTypeArgumentList(typeArgs);
+    }
+    if (!qualified && !hasExplicitTypeArgs && isActiveTypeParam(name)) {
+        return Type::typeParam(name);
+    }
+    Type result = Type::structType(-1, std::move(name));
+    result.typeArgs = std::move(typeArgs);
+    result.hasExplicitTypeArgs = hasExplicitTypeArgs;
+    return result;
+}
+
+void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
+    advance();
+    if (!atTypeClosingGt()) {
+        for (;;) {
+            if (!at(TokenKind::Identifier)) {
+                errorHere("E0203", "expected type name");
+                while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
+                       !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
+                       !at(TokenKind::RBrace) && !at(TokenKind::LBrace)) {
+                    advance();
+                }
+            } else {
+                typeArgs.push_back(parseType());
+            }
+            if (match(TokenKind::Comma)) {
+                if (atTypeClosingGt()) {
+                    errorHere("E0203", "expected type name after ','");
+                    break;
+                }
+                if (atEnd()) break;
+                continue;
+            }
+            break;
+        }
+    }
+    if (!matchTypeClosingGt()) {
+        errorHere("E0200", "expected '>' after type arguments");
+    }
+}
+
+bool Parser::atTypeClosingGt() const {
+    return at(TokenKind::Gt) || at(TokenKind::GtGt);
+}
+
+bool Parser::matchTypeClosingGt() {
+    if (at(TokenKind::Gt)) {
+        advance();
+        return true;
+    }
+    if (at(TokenKind::GtGt)) {
+        Token& tok = tokens_[pos_];
+        tok.kind = TokenKind::Gt;
+        tok.text = ">";
+        return true;
+    }
+    return false;
+}
+
+bool Parser::atTurbofish() const {
+    return at(TokenKind::ColonColon) && peek(1).kind == TokenKind::Lt;
+}
+
+std::vector<Type> Parser::parseTurbofish() {
+    advance();
+    std::vector<Type> typeArgs;
+    parseTypeArgumentList(typeArgs);
+    return typeArgs;
+}
+
+void Parser::parseTypeParameterList(std::vector<TypeParam>& typeParams) {
+    expect(TokenKind::Lt, "'<' before type parameter list");
+    if (at(TokenKind::Gt)) {
+        errorHere("E0501", "type parameter list cannot be empty");
+        advance();
+        return;
+    }
+    while (!atEnd()) {
+        if (!at(TokenKind::Identifier)) {
+            errorHere("E0501", "expected type parameter name");
+            while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Gt) && !at(TokenKind::GtGt) &&
+                   !at(TokenKind::LBrace) && !at(TokenKind::LParen) && !at(TokenKind::Semicolon) &&
+                   !at(TokenKind::RBrace) && !at(TokenKind::RParen)) {
+                advance();
+            }
+            if (at(TokenKind::LBrace) || at(TokenKind::LParen) || at(TokenKind::Semicolon) ||
+                at(TokenKind::RBrace) || at(TokenKind::RParen) || atEnd()) {
+                break;
+            }
+        } else {
+            const Token tok = advance();
+            TypeParam param;
+            param.name = tok.text;
+            param.loc = tok.loc;
+            typeParams.push_back(std::move(param));
+        }
+        if (match(TokenKind::Comma)) {
+            if (at(TokenKind::Gt) || at(TokenKind::GtGt)) {
+                errorHere("E0501", "expected type parameter name after ','");
+                break;
+            }
+            if (at(TokenKind::LBrace) || at(TokenKind::LParen) || at(TokenKind::Semicolon) ||
+                atEnd()) {
+                errorHere("E0501", "expected type parameter name after ','");
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    if (at(TokenKind::GtGt)) {
+        errorHere("E0501", "malformed type parameter list");
+        Token& tok = tokens_[pos_];
+        tok.kind = TokenKind::Gt;
+        tok.text = ">";
+    } else if (at(TokenKind::Gt)) {
+        advance();
+    } else {
+        errorHere("E0200", "expected '>' after type parameter list");
+    }
+}
+
+void Parser::applyTypeParams(Type& type, const std::vector<TypeParam>& typeParams) {
+    if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.hasTypeArgs() &&
+        type.name.find('.') == std::string::npos) {
+        for (const auto& param : typeParams) {
+            if (param.name == type.name) {
+                type = Type::typeParam(param.name);
+                return;
+            }
+        }
+    }
+    for (auto& arg : type.typeArgs) applyTypeParams(arg, typeParams);
+}
+
+bool Parser::isActiveTypeParam(const std::string& name) const {
+    for (const auto& active : activeTypeParams_) {
+        if (active == name) return true;
+    }
+    return false;
+}
+
+void Parser::pushTypeParamScope(const std::vector<TypeParam>& typeParams) {
+    for (const auto& param : typeParams) activeTypeParams_.push_back(param.name);
+}
+
+void Parser::popTypeParamScope(std::size_t previousSize) {
+    activeTypeParams_.resize(previousSize);
 }
 
 Mode Parser::parseMode() {
@@ -192,6 +345,9 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
     def->loc = expect(TokenKind::Enum, "'enum'").loc;
     const Token nameTok = expect(TokenKind::Identifier, "enum name");
     def->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    if (at(TokenKind::Lt)) parseTypeParameterList(def->typeParams);
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(def->typeParams);
     expect(TokenKind::LBrace, "'{' after enum name");
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
@@ -294,6 +450,7 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
         if (pos_ == before) advance();
     }
     expect(TokenKind::RBrace, "'}' after enum body");
+    popTypeParamScope(scopeSize);
     match(TokenKind::Semicolon);
     return def;
 }
@@ -305,6 +462,9 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
     def->loc = expect(TokenKind::Struct, "'struct'").loc;
     const Token nameTok = expect(TokenKind::Identifier, "struct name");
     def->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    if (at(TokenKind::Lt)) parseTypeParameterList(def->typeParams);
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(def->typeParams);
     expect(TokenKind::LBrace, "'{' after struct name");
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
@@ -356,7 +516,9 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
         Type memberType = parseType();
         const Token fn = expect(TokenKind::Identifier, "field or method name");
         const std::string memberName = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
-        if (at(TokenKind::LParen)) {
+        if (at(TokenKind::LParen) || at(TokenKind::Lt)) {
+            std::vector<TypeParam> ownTypeParams;
+            if (at(TokenKind::Lt)) parseTypeParameterList(ownTypeParams);
             auto method = std::make_unique<Function>();
             method->isMethod = true;
             method->isPublic = memberPublic;
@@ -365,16 +527,28 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
             method->loc = memberLoc;
             method->name = memberName;
             method->returnType = std::move(memberType);
+            method->typeParams = std::move(ownTypeParams);
+            applyTypeParams(method->returnType, method->typeParams);
             Param receiver;
-            receiver.type = Type::structType(-1, def->name);
+            Type ownerType = Type::structType(-1, def->name);
+            if (def->isGeneric()) {
+                for (const auto& typeParam : def->typeParams) {
+                    ownerType.typeArgs.push_back(Type::typeParam(typeParam.name));
+                }
+            }
+            receiver.type = std::move(ownerType);
             receiver.mode = isMut ? Mode::Ref : Mode::In;
             receiver.name = "this";
             receiver.loc = fn.loc;
             method->params.push_back(std::move(receiver));
+            const std::size_t methodScopeSize = activeTypeParams_.size();
+            pushTypeParamScope(method->typeParams);
             parseParameterList(*method);
             parseFunctionBody(*method);
+            popTypeParamScope(methodScopeSize);
             match(TokenKind::Semicolon);
-            functions.push_back(std::move(method));
+            if (def->isGeneric()) def->methods.push_back(std::move(method));
+            else functions.push_back(std::move(method));
             if (pos_ == before) advance();
             continue;
         }
@@ -391,6 +565,7 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
         if (pos_ == before) advance();
     }
     expect(TokenKind::RBrace, "'}' after struct body");
+    popTypeParamScope(scopeSize);
     match(TokenKind::Semicolon);
     return def;
 }
@@ -445,6 +620,10 @@ std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     fn->returnType = parseType();
     const Token nameTok = expect(TokenKind::Identifier, "function name");
     fn->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    if (at(TokenKind::Lt)) parseTypeParameterList(fn->typeParams);
+    applyTypeParams(fn->returnType, fn->typeParams);
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(fn->typeParams);
     parseParameterList(*fn);
 
     if (external) {
@@ -452,6 +631,7 @@ std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     } else {
         parseFunctionBody(*fn);
     }
+    popTypeParamScope(scopeSize);
     return fn;
 }
 
@@ -778,7 +958,45 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     if (at(TokenKind::Identifier)) {
         std::size_t j = 1;
         while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
-        if (peek(j).kind == TokenKind::Identifier) return parseVarDecl(false);
+        const std::size_t pathEnd = j;
+        bool genericType = false;
+        if (peek(pathEnd).kind == TokenKind::Lt) {
+            std::size_t k = pathEnd + 1;
+            int depth = 1;
+            bool valid = true;
+            while (depth > 0) {
+                const TokenKind kind = peek(k).kind;
+                if (kind == TokenKind::End) {
+                    valid = false;
+                    break;
+                }
+                if (kind == TokenKind::Lt) {
+                    ++depth;
+                    ++k;
+                } else if (kind == TokenKind::Gt) {
+                    --depth;
+                    ++k;
+                } else if (kind == TokenKind::GtGt) {
+                    depth -= 2;
+                    ++k;
+                } else if (kind == TokenKind::Identifier || kind == TokenKind::Dot ||
+                           kind == TokenKind::Comma) {
+                    ++k;
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid && depth <= 0) {
+                genericType = true;
+                j = k;
+            }
+        }
+        if (!genericType) {
+            if (peek(pathEnd).kind == TokenKind::Identifier) return parseVarDecl(false);
+        } else if (peek(j).kind == TokenKind::Identifier && peek(j + 1).kind == TokenKind::Eq) {
+            return parseVarDecl(false);
+        }
     }
 
     auto s = makeStmt(Stmt::Kind::ExprStmt, peek().loc);
@@ -959,16 +1177,29 @@ std::unique_ptr<Expr> Parser::parseUnary() {
                 continue;
             }
             const Token nameTok = advance();
+            bool explicitTypeArgs = false;
+            std::vector<Type> typeArgs;
+            if (atTurbofish()) {
+                explicitTypeArgs = true;
+                typeArgs = parseTurbofish();
+            } else if (at(TokenKind::ColonColon)) {
+                errorHere("E0200", "expected '<' after '::'");
+                advance();
+            }
             if (at(TokenKind::LParen)) {
                 auto call = makeExpr(Expr::Kind::MethodCall, nameTok.loc);
                 call->name = nameTok.text;
                 call->a = std::move(operand);
+                call->typeArgs = std::move(typeArgs);
+                call->hasExplicitTypeArgs = explicitTypeArgs;
                 parseArguments(*call);
                 operand = std::move(call);
             } else {
                 auto member = makeExpr(Expr::Kind::Member, nameTok.loc);
                 member->name = nameTok.text;
                 member->a = std::move(operand);
+                member->typeArgs = std::move(typeArgs);
+                member->hasExplicitTypeArgs = explicitTypeArgs;
                 operand = std::move(member);
             }
         } else if (op.kind == TokenKind::LBracket) {
@@ -1041,11 +1272,25 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
     }
     if (at(TokenKind::Identifier)) {
         const Token tok = advance();
+        bool explicitTypeArgs = false;
+        std::vector<Type> typeArgs;
+        if (atTurbofish()) {
+            explicitTypeArgs = true;
+            typeArgs = parseTurbofish();
+        } else if (at(TokenKind::ColonColon)) {
+            errorHere("E0200", "expected '<' after '::'");
+            advance();
+        }
         if (at(TokenKind::LParen)) {
-            return parseCall(tok.text, tok.loc);
+            auto call = parseCall(tok.text, tok.loc);
+            call->typeArgs = std::move(typeArgs);
+            call->hasExplicitTypeArgs = explicitTypeArgs;
+            return call;
         }
         auto e = makeExpr(Expr::Kind::Var, tok.loc);
         e->name = tok.text;
+        e->typeArgs = std::move(typeArgs);
+        e->hasExplicitTypeArgs = explicitTypeArgs;
         return e;
     }
     if (at(TokenKind::StringLiteral)) {
@@ -1104,19 +1349,24 @@ Program Parser::parse() {
             continue;
         }
         if (at(TokenKind::Enum)) {
-            program.enums.push_back(parseEnum(isPublic));
+            auto def = parseEnum(isPublic);
+            if (def->isGeneric()) program.enumTemplates.push_back(std::move(def));
+            else program.enums.push_back(std::move(def));
             if (pos_ == before) advance();
             continue;
         }
         if (at(TokenKind::Struct)) {
-            program.structs.push_back(parseStruct(isPublic, program.functions));
+            auto def = parseStruct(isPublic, program.functions);
+            if (def->isGeneric()) program.structTemplates.push_back(std::move(def));
+            else program.structs.push_back(std::move(def));
             if (pos_ == before) advance();
             continue;
         }
 
         auto fn = parseFunction(isPublic);
         fn->isExport = isExport;
-        program.functions.push_back(std::move(fn));
+        if (fn->isGeneric()) program.functionTemplates.push_back(std::move(fn));
+        else program.functions.push_back(std::move(fn));
         if (pos_ == before) advance();
     }
     for (auto& def : program.structs) {
@@ -1128,6 +1378,24 @@ Program Parser::parse() {
         def->usings = program.usings;
     }
     for (auto& fn : program.functions) {
+        fn->namespaceName = program.namespaceName;
+        fn->usings = program.usings;
+    }
+    for (std::size_t i = 0; i < program.structTemplates.size(); ++i) {
+        auto& def = program.structTemplates[i];
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
+        for (auto& method : def->methods) {
+            method->namespaceName = program.namespaceName;
+            method->usings = program.usings;
+            method->ownerTemplateIndex = static_cast<int>(i);
+        }
+    }
+    for (auto& def : program.enumTemplates) {
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
+    }
+    for (auto& fn : program.functionTemplates) {
         fn->namespaceName = program.namespaceName;
         fn->usings = program.usings;
     }

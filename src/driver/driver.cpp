@@ -243,6 +243,15 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
         for (auto& def : file.structs) program.structs.push_back(std::move(def));
         for (auto& def : file.enums) program.enums.push_back(std::move(def));
         for (auto& fn : file.functions) program.functions.push_back(std::move(fn));
+        const int structTemplateBase = static_cast<int>(program.structTemplates.size());
+        for (auto& def : file.structTemplates) {
+            for (auto& method : def->methods) {
+                if (method->ownerTemplateIndex >= 0) method->ownerTemplateIndex += structTemplateBase;
+            }
+            program.structTemplates.push_back(std::move(def));
+        }
+        for (auto& def : file.enumTemplates) program.enumTemplates.push_back(std::move(def));
+        for (auto& fn : file.functionTemplates) program.functionTemplates.push_back(std::move(fn));
     }
     diags.print(std::cerr, path);
     return !diags.hasErrors();

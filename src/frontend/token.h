@@ -67,6 +67,7 @@ enum class TokenKind {
     PercentEq,
     Question,
     Colon,
+    ColonColon,
     Arrow,
     Dot,
     Comma,

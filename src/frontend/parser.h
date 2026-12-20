@@ -25,6 +25,16 @@ private:
     std::string parseQualifiedName();
 
     Type parseType();
+    void parseTypeArgumentList(std::vector<Type>& typeArgs);
+    bool atTypeClosingGt() const;
+    bool matchTypeClosingGt();
+    bool atTurbofish() const;
+    std::vector<Type> parseTurbofish();
+    void parseTypeParameterList(std::vector<TypeParam>& typeParams);
+    void applyTypeParams(Type& type, const std::vector<TypeParam>& typeParams);
+    bool isActiveTypeParam(const std::string& name) const;
+    void pushTypeParamScope(const std::vector<TypeParam>& typeParams);
+    void popTypeParamScope(std::size_t previousSize);
     Mode parseMode();
     std::string parseLibrary();
     std::unique_ptr<StructDef> parseStruct(bool isPublic,
@@ -53,6 +63,7 @@ private:
 
     std::vector<Token> tokens_;
     std::size_t pos_ = 0;
+    std::vector<std::string> activeTypeParams_;
     Diagnostics& diags_;
 };
 

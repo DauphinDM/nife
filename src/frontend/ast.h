@@ -11,12 +11,14 @@
 namespace nife {
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct, Enum, PayloadEnum };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum };
 
     Kind kind = Kind::Error;
     int structId = -1;
     std::string name;
     int enumId = -1;
+    std::vector<Type> typeArgs;
+    bool hasExplicitTypeArgs = false;
 
     static const Type Error;
     static const Type Void;
@@ -54,27 +56,37 @@ struct Type {
         return t;
     }
 
+    static Type typeParam(std::string name) {
+        Type t;
+        t.kind = Kind::TypeParam;
+        t.name = std::move(name);
+        return t;
+    }
+
     bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum; }
     bool isEnum() const { return kind == Kind::Enum || kind == Kind::PayloadEnum; }
     bool isPayloadEnum() const { return kind == Kind::PayloadEnum; }
+    bool isTypeParam() const { return kind == Kind::TypeParam; }
+    bool hasTypeArgs() const { return !typeArgs.empty() || hasExplicitTypeArgs; }
 
     bool operator==(const Type& other) const {
-        return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name;
+        return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name &&
+               typeArgs == other.typeArgs;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
 
-inline const Type Type::Error{Type::Kind::Error, -1, {}};
-inline const Type Type::Void{Type::Kind::Void, -1, {}};
-inline const Type Type::Bool{Type::Kind::Bool, -1, {}};
-inline const Type Type::I32{Type::Kind::I32, -1, {}};
-inline const Type Type::I64{Type::Kind::I64, -1, {}};
-inline const Type Type::U32{Type::Kind::U32, -1, {}};
-inline const Type Type::U64{Type::Kind::U64, -1, {}};
-inline const Type Type::F32{Type::Kind::F32, -1, {}};
-inline const Type Type::F64{Type::Kind::F64, -1, {}};
-inline const Type Type::Str{Type::Kind::Str, -1, {}};
-inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}};
+inline const Type Type::Error{Type::Kind::Error, -1, {}, -1, {}, false};
+inline const Type Type::Void{Type::Kind::Void, -1, {}, -1, {}, false};
+inline const Type Type::Bool{Type::Kind::Bool, -1, {}, -1, {}, false};
+inline const Type Type::I32{Type::Kind::I32, -1, {}, -1, {}, false};
+inline const Type Type::I64{Type::Kind::I64, -1, {}, -1, {}, false};
+inline const Type Type::U32{Type::Kind::U32, -1, {}, -1, {}, false};
+inline const Type Type::U64{Type::Kind::U64, -1, {}, -1, {}, false};
+inline const Type Type::F32{Type::Kind::F32, -1, {}, -1, {}, false};
+inline const Type Type::F64{Type::Kind::F64, -1, {}, -1, {}, false};
+inline const Type Type::Str{Type::Kind::Str, -1, {}, -1, {}, false};
+inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}, -1, {}, false};
 
 enum class Mode { Value, In, Ref };
 
@@ -102,9 +114,20 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::F64: return "f64";
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
-        case Type::Kind::Struct: return t.name.empty() ? "<struct>" : t.name;
+        case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
+        case Type::Kind::Struct:
         case Type::Kind::Enum:
-        case Type::Kind::PayloadEnum: return t.name.empty() ? "<enum>" : t.name;
+        case Type::Kind::PayloadEnum: {
+            if (t.name.empty()) return t.kind == Type::Kind::Struct ? "<struct>" : "<enum>";
+            if (!t.hasTypeArgs()) return t.name;
+            std::string out = t.name + "<";
+            for (std::size_t i = 0; i < t.typeArgs.size(); ++i) {
+                if (i != 0) out += ", ";
+                out += typeName(t.typeArgs[i]);
+            }
+            out += ">";
+            return out;
+        }
         default: return "<error>";
     }
 }
@@ -149,6 +172,8 @@ struct Expr {
     std::unique_ptr<Expr> b;
     std::unique_ptr<Expr> c;
     std::vector<std::unique_ptr<Expr>> args;
+    std::vector<Type> typeArgs;
+    bool hasExplicitTypeArgs = false;
     int symbol = -1;
     int field = -1;
     int enumId = -1;
@@ -206,6 +231,13 @@ struct StructField {
     std::uint32_t offset = 0;
 };
 
+struct TypeParam {
+    std::string name;
+    SourceLoc loc;
+};
+
+struct Function;
+
 struct StructDef {
     std::string name;
     std::string namespaceName;
@@ -216,6 +248,11 @@ struct StructDef {
     std::uint32_t size = 0;
     std::uint32_t align = 1;
     int id = -1;
+    std::vector<TypeParam> typeParams;
+    std::vector<std::unique_ptr<Function>> methods;
+    int templateOrigin = -1;
+    std::vector<Type> typeArgs;
+    bool isGeneric() const { return !typeParams.empty(); }
 };
 
 struct EnumVariant {
@@ -242,6 +279,10 @@ struct EnumDef {
     std::uint32_t payloadOffset = 0;
     std::uint32_t payloadAlign = 1;
     std::uint32_t payloadSize = 0;
+    std::vector<TypeParam> typeParams;
+    int templateOrigin = -1;
+    std::vector<Type> typeArgs;
+    bool isGeneric() const { return !typeParams.empty(); }
 };
 
 struct Function {
@@ -257,14 +298,26 @@ struct Function {
     bool mutatesReceiver = false;
     std::string ownerName;
     int ownerId = -1;
+    int ownerTemplateIndex = -1;
     Type returnType = Type::Error;
     std::vector<Param> params;
     std::unique_ptr<Stmt> body;
     SourceLoc loc;
     int localCount = 0;
+    std::vector<TypeParam> typeParams;
+    int templateOrigin = -1;
+    std::vector<Type> typeArgs;
+    std::string explicitLinkName;
 
     bool isExternal() const { return !linuxLibrary.empty(); }
+    bool isGeneric() const { return !typeParams.empty(); }
+    bool hasExplicitLinkName() const { return !explicitLinkName.empty(); }
+    void setLinkName(std::string linkName) {
+        explicitLinkName = std::move(linkName);
+        linkedName_.clear();
+    }
     const std::string& linkName() const {
+        if (!explicitLinkName.empty()) return explicitLinkName;
         if (linkedName_.empty()) {
             if (isMethod) {
                 const std::string owner = namespaceName.empty() ? ownerName : namespaceName + "." + ownerName;
@@ -287,6 +340,9 @@ struct Program {
     std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;
+    std::vector<std::unique_ptr<StructDef>> structTemplates;
+    std::vector<std::unique_ptr<EnumDef>> enumTemplates;
+    std::vector<std::unique_ptr<Function>> functionTemplates;
 };
 
 }

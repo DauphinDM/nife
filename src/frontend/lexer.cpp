@@ -268,6 +268,7 @@ std::vector<Token> Lexer::lex() {
         if (c == '*' && n == '=') { emit(TokenKind::StarEq, 2); continue; }
         if (c == '/' && n == '=') { emit(TokenKind::SlashEq, 2); continue; }
         if (c == '%' && n == '=') { emit(TokenKind::PercentEq, 2); continue; }
+        if (c == ':' && n == ':') { emit(TokenKind::ColonColon, 2); continue; }
 
         switch (c) {
             case '+': emit(TokenKind::Plus, 1); break;
