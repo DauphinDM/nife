@@ -1,0 +1,207 @@
+// Nife.WebFrame phase 1 wrapper for the native helper C ABI (version 1).
+//
+// Event frame wire format (little-endian, 16-byte header):
+//   0  u32 total_size  (>= 16, <= 1024, includes header)
+//   4  u16 kind
+//   6  u16 flags       (must be 0)
+//   8  u64 request_id  (0 for phase 1 unsolicited events)
+//   16 payload[total_size - 16]
+//
+// Phase 1 kinds: 1 LOAD_STARTED, 2 LOAD_FINISHED, 3 LOAD_FAILED,
+// 4 CLOSE_REQUESTED, 5 HOST_ERROR. Asset bytes never appear in frames.
+namespace WebFrame;
+using std;
+
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_abi_version();
+extern("libnifeweb.so", "nifeweb.dll") u64 nifeweb_host_create(str title, i32 width, i32 height, str pack_path);
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_host_load(u64 host, str asset_path);
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_host_wait(u64 host, i32 timeout_ms);
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_poll_event(u64 host, ref buffer out, i32 capacity);
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_last_error(u64 host, ref buffer out, i32 capacity);
+extern("libnifeweb.so", "nifeweb.dll") i32 nifeweb_metrics(u64 host, ref buffer out, i32 capacity);
+extern("libnifeweb.so", "nifeweb.dll") void nifeweb_host_destroy(u64 host);
+
+// Opens a WebFrame host for a pack. Returns 0 on invalid dimensions, ABI
+// mismatch, or helper failure; startup error text is available from
+// LastError(0, ...).
+public u64 Open(str title, i32 width, i32 height, str packPath) {
+    if (width <= 0 || height <= 0) { return 0; }
+    mut u64 host = 0;
+    unsafe {
+        if (nifeweb_abi_version() == 1) {
+            host = nifeweb_host_create(title, width, height, packPath);
+        }
+    }
+    return host;
+}
+
+// Loads a canonical relative pack asset path. Returns 0 on success, negative
+// on error; host 0 or an empty path is rejected with -1.
+public i32 Load(u64 host, str assetPath) {
+    if (host == 0 || Str.Length(assetPath) == 0) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = nifeweb_host_load(host, assetPath); }
+    return result;
+}
+
+// Blocking event-driven wait: 1 activity/events pending, 0 timeout, negative
+// error. Negative timeouts and host 0 are rejected with -1.
+public i32 Wait(u64 host, i32 timeoutMs) {
+    if (host == 0 || timeoutMs < 0) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = nifeweb_host_wait(host, timeoutMs); }
+    return result;
+}
+
+// Polls one event frame into caller memory. capacity must be at least the
+// 16-byte header and no larger than the buffer length; undersized/oversized
+// requests return -1 without calling the helper. Returns bytes written (> 0),
+// 0 when no event is pending, or a negative helper error (-5 when the next
+// frame does not fit; it stays queued).
+public i32 Poll(u64 host, ref buffer event, i32 capacity) {
+    if (host == 0 || capacity < 16 || capacity > Buffer.Length(in event)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = nifeweb_poll_event(host, ref event, capacity); }
+    return result;
+}
+
+// Writes NUL-terminated UTF-8 error text into caller memory. host 0 reads the
+// thread-local startup error. capacity must be positive and no larger than
+// the buffer length. Returns bytes written excluding the NUL, or negative.
+public i32 LastError(u64 host, ref buffer out, i32 capacity) {
+    if (capacity <= 0 || capacity > Buffer.Length(in out)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = nifeweb_last_error(host, ref out, capacity); }
+    return result;
+}
+
+// Destroy the host. Safe to call repeatedly or with an invalid/zero handle;
+// invalid handles are ignored by the helper.
+public void Close(u64 host) {
+    unsafe { nifeweb_host_destroy(host); }
+}
+
+// Run status codes:
+//   0  CLOSE_REQUESTED received; clean shutdown
+//   2  LOAD_FAILED event received
+//   4  Open failed
+//   5  HOST_ERROR event, malformed frame, or Wait/Poll error
+// Runs Open, then blocks in Wait(timeout 1000 ms) and drains Poll until a
+// terminal event. Does not call Load because the signature has no asset path;
+// the helper owns initial-entry loading from the pack. Always calls Close
+// before returning; the owned event buffer is released on every return path.
+public i32 Run(str title, i32 width, i32 height, str packPath) {
+    u64 host = Open(title, width, height, packPath);
+    if (host == 0) { return 4; }
+    mut buffer event = Buffer.New(EventMaxSize());
+    mut i32 status = 0;
+    mut bool running = true;
+    while (running) {
+        i32 waited = Wait(host, 1000);
+        if (waited < 0) {
+            status = 5;
+            break;
+        }
+        if (waited == 0) { continue; }
+        mut bool draining = true;
+        while (draining) {
+            i32 written = Poll(host, ref event, EventMaxSize());
+            if (written < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (written == 0) {
+                draining = false;
+                continue;
+            }
+            i32 size = EventSize(in event);
+            i32 kind = EventKind(in event);
+            if (size < 0 || size > written || kind < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (kind == EventCloseRequested()) {
+                status = 0;
+                draining = false;
+                running = false;
+            } else if (kind == EventLoadFailed()) {
+                status = 2;
+                draining = false;
+                running = false;
+            } else if (kind == EventHostError()) {
+                status = 5;
+                draining = false;
+                running = false;
+            }
+        }
+    }
+    Close(host);
+    return status;
+}
+
+public i32 EventHeaderSize() => 16;
+public i32 EventMaxSize() => 1024;
+public i32 EventLoadStarted() => 1;
+public i32 EventLoadFinished() => 2;
+public i32 EventLoadFailed() => 3;
+public i32 EventCloseRequested() => 4;
+public i32 EventHostError() => 5;
+
+private bool ValidFrame(in buffer event) {
+    i32 length = Buffer.Length(in event);
+    if (length < 16) { return false; }
+    i32 total = Buffer.Read32(in event, 0);
+    if (total < 16 || total > 1024 || total > length) { return false; }
+    u32 flags = ((Buffer.Read32(in event, 4) as u32) >> 16) & 0xFFFF;
+    if (flags != 0) { return false; }
+    return true;
+}
+
+// Structural header validation: length >= 16, total_size in [16, 1024] and
+// within the buffer, flags == 0. request_id is parsed as a reserved field
+// (phase 1 helpers emit 0) and is not required to be zero here.
+public bool EventValid(in buffer event) => ValidFrame(in event);
+
+// total_size or -1 when the header is invalid.
+public i32 EventSize(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 0);
+}
+
+// u16 kind (0..65535) or -1 when the header is invalid.
+public i32 EventKind(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 4) & 0xFFFF;
+}
+
+// u16 flags (0 for valid frames) or -1 when the header is invalid.
+public i32 EventFlags(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return ((Buffer.Read32(in event, 4) as u32) >> 16) as i32;
+}
+
+// u64 request_id, or 0 when the header is invalid; check EventValid first.
+public u64 EventRequestId(in buffer event) {
+    if (!ValidFrame(in event)) { return 0; }
+    u32 low = Buffer.Read32(in event, 8) as u32;
+    u32 high = Buffer.Read32(in event, 12) as u32;
+    return (low as u64) | ((high as u64) << 32);
+}
+
+// Payload length (total_size - 16) or -1 when the header is invalid.
+public i32 EventPayloadSize(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 0) - 16;
+}
+
+// Payload byte (0..255) or -1 when the header or payload index is invalid.
+public i32 EventPayloadByte(in buffer event, i32 index) {
+    if (!ValidFrame(in event)) { return -1; }
+    i32 size = Buffer.Read32(in event, 0) - 16;
+    if (index < 0 || index >= size) { return -1; }
+    return Buffer.ReadByte(in event, 16 + index);
+}
