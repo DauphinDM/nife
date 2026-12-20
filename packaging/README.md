@@ -5,6 +5,19 @@ Published artifacts and source archives for each tagged version are listed on
 the [GitHub releases page](https://github.com/DauphinDM/nife/releases).
 Build from a checkout when testing changes not yet tagged.
 
+## Release channels
+
+- **Stable** (`main`, immutable annotated `v*` tags): built by
+  `.github/workflows/release.yml`, producing the Linux portable tarball, source
+  tarball, `.deb`, AppImage, RPM, Arch package, Windows installer, and portable
+  ZIP.
+- **Nightly** (`development`, rolling lightweight `nightly` tag): built by
+  `.github/workflows/nightly.yml` on a daily schedule or manual dispatch. The
+  prerelease is never marked latest, reuses the base `VERSION` in artifact and
+  installed metadata without a nightly suffix, replaces its previous assets on
+  each run, and never publishes AUR or updates package indexes. See the
+  [release guide](../RELEASE_GUIDE.md) for channel rules and verification.
+
 ## Local builds
 
 | Artifact | Build command |
@@ -56,8 +69,11 @@ Local builds do not update these distribution channels:
 | Chocolatey | `packaging/chocolatey/` contains the package specification and install scripts. |
 | Nix | `flake.nix` and `flake.lock` define the local flake and pin `nixpkgs`. |
 
-The tagged release workflow is defined in `.github/workflows/release.yml`.
-Building these artifacts locally does not create a release or change any tag.
+Stable tagged releases use `.github/workflows/release.yml`; rolling nightly
+prereleases use `.github/workflows/nightly.yml`. Nightly builds never publish
+AUR or update package indexes, and stable AUR publication remains on hold as
+described in the [release guide](../RELEASE_GUIDE.md). Building these artifacts
+locally does not create a release or change any tag.
 
 ## License and signing
 

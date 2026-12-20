@@ -162,6 +162,8 @@ Compile times for small programs stay around 1-2 ms. `nifec` statically links it
 
 This checkout and the [packaging scripts](packaging/README.md) target **0.8.1**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.8.1** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
 
+GitHub releases have two channels. **Stable** releases are immutable annotated `v*` tags from `main` and are the latest non-prerelease release. **Nightly** builds are rolling prereleases tagged `nightly`, built from the latest `development` commit with the same artifact formats and the base root `VERSION` (no nightly version suffix); they are never marked latest and never update stable tags, AUR, or package indexes. See the [release guide](RELEASE_GUIDE.md) for both channels, the nightly schedule, and verification rules.
+
 | Format | Build / artifact |
 | --- | --- |
 | Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst` |

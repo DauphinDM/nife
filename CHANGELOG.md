@@ -65,6 +65,13 @@ extracted by `packaging/release_notes.py`.
   methods on generic structs; it prints `generics: ok` on Linux and
   Windows/Wine. No generic container library (`Stack<T>`) is added; owned
   fields, arrays/slices, and drop rules remain deferred.
+- Nightly release channel: `.github/workflows/nightly.yml` builds the Linux
+  tarball/source/deb/AppImage, RPM, Arch package, and Windows installer/portable
+  ZIP from one pinned `development` commit on a daily schedule or manual
+  dispatch, runs the portable-toolchain library/WebFrame and Wine installer
+  tests, and updates a rolling `nightly` GitHub prerelease that is never marked
+  latest and never publishes AUR or updates package indexes. Docs describe the
+  stable `v*` and nightly two-channel model.
 
 ### Performance
 

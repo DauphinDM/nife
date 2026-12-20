@@ -10,7 +10,7 @@ Performance ambition: be measurably **better than Rust** — faster runtime on h
 - Compiler/tooling: no debug symbols/stack traces, no LSP/formatter/linter, limited diagnostics, JSON nesting cap 64 and any other artificial caps must be justified or raised/removed.
 - Platform: native Windows runtime and Unity engine integration verified only via Wine/limited checks; Nife.WebFrame phase 1 landed (Linux WebKitGTK 4.1/GTK 3 real helper with fixed CSP `nife://app/` pack serving, config-relative build staging, Linux-only tests with runtime security regressions, and `Run` loading default `index.html`; Windows identical-symbol unsupported stub under Wine; typed IPC, WebView2/native Windows execution, and app bundling remain open); no native Linux desktop widget toolkit yet; OS/network/threading APIs only via extern/small wrappers. macOS support is postponed until the language is complete (`plans/macos-support.md`): `macos-x64` is a planned post-language port; native `macos-arm64` is a later backend milestone.
 - Libraries: missing broad GUI/widget toolkit, networking, HTTP, SQLite/databases, compression, archives, TLS/crypto beyond checksums/encodings, XML/YAML/TOML, regex, logging, CLI/UI helpers.
-- Ecosystem: package manager/registry, versioned dependencies, documentation generator, test framework ergonomics, cross-compilation/toolchains, release channels beyond core packages.
+- Ecosystem: package manager/registry, versioned dependencies, documentation generator, test framework ergonomics, cross-compilation/toolchains.
 
 ## Execution phases
 

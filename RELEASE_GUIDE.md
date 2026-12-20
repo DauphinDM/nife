@@ -2,17 +2,16 @@
 
 ## Project release configuration
 
-- Version source: root `VERSION` (currently `0.8.1`).
-- Changelog source: root `CHANGELOG.md`; `packaging/release_notes.py <tag>` extracts the matching `## [<version>]` section for GitHub release notes. Every release must have a non-empty section.
-- Branch model: `main` is stable and advances only for releases; `development` is the long-lived integration branch. Specialists create short-lived local `dev/<topic>` branches from `development` (Git disallows `development/<topic>` alongside `development`), merge verified changes into `development`, and remove merged temporary branches. Normal pushes go to `development` only.
+- Version source: root `VERSION` (currently `0.8.1`). It is the base version for both channels; nightly builds do not append a version suffix or change `VERSION`.
+- Changelog source: root `CHANGELOG.md`; `packaging/release_notes.py <tag>` extracts the matching `## [<version>]` section for GitHub release notes. Every stable release must have a non-empty section; nightly release notes extract `## [Unreleased]` and use a fallback notice if that section is missing or empty.
+- Branch model: `main` is stable; stable code advances only for releases, plus workflow-only commits needed to host `.github/workflows/nightly.yml` for scheduled runs (without changing stable code or `VERSION`). `development` is the long-lived integration branch. Specialists create short-lived local `dev/<topic>` branches from `development` (Git disallows `development/<topic>` alongside `development`), merge verified changes into `development`, and remove merged temporary branches. Normal pushes go to `development` only.
 - Default release branch: `main`; promote verified, clean, frozen `development` to `main` by fast-forward only before tagging (see Release procedure).
-- Tag format: annotated `v<VERSION>` tag with message `Nife <VERSION>` (for example `v0.8.1` / `Nife 0.8.1`).
-- Tag commit requirement: the tag must point at the commit whose `VERSION` matches the tag.
-- Release automation: `.github/workflows/release.yml` (workflow name `Release`).
-- Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`.
-- Supported release type: stable releases only. There is no beta/alpha/RC or pre-release channel in the workflow.
+- Release channels:
+  - **Stable** (`main`): immutable annotated `v<VERSION>` tags (message `Nife <VERSION>`, for example `v0.8.1` / `Nife 0.8.1`) published by `.github/workflows/release.yml` (`Release`). Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`. Stable release types are stable semver releases only; there is no beta/alpha/RC semver tag. The tag commit must have `VERSION` matching the tag.
+  - **Nightly** (`development`): rolling lightweight `nightly` tag force-moved to the exact `development` commit built by `.github/workflows/nightly.yml` (`Nightly`). Triggers: daily schedule at `17 3 * * *` UTC and `workflow_dispatch`. Publishes a GitHub prerelease titled `Nife nightly <YYYYMMDD>`, never marked latest, using root `VERSION` as its base version. Nightlies never publish AUR packages, update package indexes, or move stable `v*` tags.
+- Release automation: `.github/workflows/release.yml` (`Release`) for stable tags; `.github/workflows/nightly.yml` (`Nightly`) for the nightly channel.
 
-## Workflow jobs
+## Stable workflow jobs
 
 1. `linux`: builds portable Linux tarball, source tarball, `.deb`, and AppImage; runs `tests/libraries.py` from the portable toolchain; verifies `packaging/aur` has no checksum diff; uploads `linux-artifacts`.
 2. `rpm`: builds the RPM from the source tarball and uploads `rpm-artifact`.
@@ -22,6 +21,32 @@
 6. `aur-publish`: on tag-push events only, publishes `packaging/aur/nife` and `packaging/aur/nife-git` to AUR when `AUR_SSH_PRIVATE_KEY` is configured; otherwise it prints a skip message and exits successfully.
 
 AUR publication is currently on hold. Do not configure `AUR_SSH_PRIVATE_KEY` or publish AUR package updates while that hold is in effect.
+
+## Nightly workflow jobs
+
+1. `prepare`: checks out `development` (`fetch-depth: 0`) and records the exact commit SHA, UTC date (`YYYYMMDD`), and base `VERSION` as job outputs.
+2. `linux`: needs `prepare`, checks out that exact commit, builds the portable tarball, source tarball, `.deb`, and AppImage with `python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers`, runs `tests/libraries.py` and `tests/webframe.py --mode pack,abi,runtime --require-runtime` from the portable toolchain, and uploads `linux-artifacts`. It does not update AUR metadata or verify an AUR checksum diff.
+3. `rpm`: needs `prepare` and `linux`, checks out the exact commit, builds the RPM from the source tarball, and uploads `rpm-artifact`.
+4. `arch`: needs `prepare`, checks out the exact commit in the Arch container, and builds the source and Arch package with `--update-aur-checksum` in the ephemeral workspace only (because the development tree can differ from the committed stable AUR checksum); it does not verify or publish the AUR diff and uploads `arch-artifact`.
+5. `windows`: needs `prepare`, checks out the exact commit, builds `NifeInstaller.exe`, runs the Wine installer test with `--require-gui`, builds the portable Windows zip, and uploads `windows-artifact`.
+6. `publish`: needs `prepare`, `linux`, `rpm`, `arch`, and `windows`; checks out the exact commit, downloads all artifacts, and generates notes with the nightly channel warning, UTC date, base `VERSION`, full commit link, compare link to the last reachable stable `v*` tag, the `[Unreleased]` changelog section (with a fallback), and recent commits. It force-updates the rolling lightweight `nightly` tag to the exact commit (`git tag -f nightly <sha>` and `git push --force origin refs/tags/nightly`), then either deletes the existing prerelease assets, edits title/notes/target with `--prerelease --latest=false`, and uploads the new assets, or creates the `nightly` prerelease with the same metadata and `--verify-tag`. There is no nightly AUR job.
+
+## Nightly channel
+
+Nightly builds provide unpinned preview artifacts from the latest `development` commit. One `prepare` run pins the commit SHA, and every build and publish job checks out that same SHA. GitHub schedule events run workflow definitions from the default branch, so `.github/workflows/nightly.yml` must be present on `main` for the daily schedule to fire. Promote a workflow-only commit adding or updating `nightly.yml` to `main` without changing stable code or root `VERSION`, then merge `main` back into `development` so future stable promotion remains fast-forwardable. Manual dispatch uses the same workflow:
+
+- `gh workflow run Nightly`
+- `gh run list --workflow Nightly --limit 5`
+- `gh run watch <run-id>`
+
+Concurrency group `nightly` uses `cancel-in-progress: false`, so an in-progress nightly is not cancelled by a later trigger. Each run replaces the assets on the rolling `nightly` GitHub prerelease (title `Nife nightly <YYYYMMDD>`). The `nightly` tag is intentionally mutable and lightweight; stable annotated `v*` tags remain immutable. Nightly artifacts use base `VERSION` in their names and installed metadata, do not invent a nightly semver suffix, do not modify `VERSION` or `CHANGELOG.md`, never mark the nightly release as latest, never publish AUR, and never update package repositories or indexes. The AUR hold above remains in effect.
+
+Verify a nightly before claiming it exists:
+
+- Confirm the `Nightly` workflow run succeeded and its `prepare` job output has the exact `development` commit, UTC date, and base version.
+- Confirm `git ls-remote --tags origin refs/tags/nightly` points at that exact commit and that stable `v*` tags are unchanged.
+- Confirm `gh release view nightly --json tagName,isPrerelease,assets,url,targetCommitish` reports `isPrerelease: true`, target commit matching the prepared SHA, and assets covering the Linux tarball, source tarball, `.deb`, AppImage, RPM, Arch package, `NifeInstaller.exe`, and Windows portable zip plus `.sha256`.
+- Confirm the latest non-prerelease release remains stable (`gh api repos/{owner}/{repo}/releases/latest --jq .tag_name` returns a `v*` tag), and confirm no AUR or package-index publication ran.
 
 ## Release procedure
 
@@ -60,7 +85,7 @@ AUR publication is currently on hold. Do not configure `AUR_SSH_PRIVATE_KEY` or 
 
 ## Verification rules
 
-- Do not claim a release exists until the remote tag, successful Release workflow, GitHub release, and expected assets are verified.
-- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.8.0`, and all previously published tags/releases untouched; each release adds a new tag.
-- Only release commits advance `main`, promoted by fast-forward from verified, clean, frozen `development`; normal pushes go to `development` only.
-- `main` and tag commits must match; rerun checks rather than moving a published tag.
+- Do not claim a stable release exists until the remote tag, successful Release workflow, GitHub release, and expected assets are verified. Do not claim a nightly exists until the remote `nightly` tag, successful Nightly workflow, prerelease metadata, and expected assets are verified as described in Nightly channel.
+- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.8.0`, and all previously published stable tags/releases untouched; each stable release adds a new annotated `v*` tag. The rolling lightweight `nightly` tag and `nightly` prerelease are the only release objects updated in place.
+- Stable code on `main` advances only for release commits, promoted by fast-forward from verified, clean, frozen `development`; a workflow-only commit that adds or updates `.github/workflows/nightly.yml` may also be promoted to `main` for schedule events without changing stable code or `VERSION` and must be merged back into `development`. Normal pushes go to `development` only.
+- `main` and stable tag commits must match; rerun checks rather than moving a published stable tag. Nightly is a mutable preview channel and must never be presented as stable or latest.

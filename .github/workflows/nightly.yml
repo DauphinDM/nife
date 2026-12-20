@@ -1,0 +1,238 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      date: ${{ steps.source.outputs.date }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: development
+      - name: Capture development source revision
+        id: source
+        run: |
+          commit="$(git rev-parse HEAD)"
+          date="$(date -u +%Y%m%d)"
+          version="$(tr -d '[:space:]' < VERSION)"
+          test -n "$commit"
+          test -n "$date"
+          test -n "$version"
+          {
+            echo "commit=$commit"
+            echo "date=$date"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  linux:
+    runs-on: ubuntu-24.04
+    needs: prepare
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.commit }}
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ python3 curl tar gzip pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth
+      - name: Build portable tarball, source tarball, deb, and AppImage
+        run: python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers
+      - name: Test libraries from the portable Linux toolchain
+        run: |
+          toolchain="nife-$(cat VERSION)-linux-x64"
+          tar -xzf "dist/linux/$toolchain.tar.gz" -C "$RUNNER_TEMP"
+          python3 tests/libraries.py --nifec "$RUNNER_TEMP/$toolchain/bin/nifec" --no-windows
+      - name: Test WebFrame from the portable Linux toolchain
+        run: |
+          toolchain="nife-$(cat VERSION)-linux-x64"
+          root="$RUNNER_TEMP/$toolchain"
+          python3 tests/webframe.py --nifec "$root/bin/nifec" --nifeweb-pack "$root/bin/nifeweb-pack" --build-dir "$root" --mode pack,abi,runtime --require-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            dist/linux/nife-*.tar.gz
+            dist/src/nife-*.tar.gz
+            dist/deb/nife_*.deb
+            dist/appimage/Nife-*.AppImage
+          if-no-files-found: error
+
+  rpm:
+    runs-on: ubuntu-24.04
+    needs: [prepare, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.commit }}
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rpm cmake g++ make tar gzip pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
+          path: incoming
+      - name: Build RPM
+        run: |
+          version="$(cat VERSION)"
+          source_tar="$(find incoming -name "nife-${version}.tar.gz" -print -quit)"
+          test -n "$source_tar"
+          topdir="$PWD/rpmbuild"
+          mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          cp "$source_tar" "$topdir/SOURCES/"
+          cp packaging/rpm/nife.spec "$topdir/SPECS/"
+          rpmbuild -ba --nodeps --define "_topdir $topdir" "$topdir/SPECS/nife.spec"
+          mkdir -p dist/rpm
+          cp "$topdir"/RPMS/x86_64/nife-*.rpm dist/rpm/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-artifact
+          path: dist/rpm/*.rpm
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-24.04
+    needs: prepare
+    container: archlinux:base-devel
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed cmake git python tar gzip pkgconf gtk3 webkit2gtk-4.1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.commit }}
+      - name: Build Arch package as non-root makepkg user
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- bash -lc "cd '$GITHUB_WORKSPACE' && python3 packaging/build_linux.py --format src,arch --update-aur-checksum"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-artifact
+          path: dist/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-24.04
+    needs: prepare
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install MinGW, Wine, and GUI test tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ git python3 tar gzip g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 wine wine64 xvfb xauth xdotool imagemagick
+          for tool in wine wineboot wineserver winepath; do
+            sudo ln -sf "/usr/bin/${tool}-stable" "/usr/local/bin/${tool}"
+          done
+          wine --version
+      - name: Build NifeInstaller.exe
+        run: python3 packaging/windows/build_installer.py
+      - name: Test installer under Wine
+        run: python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --require-gui
+      - name: Build portable Windows zip
+        run: python3 packaging/windows/build_portable.py --installer dist/windows/NifeInstaller.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifact
+          path: |
+            dist/windows/NifeInstaller.exe
+            dist/windows/nife-*-windows-x64.zip
+            dist/windows/nife-*-windows-x64.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-24.04
+    needs: [prepare, linux, rpm, arch, windows]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Prepare nightly release notes
+        env:
+          NIGHTLY_COMMIT: ${{ needs.prepare.outputs.commit }}
+          NIGHTLY_DATE: ${{ needs.prepare.outputs.date }}
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$NIGHTLY_COMMIT"
+          find release-assets -type f -print | sort
+          test -n "$(find release-assets -type f -print -quit)"
+          if ! python3 packaging/release_notes.py Unreleased > "$RUNNER_TEMP/unreleased.md" 2>/dev/null || [ ! -s "$RUNNER_TEMP/unreleased.md" ]; then
+            printf '%s\n' '_No curated Unreleased changelog entries are available; see the recent commits below._' > "$RUNNER_TEMP/unreleased.md"
+          fi
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "$NIGHTLY_COMMIT" 2>/dev/null || true)"
+          {
+            printf '%s\n\n' '> **Nightly preview build.** This release is built automatically from the latest `development` commit. It is not a stable release; use a stable `v*` release for production. AUR and package repositories are not updated for nightlies.'
+            printf '**Channel:** Nightly (rolling prerelease)\n'
+            printf '**Date (UTC):** %s\n' "$NIGHTLY_DATE"
+            printf '**Base version:** %s\n' "$NIGHTLY_VERSION"
+            printf '**Commit:** [%s](https://github.com/%s/commit/%s)\n' "$NIGHTLY_COMMIT" "$GITHUB_REPOSITORY" "$NIGHTLY_COMMIT"
+            if [ -n "$previous" ]; then
+              printf '**Compare to last stable `%s`**: https://github.com/%s/compare/%s...%s\n' "$previous" "$GITHUB_REPOSITORY" "$previous" "$NIGHTLY_COMMIT"
+            fi
+            printf '\n## Unreleased\n\n'
+            cat "$RUNNER_TEMP/unreleased.md"
+            printf '\n## Recent commits\n\n'
+            git log --format='- `%h` %s' -n 20 "$NIGHTLY_COMMIT"
+          } > "$RUNNER_TEMP/nightly-notes.md"
+          test -s "$RUNNER_TEMP/nightly-notes.md"
+          cat "$RUNNER_TEMP/nightly-notes.md"
+      - name: Publish rolling nightly tag and GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_COMMIT: ${{ needs.prepare.outputs.commit }}
+          NIGHTLY_DATE: ${{ needs.prepare.outputs.date }}
+        run: |
+          git tag -f nightly "$NIGHTLY_COMMIT"
+          git push --force origin refs/tags/nightly
+          mapfile -t assets < <(find release-assets -type f -print | sort)
+          ls -lh "${assets[@]}"
+          title="Nife nightly ${NIGHTLY_DATE}"
+          if gh release view nightly >/dev/null 2>&1; then
+            mapfile -t old_assets < <(gh release view nightly --json assets --jq '.assets[].name')
+            for asset in "${old_assets[@]}"; do
+              gh release delete-asset nightly "$asset" --yes
+            done
+            gh release edit nightly \
+              --title "$title" \
+              --notes-file "$RUNNER_TEMP/nightly-notes.md" \
+              --target "$NIGHTLY_COMMIT" \
+              --prerelease \
+              --latest=false
+            gh release upload nightly "${assets[@]}"
+          else
+            gh release create nightly "${assets[@]}" \
+              --title "$title" \
+              --notes-file "$RUNNER_TEMP/nightly-notes.md" \
+              --target "$NIGHTLY_COMMIT" \
+              --prerelease \
+              --latest=false \
+              --verify-tag
+          fi
