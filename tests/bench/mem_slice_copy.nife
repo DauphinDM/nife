@@ -1,0 +1,35 @@
+using std;
+using Bytes;
+
+private i32 ScanCopy(in buffer source, i32 recordSize) {
+    i32 length = Buffer.Length(in source);
+    if (recordSize <= 0 || (length % recordSize) != 0) { return -1; }
+    mut u32 checksum = 0;
+    mut i32 offset = 0;
+    while (offset < length) {
+        buffer record = Bytes.Slice(in source, offset, recordSize);
+        if (Buffer.Length(in record) != recordSize) { return -1; }
+        mut i32 pos = 0;
+        while (pos < recordSize) {
+            checksum = checksum * 33 + (Buffer.ReadByte(in record, pos) as u32) + (offset as u32);
+            pos += 1;
+        }
+        offset += recordSize;
+    }
+    return (checksum & 0x7FFFFFFF) as i32;
+}
+
+public i32 Main() {
+    i32 size = 1048576;
+    i32 recordSize = 4;
+    mut buffer source = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        source[i] = (i * 31 + 7) & 255;
+        i += 1;
+    }
+    i32 sum = ScanCopy(in source, recordSize);
+    if (sum < 0) { return 1; }
+    Console.WriteLine(sum);
+    return 0;
+}

@@ -1,0 +1,85 @@
+using std;
+using Bytes;
+using Json;
+
+private void WriteEntry(ref buffer data, ref i32 pos, i32 index, bool comma) {
+    data[pos] = 34;
+    pos += 1;
+    data[pos] = 107;
+    pos += 1;
+    data[pos] = 101;
+    pos += 1;
+    data[pos] = 121;
+    pos += 1;
+    data[pos] = 95;
+    pos += 1;
+    mut i32 zero = 0;
+    while (zero < 12) {
+        data[pos] = 48;
+        pos += 1;
+        zero += 1;
+    }
+    data[pos] = 48 + (index / 1000) % 10;
+    pos += 1;
+    data[pos] = 48 + (index / 100) % 10;
+    pos += 1;
+    data[pos] = 48 + (index / 10) % 10;
+    pos += 1;
+    data[pos] = 48 + index % 10;
+    pos += 1;
+    data[pos] = 34;
+    pos += 1;
+    data[pos] = 58;
+    pos += 1;
+    data[pos] = 116;
+    pos += 1;
+    data[pos] = 114;
+    pos += 1;
+    data[pos] = 117;
+    pos += 1;
+    data[pos] = 101;
+    pos += 1;
+    if (comma) {
+        data[pos] = 44;
+        pos += 1;
+    }
+}
+
+private buffer BuildJson(i32 entries) {
+    i32 size = 28 * entries + 1;
+    mut buffer data = Buffer.New(size);
+    mut i32 pos = 0;
+    data[pos] = 123;
+    pos += 1;
+    mut i32 i = 0;
+    while (i < entries) {
+        WriteEntry(ref data, ref pos, i, i + 1 < entries);
+        i += 1;
+    }
+    data[pos] = 125;
+    pos += 1;
+    return data;
+}
+
+public i32 Main() {
+    i32 entries = 4096;
+    i32 size = 28 * entries + 1;
+    buffer source = BuildJson(entries);
+    if (Buffer.Length(in source) != size) { return 1; }
+    buffer key = Str.ToBuffer("key_0000000000004095");
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < 128) {
+        buffer copy = Bytes.Slice(in source, 0, size);
+        if (Buffer.Length(in copy) != size) { return 2; }
+        if (!Json.IsValidBytes(in copy)) { return 3; }
+        mut i32 offset = 0;
+        mut i32 length = 0;
+        if (!Json.TryGetValidBytes(in copy, in key, ref offset, ref length)) { return 4; }
+        if (offset != 114684 || length != 4) { return 5; }
+        checksum = checksum * 33 + (offset as u32) + (length as u32) + (round as u32) * 17;
+        round += 1;
+    }
+    Console.WriteLine(checksum);
+    return 0;
+}

@@ -1,0 +1,92 @@
+using std;
+
+private buffer BuildBuffer(i32 round, i32 lane) {
+    i32 size = 48 + ((round + lane) & 7) * 8;
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        Buffer.WriteByte(ref data, i, (round * 13 + lane * 29 + i * 7 + 5) & 255);
+        i += 1;
+    }
+    return data;
+}
+
+private void Mix(ref buffer data, i32 round, i32 lane) {
+    i32 size = Buffer.Length(in data);
+    mut i32 i = 0;
+    while (i < size) {
+        i32 mixed = (Buffer.ReadByte(in data, i) * 3 + (round & 15) + lane + i) & 255;
+        Buffer.WriteByte(ref data, i, mixed);
+        i += 1;
+    }
+}
+
+private void Forward(ref buffer data, i32 round, i32 lane) {
+    Mix(ref data, round, lane);
+}
+
+private u32 Digest(in buffer data) {
+    i32 size = Buffer.Length(in data);
+    mut u32 hash = 2166136261;
+    mut i32 i = 0;
+    while (i < size) {
+        hash = (hash ^ (Buffer.ReadByte(in data, i) as u32)) * 16777619;
+        i += 1;
+    }
+    return hash;
+}
+
+private u32 ScanForward(in buffer data) => Digest(in data);
+
+private i32 CheckScratch(i32 round, i32 lane) {
+    i32 size = 32 + ((round + lane) & 15) * 4;
+    mut u64 ptr = 0;
+    mut i32 sum = 0;
+    {
+        mut buffer scratch = Buffer.New(size);
+        ptr = Buffer.Pointer(in scratch);
+        if (ptr == 0 || Buffer.Length(in scratch) != size) { return -1; }
+        i32 first = (round + lane + 1) & 255;
+        i32 last = (round * 3 + lane + 7) & 255;
+        Buffer.WriteByte(ref scratch, 0, first);
+        Buffer.WriteByte(ref scratch, size - 1, last);
+        if (Buffer.ReadByte(in scratch, 0) != first ||
+            Buffer.ReadByte(in scratch, size - 1) != last) { return -1; }
+        sum = first + last;
+    }
+    mut buffer reused = Buffer.New(size);
+    if (Buffer.Pointer(in reused) != ptr) { return -1; }
+    if (Buffer.ReadByte(in reused, 0) != 0 ||
+        Buffer.ReadByte(in reused, size - 1) != 0) { return -1; }
+    return sum;
+}
+
+public i32 Main() {
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < 30000) {
+        mut i32 lane = 0;
+        while (lane < 2) {
+            buffer fresh = BuildBuffer(round, lane);
+            mut buffer data = fresh;
+            u64 ptr = Buffer.Pointer(in data);
+            i32 size = Buffer.Length(in data);
+            if (ptr == 0 || size != 48 + ((round + lane) & 7) * 8) { return 1; }
+            Forward(ref data, round, lane);
+            if (Buffer.Pointer(in data) != ptr) { return 2; }
+            i32 first = Buffer.ReadByte(in data, 0);
+            i32 last = Buffer.ReadByte(in data, size - 1);
+            i32 wantFirst = ((((round * 13 + lane * 29 + 5) & 255) * 3) + (round & 15) + lane) & 255;
+            i32 wantLast = ((((round * 13 + lane * 29 + (size - 1) * 7 + 5) & 255) * 3) +
+                            (round & 15) + lane + size - 1) & 255;
+            if (first != wantFirst || last != wantLast) { return 3; }
+            i32 scratchSum = CheckScratch(round, lane);
+            if (scratchSum < 0) { return 4; }
+            checksum = checksum * 33 + ScanForward(in data) + (scratchSum as u32);
+            lane += 1;
+        }
+        round += 1;
+    }
+    Console.WriteLine(checksum);
+    return 0;
+}
