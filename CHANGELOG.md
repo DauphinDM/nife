@@ -21,6 +21,22 @@ extracted by `packaging/release_notes.py`.
   and `E0611`, retires `E0372` and `E0374`, and narrows `E0370` to native
   `extern` buffer parameters. Buffer representation, `Buffer.New` zero-fill,
   `Buffer.Drop`, and the internal ABI are unchanged.
+- Memory-model WP2 local views: non-escaping local `in`/`ref` view
+  declarations (`in|ref Type name = owner;`) for `buffer` and non-generic
+  concrete value structs (`067389c`, `04e282f`). Views are local bindings, not
+  a new runtime type: one pointer slot, never added to `owners_`, never
+  dropped, with no allocator, runtime helper, ABI, or FFI change. Inferred
+  non-lexical loans run from declaration to last use over branches, loops,
+  matches, and scope exits; owner moves/drops/reassignments while live report
+  `E0603`, conflicting view declarations, owner mutations, and separate
+  call-borrow conflicts report `E0605`, escape versus owned-use checks report
+  `E0604`/`E0608`, and same-call aliases keep `E0363` separate from `E0605`.
+  Deferred field/index, `str`, and generic-derived forms report `E0609`;
+  unsupported types/view-of-view report `E0606`; temporary initializers report
+  `E0607`; existing `E0310`/`E0320`/`E0362`/`E0373`/`E0600`/`E0405`/`E0611`
+  interactions are preserved. Byte slices (Gate 2B), returned views,
+  field-level or generic-derived views, local view-of-view aliases, lifetime
+  annotations, owned fields, and GC remain deferred.
 - Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
   postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
   native `macos-arm64` later).
@@ -82,6 +98,10 @@ extracted by `packaging/release_notes.py`.
 - Pass 74 WP-B: 32-byte SSE2 `Str.Equal`/`NotEqual` fast path with mask-based
   mismatch/NUL resolution and page-safe fallbacks; `strcompare` -19% to -22%
   with +352 B helper size.
+- Memory-view benchmark: `mem_view_parse` (whole-buffer `in buffer` view)
+  against `mem_view_copy` (copy baseline) both print checksum `4266347456`;
+  compile 3.32 vs 3.42 ms, run 19.173 vs 21.669 ms (-11.5%), binary 12,712 vs
+  13,304 B.
 
 ### Fixed
 
@@ -98,9 +118,20 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
+- Local view coverage (`6859834`): new `view_unit` CTest target (now 22
+  default targets: 12 C++ unit and 10 Python-driven), five positive
+  `memory_view_*` cases, 44 `memory_view_*` compile-fail fixtures, and
+  `tests/apps/memory_views.nife` with `bounds-view-read`/`bounds-view-write`
+  status-101 exact-stderr checks. Verified on Linux and Windows/Wine (native
+  Windows execution remains unverified): 12/12 C++ unit targets, filtered
+  `run_tests.py --filter memory_view` 116 checks with `--no-windows` and 121
+  with `--require-windows` (`windows_runtime=yes`), `applications.py
+  --require-windows` Linux+Windows pass, and `libraries.py --no-windows` all
+  44 libraries pass.
 - Added `webframe_pack`, `webframe_abi`, and `webframe` CTest targets on Linux
-  hosts (21 default targets including `generics_unit`: 11 C++ unit targets and
-  10 Python-driven targets) covering deterministic scaffold/pack/inspect, event
+  hosts (21 default targets when added, now 22 with `view_unit`: 12 C++ unit
+  targets and 10 Python-driven targets) covering deterministic
+  scaffold/pack/inspect, event
   framing on Linux and Wine, helper ABI/staging and `DT_RUNPATH`,
   config-relative build-tree staging, Windows stub exports/imports under Wine,
   real WebKitGTK runtime under isolated Xvfb with skip `77` when unavailable,
