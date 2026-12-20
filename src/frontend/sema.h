@@ -39,15 +39,17 @@ private:
     };
 
     struct EnumLookup {
-        enum class Status { NotFound, Found, Private, Ambiguous };
+        enum class Status { NotFound, Found, TemplateFound, Private, Ambiguous };
         Status status = Status::NotFound;
         int enumId = -1;
+        int templateId = -1;
     };
 
     struct EnumValueLookup {
-        enum class Status { NotEnumPath, Found, UnknownVariant, Private, Ambiguous, EnumType };
+        enum class Status { NotEnumPath, Found, UnknownVariant, Private, Ambiguous, EnumType, TemplateFound, TemplateUnknownVariant };
         Status status = Status::NotEnumPath;
         int enumId = -1;
+        int templateId = -1;
         int variant = -1;
         std::int32_t discriminant = 0;
         std::string enumName;
@@ -75,6 +77,11 @@ private:
         int structId = -1;
     };
 
+    struct EnumInstance {
+        InstanceState state = InstanceState::InProgress;
+        int enumId = -1;
+    };
+
     struct FunctionInstance {
         InstanceState state = InstanceState::InProgress;
         int functionIndex = -1;
@@ -97,17 +104,22 @@ private:
     Type concreteStructType(int structId) const;
     bool isValidTypeArgument(const Type& type) const;
     bool validateTypeParams(const std::vector<TypeParam>& params, const std::string& declName);
+    bool validateEnumDeclaration(EnumDef& def);
     void validateAndRegisterTemplates();
     void validateStructTemplate(int index);
     void validateFunctionTemplate(int index);
     void validateEnumTemplate(int index);
     int findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
                                 const std::vector<std::string>& usings) const;
+    int findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
+                              const std::vector<std::string>& usings) const;
     bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
                                  const std::string& targetKind, const std::string& namespaceName,
                                  const std::vector<std::string>& usings, SourceLoc loc,
                                  std::vector<Type>& resolved);
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
+    int instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
+    int instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc);
     int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc);
     bool checkMethodGenericChain(const StructDef& owner, const std::string& methodName, SourceLoc loc);
@@ -123,6 +135,7 @@ private:
                              std::unordered_map<std::string, Type>& bindings, bool& conflict);
     Type checkGenericFunctionCall(Expr& e, int templateIndex);
     Type checkGenericConstruct(Expr& e, int templateIndex);
+    Type checkGenericEnumVariantCall(Expr& e, int templateIndex);
     void validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode, const std::string& callee,
                               std::unordered_map<int, Mode>& borrows);
     bool isInvalidGenericMethod(const Function& fn) const;
@@ -187,11 +200,14 @@ private:
     std::unordered_map<std::string, int> functionTemplateIndices_;
     std::unordered_map<std::string, int> structTemplateMethods_;
     std::unordered_set<int> invalidStructTemplates_;
+    std::unordered_set<int> invalidEnumTemplates_;
     std::unordered_set<int> invalidFunctionTemplates_;
     std::unordered_map<std::string, StructInstance> structInstances_;
+    std::unordered_map<std::string, EnumInstance> enumInstances_;
     std::unordered_map<std::string, FunctionInstance> functionInstances_;
     std::unordered_map<std::string, MethodInstance> methodInstances_;
     std::unordered_map<int, std::string> activeStructTemplates_;
+    std::unordered_map<int, std::string> activeEnumTemplates_;
     std::vector<GenericIdentity> currentChain_;
     std::vector<PendingFunctionCheck> pendingChecks_;
     bool deferGenericLayout_ = false;

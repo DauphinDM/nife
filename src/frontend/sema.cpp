@@ -92,6 +92,19 @@ std::string qualifiedPath(const Expr& expr) {
     return {};
 }
 
+const Expr* explicitTypeArgsExpr(const Expr& expr) {
+    const Expr* cur = &expr;
+    while (cur) {
+        if (cur->hasExplicitTypeArgs) return cur;
+        if (cur->kind == Expr::Kind::Member || cur->kind == Expr::Kind::MethodCall) {
+            cur = cur->a.get();
+        } else {
+            break;
+        }
+    }
+    return nullptr;
+}
+
 const char* opSpelling(TokenKind k) {
     switch (k) {
         case TokenKind::Plus: return "+";
@@ -297,9 +310,27 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     }
     if (foundKind == 3) {
         const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(foundId)];
-        reportError(loc, "E0509", "generic enum '" + tmpl.name +
-                                      "' is not supported until G2 payload enums land");
-        return Type::Error;
+        if (!type.hasTypeArgs()) {
+            reportError(loc, "E0502", "generic enum '" + name + "' requires " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s); supply them with '<...>'");
+            return Type::Error;
+        }
+        if (type.typeArgs.size() != tmpl.typeParams.size()) {
+            reportError(loc, "E0502", "generic enum '" + name + "' expects " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s), got " +
+                                          std::to_string(type.typeArgs.size()));
+            return Type::Error;
+        }
+        std::vector<Type> args;
+        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.name, "enum", namespaceName, usings,
+                                     loc, args)) {
+            return Type::Error;
+        }
+        const int id = instantiateEnumTemplate(foundId, args, loc);
+        if (id < 0) return Type::Error;
+        return enumTypeFor(id);
     }
     if (privateEnum) {
         reportError(loc, "E0413", "enum '" + name + "' is private");
@@ -636,6 +667,14 @@ bool Sema::computeEnumLayout(EnumDef& def) {
     }
     layoutActive_.pop_back();
     enumLayoutState_[static_cast<std::size_t>(enumId)] = ok ? 2 : 3;
+    if (!ok && def.templateOrigin >= 0) {
+        for (auto& entry : enumInstances_) {
+            if (entry.second.enumId == enumId) {
+                entry.second.state = InstanceState::Failed;
+                break;
+            }
+        }
+    }
     return ok;
 }
 
@@ -704,8 +743,9 @@ bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
 }
 
 void Sema::resolveEnumPayloads() {
-    for (auto& up : program_.enums) {
-        EnumDef& def = *up;
+    const std::size_t originalEnumCount = program_.enums.size();
+    for (std::size_t i = 0; i < originalEnumCount; ++i) {
+        EnumDef& def = *program_.enums[i];
         def.hasPayload = false;
         for (const auto& variant : def.variants) {
             if (!variant.payloadTypes.empty()) {
@@ -721,8 +761,8 @@ void Sema::resolveEnumPayloads() {
             def.payloadSize = 0;
         }
     }
-    for (auto& up : program_.enums) {
-        EnumDef& def = *up;
+    for (std::size_t i = 0; i < originalEnumCount; ++i) {
+        EnumDef& def = *program_.enums[i];
         for (auto& variant : def.variants) {
             if (variant.hasPayloadList && variant.payloadTypes.empty()) {
                 reportError(variant.loc, "E0426", "payload variant '" + def.name + "." + variant.name +
@@ -843,6 +883,44 @@ bool Sema::validateTypeParams(const std::vector<TypeParam>& params, const std::s
     return ok;
 }
 
+bool Sema::validateEnumDeclaration(EnumDef& def) {
+    if (def.variants.empty()) {
+        reportError(def.loc, "E0414", "enum '" + def.name + "' must declare at least one variant");
+        return false;
+    }
+    bool ok = true;
+    std::unordered_map<std::string, int> names;
+    for (const auto& variant : def.variants) {
+        if (!names.emplace(variant.name, 1).second) {
+            reportError(variant.loc, "E0411", "duplicate enum variant '" + variant.name +
+                                                    "' in enum '" + def.name + "'");
+            ok = false;
+        }
+    }
+    std::unordered_map<std::int32_t, int> discriminants;
+    std::int64_t next = 0;
+    for (auto& variant : def.variants) {
+        if (!variant.hasExplicitValue) {
+            if (next > 0x7FFFFFFFLL) {
+                reportError(variant.loc, "E0414", "enum variant '" + variant.name +
+                                                        "' overflows the i32 discriminant range");
+                variant.value = 0x7FFFFFFF;
+                ok = false;
+            } else {
+                variant.value = static_cast<std::int32_t>(next);
+            }
+        }
+        next = static_cast<std::int64_t>(variant.value) + 1;
+        if (!discriminants.emplace(variant.value, 1).second) {
+            reportError(variant.loc, "E0414", "duplicate discriminant value " +
+                                                    std::to_string(variant.value) + " in enum '" +
+                                                    def.name + "'");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 void Sema::validateAndRegisterTemplates() {
     for (std::size_t i = 0; i < program_.structTemplates.size(); ++i) {
         validateStructTemplate(static_cast<int>(i));
@@ -921,20 +999,44 @@ void Sema::validateStructTemplate(int index) {
 
 void Sema::validateEnumTemplate(int index) {
     EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(index)];
-    (void)validateTypeParams(tmpl.typeParams, tmpl.name);
-    reportError(tmpl.loc, "E0509", "generic enum '" + tmpl.name +
-                                       "' is not supported until G2 payload enums land");
+    bool invalid = !validateTypeParams(tmpl.typeParams, tmpl.name);
+    if (!validateEnumDeclaration(tmpl)) invalid = true;
+    tmpl.hasPayload = false;
+    for (auto& variant : tmpl.variants) {
+        if (variant.hasPayloadList && variant.payloadTypes.empty()) {
+            reportError(variant.loc, "E0426", "payload variant '" + tmpl.name + "." + variant.name +
+                                                   "' must declare at least one payload type");
+            invalid = true;
+            continue;
+        }
+        for (const auto& payloadType : variant.payloadTypes) {
+            if (!variant.payloadTypes.empty()) tmpl.hasPayload = true;
+            if (payloadType == Type::Error) {
+                invalid = true;
+            } else if (payloadType == Type::Void || payloadType == Type::Buffer) {
+                reportError(variant.loc, "E0426", "enum variant '" + tmpl.name + "." + variant.name +
+                                                       "' payload field cannot have type '" +
+                                                       typeName(payloadType) + "'");
+                invalid = true;
+            }
+        }
+    }
     const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
+    bool conflict = false;
     if (enums_.contains(key) || enumTemplateIndices_.contains(key)) {
         reportError(tmpl.loc, "E0410", "duplicate enum or type name '" + key + "'");
-        return;
-    }
-    if (structs_.contains(key) || structTemplateIndices_.contains(key) ||
-        functions_.contains(key) || functionTemplateIndices_.contains(key) || isBuiltin(key)) {
+        conflict = true;
+    } else if (structs_.contains(key) || structTemplateIndices_.contains(key) ||
+               functions_.contains(key) || functionTemplateIndices_.contains(key) || isBuiltin(key)) {
         reportError(tmpl.loc, "E0410", "enum '" + tmpl.name +
                                            "' conflicts with a struct, function, or builtin '" + key + "'");
+        conflict = true;
+    }
+    if (conflict) {
+        invalidEnumTemplates_.insert(index);
         return;
     }
+    if (invalid) invalidEnumTemplates_.insert(index);
     enumTemplateIndices_.emplace(key, index);
 }
 
@@ -971,6 +1073,25 @@ int Sema::findStructTemplateIndex(const std::string& name, const std::string& na
         const auto it = structTemplateIndices_.find(key);
         if (it == structTemplateIndices_.end()) return -1;
         const StructDef& def = *program_.structTemplates[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != namespaceName) return -1;
+        return it->second;
+    };
+    if (name.find('.') != std::string::npos) return find(name);
+    const int local = find(qualifyName(namespaceName, name));
+    if (local >= 0) return local;
+    for (const auto& ns : usings) {
+        const int found = find(qualifyName(ns, name));
+        if (found >= 0) return found;
+    }
+    return -1;
+}
+
+int Sema::findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
+                                const std::vector<std::string>& usings) const {
+    const auto find = [&](const std::string& key) -> int {
+        const auto it = enumTemplateIndices_.find(key);
+        if (it == enumTemplateIndices_.end()) return -1;
+        const EnumDef& def = *program_.enumTemplates[static_cast<std::size_t>(it->second)];
         if (!def.isPublic && def.namespaceName != namespaceName) return -1;
         return it->second;
     };
@@ -1046,6 +1167,7 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
             cached->second.structId >= 0) {
             const int id = cached->second.structId;
             if (!deferGenericLayout_ && activeStructTemplates_.empty() &&
+                activeEnumTemplates_.empty() &&
                 static_cast<std::size_t>(id) < program_.structs.size()) {
                 ensureLayoutStates();
                 if (structLayoutState_[static_cast<std::size_t>(id)] == 0) {
@@ -1132,7 +1254,7 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         }
     }
     activeStructTemplates_.erase(templateIndex);
-    if (!deferGenericLayout_ && activeStructTemplates_.empty()) {
+    if (!deferGenericLayout_ && activeStructTemplates_.empty() && activeEnumTemplates_.empty()) {
         bool focusOk = true;
         for (std::size_t index = 0; index < program_.structs.size(); ++index) {
             ensureLayoutStates();
@@ -1167,6 +1289,191 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         }
     }
     return id;
+}
+
+int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc) {
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.enumTemplates.size()) {
+        return -1;
+    }
+    if (invalidEnumTemplates_.contains(templateIndex)) return -1;
+    const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(templateIndex)];
+    if (tmpl.typeParams.size() != args.size()) {
+        reportError(loc, "E0502", "generic enum '" + tmpl.name + "' expects " +
+                                      std::to_string(tmpl.typeParams.size()) +
+                                      " type argument(s), got " + std::to_string(args.size()));
+        return -1;
+    }
+    const std::string templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+    const std::string display = genericInstanceDisplayName(tmpl.name, args);
+    const std::string argsKey = genericArgsKey(args, program_);
+    const std::string cacheKey = std::to_string(templateIndex) + "#" + argsKey;
+    const auto cached = enumInstances_.find(cacheKey);
+    if (cached != enumInstances_.end()) {
+        if ((cached->second.state == InstanceState::Complete ||
+             cached->second.state == InstanceState::InProgress) &&
+            cached->second.enumId >= 0) {
+            const int id = cached->second.enumId;
+            if (!deferGenericLayout_ && activeEnumTemplates_.empty() &&
+                activeStructTemplates_.empty() &&
+                static_cast<std::size_t>(id) < program_.enums.size()) {
+                ensureLayoutStates();
+                if (enumLayoutState_[static_cast<std::size_t>(id)] == 0) {
+                    const std::string saved = instantiationContext_;
+                    instantiationContext_ =
+                        saved.empty() ? display : saved + " -> " + display;
+                    const bool ok = computeEnumLayout(
+                        *program_.enums[static_cast<std::size_t>(id)]);
+                    instantiationContext_ = saved;
+                    if (!ok) {
+                        const auto it = enumInstances_.find(cacheKey);
+                        if (it != enumInstances_.end()) {
+                            it->second.state = InstanceState::Failed;
+                        }
+                        return -1;
+                    }
+                }
+            }
+            return id;
+        }
+        if (cached->second.state == InstanceState::InProgress) {
+            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                          "' with type arguments '" + display + "'");
+        }
+        return -1;
+    }
+    const auto activeIt = activeEnumTemplates_.find(templateIndex);
+    if (activeIt != activeEnumTemplates_.end()) {
+        reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                      "' with different type arguments");
+        return -1;
+    }
+
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < tmpl.typeParams.size(); ++i) {
+        bindings[tmpl.typeParams[i].name] = args[i];
+    }
+    auto clone = cloneEnumTemplateForInstance(tmpl, bindings, templateIndex, args);
+    const int id = static_cast<int>(program_.enums.size());
+    clone->id = id;
+    EnumDef* clonePtr = clone.get();
+    program_.enums.push_back(std::move(clone));
+    ensureLayoutStates();
+    enumInstances_[cacheKey] = EnumInstance{InstanceState::InProgress, id};
+    activeEnumTemplates_[templateIndex] = argsKey;
+
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
+    bool payloadOk = true;
+    clonePtr->hasPayload = false;
+    for (const auto& variant : clonePtr->variants) {
+        if (!variant.payloadTypes.empty()) {
+            clonePtr->hasPayload = true;
+            break;
+        }
+    }
+    for (auto& variant : clonePtr->variants) {
+        if (variant.hasPayloadList && variant.payloadTypes.empty()) {
+            reportError(variant.loc, "E0426", "payload variant '" + clonePtr->name + "." + variant.name +
+                                                   "' must declare at least one payload type");
+            payloadOk = false;
+            continue;
+        }
+        for (auto& payloadType : variant.payloadTypes) {
+            payloadType = resolveType(payloadType, clonePtr->namespaceName, clonePtr->usings,
+                                      variant.loc);
+            if (payloadType == Type::Error) {
+                payloadOk = false;
+                continue;
+            }
+            if (payloadType == Type::Void || payloadType == Type::Buffer) {
+                reportError(variant.loc, "E0426", "enum variant '" + clonePtr->name + "." + variant.name +
+                                                       "' payload field cannot have type '" +
+                                                       typeName(payloadType) + "'");
+                payloadOk = false;
+            } else if (!payloadType.isAggregate() && !payloadType.isEnum() &&
+                       !(isNumeric(payloadType) || payloadType == Type::Bool ||
+                         payloadType == Type::Str)) {
+                reportError(variant.loc, "E0426", "enum variant '" + clonePtr->name + "." + variant.name +
+                                                       "' has disallowed payload type '" +
+                                                       typeName(payloadType) + "'");
+                payloadOk = false;
+            }
+        }
+    }
+    instantiationContext_ = savedContext;
+    if (!payloadOk) {
+        const auto it = enumInstances_.find(cacheKey);
+        if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
+        ensureLayoutStates();
+        if (id >= 0 && static_cast<std::size_t>(id) < enumLayoutState_.size()) {
+            enumLayoutState_[static_cast<std::size_t>(id)] = 3;
+        }
+        activeEnumTemplates_.erase(templateIndex);
+        return -1;
+    }
+    {
+        const auto it = enumInstances_.find(cacheKey);
+        if (it != enumInstances_.end()) {
+            it->second.enumId = id;
+            it->second.state = InstanceState::Complete;
+        }
+    }
+    activeEnumTemplates_.erase(templateIndex);
+    if (!deferGenericLayout_ && activeEnumTemplates_.empty() && activeStructTemplates_.empty()) {
+        bool focusOk = true;
+        ensureLayoutStates();
+        for (std::size_t index = 0; index < program_.enums.size(); ++index) {
+            ensureLayoutStates();
+            EnumDef& candidate = *program_.enums[index];
+            if (candidate.templateOrigin < 0 || candidate.id < 0 ||
+                static_cast<std::size_t>(candidate.id) >= enumLayoutState_.size() ||
+                enumLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
+                continue;
+            }
+            const std::string saved = instantiationContext_;
+            if (candidate.templateOrigin < static_cast<int>(program_.enumTemplates.size())) {
+                const EnumDef& candidateTmpl =
+                    *program_.enumTemplates[static_cast<std::size_t>(candidate.templateOrigin)];
+                const std::string candidateDisplay =
+                    genericInstanceDisplayName(candidateTmpl.name, candidate.typeArgs);
+                instantiationContext_ =
+                    saved.empty() ? candidateDisplay : saved + " -> " + candidateDisplay;
+            } else {
+                instantiationContext_ = saved;
+            }
+            const bool ok = computeEnumLayout(candidate);
+            instantiationContext_ = saved;
+            if (!ok && candidate.id == id) focusOk = false;
+        }
+        if (!focusOk) {
+            const auto it = enumInstances_.find(cacheKey);
+            if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
+            return -1;
+        }
+    }
+    return id;
+}
+
+int Sema::instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc) {
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.enumTemplates.size()) {
+        return -1;
+    }
+    const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(templateIndex)];
+    if (rawArgs.size() != tmpl.typeParams.size()) {
+        reportError(loc, "E0502", "generic enum '" + tmpl.name + "' expects " +
+                                      std::to_string(tmpl.typeParams.size()) +
+                                      " type argument(s), got " + std::to_string(rawArgs.size()));
+        return -1;
+    }
+    if (!currentFunction_) return -1;
+    std::vector<Type> args;
+    if (!resolveConcreteTypeArgs(rawArgs, tmpl.name, "enum", currentFunction_->namespaceName,
+                                 currentFunction_->usings, loc, args)) {
+        return -1;
+    }
+    return instantiateEnumTemplate(templateIndex, args, loc);
 }
 
 int Sema::instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc) {
@@ -1405,36 +1712,59 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
     }
     if (!typeContainsTypeParam(pattern)) return true;
     if (pattern.kind == Type::Kind::Struct) {
-        if (actual.kind != Type::Kind::Struct || actual.structId < 0 ||
-            static_cast<std::size_t>(actual.structId) >= program_.structs.size()) {
-            if (!conflict) {
-                reportError(loc, "E0505",
-                            "cannot infer type parameters from argument of type '" +
-                                typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+        if (actual.kind == Type::Kind::Struct && actual.structId >= 0 &&
+            static_cast<std::size_t>(actual.structId) < program_.structs.size()) {
+            const int templateIndex = findStructTemplateIndex(pattern.name, namespaceName, usings);
+            const StructDef& actualDef = *program_.structs[static_cast<std::size_t>(actual.structId)];
+            if (templateIndex < 0 || actualDef.templateOrigin != templateIndex ||
+                actualDef.typeArgs.size() != pattern.typeArgs.size()) {
+                if (!conflict) {
+                    reportError(loc, "E0505",
+                                "cannot infer type parameters from argument of type '" +
+                                    typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+                }
+                conflict = true;
+                return false;
             }
-            conflict = true;
-            return false;
-        }
-        const int templateIndex = findStructTemplateIndex(pattern.name, namespaceName, usings);
-        const StructDef& actualDef = *program_.structs[static_cast<std::size_t>(actual.structId)];
-        if (templateIndex < 0 || actualDef.templateOrigin != templateIndex ||
-            actualDef.typeArgs.size() != pattern.typeArgs.size()) {
-            if (!conflict) {
-                reportError(loc, "E0505",
-                            "cannot infer type parameters from argument of type '" +
-                                typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+            bool ok = true;
+            for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
+                if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
+                                         usings, loc, bindings, conflict)) {
+                    ok = false;
+                }
             }
-            conflict = true;
-            return false;
+            return ok;
         }
-        bool ok = true;
-        for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
-            if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
-                                     usings, loc, bindings, conflict)) {
-                ok = false;
+        if (actual.isEnum() && actual.enumId >= 0 &&
+            static_cast<std::size_t>(actual.enumId) < program_.enums.size()) {
+            const int templateIndex = findEnumTemplateIndex(pattern.name, namespaceName, usings);
+            const EnumDef& actualDef = *program_.enums[static_cast<std::size_t>(actual.enumId)];
+            if (templateIndex < 0 || actualDef.templateOrigin != templateIndex ||
+                actualDef.typeArgs.size() != pattern.typeArgs.size()) {
+                if (!conflict) {
+                    reportError(loc, "E0505",
+                                "cannot infer type parameters from argument of type '" +
+                                    typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+                }
+                conflict = true;
+                return false;
             }
+            bool ok = true;
+            for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
+                if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
+                                         usings, loc, bindings, conflict)) {
+                    ok = false;
+                }
+            }
+            return ok;
         }
-        return ok;
+        if (!conflict) {
+            reportError(loc, "E0505",
+                        "cannot infer type parameters from argument of type '" +
+                            typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+        }
+        conflict = true;
+        return false;
     }
     if (!conflict) {
         reportError(loc, "E0505",
@@ -1448,6 +1778,7 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
                                       const std::vector<std::string>& usings) const {
     EnumLookup result;
     int found = -1;
+    int foundTemplate = -1;
     bool privateFound = false;
     bool ambiguous = false;
     bool sawEnum = false;
@@ -1480,13 +1811,22 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
         }
         return isBuiltin(key);
     };
-    const auto hasVisibleCandidate = [&](const std::string& key) {
+    const auto visibleEnum = [&](const std::string& key) {
         const auto eit = enums_.find(key);
         if (eit != enums_.end()) {
             const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
             if (def.isPublic || def.namespaceName == namespaceName) return true;
         }
-        return visibleStruct(key) || visibleFunction(key);
+        const auto etit = enumTemplateIndices_.find(key);
+        if (etit != enumTemplateIndices_.end()) {
+            const EnumDef& def =
+                *program_.enumTemplates[static_cast<std::size_t>(etit->second)];
+            if (def.isPublic || def.namespaceName == namespaceName) return true;
+        }
+        return false;
+    };
+    const auto hasVisibleCandidate = [&](const std::string& key) {
+        return visibleEnum(key) || visibleStruct(key) || visibleFunction(key);
     };
     const auto consider = [&](const std::string& key) {
         bool keyEnum = false;
@@ -1497,8 +1837,26 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
                 privateFound = true;
             } else {
                 keyEnum = true;
-                if (found >= 0 && found != eit->second) ambiguous = true;
+                if ((found >= 0 && found != eit->second) ||
+                    (foundTemplate >= 0 && foundTemplate != eit->second)) {
+                    ambiguous = true;
+                }
                 found = eit->second;
+                sawEnum = true;
+            }
+        }
+        const auto etit = enumTemplateIndices_.find(key);
+        if (etit != enumTemplateIndices_.end()) {
+            const EnumDef& def =
+                *program_.enumTemplates[static_cast<std::size_t>(etit->second)];
+            if (!def.isPublic && def.namespaceName != namespaceName) {
+                privateFound = true;
+            } else {
+                keyEnum = true;
+                if (found >= 0 || (foundTemplate >= 0 && foundTemplate != etit->second)) {
+                    ambiguous = true;
+                }
+                foundTemplate = etit->second;
                 sawEnum = true;
             }
         }
@@ -1525,6 +1883,9 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
     } else if (found >= 0) {
         result.status = EnumLookup::Status::Found;
         result.enumId = found;
+    } else if (foundTemplate >= 0) {
+        result.status = EnumLookup::Status::TemplateFound;
+        result.templateId = foundTemplate;
     } else if (privateFound) {
         result.status = EnumLookup::Status::Private;
     }
@@ -1583,6 +1944,23 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
             result.status = EnumValueLookup::Status::UnknownVariant;
             return result;
         }
+        if (el.status == EnumLookup::Status::TemplateFound) {
+            const EnumDef& tmpl =
+                *program_.enumTemplates[static_cast<std::size_t>(el.templateId)];
+            result.enumName = tmpl.name;
+            result.variantName = last;
+            result.templateId = el.templateId;
+            for (std::size_t i = 0; i < tmpl.variants.size(); ++i) {
+                if (tmpl.variants[i].name == last) {
+                    result.status = EnumValueLookup::Status::TemplateFound;
+                    result.variant = static_cast<int>(i);
+                    result.discriminant = tmpl.variants[i].value;
+                    return result;
+                }
+            }
+            result.status = EnumValueLookup::Status::TemplateUnknownVariant;
+            return result;
+        }
         if (el.status == EnumLookup::Status::Private) {
             result.status = EnumValueLookup::Status::Private;
             result.enumName = prefix;
@@ -1598,6 +1976,10 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
             result.status = EnumValueLookup::Status::EnumType;
             result.enumId = whole.enumId;
             result.enumName = program_.enums[static_cast<std::size_t>(whole.enumId)]->name;
+        } else if (whole.status == EnumLookup::Status::TemplateFound) {
+            result.status = EnumValueLookup::Status::EnumType;
+            result.templateId = whole.templateId;
+            result.enumName = program_.enumTemplates[static_cast<std::size_t>(whole.templateId)]->name;
         } else if (whole.status == EnumLookup::Status::Private) {
             result.status = EnumValueLookup::Status::Private;
             result.enumName = path;
@@ -1612,6 +1994,10 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
         result.status = EnumValueLookup::Status::EnumType;
         result.enumId = el.enumId;
         result.enumName = program_.enums[static_cast<std::size_t>(el.enumId)]->name;
+    } else if (el.status == EnumLookup::Status::TemplateFound) {
+        result.status = EnumValueLookup::Status::EnumType;
+        result.templateId = el.templateId;
+        result.enumName = program_.enumTemplates[static_cast<std::size_t>(el.templateId)]->name;
     } else if (el.status == EnumLookup::Status::Private) {
         result.status = EnumValueLookup::Status::Private;
         result.enumName = path;
@@ -1641,42 +2027,12 @@ void Sema::applyEnumValue(Expr& expr, int enumId, int variant) const {
     expr.mode = Mode::Value;
     expr.indirect = false;
     expr.take = false;
+    expr.typeArgs.clear();
+    expr.hasExplicitTypeArgs = false;
 }
 
 void Sema::validateEnums() {
-    for (auto& up : program_.enums) {
-        EnumDef& def = *up;
-        if (def.variants.empty()) {
-            reportError(def.loc, "E0414", "enum '" + def.name + "' must declare at least one variant");
-            continue;
-        }
-        std::unordered_map<std::string, int> names;
-        for (const auto& variant : def.variants) {
-            if (!names.emplace(variant.name, 1).second) {
-                reportError(variant.loc, "E0411", "duplicate enum variant '" + variant.name +
-                                                        "' in enum '" + def.name + "'");
-            }
-        }
-        std::unordered_map<std::int32_t, int> discriminants;
-        std::int64_t next = 0;
-        for (auto& variant : def.variants) {
-            if (!variant.hasExplicitValue) {
-                if (next > 0x7FFFFFFFLL) {
-                    reportError(variant.loc, "E0414", "enum variant '" + variant.name +
-                                                            "' overflows the i32 discriminant range");
-                    variant.value = 0x7FFFFFFF;
-                } else {
-                    variant.value = static_cast<std::int32_t>(next);
-                }
-            }
-            next = static_cast<std::int64_t>(variant.value) + 1;
-            if (!discriminants.emplace(variant.value, 1).second) {
-                reportError(variant.loc, "E0414", "duplicate discriminant value " +
-                                                        std::to_string(variant.value) + " in enum '" +
-                                                        def.name + "'");
-            }
-        }
-    }
+    for (auto& up : program_.enums) validateEnumDeclaration(*up);
 }
 
 const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
@@ -2126,6 +2482,161 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     return e.type;
 }
 
+Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
+    auto finishWithError = [&]() {
+        for (auto& arg : e.args) {
+            if (arg) checkExpr(*arg, Type::Error);
+        }
+        return Type::Error;
+    };
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.enumTemplates.size()) {
+        return finishWithError();
+    }
+    const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(templateIndex)];
+    int variantIndex = -1;
+    for (std::size_t i = 0; i < tmpl.variants.size(); ++i) {
+        if (tmpl.variants[i].name == e.name) {
+            variantIndex = static_cast<int>(i);
+            break;
+        }
+    }
+    if (variantIndex < 0) {
+        reportError(e.loc, "E0412", "enum '" + tmpl.name + "' has no variant '" + e.name + "'");
+        return finishWithError();
+    }
+    const EnumVariant& tmplVariant = tmpl.variants[static_cast<std::size_t>(variantIndex)];
+    const Expr* carrier = explicitTypeArgsExpr(e);
+    if (carrier) {
+        const int enumId = instantiateEnumFromExprArgs(templateIndex, carrier->typeArgs, e.loc);
+        if (enumId < 0) return finishWithError();
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+        const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
+        const std::string concreteName = typeName(enumTypeFor(enumId));
+        if (variant.payloadTypes.empty()) {
+            reportError(e.loc, "E0429", "unit variant '" + concreteName + "." + variant.name +
+                                             "' cannot be called with arguments");
+            return finishWithError();
+        }
+        if (e.args.size() != variant.payloadTypes.size()) {
+            reportError(e.loc, "E0429", "variant '" + concreteName + "." + variant.name + "' expects " +
+                                             std::to_string(variant.payloadTypes.size()) +
+                                             " argument(s), got " + std::to_string(e.args.size()));
+        }
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            Expr& arg = *e.args[i];
+            if (arg.mode != Mode::Value) {
+                reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+            }
+            if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
+            else checkExpr(arg, Type::Error);
+        }
+        e.kind = Expr::Kind::EnumConstruct;
+        e.name = variant.name;
+        e.enumId = enumId;
+        e.variant = variantIndex;
+        e.discriminant = variant.value;
+        e.a.reset();
+        e.b.reset();
+        e.c.reset();
+        e.builtin.clear();
+        e.typeArgs.clear();
+        e.hasExplicitTypeArgs = false;
+        e.symbol = -1;
+        e.field = -1;
+        e.mode = Mode::Value;
+        e.indirect = false;
+        e.take = false;
+        e.type = enumTypeFor(enumId);
+        return e.type;
+    }
+
+    if (e.args.size() != tmplVariant.payloadTypes.size()) {
+        reportError(e.loc, "E0429", "variant '" + tmpl.name + "." + tmplVariant.name + "' expects " +
+                                         std::to_string(tmplVariant.payloadTypes.size()) +
+                                         " argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<std::string, Type> bindings;
+    bool conflict = false;
+    bool argError = false;
+    std::vector<char> hadExpected(e.args.size(), 0);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        if (arg.mode != Mode::Value) {
+            reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+        }
+        if (i >= tmplVariant.payloadTypes.size()) {
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            continue;
+        }
+        const Type& pattern = tmplVariant.payloadTypes[i];
+        if (!typeContainsTypeParam(pattern)) {
+            Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings, arg.loc);
+            checkExpr(arg, expected == Type::Error ? Type::Error : expected);
+            hadExpected[i] = 1;
+        } else {
+            checkExpr(arg, Type::Error);
+            if (arg.type != Type::Error) {
+                unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
+                                    arg.loc, bindings, conflict);
+            }
+        }
+        if (arg.type == Type::Error) argError = true;
+    }
+    bool failed = conflict;
+    std::vector<Type> concreteArgs;
+    if (!conflict) {
+        for (const auto& param : tmpl.typeParams) {
+            const auto it = bindings.find(param.name);
+            if (it == bindings.end() || it->second == Type::Error) {
+                if (!argError) {
+                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
+                                                    "'; supply explicit type arguments with '::<...>'");
+                }
+                failed = true;
+                continue;
+            }
+            concreteArgs.push_back(it->second);
+            if (!isValidTypeArgument(it->second)) {
+                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
+                                                "': type '" + typeName(it->second) + "' is not allowed");
+                failed = true;
+            }
+        }
+    }
+    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
+    const int enumId = instantiateEnumTemplate(templateIndex, concreteArgs, e.loc);
+    if (enumId < 0) return Type::Error;
+    const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+    const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
+    for (std::size_t i = 0; i < e.args.size() && i < variant.payloadTypes.size(); ++i) {
+        if (hadExpected[i]) continue;
+        Expr& arg = *e.args[i];
+        if (arg.type == Type::Error || arg.type == variant.payloadTypes[i]) continue;
+        reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(variant.payloadTypes[i]) +
+                                          "', found '" + typeName(arg.type) + "'");
+    }
+    e.kind = Expr::Kind::EnumConstruct;
+    e.name = variant.name;
+    e.enumId = enumId;
+    e.variant = variantIndex;
+    e.discriminant = variant.value;
+    e.a.reset();
+    e.b.reset();
+    e.c.reset();
+    e.builtin.clear();
+    e.typeArgs.clear();
+    e.hasExplicitTypeArgs = false;
+    e.symbol = -1;
+    e.field = -1;
+    e.mode = Mode::Value;
+    e.indirect = false;
+    e.take = false;
+    e.type = enumTypeFor(enumId);
+    return e.type;
+}
+
 Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
     const CallLookup lookup = lookupCall(e.name, caller);
@@ -2136,8 +2647,8 @@ Type Sema::checkCall(Expr& e) {
     }
     if (lookup.enumTemplateId >= 0) {
         const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(lookup.enumTemplateId)];
-        reportError(e.loc, "E0509", "generic enum '" + tmpl.name +
-                                        "' is not supported until G2 payload enums land");
+        reportError(e.loc, "E0416", "enum type '" + tmpl.name +
+                                        "' cannot be called as a constructor");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
@@ -2165,7 +2676,8 @@ Type Sema::checkCall(Expr& e) {
     }
     if (lookup.target.empty()) {
         const EnumLookup el = lookupEnumName(e.name, caller.namespaceName, caller.usings);
-        if (el.status == EnumLookup::Status::Found) {
+        if (el.status == EnumLookup::Status::Found ||
+            el.status == EnumLookup::Status::TemplateFound) {
             reportError(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
             for (auto& arg : e.args) checkExpr(*arg, Type::Error);
             return Type::Error;
@@ -2366,6 +2878,9 @@ Type Sema::checkMethodCall(Expr& e) {
                 e.type = result;
                 return result;
             }
+            if (enumReceiver.status == EnumLookup::Status::TemplateFound) {
+                return checkGenericEnumVariantCall(e, enumReceiver.templateId);
+            }
             if (enumReceiver.status == EnumLookup::Status::Private) {
                 reportError(e.loc, "E0413", "enum '" + receiverPath + "' is private");
                 return Type::Error;
@@ -2390,7 +2905,8 @@ Type Sema::checkMethodCall(Expr& e) {
                 return Type::Error;
             }
             const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
-            if (receiverValue.status == EnumValueLookup::Status::Found) {
+            if (receiverValue.status == EnumValueLookup::Status::Found ||
+                receiverValue.status == EnumValueLookup::Status::TemplateFound) {
                 reportError(e.loc, "E0412", "enum '" + receiverValue.enumName +
                                                  "' has no member '" + e.name + "'");
                 return Type::Error;
@@ -2606,6 +3122,73 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                         }
                         break;
                     }
+                    case EnumValueLookup::Status::TemplateFound: {
+                        const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(enumPath.templateId)];
+                        if (!currentFunction_) {
+                            actual = Type::Error;
+                            break;
+                        }
+                        const Expr* carrier = explicitTypeArgsExpr(e);
+                        if (!carrier) {
+                            for (const auto& param : tmpl.typeParams) {
+                                reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
+                                                                "'; supply explicit type arguments with '::<...>'");
+                            }
+                            actual = Type::Error;
+                            break;
+                        }
+                        const int enumId = instantiateEnumFromExprArgs(enumPath.templateId,
+                                                                       carrier->typeArgs, e.loc);
+                        if (enumId < 0) {
+                            actual = Type::Error;
+                            break;
+                        }
+                        const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+                        const int variantIndex = enumPath.variant;
+                        if (variantIndex < 0 ||
+                            static_cast<std::size_t>(variantIndex) >= def.variants.size()) {
+                            actual = Type::Error;
+                            break;
+                        }
+                        const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
+                        if (!variant.payloadTypes.empty()) {
+                            reportError(e.loc, "E0429", "payload variant '" +
+                                                             typeName(enumTypeFor(enumId)) + "." +
+                                                             variant.name + "' requires arguments");
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (def.hasPayload) {
+                            e.kind = Expr::Kind::EnumConstruct;
+                            e.name = variant.name;
+                            e.enumId = enumId;
+                            e.variant = variantIndex;
+                            e.discriminant = variant.value;
+                            e.builtin.clear();
+                            e.a.reset();
+                            e.b.reset();
+                            e.c.reset();
+                            e.args.clear();
+                            e.typeArgs.clear();
+                            e.hasExplicitTypeArgs = false;
+                            e.symbol = -1;
+                            e.field = -1;
+                            e.mode = Mode::Value;
+                            e.indirect = false;
+                            e.take = false;
+                            e.type = enumTypeFor(enumId);
+                            actual = e.type;
+                        } else {
+                            applyEnumValue(e, enumId, variantIndex);
+                            actual = e.type;
+                        }
+                        break;
+                    }
+                    case EnumValueLookup::Status::TemplateUnknownVariant:
+                        reportError(e.loc, "E0412", "enum '" + enumPath.enumName +
+                                                         "' has no variant '" + enumPath.variantName + "'");
+                        actual = Type::Error;
+                        break;
                     case EnumValueLookup::Status::UnknownVariant:
                         reportError(e.loc, "E0412", "enum '" + enumPath.enumName +
                                                          "' has no variant '" + enumPath.variantName + "'");
@@ -2710,6 +3293,10 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                         if (e.hasExplicitTypeArgs) {
                             reportError(e.loc, "E0502", "enum '" + e.name + "' does not take type arguments");
                         }
+                        reportError(e.loc, "E0416", "enum type '" + e.name + "' is not a value");
+                        break;
+                    }
+                    if (enumName.status == EnumLookup::Status::TemplateFound) {
                         reportError(e.loc, "E0416", "enum type '" + e.name + "' is not a value");
                         break;
                     }
@@ -2945,85 +3532,155 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
             continue;
         }
         if (!def || !currentFunction_) continue;
-        const EnumValueLookup value = lookupEnumPath(pattern.path, currentFunction_->namespaceName,
-                                                     currentFunction_->usings);
-        switch (value.status) {
-            case EnumValueLookup::Status::Found: {
-                if (value.enumId != scrutineeType.enumId) {
+        int resolvedVariant = -1;
+        if (def->templateOrigin >= 0) {
+            const std::size_t dot = pattern.path.rfind('.');
+            if (dot == std::string::npos) {
+                reportError(pattern.loc, "E0421",
+                            "match pattern must be a variant constant of enum '" +
+                                typeName(scrutineeType) + "'");
+                continue;
+            }
+            const std::string prefix = pattern.path.substr(0, dot);
+            const std::string last = pattern.path.substr(dot + 1);
+            const EnumLookup el = lookupEnumName(prefix, currentFunction_->namespaceName,
+                                                 currentFunction_->usings);
+            if (el.status == EnumLookup::Status::TemplateFound) {
+                if (el.templateId != def->templateOrigin) {
                     reportError(pattern.loc, "E0421",
-                                 "match pattern is not a variant of enum '" + def->name + "'");
+                                "match pattern is not a variant of enum '" +
+                                    typeName(scrutineeType) + "'");
+                    continue;
+                }
+                int variantIndex = -1;
+                for (std::size_t i = 0; i < def->variants.size(); ++i) {
+                    if (def->variants[i].name == last) {
+                        variantIndex = static_cast<int>(i);
+                        break;
+                    }
+                }
+                if (variantIndex < 0) {
+                    reportError(pattern.loc, "E0412", "enum '" + def->name +
+                                                             "' has no variant '" + last + "'");
+                    reportError(pattern.loc, "E0421",
+                                "match pattern must be a variant constant of enum '" +
+                                    typeName(scrutineeType) + "'");
+                    continue;
+                }
+                pattern.enumId = scrutineeType.enumId;
+                pattern.variant = variantIndex;
+                pattern.discriminant = def->variants[static_cast<std::size_t>(variantIndex)].value;
+                if (!seenElse) {
+                    if (covered[static_cast<std::size_t>(variantIndex)]) {
+                        reportError(pattern.loc, "E0422",
+                                     "duplicate match pattern variant '" + last + "'");
+                    }
+                    covered[static_cast<std::size_t>(variantIndex)] = 1;
+                }
+                resolvedVariant = variantIndex;
+            } else if (el.status == EnumLookup::Status::Found) {
+                reportError(pattern.loc, "E0421",
+                            "match pattern is not a variant of enum '" +
+                                typeName(scrutineeType) + "'");
+                continue;
+            } else if (el.status == EnumLookup::Status::Private) {
+                reportError(pattern.loc, "E0413", "enum '" + prefix + "' is private");
+                continue;
+            } else if (el.status == EnumLookup::Status::Ambiguous) {
+                reportError(pattern.loc, "E0332", "ambiguous enum type '" + prefix + "'");
+                continue;
+            } else {
+                reportError(pattern.loc, "E0421",
+                            "match pattern must be a variant constant of enum '" +
+                                typeName(scrutineeType) + "'");
+                continue;
+            }
+        } else {
+            const EnumValueLookup value = lookupEnumPath(pattern.path,
+                                                         currentFunction_->namespaceName,
+                                                         currentFunction_->usings);
+            switch (value.status) {
+                case EnumValueLookup::Status::Found: {
+                    if (value.enumId != scrutineeType.enumId) {
+                        reportError(pattern.loc, "E0421",
+                                     "match pattern is not a variant of enum '" + def->name + "'");
+                        break;
+                    }
+                    pattern.enumId = value.enumId;
+                    pattern.variant = value.variant;
+                    pattern.discriminant = value.discriminant;
+                    if (!seenElse) {
+                        if (covered[static_cast<std::size_t>(value.variant)]) {
+                            reportError(pattern.loc, "E0422",
+                                         "duplicate match pattern variant '" + value.variantName + "'");
+                        }
+                        covered[static_cast<std::size_t>(value.variant)] = 1;
+                    }
+                    resolvedVariant = value.variant;
                     break;
                 }
-                pattern.enumId = value.enumId;
-                pattern.variant = value.variant;
-                pattern.discriminant = value.discriminant;
-                if (!seenElse) {
-                    if (covered[static_cast<std::size_t>(value.variant)]) {
-                        reportError(pattern.loc, "E0422",
-                                     "duplicate match pattern variant '" + value.variantName + "'");
-                    }
-                    covered[static_cast<std::size_t>(value.variant)] = 1;
-                }
-                const EnumVariant& variant = def->variants[static_cast<std::size_t>(value.variant)];
-                const bool payloadVariant = !variant.payloadTypes.empty();
-                if (payloadVariant) {
-                    if (!pattern.hasBindingList) {
-                        reportError(pattern.loc, "E0429",
-                                     "payload variant '" + def->name + "." + variant.name +
-                                         "' requires " + std::to_string(variant.payloadTypes.size()) +
-                                         " binding(s)");
-                    } else if (pattern.bindings.size() != variant.payloadTypes.size()) {
-                        reportError(pattern.loc, "E0429",
-                                     "variant '" + def->name + "." + variant.name + "' expects " +
-                                         std::to_string(variant.payloadTypes.size()) + " binding(s), got " +
-                                         std::to_string(pattern.bindings.size()));
-                    }
-                } else if (pattern.hasBindingList) {
-                    reportError(pattern.loc, "E0429",
-                                 "unit variant '" + def->name + "." + variant.name +
-                                     "' cannot have binding patterns");
-                }
-                std::unordered_map<std::string, int> bindingNames;
-                for (std::size_t i = 0; i < pattern.bindings.size(); ++i) {
-                    PatternBinding& binding = pattern.bindings[i];
-                    if (binding.name.empty() || binding.name == "_") {
-                        reportError(binding.loc, "E0431", "unsupported match pattern binding");
-                    } else if (!bindingNames.emplace(binding.name, 1).second) {
-                        reportError(binding.loc, "E0430",
-                                     "duplicate binding '" + binding.name + "' in match pattern");
-                    }
-                    Type bindingType = Type::Error;
-                    if (payloadVariant && i < variant.payloadTypes.size()) {
-                        bindingType = variant.payloadTypes[i];
-                    }
-                    binding.type = bindingType;
-                    const int slots = valueSlots(bindingType);
-                    const int slot = currentLocalCount_;
-                    currentLocalCount_ += slots;
-                    binding.slot = slot;
-                    if (!binding.name.empty() && binding.name != "_") {
-                        scopes_.back()[binding.name] = LocalInfo{bindingType, false, slot, Mode::Value};
-                    }
-                }
-                break;
+                case EnumValueLookup::Status::TemplateFound:
+                case EnumValueLookup::Status::TemplateUnknownVariant:
+                case EnumValueLookup::Status::UnknownVariant:
+                    reportError(pattern.loc, "E0412", "enum '" + value.enumName +
+                                                             "' has no variant '" + value.variantName + "'");
+                    reportError(pattern.loc, "E0421",
+                                "match pattern must be a variant constant of enum '" + def->name + "'");
+                    break;
+                case EnumValueLookup::Status::Private:
+                    reportError(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
+                    break;
+                case EnumValueLookup::Status::Ambiguous:
+                    reportError(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
+                    break;
+                case EnumValueLookup::Status::EnumType:
+                case EnumValueLookup::Status::NotEnumPath:
+                    reportError(pattern.loc, "E0421",
+                                 "match pattern must be a variant constant of enum '" + def->name + "'");
+                    break;
             }
-            case EnumValueLookup::Status::UnknownVariant:
-                reportError(pattern.loc, "E0412", "enum '" + value.enumName +
-                                                         "' has no variant '" + value.variantName + "'");
-                reportError(pattern.loc, "E0421",
-                             "match pattern must be a variant constant of enum '" + def->name + "'");
-                break;
-            case EnumValueLookup::Status::Private:
-                reportError(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
-                break;
-            case EnumValueLookup::Status::Ambiguous:
-                reportError(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
-                break;
-            case EnumValueLookup::Status::EnumType:
-            case EnumValueLookup::Status::NotEnumPath:
-                reportError(pattern.loc, "E0421",
-                             "match pattern must be a variant constant of enum '" + def->name + "'");
-                break;
+            if (resolvedVariant < 0) continue;
+        }
+        const EnumVariant& variant = def->variants[static_cast<std::size_t>(resolvedVariant)];
+        const bool payloadVariant = !variant.payloadTypes.empty();
+        if (payloadVariant) {
+            if (!pattern.hasBindingList) {
+                reportError(pattern.loc, "E0429",
+                             "payload variant '" + def->name + "." + variant.name +
+                                 "' requires " + std::to_string(variant.payloadTypes.size()) +
+                                 " binding(s)");
+            } else if (pattern.bindings.size() != variant.payloadTypes.size()) {
+                reportError(pattern.loc, "E0429",
+                             "variant '" + def->name + "." + variant.name + "' expects " +
+                                 std::to_string(variant.payloadTypes.size()) + " binding(s), got " +
+                                 std::to_string(pattern.bindings.size()));
+            }
+        } else if (pattern.hasBindingList) {
+            reportError(pattern.loc, "E0429",
+                         "unit variant '" + def->name + "." + variant.name +
+                             "' cannot have binding patterns");
+        }
+        std::unordered_map<std::string, int> bindingNames;
+        for (std::size_t i = 0; i < pattern.bindings.size(); ++i) {
+            PatternBinding& binding = pattern.bindings[i];
+            if (binding.name.empty() || binding.name == "_") {
+                reportError(binding.loc, "E0431", "unsupported match pattern binding");
+            } else if (!bindingNames.emplace(binding.name, 1).second) {
+                reportError(binding.loc, "E0430",
+                             "duplicate binding '" + binding.name + "' in match pattern");
+            }
+            Type bindingType = Type::Error;
+            if (payloadVariant && i < variant.payloadTypes.size()) {
+                bindingType = variant.payloadTypes[i];
+            }
+            binding.type = bindingType;
+            const int slots = valueSlots(bindingType);
+            const int slot = currentLocalCount_;
+            currentLocalCount_ += slots;
+            binding.slot = slot;
+            if (!binding.name.empty() && binding.name != "_") {
+                scopes_.back()[binding.name] = LocalInfo{bindingType, false, slot, Mode::Value};
+            }
         }
     }
 }
@@ -3413,11 +4070,14 @@ bool Sema::analyze() {
     functionTemplateIndices_.clear();
     structTemplateMethods_.clear();
     invalidStructTemplates_.clear();
+    invalidEnumTemplates_.clear();
     invalidFunctionTemplates_.clear();
     structInstances_.clear();
+    enumInstances_.clear();
     functionInstances_.clear();
     methodInstances_.clear();
     activeStructTemplates_.clear();
+    activeEnumTemplates_.clear();
     currentChain_.clear();
     pendingChecks_.clear();
     deferGenericLayout_ = false;

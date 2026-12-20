@@ -32,5 +32,8 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
     int ownerId);
+std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
+    const EnumDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs);
 
 } // namespace nife

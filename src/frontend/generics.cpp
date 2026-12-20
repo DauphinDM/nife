@@ -249,6 +249,43 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
     return out;
 }
 
+std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
+    const EnumDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs) {
+    auto out = std::make_unique<EnumDef>();
+    out->name = tmpl.name;
+    out->namespaceName = tmpl.namespaceName;
+    out->usings = tmpl.usings;
+    out->isPublic = tmpl.isPublic;
+    out->loc = tmpl.loc;
+    out->variants.reserve(tmpl.variants.size());
+    for (const auto& variant : tmpl.variants) {
+        EnumVariant copy;
+        copy.name = variant.name;
+        copy.value = variant.value;
+        copy.hasExplicitValue = variant.hasExplicitValue;
+        copy.loc = variant.loc;
+        copy.payloadTypes.reserve(variant.payloadTypes.size());
+        for (const auto& payloadType : variant.payloadTypes) {
+            copy.payloadTypes.push_back(substituteTypeParams(payloadType, bindings));
+        }
+        copy.payloadOffsets.clear();
+        copy.hasPayloadList = variant.hasPayloadList;
+        out->variants.push_back(std::move(copy));
+    }
+    out->id = -1;
+    out->hasPayload = false;
+    out->size = 0;
+    out->align = 1;
+    out->payloadOffset = 0;
+    out->payloadAlign = 1;
+    out->payloadSize = 0;
+    out->typeParams.clear();
+    out->templateOrigin = templateOrigin;
+    out->typeArgs = concreteArgs;
+    return out;
+}
+
 std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
