@@ -488,11 +488,15 @@ void releaseSharedMapping(gpointer data) {
     delete static_cast<std::shared_ptr<PackMapping> *>(data);
 }
 
-SoupMessageHeaders *createResponseHeaders(std::size_t length) {
+SoupMessageHeaders *createResponseHeaders(std::size_t length,
+                                          const char *contentType) {
     SoupMessageHeaders *headers =
         soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
     if (headers == nullptr) {
         return nullptr;
+    }
+    if (contentType != nullptr) {
+        soup_message_headers_replace(headers, "Content-Type", contentType);
     }
     soup_message_headers_replace(headers, "Content-Security-Policy",
                                  kContentSecurityPolicy);
@@ -520,7 +524,8 @@ void finishSchemeError(WebKitURISchemeRequest *request, guint status,
                 response, status, reason != nullptr ? reason : "Error");
             webkit_uri_scheme_response_set_content_type(
                 response, "text/plain; charset=utf-8");
-            SoupMessageHeaders *headers = createResponseHeaders(0);
+            SoupMessageHeaders *headers = createResponseHeaders(
+                0, "text/plain; charset=utf-8");
             if (headers != nullptr) {
                 /* set_http_headers takes ownership of headers. */
                 webkit_uri_scheme_response_set_http_headers(response, headers);
@@ -605,9 +610,10 @@ void onSchemeRequest(WebKitURISchemeRequest *request, gpointer user_data) {
         }
         g_object_unref(stream);
         webkit_uri_scheme_response_set_status(response, 200, "OK");
-        webkit_uri_scheme_response_set_content_type(
-            response, nifeweb::mimeType(entry->mime));
-        SoupMessageHeaders *headers = createResponseHeaders(bytes.size());
+        const char *contentType = nifeweb::mimeType(entry->mime);
+        webkit_uri_scheme_response_set_content_type(response, contentType);
+        SoupMessageHeaders *headers =
+            createResponseHeaders(bytes.size(), contentType);
         if (headers == nullptr) {
             g_object_unref(response);
             reject(500, "Internal Server Error");
