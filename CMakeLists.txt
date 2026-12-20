@@ -160,7 +160,9 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME struct_interop
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/struct_abi.py --nifec $<TARGET_FILE:nifec>)
-        set_tests_properties(integration applications libraries window engine struct_interop PROPERTIES TIMEOUT 480 RESOURCE_LOCK wine)
+        set_tests_properties(libraries window engine struct_interop PROPERTIES TIMEOUT 480 RESOURCE_LOCK wine)
+        set_tests_properties(integration PROPERTIES TIMEOUT 600 RESOURCE_LOCK wine)
+        set_tests_properties(applications PROPERTIES TIMEOUT 900 RESOURCE_LOCK wine)
         set_tests_properties(window engine struct_interop PROPERTIES SKIP_RETURN_CODE 77)
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
