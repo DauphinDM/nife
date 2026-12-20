@@ -1,0 +1,4 @@
+// expect-error: E0507
+namespace Bad;
+export public T Id<T>(T x) => x;
+public i32 Main() => 0;

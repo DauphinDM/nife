@@ -1,0 +1,6 @@
+// expect-error: E0505
+namespace Bad;
+public T First<T>(T a, T b) => a;
+public i32 Main() {
+    return First(1, 2 as i64);
+}

@@ -1,0 +1,9 @@
+// expect-error: E0506
+namespace Bad;
+public struct Tag<V> { public i32 X; }
+public struct A<U> { public B<U> Bv; public U Value; }
+public struct B<U> { public A<U> Av; public U Value; }
+public i32 Main() {
+    Tag<A<i32>> t = Tag::<A<i32>>(1);
+    return t.X;
+}

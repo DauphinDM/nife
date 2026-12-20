@@ -1,0 +1,4 @@
+// expect-error: E0501
+namespace Bad;
+public struct Box<T,> { public T Value; }
+public i32 Main() => 0;

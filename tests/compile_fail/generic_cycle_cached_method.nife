@@ -1,0 +1,16 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> {
+    public T Value;
+    public i32 Recurse() {
+        Box<i32> fixed = Box::<i32>(0);
+        return fixed.Recurse();
+    }
+}
+public i32 Main() {
+    Box<i32> a = Box::<i32>(1);
+    Box<i64> b = Box::<i64>(2 as i64);
+    i32 x = a.Recurse();
+    i32 y = b.Recurse();
+    return x + y;
+}

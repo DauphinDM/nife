@@ -1,0 +1,9 @@
+// expect-error: E0311
+namespace Bad;
+public struct Point { public i32 X; }
+public T AddOne<T>(T x) => x + 1;
+public i32 Main() {
+    Point p = Point(1);
+    Point y = AddOne::<Point>(p);
+    return y.X;
+}

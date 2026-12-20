@@ -1,0 +1,63 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Inner<U> {
+    public U Value;
+    public U Get() => Value;
+    public mut void Set(U v) { Value = v; }
+}
+public struct Box<T> {
+    public T Value;
+    public Inner<i32> Metadata;
+    public T Get() => Value;
+    public T GetImplicit() => Value;
+    public mut void Set(T v) { Value = v; }
+    public mut void SetImplicit(T v) { Value = v; }
+    public i32 Meta() => Metadata.Get();
+    public i32 MetaImplicit() => Metadata.Get();
+    public mut void BumpMeta(i32 d) { Metadata.Set(d); }
+    public Box<T> Copy() => this;
+    public mut void Replace(Box<T> o) { this = o; }
+    public T Twice() { Box<T> c = this.Copy(); return c.Value; }
+    public i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    public T Rec(T x) => x;
+}
+public struct Outer<T> {
+    public Box<T> B;
+    public T Read() => B.Get();
+    public mut void Put(T v) { B.Set(v); }
+    public T ReadImplicit() => B.Get();
+}
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+    public Pair<B, A> Swapped() => Pair::<B, A>(Second, First);
+    public A FirstRec() => First;
+}
+
+public i32 Main() {
+    mut Box<i32> b = Box::<i32>(10, Inner::<i32>(3));
+    if (b.Get() != 10 || b.GetImplicit() != 10) { return 1; }
+    b.Set(11);
+    if (b.Value != 11) { return 2; }
+    b.SetImplicit(12);
+    if (b.Value != 12) { return 3; }
+    if (b.Meta() != 3 || b.MetaImplicit() != 3) { return 4; }
+    b.BumpMeta(9);
+    if (b.Metadata.Value != 9) { return 5; }
+    if (b.Fact(5) != 120) { return 6; }
+    if (b.Twice() != 12 || b.Rec(7) != 7) { return 7; }
+    b.Replace(Box::<i32>(13, Inner::<i32>(4)));
+    if (b.Value != 13 || b.Meta() != 4) { return 8; }
+    Box<i64> c = Box::<i64>(100, Inner::<i32>(5));
+    if (c.Get() != 100 || c.Meta() != 5) { return 9; }
+    mut Outer<str> o = Outer::<str>(Box::<str>("hi", Inner::<i32>(6)));
+    if (o.Read() != "hi" || o.ReadImplicit() != "hi") { return 10; }
+    o.Put("bye");
+    if (o.B.Get() != "bye") { return 11; }
+    Pair<i32, str> p = Pair(3, "x");
+    Pair<str, i32> swapped = p.Swapped();
+    if (swapped.First != "x" || swapped.Second != 3 || p.FirstRec() != 3) { return 12; }
+    return 42;
+}

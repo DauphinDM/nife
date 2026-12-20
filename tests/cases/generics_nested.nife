@@ -1,0 +1,47 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Phantom<U> { public i32 X; }
+public struct Inner<U> { public i64 A; public i64 B; }
+public struct Box<T> { public T Value; }
+public struct Pair<A, B> { public A First; public B Second; }
+public struct Wrap<X, Y> {
+    public Pair<Box<X>, Pair<Y, bool>> Data;
+    public X GetX() => Data.First.Value;
+}
+public struct Holder<T> { public Phantom<Inner<T>> P; }
+public struct Node<T> {
+    public Phantom<Node<T>> P;
+    public T Value;
+}
+private T Get<T>(Box<T> b) => b.Value;
+private T Unbox<T>(Box<T> b) => b.Value;
+private Pair<A, B> Mk<A, B>(A a, B b) => Pair(a, b);
+
+public i32 Main() {
+    Box<Pair<i64, str>> a = Box::<Pair<i64, str>>(Pair::<i64, str>(7, "an"));
+    if (a.Value.First != 7 || a.Value.Second != "an") { return 1; }
+    Pair<Box<i32>, Pair<f64, bool>> b = Pair(Box::<i32>(4), Pair(2.5, true));
+    if (b.First.Value != 4 || b.Second.First != 2.5 || !b.Second.Second) { return 2; }
+    Wrap<u32, i64> w = Wrap::<u32, i64>(
+        Pair::<Box<u32>, Pair<i64, bool>>(Box::<u32>(9 as u32),
+                                          Pair::<i64, bool>(-3 as i64, false)));
+    if (w.GetX() != 9 as u32) { return 3; }
+    Box<Box<i32>> n = Box::<Box<i32>>(Box::<i32>(8));
+    Box<i32> inner = Get(n);
+    if (inner.Value != 8) { return 4; }
+    Pair<Box<Box<i32>>, i32> p = Mk(n, 2);
+    if (p.First.Value.Value != 8 || p.Second != 2) { return 5; }
+    Tests.Box<i32> qualified = Tests.Box::<i32>(6);
+    Tests.Pair<i32, str> q = Tests.Pair::<i32, str>(qualified.Value, "q");
+    if (q.First != 6 || q.Second != "q") { return 6; }
+    if (Tests.Unbox::<i32>(qualified) != 6) { return 7; }
+    Holder<i32> h = Holder::<i32>(Phantom::<Inner<i32>>(1));
+    if (h.P.X != 1) { return 8; }
+    Inner<i32> x = Inner::<i32>(7 as i64, 8 as i64);
+    if (x.A != 7 || x.B != 8) { return 9; }
+    Node<i32> node = Node::<i32>(Phantom::<Node<i32>>(9), 11);
+    if (node.P.X != 9 || node.Value != 11) { return 10; }
+    return 42;
+}

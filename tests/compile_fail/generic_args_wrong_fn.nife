@@ -1,0 +1,6 @@
+// expect-error: E0502
+namespace Bad;
+public T Id<T>(T x) => x;
+public i32 Main() {
+    return Id::<i32, i64>(1);
+}

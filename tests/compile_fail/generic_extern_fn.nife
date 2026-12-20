@@ -1,0 +1,4 @@
+// expect-error: E0507
+namespace Bad;
+public extern("libc.so.6", "ucrtbase.dll") T Id<T>(T x);
+public i32 Main() => 0;

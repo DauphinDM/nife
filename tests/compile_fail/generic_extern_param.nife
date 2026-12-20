@@ -1,0 +1,5 @@
+// expect-error: E0507
+namespace Bad;
+public struct Box<T> { public T Value; }
+extern("libc.so.6", "ucrtbase.dll") i32 Take(Box<i32> b);
+public i32 Main() => 0;

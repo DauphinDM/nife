@@ -1,0 +1,6 @@
+// expect-error: E0502
+namespace Bad;
+public i32 Plain(i32 x) => x;
+public i32 Main() {
+    return Plain::<i32>(1);
+}

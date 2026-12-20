@@ -1,0 +1,3 @@
+// expect-error: E0350
+namespace Bad;
+public T Main<T>(T x) => x;

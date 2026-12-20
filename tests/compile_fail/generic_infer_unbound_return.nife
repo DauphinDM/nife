@@ -1,0 +1,7 @@
+// expect-error: E0504
+namespace Bad;
+public T Empty<T>() => 0 as T;
+public i32 Main() {
+    i32 x = Empty();
+    return x;
+}

@@ -1,0 +1,33 @@
+namespace GenericsLib;
+using std;
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => Value;
+    public mut void Set(T v) { Value = v; }
+}
+
+private struct Hidden<T> {
+    public T V;
+    public T Get() => V;
+}
+
+public struct Outer {
+    public Box<i32> B;
+    public i32 Total() => B.Get() + 1;
+}
+
+private T Secret<T>(T x) => x;
+public T Id<T>(T x) => x;
+public T Wrap<T>(T x) {
+    Box<T> b = Box(x);
+    return b.Get();
+}
+private Box<T> Make<T>(T x) => Box::<T>(x);
+public Box<T> WrapBox<T>(T x) => Make(x);
+public i32 UseHidden<T>(T x) {
+    Hidden<T> h = Hidden(x);
+    return h.Get() as i32;
+}
+public i32 OuterSum(Outer o) => o.B.Get() + o.Total();
+public T Main<T>(T x) => x;

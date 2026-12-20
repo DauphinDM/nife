@@ -1,0 +1,9 @@
+// expect-error: E0205
+namespace Bad;
+public struct Bad<T> {
+    public Missing M;
+    public Bad<T> Next;
+    public T Value;
+}
+public struct Outer { public Bad<i32> B; }
+public i32 Main() { return 0; }

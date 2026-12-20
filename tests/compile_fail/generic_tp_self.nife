@@ -1,0 +1,4 @@
+// expect-error: E0501
+namespace Bad;
+public T Id<Id>(Id x) => x;
+public i32 Main() => 0;

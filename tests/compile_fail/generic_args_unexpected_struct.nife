@@ -1,0 +1,7 @@
+// expect-error: E0502
+namespace Bad;
+public struct Plain { public i32 X; }
+public i32 Main() {
+    Plain p = Plain::<i32>(1);
+    return p.X;
+}

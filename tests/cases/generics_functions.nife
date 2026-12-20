@@ -1,0 +1,54 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Box<T> { public T Value; }
+public struct Pair<A, B> { public A First; public B Second; }
+public enum Color { Red, Green, Blue }
+
+private T Id<T>(T x) => x;
+private Pair<A, B> MakePair<A, B>(A a, B b) => Pair(a, b);
+private T Unbox<T>(Box<T> b) => b.Value;
+private T Deep<T>(Box<Box<Box<T>>> b) => b.Value.Value.Value;
+private T Add<T>(T a, T b) => a + b;
+private i32 RecCountdown<T>(T tag, i32 n) {
+    if (n <= 0) { return 1; }
+    return RecCountdown(tag, n - 1) + n;
+}
+private T Shifted<T>(T a, T n) => a >> n;
+private i32 ReadByte<T>(in buffer data, T index) {
+    return data[index as i32] as i32;
+}
+private void WriteByte<T>(ref buffer data, T index, i32 value) {
+    data[index as i32] = value;
+}
+private bool Less<T>(T a, T b) => a < b;
+
+public i32 Main() {
+    i32 def = Id(42);
+    i64 wide = Id::<i64>(42);
+    i64 big = Id::<i64>(5000000000);
+    f64 fd = Id(1.5);
+    f32 ff = Id::<f32>(2.5);
+    u32 u = Id::<u32>(4000000000);
+    u64 q = Id::<u64>(9000000000);
+    bool flag = Id(true);
+    str text = Id("ok");
+    Color color = Id::<Color>(Color.Green);
+    if (def != 42 || wide != 42 || big != 5000000000 || fd != 1.5 || ff != 2.5) { return 1; }
+    if (u != 4000000000 || q != 9000000000 || !flag || text != "ok" || color != Color.Green) { return 2; }
+    if (Less(1, 2) != true || Less::<i64>(3 as i64, 2 as i64)) { return 3; }
+    if (Shifted::<i32>(16, 2) != 4 || Shifted::<u64>(64 as u64, 3 as u64) != 8) { return 4; }
+    Pair<i32, i32> unused = MakePair(1, 2);
+    if (unused.First != 1 || unused.Second != 2) { return 5; }
+    Box<i32> b = Box(9);
+    if (Unbox(b) != 9) { return 6; }
+    Box<Box<Box<i32>>> deep = Box(Box(Box(77)));
+    if (Deep(deep) != 77 || Deep(Box(Box(Box(11)))) != 11) { return 7; }
+    if (Add(10, 20) != 30 || Add::<i64>(100, 200) != 300 || Add(1.5, 2.5) != 4.0) { return 8; }
+    if (RecCountdown("x", 4) != 11 || RecCountdown::<i64>(9 as i64, 3) != 7) { return 9; }
+    mut buffer data = Buffer.New(8);
+    WriteByte(data, 0, 65);
+    if (ReadByte(in data, 0) != 65) { return 10; }
+    return 42;
+}

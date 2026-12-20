@@ -1,0 +1,29 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public enum Color { Red, Green, Blue }
+public struct Box<T> {
+    public T V;
+    public T Get() => V;
+    public mut void Set(T v) { V = v; }
+    public bool Same(T a, T b) => a == b;
+}
+public struct Pair<A, B> { public A First; public B Second; }
+private T Pick<T>(T a, T b, bool first) => first ? a : b;
+
+public i32 Main() {
+    mut Box<Color> c = Box::<Color>(Color.Green);
+    if (c.Get() != Color.Green || !c.Same(c.Get(), Color.Green)) { return 1; }
+    c.Set(Color.Blue);
+    if (c.Get() != Color.Blue || c.Same(c.Get(), Color.Red)) { return 2; }
+    Color p = Pick(Color.Red, Color.Blue, false);
+    if (p != Color.Blue) { return 3; }
+    Color q = Pick::<Color>(Color.Red, Color.Green, true);
+    if (q != Color.Red) { return 4; }
+    Pair<Color, i32> pair = Pair(Color.Green, 7);
+    if (pair.First != Color.Green || pair.Second != 7) { return 5; }
+    Pair<i32, Color> swapped = Pair(pair.Second, pair.First);
+    if (swapped.First != 7 || swapped.Second != Color.Green) { return 6; }
+    return 42;
+}

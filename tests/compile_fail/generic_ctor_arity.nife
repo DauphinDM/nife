@@ -1,0 +1,7 @@
+// expect-error: E0335
+namespace Bad;
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    Box<i32> b = Box::<i32>();
+    return 0;
+}

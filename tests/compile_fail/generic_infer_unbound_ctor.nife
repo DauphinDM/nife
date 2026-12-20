@@ -1,0 +1,7 @@
+// expect-error: E0504
+namespace Bad;
+public struct Tag<U> { public i32 X; }
+public i32 Main() {
+    Tag<i32> t = Tag(1);
+    return t.X;
+}

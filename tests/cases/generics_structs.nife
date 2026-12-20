@@ -1,0 +1,51 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Box<T> { public T Value; }
+public struct Pair<A, B> { public A First; public B Second; }
+public struct Mixed<T> {
+    public bool Flag;
+    public T Value;
+    public bool Tail;
+}
+public struct Triple<T> {
+    public T A;
+    public T B;
+    public T C;
+}
+
+private i32 SumBox(in Box<i32> b) => b.Value;
+private void Bump(ref Box<i32> b, i32 d) { b.Value = b.Value + d; }
+
+public i32 Main() {
+    Box<i32> a = Box::<i32>(41);
+    Box<i32> inferred = Box(42);
+    if (a.Value != 41 || inferred.Value != 42) { return 1; }
+    Box<i64> wide = Box::<i64>(5000000000);
+    Box<i64> wideInferred = Box(7 as i64);
+    if (wide.Value != 5000000000 || wideInferred.Value != 7) { return 2; }
+    if (SumBox(in a) != 41) { return 3; }
+    mut Box<i32> m = a;
+    Bump(ref m, 2);
+    if (m.Value != 43 || a.Value != 41) { return 4; }
+    Box<i32> copy = m;
+    m.Value = 9;
+    if (copy.Value != 43 || m.Value != 9) { return 5; }
+    Pair<i32, str> label = Pair(7, "nife");
+    if (label.First != 7 || label.Second != "nife") { return 6; }
+    Pair<i64, bool> flags = Pair::<i64, bool>(-9, true);
+    if (flags.First != -9 || !flags.Second) { return 7; }
+    mut Box<Box<i32>> nested = Box::<Box<i32>>(Box::<i32>(11));
+    if (nested.Value.Value != 11) { return 8; }
+    Box<Box<i32>> nestedCopy = nested;
+    nested.Value.Value = 12;
+    if (nestedCopy.Value.Value != 11 || nested.Value.Value != 12) { return 9; }
+    Mixed<i32> mi = Mixed(true, 123, false);
+    if (!mi.Flag || mi.Value != 123 || mi.Tail) { return 10; }
+    Mixed<i64> ml = Mixed::<i64>(false, 9000000000, true);
+    if (ml.Flag || ml.Value != 9000000000 || !ml.Tail) { return 11; }
+    Triple<i32> ti = Triple(1, 2, 3);
+    if (ti.A + ti.B + ti.C != 6) { return 12; }
+    return 42;
+}

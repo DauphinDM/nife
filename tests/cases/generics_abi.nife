@@ -1,0 +1,88 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct One<T> { public T V; }
+public struct Pair<A, B> { public A First; public B Second; }
+public struct Triple<T> { public T A; public T B; public T C; }
+public struct Box<T> {
+    public T V;
+    public T Get() => V;
+    public Box<T> Self() => this;
+    public mut void Set(T x) { V = x; }
+}
+
+private One<T> PassOne<T>(One<T> x) => x;
+private Pair<A, B> PassPair<A, B>(Pair<A, B> p) => p;
+private Triple<T> PassTriple<T>(Triple<T> t) => t;
+private Pair<A, B> MakePair<A, B>(A a, B b) => Pair::<A, B>(a, b);
+private i32 EightPairs(Pair<i64, i64> a, Pair<i64, i64> b, Pair<i64, i64> c,
+                       Pair<i64, i64> d, Pair<i64, i64> e, Pair<i64, i64> f,
+                       Pair<i64, i64> g, Pair<i64, i64> h) {
+    return (a.First + b.Second + c.First + d.Second + e.First + f.Second +
+            g.First + h.Second) as i32;
+}
+private i32 MutatePair(Pair<i32, i32> p) {
+    mut Pair<i32, i32> q = p;
+    q.First = 99;
+    return q.First + q.Second;
+}
+private i64 ReadPair(in Pair<i64, i64> p) => p.First + p.Second;
+private void ShiftPair(ref Pair<i64, i64> p, i64 d) {
+    p.First = p.First + d;
+    p.Second = p.Second + d;
+}
+
+public i32 Main() {
+    One<bool> ob = PassOne(One::<bool>(true));
+    if (!ob.V) { return 1; }
+    One<i32> oi = PassOne(One::<i32>(42));
+    if (oi.V != 42) { return 2; }
+    One<f64> of = PassOne(One::<f64>(2.5));
+    if (of.V != 2.5) { return 3; }
+    One<str> os = PassOne(One::<str>("ok"));
+    if (os.V != "ok") { return 4; }
+
+    Pair<i32, i32> pii = PassPair(Pair::<i32, i32>(3, 4));
+    if (pii.First != 3 || pii.Second != 4) { return 5; }
+    Pair<f32, f32> pff = PassPair(Pair::<f32, f32>(1.5, 2.5));
+    if (pff.First != 1.5 || pff.Second != 2.5) { return 6; }
+    Pair<i32, f32> pmix = PassPair(Pair::<i32, f32>(7, 1.25));
+    if (pmix.First != 7 || pmix.Second != 1.25) { return 7; }
+    Pair<i64, i64> pl = PassPair(Pair::<i64, i64>(100000, 200000));
+    if (pl.First != 100000 || pl.Second != 200000) { return 8; }
+    Pair<f64, f64> pd = PassPair(Pair::<f64, f64>(3.5, 4.5));
+    if (pd.First != 3.5 || pd.Second != 4.5) { return 9; }
+    Pair<f64, i64> pdi = PassPair(Pair::<f64, i64>(2.25, 9));
+    if (pdi.First != 2.25 || pdi.Second != 9) { return 10; }
+
+    Triple<i32> ti = PassTriple(Triple::<i32>(1, 2, 3));
+    if (ti.A != 1 || ti.B != 2 || ti.C != 3) { return 11; }
+    Triple<f64> td = PassTriple(Triple::<f64>(1.5, 2.5, 3.5));
+    if (td.A != 1.5 || td.B != 2.5 || td.C != 3.5) { return 12; }
+    Triple<i64> tl = PassTriple(Triple::<i64>(10, 20, 30));
+    if (tl.A != 10 || tl.B != 20 || tl.C != 30) { return 13; }
+
+    Pair<Box<f64>, i32> nested = MakePair(Box::<f64>(6.5), 5);
+    if (nested.First.Get() != 6.5 || nested.Second != 5) { return 14; }
+    Box<Pair<i64, i64>> big = Box::<Pair<i64, i64>>(Pair::<i64, i64>(11, 22));
+    Box<Pair<i64, i64>> big2 = big.Self();
+    if (big2.V.First != 11 || big2.V.Second != 22) { return 15; }
+    Box<Pair<f64, f64>> bigf = Box::<Pair<f64, f64>>(Pair::<f64, f64>(1.5, 2.5));
+    Box<Pair<f64, f64>> bigf2 = bigf.Self();
+    if (bigf2.V.First != 1.5 || bigf2.V.Second != 2.5) { return 16; }
+
+    i32 sum = EightPairs(Pair::<i64, i64>(1, 2), Pair::<i64, i64>(3, 4),
+                         Pair::<i64, i64>(5, 6), Pair::<i64, i64>(7, 8),
+                         Pair::<i64, i64>(9, 10), Pair::<i64, i64>(11, 12),
+                         Pair::<i64, i64>(13, 14), Pair::<i64, i64>(15, 16));
+    if (sum != 68) { return 17; }
+
+    Pair<i32, i32> byValue = Pair(5, 6);
+    if (MutatePair(byValue) != 105 || byValue.First != 5 || byValue.Second != 6) { return 18; }
+    mut Pair<i64, i64> refPair = Pair(10 as i64, 20 as i64);
+    if (ReadPair(in refPair) != 30) { return 19; }
+    ShiftPair(ref refPair, 5);
+    if (refPair.First != 15 || refPair.Second != 25) { return 20; }
+    return 42;
+}

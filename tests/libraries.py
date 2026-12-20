@@ -95,7 +95,7 @@ def check_groups(names):
 
 
 def check_examples(compiler, cwd, env, runner, suffix):
-    for name in ("codec", "stats", "terrain", "tone"):
+    for name in ("codec", "stats", "terrain", "tone", "generics"):
         run([*compiler, "-o", name + suffix, EXAMPLES / f"{name}.nife"], cwd, env)
     if runner is None:
         return
@@ -110,6 +110,9 @@ def check_examples(compiler, cwd, env, runner, suffix):
     check(not app("codec", "unhex", "zz", status=2), "codec: output on invalid hex")
     stats = app("stats", "2147483647", "-2147483648")
     check(stats == b"count=2 min=-2147483648 median=-0.5 max=2147483647\n", f"stats: {stats!r}")
+
+    generics = app("generics")
+    check(generics == b"generics: ok\n", f"generics: {generics!r}")
 
     app("terrain", "terrain.ppm")
     image = (cwd / "terrain.ppm").read_bytes()

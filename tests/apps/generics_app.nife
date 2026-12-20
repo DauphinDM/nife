@@ -1,0 +1,21 @@
+namespace GenericsApp;
+using GenericsLib;
+using std;
+
+public i32 Main() {
+    mut Box<i32> b = Box(41);
+    if (b.Get() != 41) { return 1; }
+    b.Set(42);
+    if (b.Get() != 42) { return 2; }
+    if (Id(42) != 42) { return 3; }
+    if (Wrap::<i32>(43) != 43) { return 4; }
+    GenericsLib.Box<i64> c = GenericsLib.Box::<i64>(1 as i64);
+    if (c.Get() != 1 as i64) { return 5; }
+    Outer o = Outer(Box::<i32>(44));
+    if (OuterSum(o) != 89) { return 6; }
+    Box<str> sb = WrapBox("hi");
+    if (sb.Get() != "hi") { return 7; }
+    if (UseHidden(5) != 5) { return 8; }
+    if (GenericsLib.Main::<i32>(7) != 7) { return 9; }
+    return 0;
+}

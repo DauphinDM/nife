@@ -1,0 +1,5 @@
+// expect-error: E0507
+namespace Bad;
+public struct Box<T> { public T Value; }
+export public Box<i32> Make() => Box::<i32>(1);
+public i32 Main() => 0;

@@ -1,0 +1,8 @@
+// expect-error: E0503
+namespace Bad;
+public void Noop() {}
+public T Id<T>(T x) => x;
+public i32 Main() {
+    Id(Noop());
+    return 0;
+}

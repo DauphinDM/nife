@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 APPS = TESTS / "apps"
+GENERICS_LIB = APPS / "generics_lib.nife"
 EXAMPLES = ROOT / "examples"
 GRAPHICS = ROOT / "lib" / "Graphics.nife"
 WINDOW = ROOT / "lib" / "Window.nife"
@@ -209,6 +210,71 @@ def check_rejections(compiler, cwd, env):
     check(private_enum.name.encode() in result.stderr and b"error[E0413]" in result.stderr,
           f"E0413: private enum use was accepted: {result.stderr!r}")
 
+    generic_private_fn = cwd / "generic_private_fn.nife"
+    generic_private_fn.write_text(
+        "namespace GenericPrivateClient;\n"
+        "using GenericsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    return GenericsLib.Secret(1);\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", GENERICS_LIB, generic_private_fn], cwd, env, status=1)
+    check(generic_private_fn.name.encode() in result.stderr and b"error[E0333]" in result.stderr,
+          f"E0333: private generic function call was accepted: {result.stderr!r}")
+
+    generic_private_struct = cwd / "generic_private_struct.nife"
+    generic_private_struct.write_text(
+        "namespace GenericPrivateClient;\n"
+        "using GenericsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    GenericsLib.Hidden<i32> h = GenericsLib.Hidden::<i32>(1);\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", GENERICS_LIB, generic_private_struct], cwd, env, status=1)
+    check(generic_private_struct.name.encode() in result.stderr and b"error[E0318]" in result.stderr,
+          f"E0318: private generic struct use was accepted: {result.stderr!r}")
+
+    generic_enum = cwd / "generic_enum_name.nife"
+    generic_enum.write_text(
+        "namespace GenericAmbigA;\n"
+        "public enum Color { Red, Blue }\n", encoding="utf-8")
+    generic_fn = cwd / "generic_name_fn.nife"
+    generic_fn.write_text(
+        "namespace GenericAmbigB;\n"
+        "public T Color<T>(T x) => x;\n", encoding="utf-8")
+    generic_client = cwd / "generic_ambig_client.nife"
+    generic_client.write_text(
+        "namespace GenericAmbigClient;\n"
+        "using GenericAmbigA;\n"
+        "using GenericAmbigB;\n"
+        "public i32 Main() {\n"
+        "    Color c = Color.Red;\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", generic_enum, generic_fn, generic_client],
+                 cwd, env, status=1)
+    check(generic_client.name.encode() in result.stderr and b"error[E0332]" in result.stderr,
+          f"E0332: enum/generic function ambiguity was accepted: {result.stderr!r}")
+
+    generic_struct = cwd / "generic_name_struct.nife"
+    generic_struct.write_text(
+        "namespace GenericAmbigB;\n"
+        "public struct Color<T> { public T V; }\n", encoding="utf-8")
+    generic_client2 = cwd / "generic_ambig_struct_client.nife"
+    generic_client2.write_text(
+        "namespace GenericAmbigClient;\n"
+        "using GenericAmbigA;\n"
+        "using GenericAmbigB;\n"
+        "public i32 Main() {\n"
+        "    Color c = Color.Red;\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", generic_enum, generic_struct, generic_client2],
+                 cwd, env, status=1)
+    check(generic_client2.name.encode() in result.stderr and b"error[E0332]" in result.stderr,
+          f"E0332: enum/generic struct ambiguity was accepted: {result.stderr!r}")
+
 
 def check_io_failures(target, cwd, env):
     def closed_stdout(exe, prefix=()):
@@ -314,6 +380,7 @@ def suite(nifec, target, cwd, env, runner):
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
+        "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "enums_app": [APPS / "enums_app.nife"],
@@ -403,6 +470,43 @@ def suite(nifec, target, cwd, env, runner):
     exported = shared_export_names(shared_data, target)
     check(exported == {"MethodApi"},
           f"{target}: expected only MethodApi export, got {sorted(exported)}")
+
+    generic_shared_lib = cwd / ("libgenerics.so" if target == "linux-x64" else "generics.dll")
+    generic_shared_client = cwd / ("generics_shared" + suffix)
+    generic_shared_lib_source = cwd / "generics_shared_lib.nife"
+    generic_shared_client_source = cwd / "generics_shared_client.nife"
+    generic_shared_lib_source.write_text(
+        "namespace GenericsShared;\n"
+        "using std;\n"
+        "public struct Box<T> {\n"
+        "    public T Value;\n"
+        "    public T Get() => Value;\n"
+        "    public mut void Set(T v) { Value = v; }\n"
+        "}\n"
+        "public struct Pair<A, B> { public A First; public B Second; }\n"
+        "private T Id<T>(T x) => x;\n"
+        "export i32 GenericApi(i32 x) {\n"
+        "    mut Box<Box<i32>> b = Box(Box(x));\n"
+        "    b.Value.Set(Id(b.Value.Get()) + 1);\n"
+        "    Pair<i32, i32> p = Pair::<i32, i32>(b.Value.Get(), Id(2));\n"
+        "    return p.First + p.Second;\n"
+        "}\n", encoding="utf-8")
+    generic_shared_client_source.write_text(
+        "namespace GenericsSharedClient;\n"
+        "using std;\n"
+        'extern("libgenerics.so", "generics.dll") i32 GenericApi(i32 x);\n'
+        "public i32 Main() {\n"
+        "    unsafe {\n"
+        "        if (GenericApi(10) != 13) { return 1; }\n"
+        "        if (GenericApi(0) != 3) { return 2; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "--shared", "-o", generic_shared_lib, generic_shared_lib_source], cwd, env)
+    run([*compiler, "-o", generic_shared_client, generic_shared_client_source], cwd, env)
+    generic_exported = shared_export_names(generic_shared_lib.read_bytes(), target)
+    check(generic_exported == {"GenericApi"},
+          f"{target}: expected only GenericApi export, got {sorted(generic_exported)}")
 
     enums_lib = cwd / "enums_lib.nife"
     enums_peer = cwd / "enums_peer.nife"
@@ -568,12 +672,14 @@ def suite(nifec, target, cwd, env, runner):
         app("payload_enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
     app("methods_multi")
     app("enums_multi")
+    app("generics_app")
     app("payload_multi")
     shared_env = env.copy()
     if target == "linux-x64":
         shared_env["LD_LIBRARY_PATH"] = str(cwd) + (
             ":" + shared_env["LD_LIBRARY_PATH"] if shared_env.get("LD_LIBRARY_PATH") else "")
     run([*runner, shared_client], cwd, shared_env)
+    run([*runner, generic_shared_client], cwd, shared_env)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"

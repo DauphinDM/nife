@@ -1,0 +1,6 @@
+// expect-error: E0507
+namespace Bad;
+public struct Box<T> { public T Value; }
+public struct Outer { public Box<i32> B; }
+export public i32 Take(Outer o) => 1;
+public i32 Main() => 0;

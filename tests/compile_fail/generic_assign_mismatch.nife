@@ -1,0 +1,9 @@
+// expect-error: E0310
+namespace Bad;
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    Box<i32> a = Box::<i32>(1);
+    Box<i64> b = Box::<i64>(1 as i64);
+    a = b;
+    return a.Value;
+}

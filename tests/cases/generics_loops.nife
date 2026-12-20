@@ -1,0 +1,62 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Pair<A, B> { public A First; public B Second; }
+
+private T Accumulate<T>(T start, T delta, i32 n) {
+    mut T v = start;
+    mut i32 i = 0;
+    while (i < n) {
+        v = v + delta;
+        i = i + 1;
+    }
+    return v;
+}
+private i32 ReadSum<T>(in buffer data, i32 n, T tag) {
+    mut i32 s = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        s = s + (data[i] as i32);
+        i = i + 1;
+    }
+    return s;
+}
+private i32 AddViaGeneric<T>(i32 x, T tag) => x + (tag as i32);
+private i32 LoopWithCall<T>(in buffer data, i32 n, T tag) {
+    mut i32 s = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        s = s + (data[i] as i32) + AddViaGeneric(0, tag);
+        i = i + 1;
+    }
+    return s;
+}
+private Pair<i32, i32> AccumPair<T>(Pair<i32, i32> p, i32 n, T step) {
+    mut Pair<i32, i32> acc = p;
+    mut i32 i = 0;
+    i32 d = step as i32;
+    while (i < n) {
+        acc.First = acc.First + d;
+        acc.Second = acc.Second + i;
+        i = i + 1;
+    }
+    return acc;
+}
+
+public i32 Main() {
+    i64 a = Accumulate::<i64>(0, 2, 10);
+    f32 f = Accumulate::<f32>(0.0, 1.5, 4);
+    if (a != 20 || f != 6.0) { return 1; }
+    mut buffer b = Buffer.New(8);
+    mut i32 j = 0;
+    while (j < 8) {
+        b[j] = (j + 1) as i32;
+        j = j + 1;
+    }
+    if (ReadSum(in b, 8, "tag") != 36) { return 2; }
+    if (LoopWithCall(in b, 8, 2) != 36 + 16) { return 3; }
+    Pair<i32, i32> p = AccumPair(Pair(1, 2), 4, 3);
+    if (p.First != 13 || p.Second != 8) { return 4; }
+    return 42;
+}

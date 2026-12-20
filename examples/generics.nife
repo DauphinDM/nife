@@ -1,0 +1,37 @@
+using std;
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => Value;
+    public mut void Set(T next) { Value = next; }
+}
+
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+    public Pair<B, A> Swapped() => Pair::<B, A>(Second, First);
+}
+
+private T Identity<T>(T value) => value;
+private T Twice<T>(T value) => value + value;
+private Pair<A, B> MakePair<A, B>(A first, B second) => Pair::<A, B>(first, second);
+
+public i32 Main() {
+    mut Box<i32> count = Box::<i32>(20);
+    count.Set(Identity(21));
+    Pair<i32, str> label = MakePair(count.Get(), "nife");
+    Pair<str, i32> flipped = label.Swapped();
+    Box<Pair<i64, i64>> wide = Box(MakePair(Twice(3 as i64), 4 as i64));
+    Box<f64> rate = Box(1.5);
+    Pair<i64, i64> widePair = wide.Get();
+    i32 total = count.Get() + Twice::<i32>(1) + flipped.Second;
+    if (total != 44 || flipped.First != "nife" || widePair.First != 6 ||
+        widePair.Second != 4 || rate.Get() != 1.5) {
+        Console.Error("generics: check failed\n");
+        return 1;
+    }
+    if (!Console.WriteLine("generics: ok")) {
+        return 1;
+    }
+    return 0;
+}

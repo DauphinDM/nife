@@ -1,0 +1,7 @@
+// expect-error: E0505
+namespace Bad;
+public struct Same<T> { public T A; public T B; }
+public i32 Main() {
+    Same<i32> s = Same(1, 2 as i64);
+    return s.A;
+}

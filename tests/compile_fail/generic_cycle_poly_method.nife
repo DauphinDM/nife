@@ -1,0 +1,13 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> {
+    public T Value;
+    public i32 Loop() {
+        Box<Box<T>> b = Box::<Box<T>>(Box::<T>(Value));
+        return b.Loop();
+    }
+}
+public i32 Main() {
+    Box<i32> b = Box::<i32>(1);
+    return b.Loop();
+}
