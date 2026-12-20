@@ -543,5 +543,22 @@ public struct Node { public i64 V; public Node Next; }
         }
     }
 
+    {
+        // Shared nested struct DAGs in export/extern allowlist checks must be
+        // memoized; a 28-level diamond DAG would otherwise take exponential time.
+        std::string dagSource =
+            "namespace Dag;\npublic void Main() {}\n"
+            "public struct S0 { public i32 V; }\n";
+        for (int i = 1; i <= 28; ++i) {
+            dagSource += "public struct S" + std::to_string(i) + " { public S" +
+                         std::to_string(i - 1) + " A; public S" + std::to_string(i - 1) +
+                         " B; }\n";
+        }
+        dagSource += "extern(\"libdag.so\", \"dag.dll\") S28 ExtDag(S28 v);\n";
+        Diagnostics dagDiags;
+        analyze(dagSource, dagDiags);
+        check(!dagDiags.hasErrors(), "28-level numeric struct DAG allowlist should analyze quickly");
+    }
+
     return failures == 0 ? 0 : 1;
 }

@@ -82,6 +82,12 @@ STRUCT_ABI_EXPORT PairI64 c_scale_pair_i64(PairI64 p, int64_t k) {
     return r;
 }
 
+STRUCT_ABI_EXPORT PairI64 c_mutate_pair_i64_param(PairI64 p) {
+    p.a += 1000;
+    p.b -= 2000;
+    return p;
+}
+
 STRUCT_ABI_EXPORT int64_t c_sum_pair_i64(PairI64 p) {
     return p.a + p.b;
 }
@@ -162,6 +168,12 @@ STRUCT_ABI_EXPORT NestedF32 c_swap_nested_f32(NestedF32 v) {
     r.lo = v.hi;
     r.hi = v.lo;
     return r;
+}
+
+STRUCT_ABI_EXPORT NestedF32 c_mutate_nested_f32_param(NestedF32 v) {
+    v.lo.a += 1.0f;
+    v.hi.b -= 2.0f;
+    return v;
 }
 
 STRUCT_ABI_EXPORT NestedI32 c_make_nested_i32(int32_t a, int32_t b, int32_t c, int32_t d) {

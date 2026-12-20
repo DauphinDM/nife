@@ -215,7 +215,8 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
 }
 
 bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
-                                    std::vector<int>& active, std::string& reason) const {
+                                    std::vector<int>& active, std::vector<char>& valid,
+                                    std::string& reason) const {
     if (structId < 0 || static_cast<std::size_t>(structId) >= program_.structs.size()) {
         reason = "invalid struct type";
         return false;
@@ -224,6 +225,7 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
         reason = "recursive struct field path '" + (prefix.empty() ? std::string("<root>") : prefix) + "'";
         return false;
     }
+    if (valid[static_cast<std::size_t>(structId)]) return true;
     const StructDef& def = *program_.structs[static_cast<std::size_t>(structId)];
     if (def.fields.empty()) {
         reason = "struct '" + def.name + "' must have at least one field";
@@ -239,7 +241,7 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
         }
         if (isNumeric(field.type)) continue;
         if (field.type.isAggregate()) {
-            if (!checkNumericStructFields(field.type.structId, path, active, reason)) {
+            if (!checkNumericStructFields(field.type.structId, path, active, valid, reason)) {
                 active.pop_back();
                 return false;
             }
@@ -251,6 +253,7 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
         return false;
     }
     active.pop_back();
+    valid[static_cast<std::size_t>(structId)] = 1;
     return true;
 }
 
@@ -261,7 +264,8 @@ bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
         return false;
     }
     std::vector<int> active;
-    return checkNumericStructFields(type.structId, "", active, reason);
+    std::vector<char> valid(program_.structs.size(), 0);
+    return checkNumericStructFields(type.structId, "", active, valid, reason);
 }
 
 void Sema::resolveStructsAndLayout() {

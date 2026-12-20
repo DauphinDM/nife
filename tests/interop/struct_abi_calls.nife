@@ -39,6 +39,7 @@ extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_three(ThreeI32 v);
 
 extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_add_pair_i64(PairI64 a, PairI64 b);
 extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_scale_pair_i64(PairI64 p, i64 k);
+extern("libstruct_abi.so", "struct_abi.dll") PairI64 c_mutate_pair_i64_param(PairI64 p);
 extern("libstruct_abi.so", "struct_abi.dll") i64 c_sum_pair_i64(PairI64 p);
 extern("libstruct_abi.so", "struct_abi.dll") i64 c_read_pair_i64_ptr(in PairI64 p);
 extern("libstruct_abi.so", "struct_abi.dll") void c_add_pair_i64_ptr(ref PairI64 p, i64 delta);
@@ -59,6 +60,7 @@ extern("libstruct_abi.so", "struct_abi.dll") NestedMixed c_adjust_nested(NestedM
 extern("libstruct_abi.so", "struct_abi.dll") f64 c_nested_value(NestedMixed v);
 extern("libstruct_abi.so", "struct_abi.dll") NestedF32 c_make_nested_f32(f32 a, f32 b, f32 c, f32 d);
 extern("libstruct_abi.so", "struct_abi.dll") NestedF32 c_swap_nested_f32(NestedF32 v);
+extern("libstruct_abi.so", "struct_abi.dll") NestedF32 c_mutate_nested_f32_param(NestedF32 v);
 extern("libstruct_abi.so", "struct_abi.dll") NestedI32 c_make_nested_i32(i32 a, i32 b, i32 c, i32 d);
 extern("libstruct_abi.so", "struct_abi.dll") i32 c_sum_nested_i32(NestedI32 v);
 
@@ -133,6 +135,9 @@ private unsafe i32 RunCalls() {
     PairI64 iscale = c_scale_pair_i64(PairI64(10000000000, -20000000000), 3);
     if (iscale.A != 30000000000 || iscale.B != -60000000000) { return 17; }
     if (c_sum_pair_i64(PairI64(10000000000, -20000000000)) != -10000000000) { return 18; }
+    PairI64 iKeep = PairI64(77, -88);
+    PairI64 iMut = c_mutate_pair_i64_param(iKeep);
+    if (iMut.A != 1077 || iMut.B != -2088 || iKeep.A != 77 || iKeep.B != -88) { return 46; }
 
     PairI64 ptrVal = PairI64(5, -3);
     if (c_read_pair_i64_ptr(in ptrVal) != 7) { return 19; }
@@ -168,6 +173,11 @@ private unsafe i32 RunCalls() {
     if (nf.Lo.A != 0.25 || nf.Lo.B != 0.5 || nf.Hi.A != 0.75 || nf.Hi.B != 1.0) { return 32; }
     NestedF32 nfs = c_swap_nested_f32(nf);
     if (nfs.Lo.A != 0.75 || nfs.Lo.B != 1.0 || nfs.Hi.A != 0.25 || nfs.Hi.B != 0.5) { return 33; }
+    NestedF32 nfKeep = NestedF32(PairF32(0.25, 0.5), PairF32(0.75, 1.0));
+    NestedF32 nfMut = c_mutate_nested_f32_param(nfKeep);
+    if (nfMut.Lo.A != 1.25 || nfMut.Lo.B != 0.5 || nfMut.Hi.A != 0.75 || nfMut.Hi.B != -1.0 ||
+        nfKeep.Lo.A != 0.25 || nfKeep.Lo.B != 0.5 || nfKeep.Hi.A != 0.75 ||
+        nfKeep.Hi.B != 1.0) { return 47; }
 
     NestedI32 ni = c_make_nested_i32(1, 2, 3, 4);
     if (ni.Lo.A != 1 || ni.Lo.B != 2 || ni.Hi.A != 3 || ni.Hi.B != 4) { return 34; }

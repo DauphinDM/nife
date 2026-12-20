@@ -107,6 +107,7 @@ int64_t c_sum_three(ThreeI32 v);
 
 PairI64 c_add_pair_i64(PairI64 a, PairI64 b);
 PairI64 c_scale_pair_i64(PairI64 p, int64_t k);
+PairI64 c_mutate_pair_i64_param(PairI64 p);
 int64_t c_sum_pair_i64(PairI64 p);
 int64_t c_read_pair_i64_ptr(const PairI64* p);
 void c_add_pair_i64_ptr(PairI64* p, int64_t delta);
@@ -128,6 +129,7 @@ double c_nested_value(NestedMixed v);
 
 NestedF32 c_make_nested_f32(float a, float b, float c, float d);
 NestedF32 c_swap_nested_f32(NestedF32 v);
+NestedF32 c_mutate_nested_f32_param(NestedF32 v);
 
 NestedI32 c_make_nested_i32(int32_t a, int32_t b, int32_t c, int32_t d);
 int32_t c_sum_nested_i32(NestedI32 v);
