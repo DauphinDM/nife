@@ -962,6 +962,7 @@ private:
     }
 
     static void collectBindingSlots(const Stmt& s, std::unordered_set<int>& out) {
+        if (s.kind == Stmt::Kind::ViewDecl && s.localSlot >= 0) out.insert(s.localSlot);
         if (s.expr) collectBindingSlots(*s.expr, out);
         if (s.thenBranch) collectBindingSlots(*s.thenBranch, out);
         if (s.elseBranch) collectBindingSlots(*s.elseBranch, out);
@@ -6106,6 +6107,16 @@ private:
                         }
                     }
                 }
+                break;
+            }
+            case Stmt::Kind::ViewDecl: {
+                if (s.declaredType == Type::Buffer) {
+                    loadSlot(x64::Reg::RAX, s.expr->symbol, Type::Buffer);
+                } else {
+                    emitLvalueAddress(*s.expr, x64::Reg::RAX);
+                }
+                storeSlot(x64::Reg::RAX, s.localSlot);
+                invalidateSlot(s.localSlot);
                 break;
             }
             case Stmt::Kind::ExprStmt:
