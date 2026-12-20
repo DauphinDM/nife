@@ -502,7 +502,7 @@ public i32 Main() {
         m8Mut.F != 2.5 || ReadMixed8(m8, 2.5) != 2) { return 41; }
 
     FloatEnumMix fem = MakeFloatEnumMix(2.5, Color.Blue);
-    if (fem.F != 2.5 || fem.C != Color.Blue || ReadFloatEnumMix(fem, 2.5) != 3) { return 42; }
+    if (fem.F != 2.5 || fem.C != Color.Blue || ReadFloatEnumMix(fem, 2.5) != 3) { return 71; }
 
     mut Mixed12 m12 = MakeMixed12(Color.Red, 7, State.Done);
     if (m12.C != Color.Red || m12.N != 7 || m12.S != State.Done ||

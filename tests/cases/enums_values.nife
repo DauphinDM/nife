@@ -162,7 +162,7 @@ public i32 Main() {
     mut NestedBox nested = NestedBox(Box(Color.Green, Code.Max, true, 3), Color.Blue, Hidden.H2);
     if (nested.Inner.Get() != Color.Green || nested.Inner.GetCode() != Code.Max ||
         nested.Top != Color.Blue || nested.Secret != Hidden.H2) { return 41; }
-    if (nested.Inner.Tag() != 103) { return 42; }
+    if (nested.Inner.Tag() != 103) { return 46; }
     nested.Top = Color.Red;
     nested.Inner.C = Color.Blue;
     nested.Secret = Hidden.H1;

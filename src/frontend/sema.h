@@ -25,9 +25,11 @@ private:
 
     struct CallLookup {
         int ctorId = -1;
+        int enumId = -1;
         std::string target;
         bool inaccessible = false;
         bool ctorPrivate = false;
+        bool enumPrivate = false;
         bool ambiguous = false;
     };
 

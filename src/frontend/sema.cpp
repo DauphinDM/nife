@@ -361,22 +361,57 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
     int found = -1;
     bool privateFound = false;
     bool ambiguous = false;
-    const auto consider = [&](const std::string& key) {
-        const auto it = enums_.find(key);
-        if (it == enums_.end()) return;
-        const EnumDef& def = *program_.enums[static_cast<std::size_t>(it->second)];
-        if (!def.isPublic && def.namespaceName != namespaceName) {
-            privateFound = true;
-            return;
+    bool sawEnum = false;
+    bool sawOther = false;
+    const auto visibleStruct = [&](const std::string& key) {
+        const auto it = structs_.find(key);
+        if (it == structs_.end()) return false;
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
+        return def.isPublic || def.namespaceName == namespaceName;
+    };
+    const auto visibleFunction = [&](const std::string& key) {
+        const auto it = functions_.find(key);
+        if (it == functions_.end()) return isBuiltin(key);
+        const Function& fn = *program_.functions[static_cast<std::size_t>(it->second)];
+        return fn.isPublic || fn.namespaceName == namespaceName;
+    };
+    const auto hasVisibleCandidate = [&](const std::string& key) {
+        const auto eit = enums_.find(key);
+        if (eit != enums_.end()) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
+            if (def.isPublic || def.namespaceName == namespaceName) return true;
         }
-        if (found < 0) found = it->second;
-        else if (found != it->second) ambiguous = true;
+        return visibleStruct(key) || visibleFunction(key);
+    };
+    const auto consider = [&](const std::string& key) {
+        bool keyEnum = false;
+        const auto eit = enums_.find(key);
+        if (eit != enums_.end()) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
+            if (!def.isPublic && def.namespaceName != namespaceName) {
+                privateFound = true;
+            } else {
+                keyEnum = true;
+                if (found >= 0 && found != eit->second) ambiguous = true;
+                found = eit->second;
+                sawEnum = true;
+            }
+        }
+        const bool keyOther = visibleStruct(key) || visibleFunction(key);
+        if (keyOther) {
+            sawOther = true;
+            if (keyEnum) ambiguous = true;
+        }
+        if (keyEnum && sawOther) ambiguous = true;
+        if (keyOther && sawEnum) ambiguous = true;
     };
     if (name.find('.') != std::string::npos) {
         consider(name);
     } else {
-        consider(qualifyName(namespaceName, name));
-        if (found < 0) {
+        const std::string currentKey = qualifyName(namespaceName, name);
+        if (hasVisibleCandidate(currentKey)) {
+            consider(currentKey);
+        } else {
             for (const auto& ns : usings) consider(qualifyName(ns, name));
         }
     }
@@ -644,10 +679,24 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
             if (!def.isPublic && def.namespaceName != caller.namespaceName) {
                 result.ctorPrivate = true;
             } else {
-                if ((result.ctorId >= 0 && result.ctorId != sit->second) || !result.target.empty()) {
+                if ((result.ctorId >= 0 && result.ctorId != sit->second) || !result.target.empty() ||
+                    result.enumId >= 0) {
                     result.ambiguous = true;
                 }
                 result.ctorId = sit->second;
+            }
+        }
+        const auto eit = enums_.find(key);
+        if (eit != enums_.end()) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
+            if (!def.isPublic && def.namespaceName != caller.namespaceName) {
+                result.enumPrivate = true;
+            } else {
+                if ((result.enumId >= 0 && result.enumId != eit->second) ||
+                    result.ctorId >= 0 || !result.target.empty()) {
+                    result.ambiguous = true;
+                }
+                result.enumId = eit->second;
             }
         }
         const auto fit = functions_.find(key);
@@ -660,7 +709,8 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
         } else if (!isBuiltin(key)) {
             return;
         }
-        if ((!result.target.empty() && result.target != key) || result.ctorId >= 0) {
+        if ((!result.target.empty() && result.target != key) || result.ctorId >= 0 ||
+            result.enumId >= 0) {
             result.ambiguous = true;
         }
         result.target = key;
@@ -670,7 +720,7 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
     } else {
         consider(qualifyName(caller.namespaceName, name));
     }
-    if (result.ctorId < 0 && result.target.empty()) {
+    if (result.ctorId < 0 && result.enumId < 0 && result.target.empty()) {
         for (const auto& ns : caller.usings) consider(qualifyName(ns, name));
     }
     return result;
@@ -688,6 +738,11 @@ Type Sema::checkCall(Expr& e) {
         e.kind = Expr::Kind::Construct;
         e.symbol = lookup.ctorId;
         return checkConstruct(e);
+    }
+    if (lookup.enumId >= 0) {
+        diags_.error(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
+        for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+        return Type::Error;
     }
     if (lookup.target.empty()) {
         const EnumLookup el = lookupEnumName(e.name, caller.namespaceName, caller.usings);
@@ -829,8 +884,8 @@ Type Sema::checkMethodCall(Expr& e) {
     if (!receiverPath.empty() && currentFunction_) {
         const std::string fullName = receiverPath + "." + e.name;
         const CallLookup probe = lookupCall(fullName, *currentFunction_);
-        if (probe.ctorId >= 0 || !probe.target.empty() || probe.ambiguous ||
-            probe.inaccessible || probe.ctorPrivate) {
+        if (probe.ctorId >= 0 || probe.enumId >= 0 || !probe.target.empty() || probe.ambiguous ||
+            probe.inaccessible || probe.ctorPrivate || probe.enumPrivate) {
             e.kind = Expr::Kind::Call;
             e.name = fullName;
             e.a.reset();

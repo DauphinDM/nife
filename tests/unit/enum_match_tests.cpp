@@ -626,6 +626,58 @@ public i32 Main() { return 0; }
         check(hasCode(kindAmbiguousDiags, "E0332"),
               "ambiguous used struct/enum type should report E0332");
     }
+    {
+        Diagnostics localEnumFunctionDiags;
+        analyzeFiles({
+            "namespace A; public i32 Color(i32 x) => x;",
+            "namespace B; using A; public enum Color { Red } "
+            "public i32 Main() { return Color(); }",
+        }, localEnumFunctionDiags);
+        check(hasCode(localEnumFunctionDiags, "E0416"),
+              "local enum should shadow used function and reject enum constructor call");
+    }
+    {
+        Diagnostics localEnumStructDiags;
+        analyzeFiles({
+            "namespace A; public struct Color { public i32 X; }",
+            "namespace B; using A; public enum Color { Red } "
+            "public i32 Main() { return Color(1); }",
+        }, localEnumStructDiags);
+        check(hasCode(localEnumStructDiags, "E0416"),
+              "local enum should shadow used struct constructor and reject enum constructor call");
+    }
+    {
+        Diagnostics usedStructEnumPathDiags;
+        analyzeFiles({
+            "namespace A; public struct Color { public i32 X; }",
+            "namespace C; public enum Color { Blue }",
+            "namespace B; using A; using C; public i32 Main() { "
+            "return Color.Blue == Color.Blue ? 0 : 1; }",
+        }, usedStructEnumPathDiags);
+        check(hasCode(usedStructEnumPathDiags, "E0332"),
+              "enum value path should reject ambiguity with used struct");
+    }
+    {
+        Diagnostics usedFunctionEnumPathDiags;
+        analyzeFiles({
+            "namespace A; public i32 Color(i32 x) => x;",
+            "namespace C; public enum Color { Blue }",
+            "namespace B; using A; using C; public i32 Main() { "
+            "return Color.Blue == Color.Blue ? 0 : 1; }",
+        }, usedFunctionEnumPathDiags);
+        check(hasCode(usedFunctionEnumPathDiags, "E0332"),
+              "enum value path should reject ambiguity with used function");
+    }
+    {
+        Diagnostics usedCallCollisionDiags;
+        analyzeFiles({
+            "namespace A; public i32 Color(i32 x) => x;",
+            "namespace C; public enum Color { Blue }",
+            "namespace B; using A; using C; public i32 Main() { return Color(1); }",
+        }, usedCallCollisionDiags);
+        check(hasCode(usedCallCollisionDiags, "E0332"),
+              "call lookup should reject ambiguity between used function and enum");
+    }
 
     expectEnumDiag("empty enum",
                    "namespace Bad; public enum Empty { } public i32 Main() => 0;", "E0414");
