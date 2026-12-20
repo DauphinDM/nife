@@ -278,6 +278,20 @@ The benchmark harness is `tests/webframe.py --bench` (owned by WP5), with a comm
   - The frozen helper ABI (`nifeweb.h`, ABI version 1), pack format version 1, and event frame format are recorded in `plans/webframe.md`; phase 2 (typed IPC/capabilities) and later WebView2/real Windows work have a stable boundary and explicit test oracles. `plans/best-language.md`, `plans/language-completeness.md`, `plans/README.md`, and release docs link the phase 1 status and measured baseline.
   - Packaging gates and docs updates are part of the phase 1 definition of done, so WebFrame cannot land as an unused side branch and then vanish from releases.
 
+## Phase 1 review follow-up
+
+Ninja Multi-Config generates a Release helper copy into `build/share` while
+`Release/nifec` searches `build/Release/share`. The build specialist owns
+`cmake/WebFrame.cmake` and `CMakeLists.txt`: align both helper destinations
+and test arguments with the compiler directory, and register Linux-specific
+checks only on supported hosts. Verify single-config and multi-config Release
+staging and run the pack and ABI tests.
+
+In parallel, the runtime test specialist owns `tests/webframe.py`. Exercise
+scheme rejection, CSP, remote navigation and new-window denial under isolated
+Xvfb. Require observable results with a successful local load as a control.
+Assume no external network or live desktop access. Preserve the native ABI.
+
 ## Assumptions and deferred work
 
 - Phase 1 is Linux-first with a Windows identical-symbol unsupported stub; real WebView2 implementation, SDK/runtime provisioning, COM handler implementation, and `WebView2Loader.dll` staging are deferred until SDK/runtime access exists, without changing the ABI.
