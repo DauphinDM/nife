@@ -8,6 +8,43 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Interfaces, impls, and type-parameter bounds (issue #6,
+  `plans/traits-interfaces.md`): top-level `interface` declarations with
+  required/default instance methods, optional redundant `public`, optional
+  `mut` (`Ref`) receivers, and supertraits; `impl Interface for Type` for
+  scalar/payload enums, structs, and concrete generic instances with namespace
+  visibility, target/orphan, canonical duplicate-coherence, contract, and
+  explicit supertrait-impl checks (`E0227`–`E0229`); per-impl synthesized
+  defaults checked with a synthetic `Self` bound (overrides/recursion resolve
+  to concrete impls; no concrete field/inherent/enum-payload leakage); generic
+  bounds `T: Interface` / `T: A + B` on functions/structs/enums/owner methods
+  with concrete instantiation obligations including transitive supertraits
+  (`E0230`), forward-order pending checks, and per-parameter/local/field/enum
+  binding provenance preserved through cloning/substitution so bound dispatch
+  follows interface identity; inherent-first concrete dot-call resolution,
+  out-of-scope/ambiguity diagnostics, and `Interface.Method(receiver, ...)`
+  UFCS; diagnostics `E0222`–`E0234` with `E0210` retired (nested declarations
+  `E0222`, malformed interface/impl declarations `E0223`, duplicate/cross-kind
+  name collisions `E0224`, unknown/ambiguous interfaces `E0225`,
+  non-interface/duplicate/cyclic constraints `E0226`, invalid/orphan targets
+  `E0227`, duplicate impls `E0228`, contract mismatches `E0229`, missing
+  bounds `E0230`, ambiguous dot-calls/bounds `E0231`, out-of-scope interface
+  methods `E0232`, invalid UFCS calls `E0233`, and gated generic
+  interface/impl/interface-as-value uses `E0234`). Dispatch is static through
+  monomorphization to internal impl/default functions with link names
+  `encodeConcreteTypeMangle(self) + "$tr" + len(qualifiedInterface) + ":" +
+  qualifiedInterface + "$" + methodName` (for example `T7:CG.Used0:$tr4:CG.I$F`
+  or `T6:CG.Box1:I$tr4:CG.I$F`), emitted once only when reachable from `Main`
+  or an export and never exported. There are no interface values, vtables, fat
+  pointers, heap allocation, layout/C ABI changes, WebFrame/native-helper
+  changes, or new codegen paths; receiver/borrow/ownership/view and C ABI
+  rules reuse existing diagnostics, numeric-only structs with impls keep the
+  same C ABI, unused impls/defaults emit no symbols, and interface/impl
+  symbols never appear in ELF `.dynsym` or PE `.edata`. Generic interfaces,
+  generic/blanket/conditional impls, impls for builtins/`str`/`buffer`/interfaces,
+  static/associated items, operators/conversions, interface-typed values, and
+  bounds on independent method type parameters are rejected/deferred
+  (`E0227`/`E0234`/`E0508`/`E0502`); dynamic trait objects remain gated M2.
 - Memory-model WP1.1: call-site mode elision infers `in`/`ref` from parameter
   declarations for free functions, methods, and builtins while preserving
   explicit mismatch `E0360` and borrow diagnostics; new `ownership_unit` CTest
@@ -157,6 +194,23 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
+- Interface/impl/bound coverage (issue #6): new `interface_unit` CTest target
+  and 15 C++ unit targets total (25 default CTest targets: 15 unit plus 10
+  Python-driven); four positive cases (`tests/cases/interfaces_basic.nife`,
+  `interfaces_generics.nife`, `interfaces_enums.nife`, `interfaces_abi.nife`);
+  `tests/apps/interfaces_app.nife` plus generated multi-file
+  namespace/using/orphan/out-of-scope/private/shared-wrapper checks in
+  `tests/applications.py`; 88 new `interface_*`/`impl_*` compile-fail fixtures
+  (69/19) covering `E0222`–`E0234` and reused diagnostics, with
+  `impl_unsupported.nife`/`interface_unsupported.nife` removed and
+  `struct_nested_decl.nife` changed to `E0222`; and
+  `tests/interop/interface_abi_exports.nife`/`interface_abi_host.c` with
+  `tests/struct_abi.py` checking the `InterfaceScore` export surface. Snapshot
+  verification reports focused `interface` 167 passed/0 failures and `impl`
+  75 passed/0 failures with `--no-windows`, applications Linux pass plus
+  Windows compile, and the `InterfaceScore` export-surface check; full default
+  CTest and final Linux + Windows/Wine runtime verification remain
+  pending/not claimed, and native Windows execution remains unverified.
 - Enum-method coverage (issue #5): new `enum_method_unit` CTest target and
   14 C++ unit targets total (24 default CTest targets: 14 unit plus 10
   Python-driven); four positive cases (`tests/cases/enum_methods.nife`,
