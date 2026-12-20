@@ -1806,6 +1806,85 @@ public i32 Main() {
     return 1, None
 
 
+def check_vector_call_fallback(nifec: Path, temp_root: Path):
+    """Unused non-leaf helper args must stay scalar (trap parity), and a call
+    must clear tracked string facts so later Str.Length loops stay scalar."""
+    probes = {
+        "trap": (
+            "private i32 IgnoreSecond(i32 x, i32 unused) => x;\n"
+            "public i32 Main() {\n"
+            "    mut i32 i = 0;\n"
+            "    mut i32 sum = 0;\n"
+            "    while (i < 8) {\n"
+            "        sum += IgnoreSecond(i, i / 0);\n"
+            "        i += 1;\n"
+            "    }\n"
+            "    return sum;\n"
+            "}\n",
+            False,
+        ),
+        "pre": (
+            "using std;\n"
+            "public i32 Main() {\n"
+            "    str cleared = \"abcdef\";\n"
+            "    mut i32 i = 0;\n"
+            "    mut i32 sum = 0;\n"
+            "    while (i < 17) {\n"
+            "        sum += Str.Length(cleared);\n"
+            "        i += 1;\n"
+            "    }\n"
+            "    return sum == 102 ? 0 : 1;\n"
+            "}\n",
+            True,
+        ),
+        "post": (
+            "using std;\n"
+            "private i32 ClearFacts(ref i32 log) { log += 1; return log; }\n"
+            "public i32 Main() {\n"
+            "    str cleared = \"abcdef\";\n"
+            "    mut i32 calls = 0;\n"
+            "    i32 x = ClearFacts(ref calls);\n"
+            "    mut i32 i = 0;\n"
+            "    mut i32 sum = 0;\n"
+            "    while (i < 17) {\n"
+            "        sum += Str.Length(cleared);\n"
+            "        i += 1;\n"
+            "    }\n"
+            "    return sum == 102 && x == 1 && calls == 1 ? 0 : 1;\n"
+            "}\n",
+            False,
+        ),
+    }
+    passed = 0
+    paddd = bytes.fromhex("660ffe")
+    for target in TARGETS:
+        for name, (text, want_paddd) in probes.items():
+            source = temp_root / f"vector_fallback_{name}.nife"
+            source.write_text(text, encoding="utf-8")
+            exe = temp_root / f"vector_fallback_{name}_{target}"
+            comp = compile_case(nifec, target, source, exe)
+            if comp.returncode != 0:
+                return 0, f"vector fallback probe {name} [{target}]: compile failed: {comp.stderr[:500]}"
+            has_paddd = paddd in exe.read_bytes()
+            if want_paddd and not has_paddd:
+                return 0, f"vector fallback probe {name} [{target}]: expected vectorized paddd loop"
+            if not want_paddd and has_paddd:
+                return 0, f"vector fallback probe {name} [{target}]: unexpectedly vectorized"
+            passed += 1
+    if platform.system() == "Linux":
+        trap_exe = temp_root / "vector_fallback_trap_linux-x64"
+        trap = run([str(trap_exe)], 20)
+        if trap.returncode == 0:
+            return 0, "vector fallback probe trap: unused trapping arg did not trap"
+        for name in ("pre", "post"):
+            exe = temp_root / f"vector_fallback_{name}_linux-x64"
+            result = run([str(exe)], 20)
+            if result.returncode != 0:
+                return 0, f"vector fallback probe {name}: exit {result.returncode}"
+        passed += 3
+    return passed, None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
@@ -1930,6 +2009,7 @@ def main() -> int:
         check_csv_page_guard,
         check_trim_space_page_guard,
         check_codec_page_guard,
+        check_vector_call_fallback,
     ):
         guard_passed, guard_failure = guard_check(nifec, temp_root)
         if guard_failure is not None:
