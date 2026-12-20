@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: nightly
@@ -24,6 +24,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: development
+          persist-credentials: false
       - name: Capture development source revision
         id: source
         run: |
@@ -47,6 +48,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
@@ -81,6 +83,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - name: Install RPM build tools
         run: |
           sudo apt-get update
@@ -118,6 +121,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - name: Build Arch package as non-root makepkg user
         run: |
           useradd -m builder
@@ -137,6 +141,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
@@ -166,11 +171,14 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     needs: [prepare, linux, rpm, arch, windows]
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: true
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -210,29 +218,41 @@ jobs:
           NIGHTLY_COMMIT: ${{ needs.prepare.outputs.commit }}
           NIGHTLY_DATE: ${{ needs.prepare.outputs.date }}
         run: |
-          git tag -f nightly "$NIGHTLY_COMMIT"
-          git push --force origin refs/tags/nightly
           mapfile -t assets < <(find release-assets -type f -print | sort)
           ls -lh "${assets[@]}"
           title="Nife nightly ${NIGHTLY_DATE}"
           if gh release view nightly >/dev/null 2>&1; then
-            mapfile -t old_assets < <(gh release view nightly --json assets --jq '.assets[].name')
-            for asset in "${old_assets[@]}"; do
-              gh release delete-asset nightly "$asset" --yes
+            gh release view nightly --json assets --jq '.assets[].name' > "$RUNNER_TEMP/current-assets.txt"
+            gh release upload nightly "${assets[@]}" --clobber
+            declare -A new_asset_names=()
+            for asset in "${assets[@]}"; do
+              new_asset_names["$(basename "$asset")"]=1
+            done
+            mapfile -t current_assets < "$RUNNER_TEMP/current-assets.txt"
+            for old_asset in "${current_assets[@]}"; do
+              [ -n "$old_asset" ] || continue
+              if [ -z "${new_asset_names[$old_asset]:-}" ]; then
+                gh release delete-asset nightly "$old_asset" --yes
+              fi
             done
             gh release edit nightly \
               --title "$title" \
               --notes-file "$RUNNER_TEMP/nightly-notes.md" \
-              --target "$NIGHTLY_COMMIT" \
-              --prerelease \
-              --latest=false
-            gh release upload nightly "${assets[@]}"
-          else
-            gh release create nightly "${assets[@]}" \
-              --title "$title" \
-              --notes-file "$RUNNER_TEMP/nightly-notes.md" \
-              --target "$NIGHTLY_COMMIT" \
               --prerelease \
               --latest=false \
               --verify-tag
+            git tag -f nightly "$NIGHTLY_COMMIT"
+            git push --force origin refs/tags/nightly
+          else
+            git tag -f nightly "$NIGHTLY_COMMIT"
+            git push --force origin refs/tags/nightly
+            if ! gh release create nightly "${assets[@]}" \
+              --title "$title" \
+              --notes-file "$RUNNER_TEMP/nightly-notes.md" \
+              --prerelease \
+              --latest=false \
+              --verify-tag; then
+              git push origin :refs/tags/nightly || true
+              exit 1
+            fi
           fi

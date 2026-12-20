@@ -176,7 +176,7 @@ jobs:
           test -n "$(find release-assets -type f -print -quit)"
       - name: Extract release changelog
         run: |
-          previous="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "${RELEASE_TAG}^" 2>/dev/null || true)"
           {
             python3 packaging/release_notes.py "$RELEASE_TAG"
             if [ -n "$previous" ]; then
