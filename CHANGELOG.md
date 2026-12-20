@@ -37,6 +37,21 @@ extracted by `packaging/release_notes.py`.
   interactions are preserved. Byte slices (Gate 2B), returned views,
   field-level or generic-derived views, local view-of-view aliases, lifetime
   annotations, owned fields, and GC remain deferred.
+- Match guards (issue #4): statement and expression `match` arms accept
+  `Pattern if expr => ...`, including multi-pattern unit arms and payload
+  binding arms. Guards run after the pattern matches and its immutable
+  bindings are copied, must have type `bool` (`E0310`), and a false guard
+  continues in source order to later arms without running the body or
+  arm-local drops; the scrutinee is still evaluated once. Guarded patterns
+  never establish exhaustiveness (`E0423`), while guarded patterns after
+  unguarded coverage or duplicated within one guarded arm report `E0422`.
+  Missing guard expressions report `E0201` and missing `=>` reports `E0200`;
+  `E0434` is repurposed to reject `else if ...` guards. Ownership and local
+  view analysis follows per-variant guard-failure paths, generic clones copy
+  and re-check guards under substituted types, and guarded codegen reloads
+  the staged tag per arm with bindings copied before guard evaluation;
+  guard-free matches keep their existing lowering, and enum layout, internal
+  ABI, and C ABI are unchanged.
 - Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
   postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
   native `macos-arm64` later).
@@ -118,8 +133,26 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
-- Local view coverage (`6859834`): new `view_unit` CTest target (now 22
-  default targets: 12 C++ unit and 10 Python-driven), five positive
+- Match-guard coverage (issue #4): new `match_guard_unit` CTest target and
+  13 C++ unit targets total (23 default CTest targets: 13 unit plus 10
+  Python-driven); three positive cases (`tests/cases/match_guards.nife`,
+  `match_guards_abi.nife`, `memory_view_guards.nife`),
+  `tests/apps/match_guards_app.nife` with its registered `bounds-guard`
+  operation (status `101`, exact stderr), 16 guard compile-fail fixtures
+  including repurposed `match_guard.nife` and `match_expr_guard.nife`
+  (`E0310`), and expanded ownership/view/generics/payload-enum unit tests.
+  Verified on Linux and Windows/Wine (native Windows execution remains
+  unverified): focused six C++ unit targets pass;
+  `run_tests.py --filter match_guard --require-windows` passed=55,
+  failures=0, `windows_runtime=yes`;
+  `run_tests.py --filter memory_view --require-windows` passed=129,
+  failures=0; `--no-windows` filters reported enum 224, payload 103, and
+  guard 58 with 0 failures;
+  `applications.py --require-windows` Linux+Windows pass;
+  `struct_abi.py --require-windows` PASS Linux+Windows.
+- Local view coverage (`6859834`): new `view_unit` CTest target (then 22
+  default targets: 12 C++ unit and 10 Python-driven; now 23 with
+  `match_guard_unit`), five positive
   `memory_view_*` cases, 47 `memory_view_*` compile-fail fixtures, and
   `tests/apps/memory_views.nife` with `bounds-view-read`/`bounds-view-write`
   status-101 exact-stderr checks. Verified on Linux and Windows/Wine (native
@@ -129,8 +162,9 @@ extracted by `packaging/release_notes.py`.
   --require-windows` Linux+Windows pass, and `libraries.py --no-windows` all
   44 libraries pass.
 - Added `webframe_pack`, `webframe_abi`, and `webframe` CTest targets on Linux
-  hosts (21 default targets when added, now 22 with `view_unit`: 12 C++ unit
-  targets and 10 Python-driven targets) covering deterministic
+  hosts (21 default targets when added, now 23 with `view_unit` and
+  `match_guard_unit`: 13 C++ unit targets and 10 Python-driven targets)
+  covering deterministic
   scaffold/pack/inspect, event
   framing on Linux and Wine, helper ABI/staging and `DT_RUNPATH`,
   config-relative build-tree staging, Windows stub exports/imports under Wine,
