@@ -115,7 +115,8 @@ inline std::uint32_t scalarSize(const Type& type) {
         case Type::Kind::Bool: return 1;
         case Type::Kind::I32:
         case Type::Kind::U32:
-        case Type::Kind::F32: return 4;
+        case Type::Kind::F32:
+        case Type::Kind::Enum: return 4;
         case Type::Kind::I64:
         case Type::Kind::U64:
         case Type::Kind::F64:
@@ -177,7 +178,8 @@ inline void markSysVFields(const StructDef& def, const Program& program,
         }
         SysVClass cls = SysVClass::NoClass;
         if (field.type == Type::Bool || field.type == Type::I32 || field.type == Type::U32 ||
-            field.type == Type::I64 || field.type == Type::U64 || field.type == Type::Str) {
+            field.type == Type::I64 || field.type == Type::U64 || field.type == Type::Str ||
+            field.type.isEnum()) {
             cls = SysVClass::Integer;
         } else if (field.type == Type::F32 || field.type == Type::F64) {
             cls = SysVClass::Sse;

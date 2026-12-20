@@ -198,7 +198,8 @@ private:
             case Type::Kind::Bool: return 1;
             case Type::Kind::I32:
             case Type::Kind::U32:
-            case Type::Kind::F32: return 4;
+            case Type::Kind::F32:
+            case Type::Kind::Enum: return 4;
             case Type::Kind::I64:
             case Type::Kind::U64:
             case Type::Kind::F64:
@@ -422,6 +423,12 @@ private:
         if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses);
         for (const auto& child : s.stmts) {
             if (child) countLoopUses(*child, inLoop, uses);
+        }
+        for (const auto& arm : s.arms) {
+            for (const auto& pattern : arm.patterns) {
+                if (pattern) countLoopUses(*pattern, inLoop, uses);
+            }
+            if (arm.body) countLoopUses(*arm.body, inLoop, uses);
         }
     }
 
@@ -699,6 +706,7 @@ private:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
             case Expr::Kind::StringLit:
+            case Expr::Kind::EnumValue:
                 return false;
             case Expr::Kind::Var:
                 return e.take;
@@ -822,6 +830,7 @@ private:
 
     static bool stmtHasLoopEffect(const Stmt& s) {
         if (s.unsafeBlock) return true;
+        if (s.kind == Stmt::Kind::Match) return true;
         if (s.expr && exprHasLoopEffect(*s.expr)) return true;
         if (s.thenBranch && stmtHasLoopEffect(*s.thenBranch)) return true;
         if (s.elseBranch && stmtHasLoopEffect(*s.elseBranch)) return true;
@@ -884,6 +893,12 @@ private:
         if (s.elseBranch) scanStmtMutations(*s.elseBranch, scan);
         for (const auto& child : s.stmts) {
             if (child) scanStmtMutations(*child, scan);
+        }
+        for (const auto& arm : s.arms) {
+            for (const auto& pattern : arm.patterns) {
+                if (pattern) scanExprMutations(*pattern, scan, false);
+            }
+            if (arm.body) scanStmtMutations(*arm.body, scan);
         }
     }
 
@@ -1549,6 +1564,7 @@ private:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
             case Expr::Kind::StringLit:
+            case Expr::Kind::EnumValue:
                 return true;
             case Expr::Kind::Var:
                 return !e.take;
@@ -1565,6 +1581,7 @@ private:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
             case Expr::Kind::StringLit:
+            case Expr::Kind::EnumValue:
                 return true;
             case Expr::Kind::Var:
                 return !e.take;
@@ -1613,6 +1630,9 @@ private:
                 break;
             case Expr::Kind::BoolLit:
                 asm_.movRi(dst, e.boolValue ? 1 : 0, false);
+                break;
+            case Expr::Kind::EnumValue:
+                asm_.movRi(dst, static_cast<std::uint32_t>(e.discriminant), false);
                 break;
             case Expr::Kind::StringLit:
                 asm_.leaString(dst, e.name);
@@ -1967,6 +1987,7 @@ private:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
             case Expr::Kind::StringLit:
+            case Expr::Kind::EnumValue:
                 return false;
             case Expr::Kind::Var:
                 return e.type.isAggregate() || e.take;
@@ -2346,6 +2367,8 @@ private:
         switch (a.kind) {
             case Expr::Kind::IntLit:
                 return !a.intOverflow && !b.intOverflow && a.intValue == b.intValue;
+            case Expr::Kind::EnumValue:
+                return a.enumId == b.enumId && a.discriminant == b.discriminant;
             case Expr::Kind::Var:
                 return !a.indirect && !b.indirect && !a.take && !b.take &&
                        a.mode == Mode::Value && b.mode == Mode::Value &&
@@ -2673,7 +2696,12 @@ private:
         if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq && e.op != TokenKind::Lt &&
             e.op != TokenKind::Le && e.op != TokenKind::Gt && e.op != TokenKind::Ge) return false;
         const Type operandType = e.a->type != Type::Error ? e.a->type : e.b->type;
-        if (!isInteger(operandType)) return false;
+        if (operandType.isEnum()) {
+            if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq) return false;
+            if (e.a->type != e.b->type) return false;
+        } else if (!isInteger(operandType)) {
+            return false;
+        }
         const bool w = is64Bit(operandType);
         condition = comparisonCond(e.op, isSigned(operandType));
         if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
@@ -2990,6 +3018,7 @@ private:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
             case Expr::Kind::StringLit:
+            case Expr::Kind::EnumValue:
                 emitLeaf(x64::Reg::RAX, e);
                 break;
             case Expr::Kind::Index:
@@ -4933,6 +4962,50 @@ private:
                 dropOwners(loop.ownerCount);
                 asm_.jmpLabel(s.kind == Stmt::Kind::Break ? loop.breakLabel : loop.continueLabel);
                 clearChecks();
+                break;
+            }
+            case Stmt::Kind::Match: {
+                if (!s.expr) throw std::logic_error("match without scrutinee");
+                const int base = nextSlot_;
+                const int scrutineeSlot = nextSlot_++;
+                maxSlots_ = std::max(maxSlots_, nextSlot_);
+                genExpr(*s.expr);
+                asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(scrutineeSlot), false);
+                // Arm bodies start from no proof facts: any arm may mutate a
+                // local, return, or break/continue out of an enclosing loop.
+                clearCodegenState();
+                loadSlot(x64::Reg::RAX, scrutineeSlot, Type::I32);
+                std::vector<std::uint32_t> armLabels;
+                armLabels.reserve(s.arms.size());
+                for (std::size_t i = 0; i < s.arms.size(); ++i) armLabels.push_back(asm_.newLabel());
+                int elseIndex = -1;
+                for (std::size_t i = 0; i < s.arms.size(); ++i) {
+                    const MatchArm& arm = s.arms[i];
+                    if (arm.isElse) {
+                        elseIndex = static_cast<int>(i);
+                        continue;
+                    }
+                    for (const auto& pattern : arm.patterns) {
+                        if (!pattern || pattern->kind != Expr::Kind::EnumValue) {
+                            throw std::logic_error("unlowered match pattern");
+                        }
+                        asm_.cmpImm(x64::Reg::RAX, pattern->discriminant, false);
+                        asm_.jccLabel(x64::Cond::E, armLabels[i]);
+                    }
+                }
+                const std::uint32_t endLabel = asm_.newLabel();
+                if (elseIndex >= 0) asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
+                else asm_.jmpLabel(endLabel);
+                for (std::size_t i = 0; i < s.arms.size(); ++i) {
+                    asm_.bind(armLabels[i]);
+                    clearCodegenState();
+                    if (s.arms[i].body) genScope(*s.arms[i].body);
+                    clearCodegenState();
+                    asm_.jmpLabel(endLabel);
+                }
+                asm_.bind(endLabel);
+                clearCodegenState();
+                nextSlot_ = base;
                 break;
             }
         }
