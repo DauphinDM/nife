@@ -1,0 +1,395 @@
+namespace ArenaTest;
+using std;
+using Arena;
+
+private void FillBytes(ref buffer data, i32 offset, i32 size, i32 value) {
+    mut i32 i = offset;
+    i32 end = offset + size;
+    while (i < end) {
+        Buffer.WriteByte(ref data, i, value);
+        i += 1;
+    }
+}
+
+private bool BytesEqual(in buffer data, i32 offset, i32 size, i32 value) {
+    mut i32 i = offset;
+    i32 end = offset + size;
+    while (i < end) {
+        if (Buffer.ReadByte(in data, i) != value) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private i32 LocalArenaValue(i32 capacity) {
+    mut buffer arena = Arena.Create(capacity);
+    if (Arena.Capacity(in arena) != capacity || Arena.Used(in arena) != 0) { return -1; }
+    i32 offset = Arena.AllocZeroed(ref arena, 16, 8);
+    if (offset < 0 || (offset & 7) != 0) { return -2; }
+    Buffer.Write32(ref arena, offset, capacity * 3 + 1);
+    if (Buffer.Read32(in arena, offset) != capacity * 3 + 1) { return -3; }
+    if (Buffer.ReadByte(in arena, offset + 4) != 0 ||
+        Buffer.ReadByte(in arena, offset + 15) != 0) { return -4; }
+    return offset;
+}
+
+private buffer MakeArena(i32 capacity) => Arena.Create(capacity);
+
+private bool CheckCreateAndAlloc() {
+    mut buffer arena = Arena.Create(4096);
+    if (Arena.Capacity(in arena) != 4096 || Arena.Used(in arena) != 0 ||
+        Buffer.Length(in arena) <= 4096) { return false; }
+    i32 initial = Arena.Mark(in arena);
+    if (initial < 0 || Arena.Mark(in arena) != initial) { return false; }
+
+    i32 first = Arena.Alloc(ref arena, 3, 1);
+    if (first != initial || Arena.Used(in arena) != 3 || Arena.Mark(in arena) != initial + 3) {
+        return false;
+    }
+    FillBytes(ref arena, first, 3, 0xAB);
+    if (!BytesEqual(in arena, first, 3, 0xAB)) { return false; }
+
+    i32 second = Arena.Alloc(ref arena, 5, 4);
+    if (second < 0 || (second % 4) != 0 || second < initial + 3) { return false; }
+    if (Arena.Used(in arena) != second - initial + 5 || Arena.Mark(in arena) != second + 5) {
+        return false;
+    }
+    FillBytes(ref arena, second, 5, 0x5C);
+    if (!BytesEqual(in arena, first, 3, 0xAB) || !BytesEqual(in arena, second, 5, 0x5C)) {
+        return false;
+    }
+    if (Arena.Capacity(in arena) != 4096) { return false; }
+
+    i32 word = Arena.Alloc(ref arena, 12, 4);
+    if (word < 0 || (word % 4) != 0) { return false; }
+    Buffer.Write32(ref arena, word, 0x12345678);
+    Buffer.Write32(ref arena, word + 4, -2147483647 - 1);
+    Buffer.Write32(ref arena, word + 8, 2147483647);
+    if (Buffer.Read32(in arena, word) != 0x12345678 ||
+        Buffer.Read32(in arena, word + 4) != -2147483647 - 1 ||
+        Buffer.Read32(in arena, word + 8) != 2147483647) { return false; }
+
+    mut i32 shift = 0;
+    while (shift <= 6) {
+        i32 alignment = 1 << shift;
+        i32 size = 1 + shift % 3;
+        i32 offset = Arena.Alloc(ref arena, size, alignment);
+        if (offset < 0 || (offset % alignment) != 0) { return false; }
+        FillBytes(ref arena, offset, size, 0x30 + shift);
+        if (!BytesEqual(in arena, offset, size, 0x30 + shift)) { return false; }
+        shift += 1;
+    }
+    return Buffer.Read32(in arena, word) == 0x12345678 &&
+           Buffer.Read32(in arena, word + 4) == -2147483647 - 1 &&
+           Buffer.Read32(in arena, word + 8) == 2147483647;
+}
+
+private bool CheckZeroedAndDirty() {
+    mut buffer arena = Arena.Create(128);
+    i32 initial = Arena.Mark(in arena);
+    if (initial < 0) { return false; }
+
+    i32 first = Arena.Alloc(ref arena, 16, 8);
+    if (first < 0) { return false; }
+    FillBytes(ref arena, first, 16, 0xAB);
+    if (!Arena.Reset(ref arena) || Arena.Used(in arena) != 0) { return false; }
+    if (Buffer.ReadByte(in arena, first) != 0xAB) { return false; }
+
+    i32 reused = Arena.Alloc(ref arena, 16, 8);
+    if (reused != first) { return false; }
+    if (!BytesEqual(in arena, reused, 16, 0xAB)) { return false; }
+    if (!Arena.Reset(ref arena)) { return false; }
+
+    i32 zeroed = Arena.AllocZeroed(ref arena, 16, 8);
+    if (zeroed != first || Arena.Used(in arena) != 16) { return false; }
+    if (!BytesEqual(in arena, zeroed, 16, 0)) { return false; }
+
+    i32 guardStart = Arena.Mark(in arena);
+    i32 guard = Arena.Alloc(ref arena, 16, 8);
+    if (guard < 0 || guard != guardStart) { return false; }
+    FillBytes(ref arena, guard, 16, 0x5A);
+    i32 second = Arena.Alloc(ref arena, 16, 8);
+    if (second != guard + 16) { return false; }
+    FillBytes(ref arena, second, 16, 0x44);
+    if (!Arena.ResetTo(ref arena, guardStart)) { return false; }
+    i32 partial = Arena.AllocZeroed(ref arena, 8, 8);
+    if (partial != guard) { return false; }
+    if (!BytesEqual(in arena, partial, 8, 0) || !BytesEqual(in arena, partial + 8, 8, 0x5A)) {
+        return false;
+    }
+    if (!BytesEqual(in arena, zeroed, 16, 0)) { return false; }
+
+    i32 mark = Arena.Mark(in arena);
+    i32 empty = Arena.AllocZeroed(ref arena, 0, 1);
+    if (empty != mark || Arena.Mark(in arena) != mark || Arena.Used(in arena) != mark - initial) {
+        return false;
+    }
+    return Arena.Capacity(in arena) == 128;
+}
+
+private bool CheckCheckpoints() {
+    mut buffer arena = Arena.Create(256);
+    i32 initial = Arena.Mark(in arena);
+    if (initial < 0) { return false; }
+
+    i32 a = Arena.Alloc(ref arena, 8, 4);
+    if (a < 0) { return false; }
+    FillBytes(ref arena, a, 8, 0x11);
+    i32 m1 = Arena.Mark(in arena);
+
+    i32 b = Arena.Alloc(ref arena, 12, 4);
+    if (b < 0 || b < m1) { return false; }
+    FillBytes(ref arena, b, 12, 0x22);
+    i32 m2 = Arena.Mark(in arena);
+
+    i32 c = Arena.Alloc(ref arena, 16, 8);
+    if (c < 0 || c < m2) { return false; }
+    FillBytes(ref arena, c, 16, 0x33);
+    i32 m3 = Arena.Mark(in arena);
+    if (Arena.Used(in arena) != m3 - initial) { return false; }
+
+    if (!Arena.ResetTo(ref arena, m3) || Arena.Mark(in arena) != m3 ||
+        Arena.Used(in arena) != m3 - initial) { return false; }
+    if (!Arena.ResetTo(ref arena, m1) || Arena.Mark(in arena) != m1 ||
+        Arena.Used(in arena) != m1 - initial) { return false; }
+    if (!BytesEqual(in arena, a, 8, 0x11) || !BytesEqual(in arena, b, 12, 0x22)) {
+        return false;
+    }
+    if (Arena.ResetTo(ref arena, m2) || Arena.ResetTo(ref arena, m3) ||
+        Arena.Mark(in arena) != m1 || Arena.Used(in arena) != m1 - initial) {
+        return false;
+    }
+    if (!Arena.ResetTo(ref arena, initial) || Arena.Used(in arena) != 0 ||
+        Arena.Mark(in arena) != initial) { return false; }
+    if (Arena.ResetTo(ref arena, -1) || Arena.ResetTo(ref arena, 0) ||
+        Arena.ResetTo(ref arena, initial - 1) || Arena.ResetTo(ref arena, initial + 1) ||
+        Arena.Mark(in arena) != initial || Arena.Used(in arena) != 0) { return false; }
+    if (Arena.ResetTo(ref arena, m1) || Arena.Mark(in arena) != initial) { return false; }
+
+    i32 reused = Arena.Alloc(ref arena, 8, 4);
+    if (reused != a) { return false; }
+    FillBytes(ref arena, reused, 8, 0x44);
+    if (!BytesEqual(in arena, reused, 8, 0x44)) { return false; }
+
+    if (!Arena.Reset(ref arena) || Arena.Used(in arena) != 0 ||
+        Arena.Mark(in arena) != initial) { return false; }
+    if (!Arena.ResetTo(ref arena, initial)) { return false; }
+
+    i32 outer = Arena.Mark(in arena);
+    i32 outerBlock = Arena.Alloc(ref arena, 12, 4);
+    if (outerBlock < 0) { return false; }
+    FillBytes(ref arena, outerBlock, 12, 0x66);
+    i32 inner = Arena.Mark(in arena);
+    i32 innerBlock = Arena.Alloc(ref arena, 20, 4);
+    if (innerBlock < 0) { return false; }
+    FillBytes(ref arena, innerBlock, 20, 0x77);
+    if (!Arena.ResetTo(ref arena, inner) || Arena.Mark(in arena) != inner) { return false; }
+    i32 innerAgain = Arena.Alloc(ref arena, 4, 4);
+    if (innerAgain != innerBlock || !BytesEqual(in arena, outerBlock, 12, 0x66)) { return false; }
+    if (!Arena.ResetTo(ref arena, outer) || Arena.Used(in arena) != 0) { return false; }
+    if (!BytesEqual(in arena, outerBlock, 12, 0x66)) { return false; }
+
+    i32 first = Arena.Alloc(ref arena, 32, 1);
+    if (first != initial) { return false; }
+    FillBytes(ref arena, first, 32, 0x88);
+    if (!Arena.ResetTo(ref arena, initial + 1) || Arena.Used(in arena) != 1 ||
+        Arena.Mark(in arena) != initial + 1) { return false; }
+    i32 partial = Arena.Alloc(ref arena, 3, 1);
+    if (partial != initial + 1 || Arena.Used(in arena) != 4) { return false; }
+    return Arena.Capacity(in arena) == 256;
+}
+
+private bool CheckOverflowAndInvalid() {
+    mut buffer arena = Arena.Create(64);
+    i32 initial = Arena.Mark(in arena);
+    if (initial < 0 || Arena.Capacity(in arena) != 64) { return false; }
+    i32 first = Arena.Alloc(ref arena, 16, 4);
+    if (first < 0) { return false; }
+    FillBytes(ref arena, first, 16, 0x71);
+    i32 mark = Arena.Mark(in arena);
+    i32 used = Arena.Used(in arena);
+
+    if (Arena.Alloc(ref arena, -1, 1) != -1 || Arena.Alloc(ref arena, -2147483647 - 1, 4) != -1 ||
+        Arena.AllocZeroed(ref arena, -1, 4) != -1 ||
+        Arena.Alloc(ref arena, 8, 0) != -1 || Arena.Alloc(ref arena, 8, 3) != -1 ||
+        Arena.Alloc(ref arena, 8, 5) != -1 || Arena.Alloc(ref arena, 8, 6) != -1 ||
+        Arena.Alloc(ref arena, 8, 12) != -1 || Arena.Alloc(ref arena, 8, -4) != -1 ||
+        Arena.Alloc(ref arena, 8, -2147483647 - 1) != -1 ||
+        Arena.AllocZeroed(ref arena, 8, 3) != -1) { return false; }
+    if (Arena.Mark(in arena) != mark || Arena.Used(in arena) != used ||
+        !BytesEqual(in arena, first, 16, 0x71)) { return false; }
+
+    if (Arena.Alloc(ref arena, 1073741824, 1073741824) != -1 ||
+        Arena.Alloc(ref arena, 2147483647, 1) != -1 ||
+        Arena.AllocZeroed(ref arena, 1073741824, 1) != -1) { return false; }
+    if (Arena.Mark(in arena) != mark || Arena.Used(in arena) != used ||
+        !BytesEqual(in arena, first, 16, 0x71)) { return false; }
+
+    i32 remaining = 64 - used;
+    if (Arena.Alloc(ref arena, remaining + 1, 1) != -1 ||
+        Arena.AllocZeroed(ref arena, remaining + 1, 1) != -1 ||
+        Arena.Mark(in arena) != mark || Arena.Used(in arena) != used ||
+        !BytesEqual(in arena, first, 16, 0x71)) { return false; }
+
+    i32 last = Arena.Alloc(ref arena, remaining, 1);
+    if (last != mark || Arena.Used(in arena) != 64 || Arena.Mark(in arena) != initial + 64) {
+        return false;
+    }
+    FillBytes(ref arena, last, remaining, 0x13);
+    if (!BytesEqual(in arena, last, remaining, 0x13)) { return false; }
+    if (Arena.Alloc(ref arena, 1, 1) != -1 || Arena.AllocZeroed(ref arena, 1, 1) != -1 ||
+        Arena.Mark(in arena) != initial + 64 || Arena.Used(in arena) != 64 ||
+        !BytesEqual(in arena, first, 16, 0x71) ||
+        !BytesEqual(in arena, last, remaining, 0x13)) { return false; }
+    i32 endZero = Arena.Alloc(ref arena, 0, 1);
+    if (endZero != initial + 64 || Arena.Mark(in arena) != initial + 64) { return false; }
+
+    mut buffer empty = Arena.Create(-1);
+    if (Buffer.Length(in empty) != 0 || Arena.Capacity(in empty) != 0 ||
+        Arena.Used(in empty) != -1 || Arena.Mark(in empty) != -1 ||
+        Arena.Alloc(ref empty, 0, 1) != -1 || Arena.AllocZeroed(ref empty, 0, 1) != -1 ||
+        Arena.Reset(ref empty) || Arena.ResetTo(ref empty, 0)) { return false; }
+
+    mut buffer raw = Buffer.New(64);
+    if (Arena.Capacity(in raw) != 0 || Arena.Used(in raw) != -1 || Arena.Mark(in raw) != -1 ||
+        Arena.Alloc(ref raw, 1, 1) != -1 || Arena.AllocZeroed(ref raw, 1, 1) != -1 ||
+        Arena.Reset(ref raw) || Arena.ResetTo(ref raw, 16)) { return false; }
+
+    mut buffer tiny = Buffer.New(8);
+    if (Arena.Capacity(in tiny) != 0 || Arena.Used(in tiny) != -1 || Arena.Mark(in tiny) != -1 ||
+        Arena.Reset(ref tiny)) { return false; }
+    return true;
+}
+
+private bool CheckCapacityEdges() {
+    mut buffer zero = Arena.Create(0);
+    i32 zeroMark = Arena.Mark(in zero);
+    if (Arena.Capacity(in zero) != 0 || Arena.Used(in zero) != 0 || zeroMark < 0) { return false; }
+    if (Arena.Alloc(ref zero, 1, 1) != -1 || Arena.AllocZeroed(ref zero, 1, 1) != -1 ||
+        Arena.Alloc(ref zero, 0, 32) != -1) { return false; }
+    i32 empty = Arena.Alloc(ref zero, 0, 1);
+    if (empty != zeroMark || Arena.Mark(in zero) != zeroMark || Arena.Used(in zero) != 0) {
+        return false;
+    }
+    if (!Arena.ResetTo(ref zero, zeroMark) || Arena.ResetTo(ref zero, zeroMark + 1) ||
+        !Arena.Reset(ref zero) || Arena.Mark(in zero) != zeroMark) { return false; }
+
+    mut buffer one = Arena.Create(1);
+    if (Arena.Capacity(in one) != 1 || Arena.Used(in one) != 0) { return false; }
+    i32 offset = Arena.Alloc(ref one, 1, 1);
+    if (offset < 0 || Arena.Used(in one) != 1) { return false; }
+    Buffer.WriteByte(ref one, offset, 203);
+    if (Buffer.ReadByte(in one, offset) != 203 || Arena.Alloc(ref one, 1, 1) != -1) {
+        return false;
+    }
+    if (!Arena.Reset(ref one) || Arena.Alloc(ref one, 1, 1) != offset) { return false; }
+
+    mut buffer tooBig = Arena.Create(2147483647);
+    if (Buffer.Length(in tooBig) != 0 || Arena.Capacity(in tooBig) != 0 ||
+        Arena.Used(in tooBig) != -1 || Arena.Mark(in tooBig) != -1) { return false; }
+    mut buffer tooBig2 = Arena.Create(2147483632);
+    if (Buffer.Length(in tooBig2) != 0 || Arena.Capacity(in tooBig2) != 0 ||
+        Arena.Used(in tooBig2) != -1) { return false; }
+    return true;
+}
+
+private bool CheckIsolationAndOwner() {
+    mut buffer a = Arena.Create(128);
+    mut buffer b = Arena.Create(128);
+    i32 aInitial = Arena.Mark(in a);
+    i32 bInitial = Arena.Mark(in b);
+    i32 aFirst = Arena.Alloc(ref a, 24, 8);
+    i32 bFirst = Arena.Alloc(ref b, 24, 8);
+    if (aFirst < 0 || bFirst < 0) { return false; }
+    FillBytes(ref a, aFirst, 24, 0xAA);
+    FillBytes(ref b, bFirst, 24, 0xBB);
+    if (!BytesEqual(in a, aFirst, 24, 0xAA) || !BytesEqual(in b, bFirst, 24, 0xBB)) {
+        return false;
+    }
+    if (!Arena.Reset(ref a) || Arena.Used(in a) != 0 ||
+        Arena.Used(in b) != bFirst - bInitial + 24 || Arena.Mark(in b) != bFirst + 24) {
+        return false;
+    }
+    if (!BytesEqual(in b, bFirst, 24, 0xBB) || !BytesEqual(in a, aFirst, 24, 0xAA)) {
+        return false;
+    }
+    i32 aAgain = Arena.Alloc(ref a, 24, 8);
+    if (aAgain != aFirst) { return false; }
+    FillBytes(ref a, aAgain, 24, 0xCC);
+    if (!BytesEqual(in a, aAgain, 24, 0xCC) || !BytesEqual(in b, bFirst, 24, 0xBB)) {
+        return false;
+    }
+    if (Arena.Mark(in a) != aInitial + 24 || Arena.Capacity(in a) != 128 ||
+        Arena.Capacity(in b) != 128) { return false; }
+
+    mut buffer made = MakeArena(48);
+    i32 madeOffset = Arena.AllocZeroed(ref made, 8, 4);
+    if (madeOffset < 0 || Arena.Capacity(in made) != 48 || Arena.Used(in made) != 8) {
+        return false;
+    }
+    Buffer.Write32(ref made, madeOffset, 0x55667788);
+    if (Buffer.Read32(in made, madeOffset) != 0x55667788) { return false; }
+
+    if (LocalArenaValue(32) < 0 || LocalArenaValue(96) < 0 || LocalArenaValue(96) < 0) {
+        return false;
+    }
+    mut i32 round = 0;
+    while (round < 64) {
+        if (LocalArenaValue(64 + round) < 0) { return false; }
+        if (Buffer.Read32(in made, madeOffset) != 0x55667788) { return false; }
+        round += 1;
+    }
+    if (Buffer.Read32(in made, madeOffset) != 0x55667788 ||
+        !BytesEqual(in a, aAgain, 24, 0xCC) || !BytesEqual(in b, bFirst, 24, 0xBB)) {
+        return false;
+    }
+    return true;
+}
+
+private i32 Scenario() {
+    mut buffer arena = Arena.Create(512);
+    mut buffer second = Arena.Create(64);
+    mut i32 checksum = 0;
+    mut i32 frame = 0;
+    while (frame < 16) {
+        Arena.Reset(ref arena);
+        Arena.Reset(ref second);
+        mut i32 block = 0;
+        while (block < 8) {
+            i32 size = 16 + ((frame + block * 3) & 31);
+            i32 alignment = 1 << (block & 3);
+            i32 offset = Arena.Alloc(ref arena, size, alignment);
+            if (offset < 0 || (offset % alignment) != 0) { return -1; }
+            mut i32 i = 0;
+            while (i < size) {
+                Buffer.WriteByte(ref arena, offset + i, (frame * 7 + block * 11 + i) & 255);
+                i += 1;
+            }
+            checksum = (checksum + offset + size + Buffer.ReadByte(in arena, offset)) & 0x7FFFFFFF;
+            if (block == 0) {
+                i32 mark = Arena.Mark(in arena);
+                i32 other = Arena.AllocZeroed(ref second, 16, 4);
+                if (other < 0 || !BytesEqual(in second, other, 16, 0)) { return -2; }
+                if (!Arena.ResetTo(ref arena, mark) || Arena.Mark(in arena) != mark) { return -3; }
+            }
+            block += 1;
+        }
+        i32 finalMark = Arena.Mark(in arena);
+        if (!Arena.ResetTo(ref arena, finalMark) || Arena.Mark(in arena) != finalMark) { return -4; }
+        frame += 1;
+    }
+    return checksum;
+}
+
+public i32 Main() {
+    if (!CheckCreateAndAlloc()) { return 1; }
+    if (!CheckZeroedAndDirty()) { return 2; }
+    if (!CheckCheckpoints()) { return 3; }
+    if (!CheckOverflowAndInvalid()) { return 4; }
+    if (!CheckCapacityEdges()) { return 5; }
+    if (!CheckIsolationAndOwner()) { return 6; }
+    i32 first = Scenario();
+    i32 second = Scenario();
+    if (first <= 0 || first != second) { return 7; }
+    return 0;
+}

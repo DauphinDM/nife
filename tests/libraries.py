@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "lib"
 TESTS = ROOT / "tests" / "libraries"
 EXAMPLES = ROOT / "examples"
-GROUPS = ("math", "geometry", "text", "binary", "collections", "formats", "media")
+GROUPS = ("math", "geometry", "text", "binary", "collections", "formats", "media", "arena")
 
 
 def check(condition, message):

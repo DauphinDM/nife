@@ -35,6 +35,7 @@ FIXTURES = [
     ("floatops", BENCH / "floatops.nife", [], "6622879761729323008"),
     ("adler", BENCH / "adler.nife", [], "604180008"),
     ("alloc", BENCH / "alloc.nife", [], "13000000"),
+    ("mem_frame_arena", BENCH / "mem_frame_arena.nife", [], "647204608"),
     ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),
     ("ppm", BENCH / "ppm.nife", [], "25720138"),
     ("audio", BENCH / "audio.nife", [], "1499834588"),

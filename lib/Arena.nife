@@ -1,0 +1,113 @@
+namespace Arena;
+using std;
+
+// Fixed-capacity checkpoint arena stored in one owned buffer slab.
+//
+// Header layout at slab offset 0 (16 bytes):
+//   0  magic "AREN" (0x4152454E)
+//   4  usable payload capacity in bytes
+//   8  cursor: absolute slab offset of the next free byte
+//   12 base/alignment offset: 16 (the first payload byte)
+//
+// Alloc returns an absolute byte offset into the slab, suitable for Buffer.*
+// calls on the arena buffer itself. The slab is owned by its buffer; there is
+// no hidden allocation and Reset/ResetTo never free memory. Reset and ResetTo
+// do not zero reused bytes: Alloc leaves old bytes dirty, while AllocZeroed
+// clears the returned range. Offsets are plain integers, so stale offsets are
+// not compiler-checked; keep manual checkpoint discipline. Never pass an arena
+// offset to Buffer.Drop. ResetTo only moves backward (LIFO checkpoints) and
+// rejects marks before the header end or after the current cursor, leaving
+// state unchanged. Create accepts capacities 0..MaxCapacity(); negative or
+// oversized capacities return an empty invalid slab. Alloc returns -1 without
+// changing state on invalid size, invalid/non-power-of-two alignment, overflow,
+// malformed slab, or exhaustion. On an invalid/empty slab Capacity returns 0,
+// Used and Mark return -1, Reset and ResetTo return false, and allocations
+// return -1.
+//
+// Separate arena buffers may be used independently, but one arena buffer is
+// not thread-safe without external synchronization. Pointers/offsets passed to
+// native code through unsafe APIs are valid only until the next ResetTo, Reset,
+// or owner drop, under the same unsafe contract as Buffer.Pointer.
+
+private i32 HeaderSize() => 16;
+
+private i32 MaxCapacity() => 2147483631;
+
+private i32 Magic() => 0x4152454E;
+
+private bool Valid(in buffer arena) {
+    i32 length = Buffer.Length(in arena);
+    if (length < HeaderSize() || Buffer.Read32(in arena, 0) != Magic()) { return false; }
+    i32 base = Buffer.Read32(in arena, 12);
+    i32 capacity = Buffer.Read32(in arena, 4);
+    if (base != HeaderSize() || capacity < 0 || capacity > MaxCapacity()) { return false; }
+    if (length != base + capacity) { return false; }
+    i32 cursor = Buffer.Read32(in arena, 8);
+    return cursor >= base && cursor <= base + capacity;
+}
+
+public buffer Create(i32 capacity) {
+    if (capacity < 0 || capacity > MaxCapacity()) { return Buffer.New(0); }
+    mut buffer slab = Buffer.New(HeaderSize() + capacity);
+    Buffer.Write32(ref slab, 0, Magic());
+    Buffer.Write32(ref slab, 4, capacity);
+    Buffer.Write32(ref slab, 8, HeaderSize());
+    Buffer.Write32(ref slab, 12, HeaderSize());
+    return slab;
+}
+
+public i32 Capacity(in buffer arena) {
+    if (!Valid(in arena)) { return 0; }
+    return Buffer.Read32(in arena, 4);
+}
+
+public i32 Used(in buffer arena) {
+    if (!Valid(in arena)) { return -1; }
+    return Buffer.Read32(in arena, 8) - HeaderSize();
+}
+
+public i32 Alloc(ref buffer arena, i32 size, i32 alignment) {
+    if (size < 0 || alignment <= 0) { return -1; }
+    if ((alignment & (alignment - 1)) != 0) { return -1; }
+    if (!Valid(in arena)) { return -1; }
+    i32 length = Buffer.Length(in arena);
+    i32 cursor = Buffer.Read32(in arena, 8);
+    i32 mask = alignment - 1;
+    if (cursor > 2147483647 - mask) { return -1; }
+    i32 aligned = (cursor + mask) & ~mask;
+    if (aligned > length) { return -1; }
+    if (size > length - aligned) { return -1; }
+    Buffer.Write32(ref arena, 8, aligned + size);
+    return aligned;
+}
+
+public i32 AllocZeroed(ref buffer arena, i32 size, i32 alignment) {
+    i32 offset = Alloc(ref arena, size, alignment);
+    if (offset < 0) { return -1; }
+    mut i32 pos = offset;
+    i32 end = offset + size;
+    while (pos < end) {
+        Buffer.WriteByte(ref arena, pos, 0);
+        pos += 1;
+    }
+    return offset;
+}
+
+public i32 Mark(in buffer arena) {
+    if (!Valid(in arena)) { return -1; }
+    return Buffer.Read32(in arena, 8);
+}
+
+public bool ResetTo(ref buffer arena, i32 mark) {
+    if (!Valid(in arena)) { return false; }
+    i32 cursor = Buffer.Read32(in arena, 8);
+    if (mark < HeaderSize() || mark > cursor) { return false; }
+    Buffer.Write32(ref arena, 8, mark);
+    return true;
+}
+
+public bool Reset(ref buffer arena) {
+    if (!Valid(in arena)) { return false; }
+    Buffer.Write32(ref arena, 8, HeaderSize());
+    return true;
+}
