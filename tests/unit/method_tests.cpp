@@ -590,7 +590,7 @@ public i32 Main() {
                "public i32 Main() { P p = P(1); return p.Add(1, 2); }", "E0331");
     expectCode("method argument mode mismatch",
                "namespace Bad; public struct P { public i32 X; public i32 AddIn(in P o) => X + o.X; } "
-               "public i32 Main() { mut P p = P(1); P q = P(2); return p.AddIn(q); }", "E0360");
+               "public i32 Main() { mut P p = P(1); mut P q = P(2); return p.AddIn(ref q); }", "E0360");
     expectCode("explicit field borrow remains E0361",
                "namespace Bad; public struct P { public i32 X; } "
                "private void Bump(ref i32 x) { x = x + 1; } "
