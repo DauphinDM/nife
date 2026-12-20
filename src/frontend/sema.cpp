@@ -857,11 +857,6 @@ void Sema::checkFunction(Function& fn) {
     loopDepth_ = 0;
     currentLocalCount_ = 0;
 
-    if (fn.returnType.isAggregate()) {
-        diags_.error(fn.loc, "E0346", "function '" + fn.name + "' cannot return struct '" +
-                                          typeName(fn.returnType) + "' by value");
-    }
-
     if (!fn.body || fn.isExternal()) {
         if (!validLibrary(fn.linuxLibrary) || !validLibrary(fn.windowsLibrary)) {
             diags_.error(fn.loc, "E0381", "invalid native library name; use a bare library filename");
@@ -900,9 +895,6 @@ void Sema::checkFunction(Function& fn) {
         if (p.type == Type::Void) {
             diags_.error(p.loc, "E0305", "parameter '" + p.name + "' cannot have type 'void'");
         }
-        if (p.type.isAggregate() && p.mode == Mode::Value) {
-            diags_.error(p.loc, "E0345", "struct parameter '" + p.name + "' must be passed 'in' or 'ref'");
-        }
         if (scopes_.back().count(p.name) != 0) {
             diags_.error(p.loc, "E0304", "redefinition of '" + p.name + "'");
         }
@@ -918,7 +910,14 @@ void Sema::checkFunction(Function& fn) {
         if (fn.isExternal() && p.type == Type::Bool) {
             diags_.error(p.loc, "E0384", "native functions cannot take bool; use an explicit integer width");
         }
-        const int slot = currentLocalCount_++;
+        int slots = 1;
+        if (p.type.isAggregate() && p.mode == Mode::Value && p.type.structId >= 0 &&
+            static_cast<std::size_t>(p.type.structId) < program_.structs.size()) {
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(p.type.structId)];
+            slots = std::max(1, static_cast<int>((def.size + 7) / 8));
+        }
+        const int slot = currentLocalCount_;
+        currentLocalCount_ += slots;
         p.slot = slot;
         scopes_.back()[p.name] = LocalInfo{p.type, p.mode == Mode::Ref, slot, p.mode};
     }
