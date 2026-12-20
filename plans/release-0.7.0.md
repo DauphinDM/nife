@@ -14,4 +14,6 @@ Publish Nife 0.7.0 covering value structs M1, pass 69 branch relaxation and stat
 
 ## Result
 
-- Pending.
+- Prepared `799991c`, pushed both branches, annotated tag `v0.7.0` -> `bc919a76cd5c8805e3b4ea6f9d25cdb939e15423` (commit `799991c`).
+- Local checks: full non-GPU CTest 11/11 (682.8 s); Linux packages all + Nix build; AUR checksum `64c52c4f4b7cd43ba9111084fe46c803da8ee18875263ea72094111b3d55a1ef` matched rebuilt source tar; Windows installer with 6 releases (0.7.0 latest, 0.6.2/0.6.1/0.6.0 granular, 0.5.0/0.4.0 bundles), portable ZIP + checksum, Wine CLI/GUI tests passed.
+- Release workflow `50556527508` succeeded all 6 jobs (arch, windows, linux, rpm, release, aur-publish skipped without `AUR_SSH_PRIVATE_KEY`); 9 assets published at https://github.com/DauphinDM/nife/releases/tag/v0.7.0; `v0.5.0`/`v0.6.0`/`v0.6.1`/`v0.6.2` untouched.
