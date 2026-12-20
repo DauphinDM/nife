@@ -253,7 +253,8 @@ def suite(nifec, target, cwd, env, runner):
                "loop-word", "loop-negative-start", "loop-mid-update",
                "loop-alias-other", "loop-alias-weak", "loop-alias-mutated",
                "loop-alias-negative-start", "loop-overflow-plus", "reg-plus",
-               "reg-word", "reg-minus", "reg-negative", "string"):
+               "reg-word", "reg-minus", "reg-negative", "new-alias-reassigned",
+               "loop-new-alias-mutated", "loop-new-alias-call", "string"):
         kind = b"string" if op == "string" else b"buffer"
         app("bounds", op, stderr=kind + b" index out of bounds\n", status=101)
     app("bounds", "ref-no-effect")

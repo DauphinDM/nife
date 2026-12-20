@@ -581,6 +581,72 @@ private bool MoveExactBounds() {
     return true;
 }
 
+private bool CopyWidePattern(i32 size, i32 sourceStart, i32 destStart) {
+    mut buffer source = Buffer.New(256);
+    mut buffer dest = Buffer.New(256);
+    mut i32 i = 0;
+    while (i < 256) {
+        source[i] = (i * 37 + 9) & 255;
+        dest[i] = 199;
+        i += 1;
+    }
+    if (!Bytes.Copy(in source, sourceStart, ref dest, destStart, size)) { return false; }
+    i = 0;
+    while (i < 256) {
+        mut i32 expected = 199;
+        if (i >= destStart && i < destStart + size) {
+            expected = source[sourceStart + i - destStart];
+        }
+        if (dest[i] != expected) { return false; }
+        i += 1;
+    }
+    i = 0;
+    while (i < 256) {
+        if (source[i] != ((i * 37 + 9) & 255)) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool MoveWidePattern(i32 count, i32 start, i32 dest) {
+    mut buffer data = Buffer.New(384);
+    mut i32 i = 0;
+    while (i < 384) {
+        data[i] = (i * 43 + 11) & 255;
+        i += 1;
+    }
+    if (!Bytes.Move(ref data, start, dest, count)) { return false; }
+    i = 0;
+    while (i < 384) {
+        mut i32 expected = (i * 43 + 11) & 255;
+        if (i >= dest && i < dest + count) {
+            expected = ((start + i - dest) * 43 + 11) & 255;
+        }
+        if (data[i] != expected) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+private bool CopyMoveWideLengths() {
+    mut i32 size = 0;
+    while (size <= 129) {
+        if (!CopyWidePattern(size, size % 7, 5 + size % 9)) { return false; }
+        if (!CopyWidePattern(size, 2, 120 + size % 5)) { return false; }
+        if (!MoveWidePattern(size, 150, 110)) { return false; }
+        if (!MoveWidePattern(size, 110, 150)) { return false; }
+        if (!MoveWidePattern(size, 3, 200)) { return false; }
+        if (!MoveWidePattern(size, 200, 3)) { return false; }
+        if (!MoveWidePattern(size, 140, 139)) { return false; }
+        if (!MoveWidePattern(size, 139, 140)) { return false; }
+        if (!MoveWidePattern(size, 140, 133)) { return false; }
+        if (!MoveWidePattern(size, 133, 140)) { return false; }
+        size += 1;
+    }
+    return CopyWidePattern(129, 3, 120) && MoveWidePattern(129, 150, 110) &&
+           MoveWidePattern(129, 110, 150) && MoveWidePattern(129, 140, 139);
+}
+
 private bool CodecPrefixes() {
     mut buffer data = Buffer.New(68);
     mut i32 offset = 0;
@@ -979,5 +1045,6 @@ public i32 Main() {
     if (!CodecRoundtripSize(255) || !CodecRoundtripSize(256) ||
         !CodecRoundtripSize(257) || !CodecRoundtripSize(4080) ||
         !CodecRoundtripSize(8176)) { return 71; }
+    if (!CopyMoveWideLengths()) { return 79; }
     return 0;
 }

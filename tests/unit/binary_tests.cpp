@@ -199,6 +199,46 @@ void testBitEncoders() {
         a.bswap(R15, true);
         checkBytes(a, {0x49, 0x0F, 0xCF}, "BSWAP r15");
     }
+    {
+        Assembler a;
+        a.testImm(RAX, 3, false);
+        checkBytes(a, {0xF7, 0xC0, 0x03, 0x00, 0x00, 0x00}, "TEST eax, 3");
+    }
+    {
+        Assembler a;
+        a.testImm(RBX, 3, false);
+        checkBytes(a, {0xF7, 0xC3, 0x03, 0x00, 0x00, 0x00}, "TEST ebx, 3");
+    }
+    {
+        Assembler a;
+        a.testImm(RAX, 3, true);
+        checkBytes(a, {0x48, 0xF7, 0xC0, 0x03, 0x00, 0x00, 0x00}, "TEST rax, 3");
+    }
+    {
+        Assembler a;
+        a.testImm(R8, -1, false);
+        checkBytes(a, {0x41, 0xF7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF}, "TEST r8d, -1");
+    }
+    {
+        Assembler a;
+        a.testImm(R8, -1, true);
+        checkBytes(a, {0x49, 0xF7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF}, "TEST r8, -1");
+    }
+    {
+        Assembler a;
+        a.movdquXmmLoad(0, RAX, 16);
+        checkBytes(a, {0xF3, 0x0F, 0x6F, 0x40, 0x10}, "MOVDQU xmm0, [rax+16]");
+    }
+    {
+        Assembler a;
+        a.movdquXmmLoad(0, R10, 32);
+        checkBytes(a, {0xF3, 0x41, 0x0F, 0x6F, 0x42, 0x20}, "MOVDQU xmm0, [r10+32]");
+    }
+    {
+        Assembler a;
+        a.movdquXmmStore(0, R11, 48);
+        checkBytes(a, {0xF3, 0x41, 0x0F, 0x7F, 0x43, 0x30}, "MOVDQU [r11+48], xmm0");
+    }
 }
 
 void testIndexedEncoders() {

@@ -1,0 +1,103 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+private bool Touch(ref i32 log, i32 tag) {
+    log = log * 10 + tag;
+    return true;
+}
+
+private i32 Masks() {
+    mut i32 x = -1;
+    if ((x & 3) != 3) { return 1; }
+    if (!((x & 255) == 255)) { return 2; }
+    if ((x & 3) == 0) { return 3; }
+    if ((x & 3) != 0) { }
+    else { return 4; }
+    x = -2147483648;
+    if ((x & 2147483647) != 0) { return 5; }
+    if ((x & -2147483648) == 0) { return 6; }
+    mut u32 u = 0xFFFFFFFF;
+    if ((u & 3) == 0 || (u & 3) != 3) { return 7; }
+    u = 0xF0F0F0F0;
+    if ((u & 0x0F0F0F0F) != 0) { return 8; }
+    if (!((u & 0xF0F0F0F0) == 0xF0F0F0F0)) { return 9; }
+    mut i64 w = -1;
+    if ((w & 4294967296) == 0) { return 10; }
+    if ((w & 0x7FFFFFFF) != 0x7FFFFFFF) { return 11; }
+    w = -9223372036854775808;
+    if ((w & 9223372036854775807) != 0) { return 12; }
+    if ((0 == (x & 1)) != ((x & 1) == 0)) { return 13; }
+    i32 y = 8;
+    if ((y & (1 << 3)) != 8) { return 14; }
+    if ((y & (2 - 1)) != 0) { return 15; }
+    return 0;
+}
+
+private i32 Implied() {
+    mut i32 i = 0;
+    mut i32 count = 0;
+    while (i < 64) {
+        if (((i & 3) == 0) && ((i & 7) != 1)) { count += 1; }
+        i += 1;
+    }
+    if (count != 16) { return 1; }
+    count = 0;
+    i = 0;
+    while (i < 64) {
+        if (((i & 3) == 0) && ((i & 7) != 4)) { count += 1; }
+        i += 1;
+    }
+    if (count != 8) { return 2; }
+    count = 0;
+    i = 0;
+    while (i < 64) {
+        if (((i & 7) == 0) && ((i & 3) == 0)) { count += 1; }
+        i += 1;
+    }
+    if (count != 8) { return 3; }
+    mut i32 j = 1;
+    i = 0;
+    if (((i & 3) == 0) && ((j & 3) != 1)) { return 4; }
+    j = 0;
+    if (!(((i & 3) == 0) && ((j & 3) != 1))) { return 5; }
+    count = 0;
+    i = 0;
+    while (i < 16) {
+        if (((i & 3) == 0) && ((i & 7) != -1)) { count += 1; }
+        i += 1;
+    }
+    if (count != 4) { return 6; }
+    mut i64 q = 0;
+    count = 0;
+    while (q < 64) {
+        if (((q & 7) == 0) && ((q & 3) != 1)) { count += 1; }
+        q += 1;
+    }
+    if (count != 8) { return 7; }
+    return 0;
+}
+
+private i32 Order() {
+    mut i32 log = 0;
+    i32 x = 0;
+    if (Touch(ref log, 1) && ((x & 3) == 0) && Touch(ref log, 2)) { }
+    if (log != 12) { return 1; }
+    log = 0;
+    if (Touch(ref log, 3) && !Touch(ref log, 4) && Touch(ref log, 5)) { }
+    if (log != 34) { return 2; }
+    log = 0;
+    if (((x & 3) == 0) && Touch(ref log, 7)) { }
+    if (log != 7) { return 3; }
+    log = 0;
+    if (((x & 3) == 0) && ((x & 7) != 1) && Touch(ref log, 9)) { }
+    if (log != 9) { return 4; }
+    return 0;
+}
+
+public i32 Main() {
+    if (Masks() != 0) { return 1; }
+    if (Implied() != 0) { return 2; }
+    if (Order() != 0) { return 3; }
+    return 0;
+}

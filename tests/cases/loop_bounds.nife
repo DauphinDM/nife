@@ -183,6 +183,47 @@ private i32 RelativeByte() {
     return pos == 16 && sum == 120 ? 0 : 14;
 }
 
+private i32 NewLengthAlias() {
+    mut i32 base = 8;
+    mut i32 size = base + 4;
+    mut buffer b = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        b[i] = (i * 3) & 255;
+        i += 1;
+    }
+    mut i32 sum = 0;
+    i = 0;
+    while (i < size) {
+        sum += b[i];
+        i += 1;
+    }
+    return i == 12 && size == 12 && sum == 198 && b[11] == 33 ? 0 : 15;
+}
+
+private i32 ResetBound() {
+    mut buffer b = Buffer.New(16);
+    mut i32 i = 5;
+    i = 0;
+    while (i < 16) {
+        b[i] = i;
+        i += 1;
+    }
+    return i == 16 && b[0] == 0 && b[15] == 15 ? 0 : 16;
+}
+
+private i32 StringLengthAlias() {
+    str text = "0123456789ab";
+    i32 length = Str.Length(text);
+    mut buffer b = Buffer.New(length);
+    mut i32 i = 0;
+    while (i < length) {
+        b[i] = i;
+        i += 1;
+    }
+    return length == 12 && i == 12 && b[11] == 11 && b[0] == 0 ? 0 : 17;
+}
+
 public i32 Main() {
     if (ByteLoop() != 0) { return 2; }
     if (PlusGuard() != 0) { return 3; }
@@ -197,5 +238,8 @@ public i32 Main() {
     if (RelativeWord() != 0) { return 12; }
     if (RelativeOffset() != 0) { return 13; }
     if (RelativeByte() != 0) { return 14; }
+    if (NewLengthAlias() != 0) { return 15; }
+    if (ResetBound() != 0) { return 16; }
+    if (StringLengthAlias() != 0) { return 17; }
     return 0;
 }

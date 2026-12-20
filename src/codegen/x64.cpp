@@ -515,6 +515,13 @@ void Assembler::testRr(Reg r, bool is64) {
     modrmReg(regNum(r), regNum(r));
 }
 
+void Assembler::testImm(Reg dst, std::int32_t imm, bool is64) {
+    rex(is64, false, false, (regNum(dst) & 8) != 0);
+    u8(0xF7);
+    modrmReg(0, regNum(dst));
+    u32(static_cast<std::uint32_t>(imm));
+}
+
 void Assembler::imulRr(Reg dst, Reg src, bool is64) {
     rex(is64, (regNum(dst) & 8) != 0, false, (regNum(src) & 8) != 0);
     u8(0x0F);
@@ -661,24 +668,24 @@ void Assembler::movdqaXmmLoad(unsigned xmm, Reg base) {
     modrmMem(static_cast<int>(xmm), base, 0);
 }
 
-void Assembler::movdquXmmLoad(unsigned xmm, Reg base) {
+void Assembler::movdquXmmLoad(unsigned xmm, Reg base, std::int32_t disp) {
     u8(0xF3);
     const auto baseNum = static_cast<unsigned>(base);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | ((xmm >> 3) << 2) | ((baseNum >> 3) & 1));
     if (rexByte != 0x40) u8(rexByte);
     u8(0x0F);
     u8(0x6F);
-    modrmMem(static_cast<int>(xmm), base, 0);
+    modrmMem(static_cast<int>(xmm), base, disp);
 }
 
-void Assembler::movdquXmmStore(unsigned xmm, Reg base) {
+void Assembler::movdquXmmStore(unsigned xmm, Reg base, std::int32_t disp) {
     u8(0xF3);
     const auto baseNum = static_cast<unsigned>(base);
     const auto rexByte = static_cast<std::uint8_t>(0x40 | ((xmm >> 3) << 2) | ((baseNum >> 3) & 1));
     if (rexByte != 0x40) u8(rexByte);
     u8(0x0F);
     u8(0x7F);
-    modrmMem(static_cast<int>(xmm), base, 0);
+    modrmMem(static_cast<int>(xmm), base, disp);
 }
 
 void Assembler::movdqaXmm(unsigned dst, unsigned src) { packedReg(0x6F, dst, src); }

@@ -340,6 +340,187 @@ private:
         return negativeFloatLiteral(e, bits);
     }
 
+    static std::uint64_t maskInteger(std::uint64_t bits, Type t) {
+        return is64Bit(t) ? bits : (bits & 0xFFFFFFFFULL);
+    }
+
+    static std::int64_t signedIntegerBits(std::uint64_t bits, Type t) {
+        if (is64Bit(t)) return static_cast<std::int64_t>(bits);
+        return static_cast<std::int64_t>(static_cast<std::int32_t>(static_cast<std::uint32_t>(bits)));
+    }
+
+    static bool nonNegativeBoundBits(std::uint64_t bits, Type t, std::int64_t& value) {
+        if (!isInteger(t)) return false;
+        if (isSigned(t)) {
+            const std::int64_t v = signedIntegerBits(bits, t);
+            if (v < 0 || v > maxTrackedBound) return false;
+            value = v;
+            return true;
+        }
+        const std::uint64_t v = maskInteger(bits, t);
+        if (v > static_cast<std::uint64_t>(maxTrackedBound)) return false;
+        value = static_cast<std::int64_t>(v);
+        return true;
+    }
+
+    static bool applyExactBinary(TokenKind op, Type t, std::uint64_t l, std::uint64_t r,
+                                 std::uint64_t& out) {
+        l = maskInteger(l, t);
+        r = maskInteger(r, t);
+        const bool w64 = is64Bit(t);
+        const bool sgn = isSigned(t);
+        switch (op) {
+            case TokenKind::Plus: out = maskInteger(l + r, t); return true;
+            case TokenKind::Minus: out = maskInteger(l - r, t); return true;
+            case TokenKind::Star: out = maskInteger(l * r, t); return true;
+            case TokenKind::Amp: out = maskInteger(l & r, t); return true;
+            case TokenKind::Pipe: out = maskInteger(l | r, t); return true;
+            case TokenKind::Caret: out = maskInteger(l ^ r, t); return true;
+            case TokenKind::LtLt: {
+                const unsigned shift = static_cast<unsigned>(r & (w64 ? 63u : 31u));
+                out = maskInteger(l << shift, t);
+                return true;
+            }
+            case TokenKind::GtGt: {
+                const unsigned shift = static_cast<unsigned>(r & (w64 ? 63u : 31u));
+                if (!sgn) {
+                    out = maskInteger(l >> shift, t);
+                } else if (w64) {
+                    out = static_cast<std::uint64_t>(static_cast<std::int64_t>(l) >> shift);
+                } else {
+                    out = static_cast<std::uint32_t>(
+                        static_cast<std::int32_t>(static_cast<std::uint32_t>(l)) >> shift);
+                }
+                return true;
+            }
+            case TokenKind::Slash:
+            case TokenKind::Percent: {
+                if (r == 0) return false;
+                if (sgn) {
+                    if (w64) {
+                        const auto a = static_cast<std::int64_t>(l);
+                        const auto b = static_cast<std::int64_t>(r);
+                        if (a == std::numeric_limits<std::int64_t>::min() && b == -1) return false;
+                        out = maskInteger(static_cast<std::uint64_t>(op == TokenKind::Slash ? a / b : a % b), t);
+                    } else {
+                        const auto a = static_cast<std::int32_t>(static_cast<std::uint32_t>(l));
+                        const auto b = static_cast<std::int32_t>(static_cast<std::uint32_t>(r));
+                        if (a == std::numeric_limits<std::int32_t>::min() && b == -1) return false;
+                        out = static_cast<std::uint32_t>(static_cast<std::uint32_t>(op == TokenKind::Slash ? a / b : a % b));
+                    }
+                } else {
+                    out = maskInteger(op == TokenKind::Slash ? l / r : l % r, t);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    bool exactInteger(const Expr& e, std::uint64_t& bits, bool allowVars = true) const {
+        if (!isInteger(e.type)) return false;
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+                if (e.intOverflow) return false;
+                bits = maskInteger(e.intValue, e.type);
+                return true;
+            case Expr::Kind::Var: {
+                if (!allowVars || !stateEnabled() || e.indirect || e.take ||
+                    e.mode != Mode::Value || e.symbol < 0) {
+                    return false;
+                }
+                const auto it = constantValues_.find(e.symbol);
+                if (it == constantValues_.end()) return false;
+                bits = maskInteger(it->second, e.type);
+                return true;
+            }
+            case Expr::Kind::Unary: {
+                std::uint64_t literal = 0;
+                if (negativeIntLiteral(e, literal)) {
+                    bits = maskInteger(literal, e.type);
+                    return true;
+                }
+                if (!e.a || e.a->type != e.type) return false;
+                std::uint64_t value = 0;
+                if (!exactInteger(*e.a, value, allowVars)) return false;
+                if (e.op == TokenKind::Minus) bits = maskInteger(0ULL - value, e.type);
+                else if (e.op == TokenKind::Tilde) bits = maskInteger(~value, e.type);
+                else return false;
+                return true;
+            }
+            case Expr::Kind::Cast: {
+                if (!e.a || !isInteger(e.a->type)) return false;
+                std::uint64_t value = 0;
+                if (!exactInteger(*e.a, value, allowVars)) return false;
+                const Type source = e.a->type;
+                value = maskInteger(value, source);
+                if (is64Bit(e.type)) {
+                    if (source == Type::I32) value = static_cast<std::uint64_t>(signedIntegerBits(value, Type::I32));
+                    else if (!is64Bit(source)) value &= 0xFFFFFFFFULL;
+                    bits = value;
+                } else {
+                    bits = value & 0xFFFFFFFFULL;
+                }
+                return true;
+            }
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b || e.a->type != e.type || e.b->type != e.type) return false;
+                std::uint64_t lhs = 0;
+                std::uint64_t rhs = 0;
+                if (!exactInteger(*e.a, lhs, allowVars) || !exactInteger(*e.b, rhs, allowVars)) {
+                    return false;
+                }
+                return applyExactBinary(e.op, e.type, lhs, rhs, bits);
+            }
+            case Expr::Kind::Call: {
+                if (e.builtin == "$Str.Length" && e.args.size() == 1 && e.args[0]) {
+                    const Expr& arg = *e.args[0];
+                    if (arg.kind == Expr::Kind::StringLit) {
+                        bits = maskInteger(arg.name.size(), e.type);
+                        return true;
+                    }
+                    if (allowVars) {
+                        if (const std::string* bytes = trackedString(arg)) {
+                            bits = maskInteger(bytes->size(), e.type);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                if (e.builtin == "$Str.ByteAt" && e.args.size() == 2 && e.args[0] && e.args[1]) {
+                    const Expr& arg = *e.args[0];
+                    const Expr& index = *e.args[1];
+                    const std::string* bytes = nullptr;
+                    if (arg.kind == Expr::Kind::StringLit) bytes = &arg.name;
+                    else if (allowVars) bytes = trackedString(arg);
+                    std::uint64_t indexBits = 0;
+                    if (!bytes || !isInteger(index.type) ||
+                        !exactInteger(index, indexBits, allowVars)) {
+                        return false;
+                    }
+                    const std::int64_t signedIndex = signedIntegerBits(indexBits, index.type);
+                    if (isSigned(index.type) && signedIndex < 0) return false;
+                    const std::uint64_t pos = isSigned(index.type)
+                        ? static_cast<std::uint64_t>(signedIndex)
+                        : maskInteger(indexBits, index.type);
+                    if (pos >= bytes->size()) return false;
+                    bits = maskInteger(static_cast<unsigned char>((*bytes)[static_cast<std::size_t>(pos)]), e.type);
+                    return true;
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    bool constantBound(const Expr& e, std::int64_t& value, bool allowVars = true) const {
+        std::uint64_t bits = 0;
+        if (!exactInteger(e, bits, allowVars)) return false;
+        return nonNegativeBoundBits(bits, e.type, value);
+    }
+
     static bool floatReciprocalBits(const Expr& divisor, Type type, std::uint64_t& reciprocal) {
         std::uint64_t bits = 0;
         if (!floatLiteralBits(divisor, type, bits)) return false;
@@ -394,6 +575,10 @@ private:
 
     std::optional<std::int64_t> boundOf(const Expr& e, bool allowVarBounds = true) const {
         if (!isInteger(e.type)) return std::nullopt;
+        if (allowVarBounds) {
+            std::int64_t exact = 0;
+            if (constantBound(e, exact)) return exact;
+        }
         switch (e.kind) {
             case Expr::Kind::IntLit:
                 if (e.intOverflow || e.intValue > static_cast<std::uint64_t>(maxTrackedBound)) return std::nullopt;
@@ -903,16 +1088,42 @@ private:
         std::int64_t slack = 0;
     };
 
+    struct QuotientEntry {
+        int operandSlot = -1;
+        Type type = Type::Error;
+        std::uint64_t divisor = 0;
+        int quotientSlot = -1;
+    };
+
+    static bool sameQuotient(const QuotientEntry& a, const QuotientEntry& b) {
+        return a.operandSlot == b.operandSlot && a.type == b.type &&
+               a.divisor == b.divisor && a.quotientSlot == b.quotientSlot;
+    }
+
+    void eraseQuotientReferences(int slot) {
+        quotientCache_.erase(
+            std::remove_if(quotientCache_.begin(), quotientCache_.end(),
+                           [slot](const QuotientEntry& entry) {
+                               return entry.operandSlot == slot || entry.quotientSlot == slot;
+                           }),
+            quotientCache_.end());
+    }
+
+    void clearQuotientCache() { quotientCache_.clear(); }
+
     struct FlowState {
         std::unordered_map<int, std::int64_t> known;
         std::unordered_map<int, std::int64_t> bounds;
         std::unordered_map<int, int> aliases;
         std::unordered_map<int, RelativeBound> relative;
         std::unordered_map<int, std::string> strings;
+        std::unordered_map<int, std::uint64_t> constants;
+        std::vector<QuotientEntry> quotients;
     };
 
     FlowState saveFlow() const {
-        return {knownLength_, valueBounds_, lengthAliases_, relativeBounds_, stringLiterals_};
+        return {knownLength_, valueBounds_, lengthAliases_, relativeBounds_, stringLiterals_,
+                constantValues_, quotientCache_};
     }
 
     void restoreFlow(FlowState state) {
@@ -921,6 +1132,8 @@ private:
         lengthAliases_ = std::move(state.aliases);
         relativeBounds_ = std::move(state.relative);
         stringLiterals_ = std::move(state.strings);
+        constantValues_ = std::move(state.constants);
+        quotientCache_ = std::move(state.quotients);
     }
 
     void joinFlow(const FlowState& left, const FlowState& right) {
@@ -956,13 +1169,31 @@ private:
                 stringLiterals_.emplace(slot, bytes);
             }
         }
+        constantValues_.clear();
+        for (const auto& [slot, value] : left.constants) {
+            const auto it = right.constants.find(slot);
+            if (it != right.constants.end() && it->second == value) {
+                constantValues_.emplace(slot, value);
+            }
+        }
+        quotientCache_.clear();
+        for (const auto& entry : left.quotients) {
+            if (std::any_of(right.quotients.begin(), right.quotients.end(),
+                            [&](const QuotientEntry& other) { return sameQuotient(entry, other); })) {
+                quotientCache_.push_back(entry);
+            }
+        }
     }
 
-    void clearValueBounds() { valueBounds_.clear(); }
+    void clearValueBounds() {
+        valueBounds_.clear();
+        constantValues_.clear();
+    }
 
     void clearAuxBounds() {
         lengthAliases_.clear();
         relativeBounds_.clear();
+        quotientCache_.clear();
     }
 
     void clearChecks() {
@@ -976,6 +1207,8 @@ private:
         lengthAliases_.clear();
         relativeBounds_.clear();
         stringLiterals_.clear();
+        constantValues_.clear();
+        quotientCache_.clear();
         clearChecks();
     }
 
@@ -990,6 +1223,7 @@ private:
             if (it->second.bufferSlot == slot) it = relativeBounds_.erase(it);
             else ++it;
         }
+        eraseQuotientReferences(slot);
     }
 
     struct CheckedEntry {
@@ -1016,6 +1250,7 @@ private:
     void invalidateSlot(int slot) {
         knownLength_.erase(slot);
         valueBounds_.erase(slot);
+        constantValues_.erase(slot);
         stringLiterals_.erase(slot);
         invalidateAuxSlot(slot);
         checked_.erase(std::remove_if(checked_.begin(), checked_.end(),
@@ -1024,6 +1259,20 @@ private:
                                       }),
                        checked_.end());
         ++checkEpoch_;
+    }
+
+    void setSlotConstant(int slot, Type type, std::uint64_t bits) {
+        if (!stateEnabled() || slot < 0 || !isInteger(type)) return;
+        const std::uint64_t masked = maskInteger(bits, type);
+        constantValues_[slot] = masked;
+        std::int64_t bound = 0;
+        if (nonNegativeBoundBits(masked, type, bound)) valueBounds_[slot] = bound;
+        else valueBounds_.erase(slot);
+    }
+
+    void setSlotBound(int slot, std::int64_t bound) {
+        if (!stateEnabled() || slot < 0 || bound < 0 || bound > maxTrackedBound) return;
+        valueBounds_[slot] = bound;
     }
 
     void invalidateIndirectAssignment() {
@@ -1234,6 +1483,79 @@ private:
         return true;
     }
 
+    bool immediate32Value(const Expr& e, Type t, std::uint32_t& bits, bool varsSafe = true) const {
+        if (immediate32(e, t, bits)) return true;
+        if (!isInteger(t) || e.type != t) return false;
+        std::uint64_t exact = 0;
+        if (!exactInteger(e, exact, varsSafe)) return false;
+        if (is64Bit(t)) {
+            const auto signedValue = static_cast<std::int64_t>(exact);
+            if (signedValue < std::numeric_limits<std::int32_t>::min() ||
+                signedValue > std::numeric_limits<std::int32_t>::max()) {
+                return false;
+            }
+        }
+        bits = static_cast<std::uint32_t>(exact);
+        return true;
+    }
+
+    static bool directIntegerLocal(const Expr& e, int& slot) {
+        if (e.kind != Expr::Kind::Var || e.indirect || e.take || e.symbol < 0 ||
+            e.mode != Mode::Value || !isInteger(e.type)) {
+            return false;
+        }
+        slot = e.symbol;
+        return true;
+    }
+
+    static bool exprAssignsSlot(const Expr& e, int slot) {
+        if (e.kind == Expr::Kind::Assign && e.a &&
+            ((e.a->kind == Expr::Kind::Var && e.a->symbol == slot) || e.a->indirect)) {
+            return true;
+        }
+        if (e.a && exprAssignsSlot(*e.a, slot)) return true;
+        if (e.b && exprAssignsSlot(*e.b, slot)) return true;
+        if (e.c && exprAssignsSlot(*e.c, slot)) return true;
+        for (const auto& arg : e.args) {
+            if (arg && exprAssignsSlot(*arg, slot)) return true;
+        }
+        return false;
+    }
+
+    bool exprClobbersRcx(const Expr& e) const {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::FloatLit:
+            case Expr::Kind::BoolLit:
+            case Expr::Kind::StringLit:
+                return false;
+            case Expr::Kind::Var:
+                return e.type.isAggregate() || e.take;
+            case Expr::Kind::Unary:
+                return !e.a || exprClobbersRcx(*e.a);
+            case Expr::Kind::Cast:
+                if (isFloat(e.type) || isFloat(e.a->type)) return true;
+                return exprClobbersRcx(*e.a);
+            case Expr::Kind::Binary: {
+                if (e.type == Type::Bool || e.op == TokenKind::AmpAmp || e.op == TokenKind::PipePipe ||
+                    !e.a || !e.b) {
+                    return true;
+                }
+                const Type operandType = e.a->type != Type::Error ? e.a->type : e.b->type;
+                if (!isInteger(operandType)) return true;
+                if (isImmediateBinary(e.op)) {
+                    std::uint32_t bits = 0;
+                    if (immediate32Value(*e.b, operandType, bits, !mayMutateState(*e.a))) {
+                        return exprClobbersRcx(*e.a);
+                    }
+                }
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
+
     static x64::Cond comparisonCond(TokenKind op, bool sgn) {
         switch (op) {
             case TokenKind::EqEq: return x64::Cond::E;
@@ -1262,45 +1584,72 @@ private:
         return x64::Cond::NE;
     }
 
-    void emitBinaryImmediate(TokenKind op, Type operandType, std::uint32_t bits) {
+    void emitBinaryImmediateTo(x64::Reg dst, TokenKind op, Type operandType, std::uint32_t bits) {
         const bool w = is64Bit(operandType);
         const bool sgn = isSigned(operandType);
         const auto imm = static_cast<std::int32_t>(bits);
         switch (op) {
-            case TokenKind::Plus: asm_.addImm(x64::Reg::RAX, imm, w); return;
-            case TokenKind::Minus: asm_.subImm(x64::Reg::RAX, imm, w); return;
+            case TokenKind::Plus: asm_.addImm(dst, imm, w); return;
+            case TokenKind::Minus: asm_.subImm(dst, imm, w); return;
             case TokenKind::Star: {
                 if (bits == 0) {
-                    asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, w);
+                    asm_.xorRr(dst, dst, w);
                     return;
                 }
                 if (imm == 1) return;
                 if (imm == -1) {
-                    asm_.negR(x64::Reg::RAX, w);
+                    asm_.negR(dst, w);
                     return;
                 }
                 const bool power = w ? (imm > 0 && (bits & (bits - 1)) == 0)
                                      : ((bits & (bits - 1)) == 0);
                 if (power) {
-                    asm_.shiftImm(x64::ShiftOp::Shl, x64::Reg::RAX,
+                    asm_.shiftImm(x64::ShiftOp::Shl, dst,
                                   static_cast<std::uint8_t>(std::countr_zero(bits)), w);
                     return;
                 }
-                asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, imm, w);
+                asm_.imulImm(dst, dst, imm, w);
                 return;
             }
-            case TokenKind::Amp: asm_.andImm(x64::Reg::RAX, imm, w); return;
-            case TokenKind::Pipe: asm_.orImm(x64::Reg::RAX, imm, w); return;
-            case TokenKind::Caret: asm_.xorImm(x64::Reg::RAX, imm, w); return;
-            case TokenKind::LtLt: asm_.shiftImm(x64::ShiftOp::Shl, x64::Reg::RAX, bits & 0xFF, w); return;
+            case TokenKind::Amp: asm_.andImm(dst, imm, w); return;
+            case TokenKind::Pipe: asm_.orImm(dst, imm, w); return;
+            case TokenKind::Caret: asm_.xorImm(dst, imm, w); return;
+            case TokenKind::LtLt: asm_.shiftImm(x64::ShiftOp::Shl, dst, bits & 0xFF, w); return;
             case TokenKind::GtGt:
-                asm_.shiftImm(sgn ? x64::ShiftOp::Sar : x64::ShiftOp::Shr, x64::Reg::RAX, bits & 0xFF, w);
+                asm_.shiftImm(sgn ? x64::ShiftOp::Sar : x64::ShiftOp::Shr, dst, bits & 0xFF, w);
                 return;
             default:
                 break;
         }
+        if (dst != x64::Reg::RAX) return;
         asm_.cmpImm(x64::Reg::RAX, imm, w);
         asm_.setccAl(comparisonCond(op, sgn));
+    }
+
+    void emitBinaryImmediate(TokenKind op, Type operandType, std::uint32_t bits) {
+        emitBinaryImmediateTo(x64::Reg::RAX, op, operandType, bits);
+    }
+
+    void emitBinaryOpReg(TokenKind op, Type operandType, x64::Reg dst, x64::Reg rhs) {
+        const bool w = is64Bit(operandType);
+        const bool sgn = isSigned(operandType);
+        switch (op) {
+            case TokenKind::Plus: asm_.addRr(dst, rhs, w); return;
+            case TokenKind::Minus: asm_.subRr(dst, rhs, w); return;
+            case TokenKind::Star: asm_.imulRr(dst, rhs, w); return;
+            case TokenKind::Amp: asm_.andRr(dst, rhs, w); return;
+            case TokenKind::Pipe: asm_.orRr(dst, rhs, w); return;
+            case TokenKind::Caret: asm_.xorRr(dst, rhs, w); return;
+            case TokenKind::LtLt:
+                if (rhs == x64::Reg::RCX) asm_.shiftCl(x64::ShiftOp::Shl, dst, w);
+                return;
+            case TokenKind::GtGt:
+                if (rhs == x64::Reg::RCX) {
+                    asm_.shiftCl(sgn ? x64::ShiftOp::Sar : x64::ShiftOp::Shr, dst, w);
+                }
+                return;
+            default: return;
+        }
     }
 
     static bool powerOfTwo(std::uint64_t value, Type t, int& shift) {
@@ -1474,6 +1823,186 @@ private:
         asm_.subRr(x64::Reg::RAX, x64::Reg::R9, false);
     }
 
+    void emitConstantMultiply(x64::Reg reg, Type t, std::uint64_t bits) {
+        const bool w = is64Bit(t);
+        bits = maskInteger(bits, t);
+        if (bits != 0 && (bits & (bits - 1)) == 0) {
+            const unsigned shift = static_cast<unsigned>(std::countr_zero(bits));
+            if (shift < (w ? 64u : 32u)) {
+                if (shift != 0) asm_.shiftImm(x64::ShiftOp::Shl, reg, static_cast<std::uint8_t>(shift), w);
+                return;
+            }
+        }
+        if (!w) {
+            asm_.imulImm(reg, reg, static_cast<std::int32_t>(bits), false);
+            return;
+        }
+        const auto signedBits = static_cast<std::int64_t>(bits);
+        if (signedBits >= std::numeric_limits<std::int32_t>::min() &&
+            signedBits <= std::numeric_limits<std::int32_t>::max()) {
+            asm_.imulImm(reg, reg, static_cast<std::int32_t>(bits), true);
+        } else {
+            asm_.movRi(x64::Reg::R10, bits, true);
+            asm_.imulRr(reg, x64::Reg::R10, true);
+        }
+    }
+
+    bool directDivisorBits(const Expr& divisor, Type t, std::uint64_t& bits) const {
+        if (!isInteger(divisor.type) || divisor.type != t) return false;
+        std::uint64_t exact = 0;
+        if (!exactInteger(divisor, exact, false)) return false;
+        bits = maskInteger(exact, t);
+        return bits != 0;
+    }
+
+    bool directDivModInfo(const Expr& e, TokenKind op, int& operandSlot,
+                          std::uint64_t& divisor) const {
+        if (e.kind != Expr::Kind::Binary || e.op != op || !e.a || !e.b) return false;
+        if (!isInteger(e.type) || !directIntegerLocal(*e.a, operandSlot) ||
+            e.a->type != e.type) {
+            return false;
+        }
+        return directDivisorBits(*e.b, e.type, divisor);
+    }
+
+    bool lookupQuotient(int operandSlot, Type t, std::uint64_t divisor,
+                        QuotientEntry& entry) const {
+        if (!stateEnabled() || inlineCall_) return false;
+        for (const auto& candidate : quotientCache_) {
+            if (candidate.operandSlot == operandSlot && candidate.type == t &&
+                candidate.divisor == divisor) {
+                entry = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void recordQuotient(int quotientSlot, int operandSlot, Type t, std::uint64_t divisor) {
+        if (!stateEnabled() || inlineCall_ || quotientSlot < 0 || operandSlot < 0 ||
+            quotientSlot == operandSlot || !isInteger(t)) {
+            return;
+        }
+        divisor = maskInteger(divisor, t);
+        quotientCache_.erase(
+            std::remove_if(quotientCache_.begin(), quotientCache_.end(),
+                           [&](const QuotientEntry& entry) {
+                               return entry.operandSlot == operandSlot && entry.type == t &&
+                                      entry.divisor == divisor;
+                           }),
+            quotientCache_.end());
+        quotientCache_.push_back({operandSlot, t, divisor, quotientSlot});
+    }
+
+    void emitCachedRemainder(int quotientSlot, int operandSlot, Type t,
+                             std::uint64_t divisor) {
+        loadSlot(x64::Reg::RAX, operandSlot, t);
+        loadSlot(x64::Reg::RCX, quotientSlot, t);
+        emitConstantMultiply(x64::Reg::RCX, t, divisor);
+        asm_.subRr(x64::Reg::RAX, x64::Reg::RCX, is64Bit(t));
+    }
+
+    static bool samePureExpr(const Expr& a, const Expr& b) {
+        if (a.kind != b.kind || a.type != b.type || a.op != b.op) return false;
+        switch (a.kind) {
+            case Expr::Kind::IntLit:
+                return !a.intOverflow && !b.intOverflow && a.intValue == b.intValue;
+            case Expr::Kind::Var:
+                return !a.indirect && !b.indirect && !a.take && !b.take &&
+                       a.mode == Mode::Value && b.mode == Mode::Value &&
+                       a.symbol >= 0 && a.symbol == b.symbol;
+            case Expr::Kind::Unary:
+            case Expr::Kind::Cast:
+                return a.a && b.a && samePureExpr(*a.a, *b.a);
+            case Expr::Kind::Binary:
+                return a.a && a.b && b.a && b.b &&
+                       samePureExpr(*a.a, *b.a) && samePureExpr(*a.b, *b.b);
+            default:
+                return false;
+        }
+    }
+
+    bool tryEmitFusedDivMod(Expr& e, TokenKind& operation, Type operandType) {
+        if (inlineCall_ || !isInteger(operandType) || !e.a || !e.b) return false;
+        const TokenKind outer = e.op;
+        if (outer != TokenKind::Plus && outer != TokenKind::Minus &&
+            outer != TokenKind::Star && outer != TokenKind::Amp &&
+            outer != TokenKind::Pipe && outer != TokenKind::Caret &&
+            outer != TokenKind::LtLt && outer != TokenKind::GtGt) {
+            return false;
+        }
+        const auto isDiv = [](const Expr& x) {
+            return x.kind == Expr::Kind::Binary && (x.op == TokenKind::Slash || x.op == TokenKind::Percent) &&
+                   x.a && x.b;
+        };
+        if (!isDiv(*e.a) || !isDiv(*e.b) || e.a->op == e.b->op || e.a->type != operandType ||
+            e.b->type != operandType) {
+            return false;
+        }
+        Expr* slash = e.a->op == TokenKind::Slash ? e.a.get() : e.b.get();
+        Expr* mod = e.a->op == TokenKind::Percent ? e.a.get() : e.b.get();
+        if (slash->type != operandType || mod->type != operandType ||
+            slash->a->type != operandType || mod->a->type != operandType) {
+            return false;
+        }
+        if (!isPure(*slash->a) || !samePureExpr(*slash->a, *mod->a)) return false;
+        std::uint64_t slashDiv = 0;
+        std::uint64_t modDiv = 0;
+        if (!directDivisorBits(*slash->b, operandType, slashDiv) ||
+            !directDivisorBits(*mod->b, operandType, modDiv) || slashDiv != modDiv) {
+            return false;
+        }
+        const bool qOnLeft = e.a.get() == slash;
+        int operandSlot = -1;
+        int reloadSlot = -1;
+        if (directIntegerLocal(*slash->a, operandSlot)) {
+            loadSlot(x64::Reg::RAX, operandSlot, operandType);
+            reloadSlot = operandSlot;
+        } else {
+            genExpr(*slash->a);
+            reloadSlot = spill();
+        }
+        int shift = 0;
+        std::uint32_t magic = 0;
+        int magicShift = 0;
+        std::uint64_t magic64 = 0;
+        int magicShift64 = 0;
+        const bool w = is64Bit(operandType);
+        const bool optimizable = !isSigned(operandType) ||
+                                 signedIntegerBits(slashDiv, operandType) > 0;
+        if (optimizable && powerOfTwo(slashDiv, operandType, shift)) {
+            emitDivModPowerOfTwo(TokenKind::Slash, operandType, shift);
+        } else if (optimizable && magic32Divisor(slashDiv, operandType, magic, magicShift)) {
+            emitDivModMagic(TokenKind::Slash, operandType, magic, magicShift,
+                            static_cast<std::uint32_t>(slashDiv));
+        } else if (optimizable && magic64Divisor(slashDiv, operandType, magic64, magicShift64)) {
+            emitDivModMagic64(TokenKind::Slash, operandType, magic64, magicShift64, slashDiv);
+        } else {
+            asm_.movRi(x64::Reg::RCX, slashDiv, w);
+            if (isSigned(operandType)) {
+                if (w) asm_.cqo(); else asm_.cdq();
+                asm_.idivR(x64::Reg::RCX, w);
+            } else {
+                asm_.xorRr(x64::Reg::RDX, x64::Reg::RDX, w);
+                asm_.divR(x64::Reg::RCX, w);
+            }
+        }
+        if (qOnLeft) {
+            asm_.movRr(x64::Reg::RDX, x64::Reg::RAX, w);
+            emitConstantMultiply(x64::Reg::RDX, operandType, slashDiv);
+            loadSlot(x64::Reg::RCX, reloadSlot, operandType);
+            asm_.subRr(x64::Reg::RCX, x64::Reg::RDX, w);
+        } else {
+            asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            asm_.movRr(x64::Reg::RDX, x64::Reg::RCX, w);
+            emitConstantMultiply(x64::Reg::RDX, operandType, slashDiv);
+            loadSlot(x64::Reg::RAX, reloadSlot, operandType);
+            asm_.subRr(x64::Reg::RAX, x64::Reg::RDX, w);
+        }
+        operation = outer;
+        return true;
+    }
+
     bool emitInlineBufferAccess(Expr& e, bool write, bool word) {
         if (e.args.size() != (write ? 3u : 2u)) return false;
         const Expr& base = *e.args[0];
@@ -1493,11 +2022,20 @@ private:
         const int indexKey = cacheableIndex ? index.symbol : -1;
         const auto epoch = checkEpoch_;
         if (write && !isLeaf(*e.args[2])) {
-            genExpr(index);
-            const int indexSlot = spill();
-            genExpr(*e.args[2]);
-            asm_.movRr(x64::Reg::RDX, x64::Reg::RAX, false);
-            loadSlot(x64::Reg::R11, indexSlot, Type::I32);
+            Expr& indexExpr = index;
+            int indexSlot = -1;
+            if (directIntegerLocal(indexExpr, indexSlot) && !inlineCall_ &&
+                !mayMutateState(*e.args[2])) {
+                genExpr(*e.args[2]);
+                asm_.movRr(x64::Reg::RDX, x64::Reg::RAX, false);
+                loadSlot(x64::Reg::R11, indexSlot, Type::I32);
+            } else {
+                genExpr(index);
+                const int spillSlot = spill();
+                genExpr(*e.args[2]);
+                asm_.movRr(x64::Reg::RDX, x64::Reg::RAX, false);
+                loadSlot(x64::Reg::R11, spillSlot, Type::I32);
+            }
         } else {
             if (isLeaf(index) && !is64Bit(index.type)) {
                 emitLeaf(x64::Reg::R11, index);
@@ -1549,16 +2087,145 @@ private:
         return true;
     }
 
-    bool emitRegisterUpdate(const Expr& e) {
-        if (e.kind != Expr::Kind::Assign || (e.op != TokenKind::PlusEq && e.op != TokenKind::MinusEq)) return false;
+    static std::uint64_t immediateExactBits(std::uint32_t bits, Type t) {
+        if (is64Bit(t)) return static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(static_cast<std::int32_t>(bits)));
+        return static_cast<std::uint64_t>(bits);
+    }
+
+    void finishRegisterUpdate(int slot, Type t, std::optional<std::uint64_t> exact,
+                              std::optional<std::int64_t> bound) {
+        invalidateSlot(slot);
+        if (!stateEnabled()) return;
+        if (exact) setSlotConstant(slot, t, *exact);
+        else if (bound) setSlotBound(slot, *bound);
+    }
+
+    bool emitRegisterUpdate(Expr& e) {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b) return false;
         const auto reg = integerRegister(*e.a);
+        if (!reg) return false;
+        const int slot = e.a->symbol;
+        const Type t = e.a->type;
+        const bool w = is64Bit(t);
         std::uint32_t bits = 0;
-        if (!reg || !immediate32(*e.b, e.a->type, bits)) return false;
-        const auto imm = static_cast<std::int32_t>(bits);
-        const bool w = is64Bit(e.a->type);
-        if (e.op == TokenKind::PlusEq) asm_.addImm(*reg, imm, w);
-        else asm_.subImm(*reg, imm, w);
-        invalidateSlot(e.a->symbol);
+        std::optional<std::uint64_t> oldExact;
+        if (const auto it = constantValues_.find(slot); it != constantValues_.end()) {
+            oldExact = maskInteger(it->second, t);
+        }
+        std::optional<std::int64_t> oldBound;
+        if (const auto it = valueBounds_.find(slot); it != valueBounds_.end()) {
+            oldBound = it->second;
+        }
+        std::optional<std::int64_t> rhsBound;
+        if (e.op != TokenKind::Eq && (e.op == TokenKind::PlusEq || e.op == TokenKind::StarEq)) {
+            rhsBound = boundOf(*e.b);
+        }
+        if (e.op == TokenKind::PlusEq || e.op == TokenKind::MinusEq || e.op == TokenKind::StarEq) {
+            if (immediate32Value(*e.b, t, bits, true)) {
+                const TokenKind op = compoundOp(e.op);
+                std::optional<std::uint64_t> newExact;
+                if (oldExact) {
+                    std::uint64_t result = 0;
+                    if (applyExactBinary(op, t, *oldExact, immediateExactBits(bits, t), result)) {
+                        newExact = result;
+                    }
+                }
+                emitBinaryImmediateTo(*reg, op, t, bits);
+                std::optional<std::int64_t> newBound;
+                if (!newExact && oldBound && rhsBound && e.op == TokenKind::PlusEq &&
+                    *oldBound <= maxTrackedBound - *rhsBound) {
+                    newBound = *oldBound + *rhsBound;
+                }
+                finishRegisterUpdate(slot, t, newExact, newBound);
+                return true;
+            }
+            const TokenKind op = compoundOp(e.op);
+            if (exprAssignsSlot(*e.b, slot)) return false;
+            const bool simpleDirect = op == TokenKind::Plus || op == TokenKind::Minus ||
+                                      op == TokenKind::Star;
+            if (!simpleDirect) return false;
+            std::uint64_t rhsExact = 0;
+            const bool hasRhsExact = exactInteger(*e.b, rhsExact);
+            genExpr(*e.b);
+            emitBinaryOpReg(op, t, *reg, x64::Reg::RAX);
+            std::optional<std::uint64_t> newExact;
+            if (oldExact && hasRhsExact) {
+                std::uint64_t result = 0;
+                if (applyExactBinary(op, t, *oldExact, rhsExact, result)) newExact = result;
+            }
+            std::optional<std::int64_t> newBound;
+            if (!newExact && oldBound && rhsBound && op == TokenKind::Plus &&
+                *oldBound <= maxTrackedBound - *rhsBound) {
+                newBound = *oldBound + *rhsBound;
+            }
+            finishRegisterUpdate(slot, t, newExact, newBound);
+            return true;
+        }
+        if (e.op != TokenKind::Eq) return false;
+        Expr& rhs = *e.b;
+        if (rhs.kind != Expr::Kind::Binary || !rhs.a || !rhs.b || !isInteger(t)) return false;
+        if (rhs.op != TokenKind::Plus && rhs.op != TokenKind::Minus &&
+            rhs.op != TokenKind::Star && rhs.op != TokenKind::Amp &&
+            rhs.op != TokenKind::Pipe && rhs.op != TokenKind::Caret &&
+            rhs.op != TokenKind::LtLt && rhs.op != TokenKind::GtGt) {
+            return false;
+        }
+        const bool commutative = rhs.op == TokenKind::Plus || rhs.op == TokenKind::Star ||
+                                 rhs.op == TokenKind::Amp || rhs.op == TokenKind::Pipe ||
+                                 rhs.op == TokenKind::Caret;
+        int lhsSlot = -1;
+        Expr* other = nullptr;
+        if (directIntegerLocal(*rhs.a, lhsSlot) && lhsSlot == slot) {
+            other = rhs.b.get();
+        } else if (commutative && directIntegerLocal(*rhs.b, lhsSlot) && lhsSlot == slot) {
+            other = rhs.a.get();
+        } else {
+            return false;
+        }
+        if (!other || other->type != t) return false;
+        if (e.op == TokenKind::Eq && (rhs.op == TokenKind::Plus || rhs.op == TokenKind::Star)) {
+            rhsBound = boundOf(*other);
+        }
+        if (immediate32Value(*other, t, bits, true)) {
+            const TokenKind op = rhs.op;
+            std::optional<std::uint64_t> newExact;
+            if (oldExact) {
+                std::uint64_t result = 0;
+                if (applyExactBinary(op, t, *oldExact, immediateExactBits(bits, t), result)) {
+                    newExact = result;
+                }
+            }
+            emitBinaryImmediateTo(*reg, op, t, bits);
+            std::optional<std::int64_t> newBound;
+            if (!newExact && oldBound && rhsBound && op == TokenKind::Plus &&
+                *oldBound <= maxTrackedBound - *rhsBound) {
+                newBound = *oldBound + *rhsBound;
+            }
+            finishRegisterUpdate(slot, t, newExact, newBound);
+            return true;
+        }
+        if (exprAssignsSlot(*other, slot)) return false;
+        std::uint64_t rhsExact = 0;
+        const bool hasRhsExact = exactInteger(*other, rhsExact);
+        genExpr(*other);
+        if (rhs.op == TokenKind::LtLt || rhs.op == TokenKind::GtGt) {
+            asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            emitBinaryOpReg(rhs.op, t, *reg, x64::Reg::RCX);
+        } else {
+            emitBinaryOpReg(rhs.op, t, *reg, x64::Reg::RAX);
+        }
+        std::optional<std::uint64_t> newExact;
+        if (oldExact && hasRhsExact) {
+            std::uint64_t result = 0;
+            if (applyExactBinary(rhs.op, t, *oldExact, rhsExact, result)) newExact = result;
+        }
+        std::optional<std::int64_t> newBound;
+        if (!newExact && oldBound && rhsBound && rhs.op == TokenKind::Plus &&
+            *oldBound <= maxTrackedBound - *rhsBound) {
+            newBound = *oldBound + *rhsBound;
+        }
+        finishRegisterUpdate(slot, t, newExact, newBound);
         return true;
     }
 
@@ -1570,10 +2237,42 @@ private:
         if (!isInteger(operandType)) return false;
         const bool w = is64Bit(operandType);
         condition = comparisonCond(e.op, isSigned(operandType));
+        if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
+            const auto tryMaskedZero = [&](Expr& masked, Expr& other) -> bool {
+                std::uint64_t zeroBits = 0;
+                if (!isInteger(other.type) || !exactInteger(other, zeroBits, false) ||
+                    maskInteger(zeroBits, operandType) != 0) {
+                    return false;
+                }
+                if (masked.kind != Expr::Kind::Binary || masked.op != TokenKind::Amp ||
+                    !masked.a || !masked.b || masked.type != operandType) {
+                    return false;
+                }
+                std::uint32_t maskBits = 0;
+                Expr* value = nullptr;
+                if (immediate32Value(*masked.b, operandType, maskBits, false)) {
+                    value = masked.a.get();
+                } else if (immediate32Value(*masked.a, operandType, maskBits, false)) {
+                    value = masked.b.get();
+                } else {
+                    return false;
+                }
+                const auto reg = integerRegister(*value);
+                if (reg) {
+                    asm_.testImm(*reg, static_cast<std::int32_t>(maskBits), w);
+                } else {
+                    genExpr(*value);
+                    asm_.testImm(x64::Reg::RAX, static_cast<std::int32_t>(maskBits), w);
+                }
+                condition = e.op == TokenKind::EqEq ? x64::Cond::E : x64::Cond::NE;
+                return true;
+            };
+            if (tryMaskedZero(*e.a, *e.b) || tryMaskedZero(*e.b, *e.a)) return true;
+        }
         const auto lhs = integerRegister(*e.a);
         const auto rhs = integerRegister(*e.b);
         std::uint32_t bits = 0;
-        if (immediate32(*e.b, operandType, bits)) {
+        if (immediate32Value(*e.b, operandType, bits, !mayMutateState(*e.a))) {
             if (!lhs) genExpr(*e.a);
             asm_.cmpImm(lhs ? *lhs : x64::Reg::RAX, static_cast<std::int32_t>(bits), w);
             return true;
@@ -1589,6 +2288,10 @@ private:
             genExpr(*e.b);
             asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
             emitLeaf(x64::Reg::RAX, *e.a);
+        } else if (conjunctiveOrderOk(e)) {
+            genExpr(*e.b);
+            asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+            genExpr(*e.a);
         } else {
             genExpr(*e.a);
             const int temp = spill();
@@ -1600,8 +2303,76 @@ private:
         return true;
     }
 
+    bool conjunctiveOrderOk(const Expr& e) const {
+        return isPure(*e.b) && !mayMutateState(*e.a) && !exprClobbersRcx(*e.a);
+    }
+
+    struct MaskComparisonFact {
+        TokenKind op = TokenKind::End;
+        int slot = -1;
+        Type type = Type::Error;
+        std::uint64_t mask = 0;
+        std::uint64_t value = 0;
+    };
+
+    bool extractMaskComparison(const Expr& e, MaskComparisonFact& fact) const {
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) return false;
+        if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq) return false;
+        const auto tryOrder = [&](const Expr& masked, const Expr& constant) -> bool {
+            if (masked.kind != Expr::Kind::Binary || masked.op != TokenKind::Amp ||
+                !masked.a || !masked.b) {
+                return false;
+            }
+            if (!isInteger(constant.type)) return false;
+            std::uint64_t value = 0;
+            if (!exactInteger(constant, value, false)) return false;
+            std::uint64_t mask = 0;
+            const Expr* varSide = nullptr;
+            if (exactInteger(*masked.a, mask, false) && isInteger(masked.b->type)) {
+                varSide = masked.b.get();
+            } else if (exactInteger(*masked.b, mask, false) && isInteger(masked.a->type)) {
+                varSide = masked.a.get();
+            } else {
+                return false;
+            }
+            int slot = -1;
+            if (!directIntegerLocal(*varSide, slot)) return false;
+            const Type t = varSide->type;
+            if (masked.type != t || constant.type != t) return false;
+            fact.op = e.op;
+            fact.slot = slot;
+            fact.type = t;
+            fact.mask = maskInteger(mask, t);
+            fact.value = maskInteger(value, t);
+            return true;
+        };
+        if (tryOrder(*e.a, *e.b) || tryOrder(*e.b, *e.a)) return true;
+        fact = MaskComparisonFact{};
+        return false;
+    }
+
+    bool conjunctImpliedBy(const Expr& a, const Expr& b) const {
+        if (inlineCall_) return false;
+        MaskComparisonFact left;
+        MaskComparisonFact right;
+        if (!extractMaskComparison(a, left) || !extractMaskComparison(b, right)) return false;
+        if (left.op != TokenKind::EqEq || left.value != 0) return false;
+        if (left.slot != right.slot || left.type != right.type) return false;
+        const std::uint64_t widthMask = is64Bit(left.type) ? ~0ULL : 0xFFFFFFFFULL;
+        const std::uint64_t possible = right.mask & ~left.mask & widthMask;
+        if (right.op == TokenKind::BangEq) return (right.value & ~possible & widthMask) != 0;
+        if (right.op == TokenKind::EqEq) return possible == 0 && right.value == 0;
+        return false;
+    }
+
     void emitConditionJumpFalse(Expr& e, std::uint32_t label) {
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
+            if (conjunctImpliedBy(*e.a, *e.b)) {
+                clearChecks();
+                emitConditionJumpFalse(*e.a, label);
+                clearChecks();
+                return;
+            }
             clearChecks();
             emitConditionJumpFalse(*e.a, label);
             clearChecks();
@@ -1646,6 +2417,12 @@ private:
             return;
         }
         if (e.kind == Expr::Kind::Binary && e.a && e.b && e.op == TokenKind::AmpAmp) {
+            if (conjunctImpliedBy(*e.a, *e.b)) {
+                clearChecks();
+                emitConditionJumpTrue(*e.a, label);
+                clearChecks();
+                return;
+            }
             const auto fail = asm_.newLabel();
             clearChecks();
             emitConditionJumpFalse(*e.a, fail);
@@ -1789,6 +2566,7 @@ private:
                     storeSlotTyped(x64::Reg::RCX, e.symbol, e.type);
                     knownLength_.erase(e.symbol);
                     valueBounds_.erase(e.symbol);
+                    constantValues_.erase(e.symbol);
                     stringLiterals_.erase(e.symbol);
                     invalidateAuxSlot(e.symbol);
                     clearChecks();
@@ -1872,6 +2650,24 @@ private:
                 std::uint64_t magic64 = 0;
                 int magicShift64 = 0;
                 std::uint64_t reciprocal = 0;
+                TokenKind fusedOp = TokenKind::End;
+                if (tryEmitFusedDivMod(e, fusedOp, operandType)) {
+                    emitBinaryOp(fusedOp, operandType);
+                    break;
+                }
+                if (isInteger(operandType) && e.op == TokenKind::Percent) {
+                    int operandSlot = -1;
+                    std::uint64_t divisor = 0;
+                    if (directDivModInfo(e, TokenKind::Percent, operandSlot, divisor)) {
+                        QuotientEntry entry;
+                        if (lookupQuotient(operandSlot, operandType, divisor, entry)) {
+                            emitCachedRemainder(entry.quotientSlot, operandSlot, operandType,
+                                                divisor);
+                            emittedImmediate = true;
+                        }
+                    }
+                }
+                if (!emittedImmediate) {
                 if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
                     e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, operandType, shift)) {
                     genExpr(*e.a);
@@ -1897,7 +2693,7 @@ private:
                     emitBinaryOp(TokenKind::Star, operandType);
                     emittedImmediate = true;
                 } else if (isInteger(operandType) && isImmediateBinary(e.op) &&
-                    immediate32(*e.b, operandType, bits)) {
+                           immediate32Value(*e.b, operandType, bits, !mayMutateState(*e.a))) {
                     genExpr(*e.a);
                     emitBinaryImmediate(e.op, operandType, bits);
                     emittedImmediate = true;
@@ -1908,12 +2704,18 @@ private:
                     genExpr(*e.b);
                     asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
                     emitLeaf(x64::Reg::RAX, *e.a);
+                } else if (isInteger(operandType) && isPure(*e.b) &&
+                           !mayMutateState(*e.a) && !exprClobbersRcx(*e.a)) {
+                    genExpr(*e.b);
+                    asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
+                    genExpr(*e.a);
                 } else {
                     genExpr(*e.a);
                     const int temp = spill();
                     genExpr(*e.b);
                     asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
                     loadSlot(x64::Reg::RAX, temp, operandType);
+                }
                 }
                 if (!emittedImmediate) emitBinaryOp(e.op, operandType);
                 break;
@@ -1942,6 +2744,16 @@ private:
                     break;
                 }
                 const int slot = e.a->symbol;
+                std::optional<std::uint64_t> assignedConstant;
+                std::optional<std::int64_t> assignedBound;
+                const bool seedAssignment = e.op == TokenKind::Eq && e.a->kind == Expr::Kind::Var &&
+                    !e.a->indirect && !e.a->take && slot >= 0 && isInteger(e.a->type) &&
+                    stateEnabled();
+                if (seedAssignment) {
+                    std::uint64_t exact = 0;
+                    if (exactInteger(*e.b, exact)) assignedConstant = exact;
+                    assignedBound = boundOf(*e.b);
+                }
                 if (e.op == TokenKind::Eq) {
                     genExpr(*e.b);
                 } else {
@@ -1981,7 +2793,7 @@ private:
                         emittedImmediate = true;
                     } else if (isInteger(t) && (op == TokenKind::Plus || op == TokenKind::Minus ||
                                          op == TokenKind::Star) &&
-                        immediate32(*e.b, t, bits)) {
+                        immediate32Value(*e.b, t, bits, true)) {
                         genExpr(*e.a);
                         emitBinaryImmediate(op, t, bits);
                         emittedImmediate = true;
@@ -1992,6 +2804,11 @@ private:
                         genExpr(*e.b);
                         asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
                         emitLeaf(x64::Reg::RAX, *e.a);
+                    } else if (integerRegister(*e.a) && isInteger(t) &&
+                               !exprAssignsSlot(*e.b, slot)) {
+                        genExpr(*e.b);
+                        asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
+                        loadSlot(x64::Reg::RAX, slot, t);
                     } else {
                         genExpr(*e.a);
                         const int temp = spill();
@@ -2009,6 +2826,21 @@ private:
                     storeSlotTyped(x64::Reg::RAX, slot, e.a->type);
                     invalidateSlot(slot);
                     if (e.a->type == Type::Buffer) clearChecks();
+                }
+                if (seedAssignment && stateEnabled()) {
+                    if (assignedConstant) setSlotConstant(slot, e.a->type, *assignedConstant);
+                    if (assignedBound) setSlotBound(slot, *assignedBound);
+                }
+                if (e.op == TokenKind::Eq && stateEnabled() && e.a->kind == Expr::Kind::Var &&
+                    !e.a->indirect && !e.a->take && slot >= 0 && isInteger(e.a->type) &&
+                    e.b && e.b->kind == Expr::Kind::Binary &&
+                    e.b->op == TokenKind::Slash && e.b->type == e.a->type) {
+                    int operandSlot = -1;
+                    std::uint64_t divisor = 0;
+                    if (directDivModInfo(*e.b, TokenKind::Slash, operandSlot, divisor) &&
+                        operandSlot != slot) {
+                        recordQuotient(slot, operandSlot, e.a->type, divisor);
+                    }
                 }
                 break;
             }
@@ -2187,6 +3019,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            constantValues_.erase(owners_[i - 1]);
             stringLiterals_.erase(owners_[i - 1]);
             invalidateAuxSlot(owners_[i - 1]);
             maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
@@ -2218,6 +3051,7 @@ private:
         for (auto i = owners_.size(); i > keep; --i) {
             knownLength_.erase(owners_[i - 1]);
             valueBounds_.erase(owners_[i - 1]);
+            constantValues_.erase(owners_[i - 1]);
             stringLiterals_.erase(owners_[i - 1]);
             invalidateAuxSlot(owners_[i - 1]);
         }
@@ -2244,15 +3078,28 @@ private:
                     break;
                 }
                 std::optional<std::int64_t> valueBound;
+                std::optional<std::uint64_t> constantValue;
                 std::optional<std::int64_t> bufferLength;
                 std::optional<int> lengthAlias;
+                std::optional<int> newBufferAlias;
                 std::optional<std::string> stringLiteral;
                 if (stateEnabled()) {
                     if (s.declaredType == Type::Buffer) {
                         bufferLength = constantBufferLength(s);
+                        if (s.localSlot >= 0 && s.expr && s.expr->kind == Expr::Kind::Call &&
+                            s.expr->builtin == "$Buffer.New" && s.expr->args.size() == 1 &&
+                            s.expr->args[0]) {
+                            int aliasSlot = -1;
+                            if (directIntegerLocal(*s.expr->args[0], aliasSlot) &&
+                                aliasSlot != s.localSlot) {
+                                newBufferAlias = aliasSlot;
+                            }
+                        }
                     } else if (isInteger(s.declaredType) && s.localSlot >= 0 &&
                                s.expr && isInteger(s.expr->type)) {
                         valueBound = boundOf(*s.expr);
+                        std::uint64_t exact = 0;
+                        if (exactInteger(*s.expr, exact)) constantValue = exact;
                     }
                     if (s.declaredType == Type::Str && !s.isMut && s.localSlot >= 0 && s.expr) {
                         const Expr& init = *s.expr;
@@ -2279,13 +3126,26 @@ private:
                 if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
                 knownLength_.erase(s.localSlot);
                 valueBounds_.erase(s.localSlot);
+                constantValues_.erase(s.localSlot);
                 stringLiterals_.erase(s.localSlot);
                 invalidateAuxSlot(s.localSlot);
                 if (stateEnabled()) {
                     if (bufferLength) knownLength_[s.localSlot] = *bufferLength;
-                    if (valueBound) valueBounds_[s.localSlot] = *valueBound;
+                    if (constantValue) setSlotConstant(s.localSlot, s.declaredType, *constantValue);
+                    if (valueBound) setSlotBound(s.localSlot, *valueBound);
                     if (lengthAlias) lengthAliases_[s.localSlot] = *lengthAlias;
+                    if (newBufferAlias) lengthAliases_[*newBufferAlias] = s.localSlot;
                     if (stringLiteral) stringLiterals_[s.localSlot] = std::move(*stringLiteral);
+                    if (s.localSlot >= 0 && isInteger(s.declaredType) && s.expr &&
+                        s.expr->kind == Expr::Kind::Binary && s.expr->op == TokenKind::Slash &&
+                        s.expr->type == s.declaredType) {
+                        int operandSlot = -1;
+                        std::uint64_t divisor = 0;
+                        if (directDivModInfo(*s.expr, TokenKind::Slash, operandSlot, divisor) &&
+                            operandSlot != s.localSlot) {
+                            recordQuotient(s.localSlot, operandSlot, s.declaredType, divisor);
+                        }
+                    }
                 }
                 break;
             }
@@ -2355,21 +3215,27 @@ private:
                     loopProof = analyzeLoopProof(s);
                 }
                 std::unordered_map<int, std::int64_t> savedBounds;
+                std::unordered_map<int, std::uint64_t> savedConstants;
                 std::unordered_map<int, int> savedAliases;
                 std::unordered_map<int, RelativeBound> savedRelative;
                 std::unordered_map<int, std::string> savedStrings;
+                std::vector<QuotientEntry> savedQuotients;
                 if (selectiveBounds) {
                     savedBounds = valueBounds_;
+                    savedConstants = constantValues_;
                     savedAliases = lengthAliases_;
                     savedRelative = relativeBounds_;
                     savedStrings = stringLiterals_;
+                    savedQuotients = quotientCache_;
                 }
                 const auto eraseAssignedBounds = [&]() {
                     for (int slot : loopScan.assigned) {
                         valueBounds_.erase(slot);
+                        constantValues_.erase(slot);
                         lengthAliases_.erase(slot);
                         relativeBounds_.erase(slot);
                         stringLiterals_.erase(slot);
+                        eraseQuotientReferences(slot);
                     }
                     for (auto it = lengthAliases_.begin(); it != lengthAliases_.end();) {
                         if (loopScan.assigned.contains(it->second)) it = lengthAliases_.erase(it);
@@ -2385,11 +3251,16 @@ private:
                 };
                 const auto restoreUnassignedBounds = [&]() {
                     valueBounds_.clear();
+                    constantValues_.clear();
                     lengthAliases_.clear();
                     relativeBounds_.clear();
                     stringLiterals_.clear();
+                    quotientCache_.clear();
                     for (const auto& [slot, bound] : savedBounds) {
                         if (!loopScan.assigned.contains(slot)) valueBounds_[slot] = bound;
+                    }
+                    for (const auto& [slot, value] : savedConstants) {
+                        if (!loopScan.assigned.contains(slot)) constantValues_[slot] = value;
                     }
                     for (const auto& [slot, bytes] : savedStrings) {
                         if (!loopScan.assigned.contains(slot)) stringLiterals_[slot] = bytes;
@@ -2406,6 +3277,12 @@ private:
                             relativeBounds_[slot] = rel;
                         }
                     }
+                    for (const auto& entry : savedQuotients) {
+                        if (!loopScan.assigned.contains(entry.operandSlot) &&
+                            !loopScan.assigned.contains(entry.quotientSlot)) {
+                            quotientCache_.push_back(entry);
+                        }
+                    }
                 };
                 if (disableProofs) {
                     ++proofSuspend_;
@@ -2413,6 +3290,7 @@ private:
                 } else if (selectiveBounds) {
                     clearChecks();
                     eraseAssignedBounds();
+                    clearQuotientCache();
                 } else {
                     clearChecks();
                     clearValueBounds();
@@ -2422,8 +3300,10 @@ private:
                 asm_.bind(condLabel);
                 emitConditionJumpFalse(*s.expr, endLabel);
                 clearChecks();
-                if (selectiveBounds) eraseAssignedBounds();
-                else {
+                if (selectiveBounds) {
+                    eraseAssignedBounds();
+                    clearQuotientCache();
+                } else {
                     clearValueBounds();
                     clearAuxBounds();
                     stringLiterals_.clear();
@@ -2439,8 +3319,10 @@ private:
                 genScope(*s.thenBranch);
                 loops_.pop_back();
                 clearChecks();
-                if (selectiveBounds) eraseAssignedBounds();
-                else {
+                if (selectiveBounds) {
+                    eraseAssignedBounds();
+                    clearQuotientCache();
+                } else {
                     clearValueBounds();
                     clearAuxBounds();
                     stringLiterals_.clear();
@@ -2489,6 +3371,8 @@ private:
     std::unordered_map<int, int> lengthAliases_;
     std::unordered_map<int, RelativeBound> relativeBounds_;
     std::unordered_map<int, std::string> stringLiterals_;
+    std::unordered_map<int, std::uint64_t> constantValues_;
+    std::vector<QuotientEntry> quotientCache_;
     std::vector<CheckedEntry> checked_;
     std::uint64_t checkEpoch_ = 0;
     int unsafeDepth_ = 0;

@@ -86,6 +86,7 @@ public:
     void xorImm(Reg dst, std::int32_t imm, bool is64);
     void cmpImm(Reg dst, std::int32_t imm, bool is64);
     void testRr(Reg r, bool is64);
+    void testImm(Reg dst, std::int32_t imm, bool is64);
     void imulRr(Reg dst, Reg src, bool is64);
     void imulImm(Reg dst, Reg src, std::int32_t imm, bool is64);
     void mulR(Reg src, bool is64);
@@ -104,8 +105,8 @@ public:
     void setccAl(Cond cond);
     void xorEaxImm32(std::uint32_t imm);
     void movdqaXmmLoad(unsigned xmm, Reg base);
-    void movdquXmmLoad(unsigned xmm, Reg base);
-    void movdquXmmStore(unsigned xmm, Reg base);
+    void movdquXmmLoad(unsigned xmm, Reg base, std::int32_t disp = 0);
+    void movdquXmmStore(unsigned xmm, Reg base, std::int32_t disp = 0);
     void movdqaXmm(unsigned dst, unsigned src);
     void movdXmm(Reg src, unsigned xmm);
     void movdFromXmm(Reg dst, unsigned xmm);
