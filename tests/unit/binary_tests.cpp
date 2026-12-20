@@ -239,6 +239,51 @@ void testBitEncoders() {
         a.movdquXmmStore(0, R11, 48);
         checkBytes(a, {0xF3, 0x41, 0x0F, 0x7F, 0x43, 0x30}, "MOVDQU [r11+48], xmm0");
     }
+    {
+        Assembler a;
+        a.psubdXmm(0, 1);
+        checkBytes(a, {0x66, 0x0F, 0xFA, 0xC1}, "PSUBD xmm0, xmm1");
+    }
+    {
+        Assembler a;
+        a.psubdXmm(8, 1);
+        checkBytes(a, {0x66, 0x44, 0x0F, 0xFA, 0xC1}, "PSUBD xmm8, xmm1");
+    }
+    {
+        Assembler a;
+        a.pcmpeqdXmm(0, 1);
+        checkBytes(a, {0x66, 0x0F, 0x76, 0xC1}, "PCMPEQD xmm0, xmm1");
+    }
+    {
+        Assembler a;
+        a.pcmpeqdXmm(0, 9);
+        checkBytes(a, {0x66, 0x41, 0x0F, 0x76, 0xC1}, "PCMPEQD xmm0, xmm9");
+    }
+    {
+        Assembler a;
+        a.pandnXmm(2, 3);
+        checkBytes(a, {0x66, 0x0F, 0xDF, 0xD3}, "PANDN xmm2, xmm3");
+    }
+    {
+        Assembler a;
+        a.pslldXmmImm(0, 2);
+        checkBytes(a, {0x66, 0x0F, 0x72, 0xF0, 0x02}, "PSLLD xmm0, 2");
+    }
+    {
+        Assembler a;
+        a.psrldXmmImm(0, 8);
+        checkBytes(a, {0x66, 0x0F, 0x72, 0xD0, 0x08}, "PSRLD xmm0, 8");
+    }
+    {
+        Assembler a;
+        a.psradXmmImm(0, 31);
+        checkBytes(a, {0x66, 0x0F, 0x72, 0xE0, 0x1F}, "PSRAD xmm0, 31");
+    }
+    {
+        Assembler a;
+        a.psradXmmImm(8, 7);
+        checkBytes(a, {0x66, 0x41, 0x0F, 0x72, 0xE0, 0x07}, "PSRAD xmm8, 7");
+    }
 }
 
 void testIndexedEncoders() {

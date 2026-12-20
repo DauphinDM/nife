@@ -129,6 +129,12 @@ public:
     void punpckhdqXmm(unsigned dst, unsigned src);
     void pxorXmm(unsigned dst, unsigned src);
     void pcmpeqbXmm(unsigned dst, unsigned src);
+    void pcmpeqdXmm(unsigned dst, unsigned src);
+    void psubdXmm(unsigned dst, unsigned src);
+    void pandnXmm(unsigned dst, unsigned src);
+    void pslldXmmImm(unsigned dst, std::uint8_t count);
+    void psrldXmmImm(unsigned dst, std::uint8_t count);
+    void psradXmmImm(unsigned dst, std::uint8_t count);
     void pmovmskb(Reg dst, unsigned xmm);
     void bsfRr(Reg dst, Reg src);
     void bsrRr(Reg dst, Reg src);
@@ -153,6 +159,7 @@ private:
     void aluImm(Reg dst, int ext, std::int32_t imm, bool is64);
     void bitImm(Reg dst, int ext, std::uint8_t bit, bool is64);
     void packedReg(std::uint8_t opcode, unsigned dst, unsigned src);
+    void packedImmShift(int ext, unsigned dst, std::uint8_t count);
 
     std::vector<std::uint32_t> labelOffsets_;
     std::vector<LabelFixup> labelFixups_;

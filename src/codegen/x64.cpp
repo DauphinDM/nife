@@ -757,6 +757,33 @@ void Assembler::pxorXmm(unsigned dst, unsigned src) { packedReg(0xEF, dst, src);
 
 void Assembler::pcmpeqbXmm(unsigned dst, unsigned src) { packedReg(0x74, dst, src); }
 
+void Assembler::pcmpeqdXmm(unsigned dst, unsigned src) { packedReg(0x76, dst, src); }
+
+void Assembler::psubdXmm(unsigned dst, unsigned src) { packedReg(0xFA, dst, src); }
+
+void Assembler::pandnXmm(unsigned dst, unsigned src) { packedReg(0xDF, dst, src); }
+
+void Assembler::packedImmShift(int ext, unsigned dst, std::uint8_t count) {
+    u8(0x66);
+    rex(false, false, false, (dst & 8) != 0);
+    u8(0x0F);
+    u8(0x72);
+    modrmReg(ext, static_cast<int>(dst));
+    u8(count);
+}
+
+void Assembler::pslldXmmImm(unsigned dst, std::uint8_t count) {
+    packedImmShift(6, dst, count);
+}
+
+void Assembler::psrldXmmImm(unsigned dst, std::uint8_t count) {
+    packedImmShift(2, dst, count);
+}
+
+void Assembler::psradXmmImm(unsigned dst, std::uint8_t count) {
+    packedImmShift(4, dst, count);
+}
+
 void Assembler::pmovmskb(Reg dst, unsigned xmm) {
     u8(0x66);
     const auto dstNum = static_cast<unsigned>(dst);

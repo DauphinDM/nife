@@ -5,6 +5,7 @@
 #include "codegen/runtime.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <limits>
@@ -3475,6 +3476,1109 @@ private:
         }
     }
 
+    struct VecLaneConst {
+        std::array<std::uint32_t, 4> lanes{};
+    };
+
+    struct VecLoopPlan {
+        enum class Kind { Loop, Fill, Sum };
+        Kind kind = Kind::Loop;
+        int iSlot = -1;
+        int accSlot = -1;
+        int bufferSlot = -1;
+        bool le = false;
+        bool limitLiteral = false;
+        std::uint32_t limitBits = 0;
+        int limitSlot = -1;
+        bool accSubtract = false;
+        bool conditional = false;
+        const Expr* accExpr = nullptr;
+        const Expr* condExpr = nullptr;
+        std::uint32_t condDelta = 0;
+        std::uint32_t fillA = 0;
+        std::uint32_t fillB = 0;
+        int constOffset0 = -1;
+        int constBcast4 = -1;
+        int constBcast8 = -1;
+        int fillOffset = -1;
+        int fillStep16 = -1;
+        int fillStep32 = -1;
+        std::vector<VecLaneConst> constants;
+        std::vector<std::int32_t> constantDisps;
+
+        int addConst(const std::array<std::uint32_t, 4>& lanes) {
+            for (std::size_t i = 0; i < constants.size(); ++i) {
+                if (constants[i].lanes == lanes) return static_cast<int>(i);
+            }
+            constants.push_back({lanes});
+            return static_cast<int>(constants.size() - 1);
+        }
+
+        int addBroadcast(std::uint32_t bits) {
+            return addConst({bits, bits, bits, bits});
+        }
+    };
+
+    bool vecI32Literal(const Expr& e, std::uint32_t& bits) const {
+        if (e.type != Type::I32) return false;
+        if (e.kind == Expr::Kind::IntLit) {
+            if (e.intOverflow || e.intValue > 0xFFFFFFFFULL) return false;
+            bits = static_cast<std::uint32_t>(e.intValue);
+            return true;
+        }
+        std::uint64_t literal = 0;
+        if (!negativeIntLiteral(e, literal)) return false;
+        bits = static_cast<std::uint32_t>(literal);
+        return true;
+    }
+
+    bool vecI32VarSlot(const Expr& e, int& slot) const {
+        if (e.kind != Expr::Kind::Var || e.indirect || e.take || e.type != Type::I32 ||
+            e.symbol < 0 || e.mode != Mode::Value) {
+            return false;
+        }
+        slot = e.symbol;
+        return true;
+    }
+
+    bool vecBufferVarSlot(const Expr& e, int& slot) const {
+        if (e.kind != Expr::Kind::Var || e.indirect || e.take || e.type != Type::Buffer ||
+            e.symbol < 0) {
+            return false;
+        }
+        slot = e.symbol;
+        return true;
+    }
+
+    bool vecParseBound(const Expr& cond, bool allowLe, int& iSlot, bool& le,
+                       bool& literal, std::uint32_t& literalBits, int& limitSlot) const {
+        if (cond.kind != Expr::Kind::Binary || !cond.a || !cond.b) return false;
+        if (cond.op != TokenKind::Lt && cond.op != TokenKind::Le) return false;
+        if (cond.op == TokenKind::Le && !allowLe) return false;
+        if (!vecI32VarSlot(*cond.a, iSlot)) return false;
+        if (vecI32Literal(*cond.b, literalBits)) {
+            literal = true;
+            limitSlot = -1;
+            le = cond.op == TokenKind::Le;
+            return true;
+        }
+        int slot = -1;
+        if (!vecI32VarSlot(*cond.b, slot) || slot == iSlot) return false;
+        literal = false;
+        literalBits = 0;
+        limitSlot = slot;
+        le = cond.op == TokenKind::Le;
+        return true;
+    }
+
+    bool vecCanonicalIncrement(const Expr& e, int iSlot) const {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b) return false;
+        int target = -1;
+        if (!vecI32VarSlot(*e.a, target) || target != iSlot) return false;
+        std::uint32_t bits = 0;
+        if (e.op == TokenKind::PlusEq) {
+            return vecI32Literal(*e.b, bits) && bits == 1;
+        }
+        if (e.op != TokenKind::Eq) return false;
+        const Expr& rhs = *e.b;
+        if (rhs.kind != Expr::Kind::Binary || rhs.op != TokenKind::Plus ||
+            !rhs.a || !rhs.b || rhs.type != Type::I32) {
+            return false;
+        }
+        int slot = -1;
+        if (vecI32VarSlot(*rhs.a, slot) && slot == iSlot &&
+            vecI32Literal(*rhs.b, bits) && bits == 1) {
+            return true;
+        }
+        if (vecI32VarSlot(*rhs.b, slot) && slot == iSlot &&
+            vecI32Literal(*rhs.a, bits) && bits == 1) {
+            return true;
+        }
+        return false;
+    }
+
+    bool vecParseAccUpdate(const Expr& e, int iSlot, int& accSlot, bool& subtract,
+                           const Expr*& rhsExpr) const {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b) return false;
+        int target = -1;
+        if (!vecI32VarSlot(*e.a, target) || target == iSlot) return false;
+        if (e.op == TokenKind::PlusEq) {
+            subtract = false;
+            rhsExpr = e.b.get();
+        } else if (e.op == TokenKind::MinusEq) {
+            subtract = true;
+            rhsExpr = e.b.get();
+        } else if (e.op == TokenKind::Eq) {
+            const Expr& rhs = *e.b;
+            if (rhs.kind != Expr::Kind::Binary || rhs.op != TokenKind::Plus ||
+                !rhs.a || !rhs.b || rhs.type != Type::I32) {
+                return false;
+            }
+            int slot = -1;
+            if (vecI32VarSlot(*rhs.a, slot) && slot == target) {
+                rhsExpr = rhs.b.get();
+            } else if (vecI32VarSlot(*rhs.b, slot) && slot == target) {
+                rhsExpr = rhs.a.get();
+            } else {
+                return false;
+            }
+            subtract = false;
+        } else {
+            return false;
+        }
+        accSlot = target;
+        return rhsExpr != nullptr;
+    }
+
+    bool vecParseConstDelta(const Expr& e, int iSlot, int& accSlot,
+                            std::uint32_t& delta) const {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b) return false;
+        int target = -1;
+        if (!vecI32VarSlot(*e.a, target) || target == iSlot) return false;
+        std::uint32_t c = 0;
+        if (e.op == TokenKind::PlusEq) {
+            if (!vecI32Literal(*e.b, c)) return false;
+            delta = c;
+        } else if (e.op == TokenKind::MinusEq) {
+            if (!vecI32Literal(*e.b, c)) return false;
+            delta = 0u - c;
+        } else if (e.op == TokenKind::Eq) {
+            const Expr& rhs = *e.b;
+            if (rhs.kind != Expr::Kind::Binary || !rhs.a || !rhs.b ||
+                rhs.type != Type::I32) {
+                return false;
+            }
+            int slot = -1;
+            if (rhs.op == TokenKind::Plus) {
+                if (vecI32VarSlot(*rhs.a, slot) && slot == target &&
+                    vecI32Literal(*rhs.b, c)) {
+                    delta = c;
+                } else if (vecI32VarSlot(*rhs.b, slot) && slot == target &&
+                           vecI32Literal(*rhs.a, c)) {
+                    delta = c;
+                } else {
+                    return false;
+                }
+            } else if (rhs.op == TokenKind::Minus) {
+                if (!vecI32VarSlot(*rhs.a, slot) || slot != target ||
+                    !vecI32Literal(*rhs.b, c)) {
+                    return false;
+                }
+                delta = 0u - c;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        accSlot = target;
+        return true;
+    }
+
+    bool vecExtractMaskComparison(const Expr& e, int iSlot, std::uint32_t& mask,
+                                  std::uint32_t& value) const {
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) return false;
+        if (e.op != TokenKind::EqEq && e.op != TokenKind::BangEq) return false;
+        const auto tryOrder = [&](const Expr& masked, const Expr& constant) {
+            if (masked.kind != Expr::Kind::Binary || masked.op != TokenKind::Amp ||
+                !masked.a || !masked.b || masked.type != Type::I32) {
+                return false;
+            }
+            std::uint32_t maskBits = 0;
+            const Expr* varSide = nullptr;
+            if (vecI32Literal(*masked.b, maskBits) && masked.a->type == Type::I32) {
+                varSide = masked.a.get();
+            } else if (vecI32Literal(*masked.a, maskBits) && masked.b->type == Type::I32) {
+                varSide = masked.b.get();
+            } else {
+                return false;
+            }
+            int slot = -1;
+            if (!vecI32VarSlot(*varSide, slot) || slot != iSlot) return false;
+            std::uint32_t valueBits = 0;
+            if (!vecI32Literal(constant, valueBits)) return false;
+            mask = maskBits;
+            value = valueBits;
+            return true;
+        };
+        return tryOrder(*e.a, *e.b) || tryOrder(*e.b, *e.a);
+    }
+
+    bool vecValidateCond(const Expr& e, int iSlot, VecLoopPlan& plan) const {
+        if (e.type != Type::Bool) return false;
+        if (e.kind == Expr::Kind::Binary && e.a && e.b &&
+            (e.op == TokenKind::AmpAmp || e.op == TokenKind::PipePipe)) {
+            std::vector<const Expr*> raw;
+            vecCollectCondOps(e, e.op, raw);
+            std::vector<const Expr*> kept;
+            kept.reserve(raw.size());
+            for (const Expr* op : raw) {
+                if (e.op == TokenKind::AmpAmp) {
+                    bool implied = false;
+                    for (const Expr* prior : kept) {
+                        if (conjunctImpliedBy(*prior, *op)) {
+                            implied = true;
+                            break;
+                        }
+                    }
+                    if (implied) continue;
+                }
+                kept.push_back(op);
+            }
+            for (const Expr* op : kept) {
+                if (!vecValidateCond(*op, iSlot, plan)) return false;
+            }
+            return true;
+        }
+        if (e.kind == Expr::Kind::Unary && e.op == TokenKind::Bang) {
+            return e.a && vecValidateCond(*e.a, iSlot, plan);
+        }
+        std::uint32_t mask = 0;
+        std::uint32_t value = 0;
+        if (!vecExtractMaskComparison(e, iSlot, mask, value)) return false;
+        plan.addBroadcast(mask);
+        if (value != 0) plan.addBroadcast(value);
+        return true;
+    }
+
+    bool vecValidateExpr(const Expr& e, int iSlot, VecLoopPlan& plan) const {
+        if (e.type != Type::I32) return false;
+        std::uint32_t literalBits = 0;
+        if (vecI32Literal(e, literalBits)) {
+            plan.addBroadcast(literalBits);
+            return true;
+        }
+        switch (e.kind) {
+            case Expr::Kind::Var: {
+                int slot = -1;
+                return vecI32VarSlot(e, slot) && slot == iSlot;
+            }
+            case Expr::Kind::Unary: {
+                if (!e.a || (e.op != TokenKind::Minus && e.op != TokenKind::Tilde)) return false;
+                return vecValidateExpr(*e.a, iSlot, plan);
+            }
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b) return false;
+                if (e.op == TokenKind::Plus || e.op == TokenKind::Minus ||
+                    e.op == TokenKind::Amp || e.op == TokenKind::Pipe ||
+                    e.op == TokenKind::Caret) {
+                    return vecValidateExpr(*e.a, iSlot, plan) &&
+                           vecValidateExpr(*e.b, iSlot, plan);
+                }
+                if (e.op == TokenKind::LtLt || e.op == TokenKind::GtGt) {
+                    if (!vecI32Literal(*e.b, literalBits)) return false;
+                    return vecValidateExpr(*e.a, iSlot, plan);
+                }
+                if (e.op == TokenKind::Star) {
+                    if (vecI32Literal(*e.b, literalBits)) {
+                        return vecValidateExpr(*e.a, iSlot, plan);
+                    }
+                    if (vecI32Literal(*e.a, literalBits)) {
+                        return vecValidateExpr(*e.b, iSlot, plan);
+                    }
+                    return false;
+                }
+                if (e.op == TokenKind::Slash || e.op == TokenKind::Percent) {
+                    if (!vecI32Literal(*e.b, literalBits)) return false;
+                    if (literalBits == 0 || (literalBits & (literalBits - 1)) != 0 ||
+                        literalBits >= 0x80000000u) {
+                        return false;
+                    }
+                    return vecValidateExpr(*e.a, iSlot, plan);
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    int vecExprNeed(const Expr& e) const {
+        std::uint32_t literalBits = 0;
+        if (vecI32Literal(e, literalBits)) return 1;
+        switch (e.kind) {
+            case Expr::Kind::Var:
+                return 1;
+            case Expr::Kind::Unary:
+                return std::max(2, e.a ? vecExprNeed(*e.a) : 1);
+            case Expr::Kind::Binary: {
+                if (e.op == TokenKind::LtLt || e.op == TokenKind::GtGt) {
+                    return e.a ? vecExprNeed(*e.a) : 1;
+                }
+                if (e.op == TokenKind::Slash || e.op == TokenKind::Percent) {
+                    return std::max(2, e.a ? vecExprNeed(*e.a) : 1);
+                }
+                if (e.op == TokenKind::Star) {
+                    if (e.a && vecI32Literal(*e.a, literalBits)) {
+                        return std::max(2, vecExprNeed(*e.b));
+                    }
+                    if (e.b && vecI32Literal(*e.b, literalBits)) {
+                        return std::max(2, vecExprNeed(*e.a));
+                    }
+                    return 4;
+                }
+                if (e.a && e.b) {
+                    return std::max(vecExprNeed(*e.a), 1 + vecExprNeed(*e.b));
+                }
+                return 4;
+            }
+            default:
+                return 4;
+        }
+    }
+
+    void vecCollectCondOps(const Expr& e, TokenKind op,
+                           std::vector<const Expr*>& out) const {
+        if (e.kind == Expr::Kind::Binary && e.op == op && e.a && e.b) {
+            vecCollectCondOps(*e.a, op, out);
+            vecCollectCondOps(*e.b, op, out);
+        } else {
+            out.push_back(&e);
+        }
+    }
+
+    int vecCondNeed(const Expr& e) const {
+        if (e.kind == Expr::Kind::Binary && e.a && e.b &&
+            (e.op == TokenKind::AmpAmp || e.op == TokenKind::PipePipe)) {
+            std::vector<const Expr*> ops;
+            vecCollectCondOps(e, e.op, ops);
+            std::vector<int> needs;
+            needs.reserve(ops.size());
+            for (const Expr* op : ops) needs.push_back(vecCondNeed(*op));
+            std::sort(needs.begin(), needs.end(),
+                      [](int left, int right) { return left > right; });
+            if (needs.size() <= 1) return needs.empty() ? 4 : needs[0];
+            return std::max(needs[0], 1 + needs[1]);
+        }
+        if (e.kind == Expr::Kind::Unary && e.op == TokenKind::Bang) {
+            return std::max(2, e.a ? vecCondNeed(*e.a) : 2);
+        }
+        return 2;
+    }
+
+    bool vecParseFillMul(const Expr& e, int iSlot, std::uint32_t& a) const {
+        if (e.type != Type::I32 || e.kind != Expr::Kind::Binary || e.op != TokenKind::Star ||
+            !e.a || !e.b) {
+            return false;
+        }
+        int slot = -1;
+        if (vecI32VarSlot(*e.a, slot) && slot == iSlot && vecI32Literal(*e.b, a)) {
+            return true;
+        }
+        if (vecI32VarSlot(*e.b, slot) && slot == iSlot && vecI32Literal(*e.a, a)) {
+            return true;
+        }
+        return false;
+    }
+
+    bool vecParseFillValue(const Expr& e, int iSlot, std::uint32_t& a,
+                           std::uint32_t& b) const {
+        if (e.type != Type::I32 || e.kind != Expr::Kind::Binary || e.op != TokenKind::Amp ||
+            !e.a || !e.b) {
+            return false;
+        }
+        std::uint32_t maskBits = 0;
+        const Expr* inner = nullptr;
+        if (vecI32Literal(*e.b, maskBits) && maskBits == 255) {
+            inner = e.a.get();
+        } else if (vecI32Literal(*e.a, maskBits) && maskBits == 255) {
+            inner = e.b.get();
+        } else {
+            return false;
+        }
+        if (inner->type != Type::I32 || inner->kind != Expr::Kind::Binary ||
+            inner->op != TokenKind::Plus || !inner->a || !inner->b) {
+            return false;
+        }
+        if (vecI32Literal(*inner->b, b) && vecParseFillMul(*inner->a, iSlot, a)) return true;
+        if (vecI32Literal(*inner->a, b) && vecParseFillMul(*inner->b, iSlot, a)) return true;
+        return false;
+    }
+
+    bool vecParseFillCall(const Expr& e, int iSlot, int& bufferSlot,
+                          std::uint32_t& a, std::uint32_t& b) const {
+        if (e.kind != Expr::Kind::Call || e.builtin != "$Buffer.WriteByte" ||
+            e.args.size() != 3 || e.type != Type::Void) {
+            return false;
+        }
+        if (!e.args[0] || !e.args[1] || !e.args[2]) return false;
+        int base = -1;
+        if (!vecBufferVarSlot(*e.args[0], base)) return false;
+        int index = -1;
+        if (!vecI32VarSlot(*e.args[1], index) || index != iSlot) return false;
+        if (!vecParseFillValue(*e.args[2], iSlot, a, b)) return false;
+        bufferSlot = base;
+        return true;
+    }
+
+    bool vecParseByteRead(const Expr& e, int iSlot, int& bufferSlot) const {
+        if (e.kind != Expr::Kind::Call || e.builtin != "$Buffer.ReadByte" ||
+            e.args.size() != 2 || e.type != Type::I32) {
+            return false;
+        }
+        if (!e.args[0] || !e.args[1]) return false;
+        int base = -1;
+        if (!vecBufferVarSlot(*e.args[0], base)) return false;
+        int index = -1;
+        if (!vecI32VarSlot(*e.args[1], index) || index != iSlot) return false;
+        bufferSlot = base;
+        return true;
+    }
+
+    bool vecParseSumUpdate(const Expr& e, int iSlot, int& accSlot,
+                           int& bufferSlot) const {
+        if (e.kind != Expr::Kind::Assign || !e.a || !e.b) return false;
+        int target = -1;
+        if (!vecI32VarSlot(*e.a, target) || target == iSlot) return false;
+        if (e.op == TokenKind::PlusEq) {
+            if (!vecParseByteRead(*e.b, iSlot, bufferSlot)) return false;
+        } else if (e.op == TokenKind::Eq) {
+            const Expr& rhs = *e.b;
+            if (rhs.kind != Expr::Kind::Binary || rhs.op != TokenKind::Plus ||
+                !rhs.a || !rhs.b || rhs.type != Type::I32) {
+                return false;
+            }
+            int slot = -1;
+            if (vecI32VarSlot(*rhs.a, slot) && slot == target) {
+                if (!vecParseByteRead(*rhs.b, iSlot, bufferSlot)) return false;
+            } else if (vecI32VarSlot(*rhs.b, slot) && slot == target) {
+                if (!vecParseByteRead(*rhs.a, iSlot, bufferSlot)) return false;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        accSlot = target;
+        return true;
+    }
+
+    bool analyzeVectorLoop(Stmt& s, VecLoopPlan& plan) const {
+        if (!s.expr || !s.thenBranch || s.unsafeBlock) return false;
+        if (s.thenBranch->kind != Stmt::Kind::Block || s.thenBranch->unsafeBlock) return false;
+        auto& stmts = s.thenBranch->stmts;
+        if (stmts.size() != 2 || !stmts[0] || !stmts[1]) return false;
+        if (stmts[0]->unsafeBlock || stmts[1]->unsafeBlock) return false;
+        if (stmts[1]->kind != Stmt::Kind::ExprStmt || !stmts[1]->expr) return false;
+        int iSlot = -1;
+        bool le = false;
+        bool limitLiteral = false;
+        std::uint32_t limitBits = 0;
+        int limitSlot = -1;
+        if (!vecParseBound(*s.expr, true, iSlot, le, limitLiteral, limitBits, limitSlot)) {
+            return false;
+        }
+        if (!vecCanonicalIncrement(*stmts[1]->expr, iSlot)) return false;
+
+        if (stmts[0]->kind == Stmt::Kind::ExprStmt && stmts[0]->expr) {
+            const Expr& expr = *stmts[0]->expr;
+            if (expr.kind == Expr::Kind::Assign) {
+                int parsedAcc = -1;
+                int parsedBuffer = -1;
+                if (vecParseSumUpdate(expr, iSlot, parsedAcc, parsedBuffer)) {
+                    if (le) return false;
+                    if (limitSlot >= 0 && (limitSlot == parsedAcc || limitSlot == iSlot)) {
+                        return false;
+                    }
+                    plan.kind = VecLoopPlan::Kind::Sum;
+                    plan.iSlot = iSlot;
+                    plan.le = false;
+                    plan.limitLiteral = limitLiteral;
+                    plan.limitBits = limitBits;
+                    plan.limitSlot = limitSlot;
+                    plan.accSlot = parsedAcc;
+                    plan.bufferSlot = parsedBuffer;
+                    return true;
+                }
+                bool parsedSubtract = false;
+                const Expr* parsedRhs = nullptr;
+                if (!vecParseAccUpdate(expr, iSlot, parsedAcc, parsedSubtract, parsedRhs)) {
+                    return false;
+                }
+                if (parsedAcc == iSlot) return false;
+                if (limitSlot >= 0 && (limitSlot == parsedAcc || limitSlot == iSlot)) {
+                    return false;
+                }
+                if (!vecValidateExpr(*parsedRhs, iSlot, plan)) return false;
+                if (vecExprNeed(*parsedRhs) > 3) return false;
+                plan.kind = VecLoopPlan::Kind::Loop;
+                plan.iSlot = iSlot;
+                plan.le = le;
+                plan.limitLiteral = limitLiteral;
+                plan.limitBits = limitBits;
+                plan.limitSlot = limitSlot;
+                plan.accSlot = parsedAcc;
+                plan.accSubtract = parsedSubtract;
+                plan.accExpr = parsedRhs;
+                plan.constOffset0 = plan.addConst({0, 1, 2, 3});
+                plan.constBcast4 = plan.addBroadcast(4);
+                plan.constBcast8 = plan.addBroadcast(8);
+                return true;
+            }
+            if (expr.kind == Expr::Kind::Call) {
+                if (le) return false;
+                int parsedBuffer = -1;
+                std::uint32_t a = 0;
+                std::uint32_t b = 0;
+                if (!vecParseFillCall(expr, iSlot, parsedBuffer, a, b)) return false;
+                if (limitSlot >= 0 && limitSlot == iSlot) return false;
+                plan.kind = VecLoopPlan::Kind::Fill;
+                plan.iSlot = iSlot;
+                plan.le = false;
+                plan.limitLiteral = limitLiteral;
+                plan.limitBits = limitBits;
+                plan.limitSlot = limitSlot;
+                plan.bufferSlot = parsedBuffer;
+                plan.fillA = a;
+                plan.fillB = b;
+                std::array<std::uint32_t, 4> lanes{};
+                for (std::uint32_t j = 0; j < 4; ++j) {
+                    std::uint32_t word = 0;
+                    for (std::uint32_t k = 0; k < 4; ++k) {
+                        const std::uint32_t value = ((4 * j + k) * a) & 255u;
+                        word |= value << (8 * k);
+                    }
+                    lanes[j] = word;
+                }
+                plan.fillOffset = plan.addConst(lanes);
+                const std::uint32_t step16 = (16u * a) & 255u;
+                const std::uint32_t step32 = (32u * a) & 255u;
+                plan.fillStep16 = plan.addBroadcast(step16 * 0x01010101u);
+                plan.fillStep32 = plan.addBroadcast(step32 * 0x01010101u);
+                return true;
+            }
+            return false;
+        }
+
+        if (stmts[0]->kind != Stmt::Kind::If || !stmts[0]->expr) return false;
+        const Stmt& ifStmt = *stmts[0];
+        if (ifStmt.elseBranch) return false;
+        if (!ifStmt.thenBranch || ifStmt.thenBranch->unsafeBlock) return false;
+        const Stmt* inner = nullptr;
+        if (ifStmt.thenBranch->kind == Stmt::Kind::Block) {
+            if (ifStmt.thenBranch->stmts.size() != 1 || !ifStmt.thenBranch->stmts[0] ||
+                ifStmt.thenBranch->stmts[0]->unsafeBlock) {
+                return false;
+            }
+            inner = ifStmt.thenBranch->stmts[0].get();
+        } else {
+            inner = ifStmt.thenBranch.get();
+        }
+        if (!inner || inner->kind != Stmt::Kind::ExprStmt || !inner->expr) return false;
+        int parsedAcc = -1;
+        std::uint32_t delta = 0;
+        if (!vecParseConstDelta(*inner->expr, iSlot, parsedAcc, delta)) return false;
+        if (parsedAcc == iSlot) return false;
+        if (limitSlot >= 0 && (limitSlot == parsedAcc || limitSlot == iSlot)) return false;
+        if (!vecValidateCond(*ifStmt.expr, iSlot, plan)) return false;
+        if (vecCondNeed(*ifStmt.expr) > 3) return false;
+        if (delta != 0 && delta != 1 && delta != 0xFFFFFFFFu) plan.addBroadcast(delta);
+        plan.kind = VecLoopPlan::Kind::Loop;
+        plan.iSlot = iSlot;
+        plan.le = le;
+        plan.limitLiteral = limitLiteral;
+        plan.limitBits = limitBits;
+        plan.limitSlot = limitSlot;
+        plan.accSlot = parsedAcc;
+        plan.conditional = true;
+        plan.condExpr = ifStmt.expr.get();
+        plan.condDelta = delta;
+        plan.constOffset0 = plan.addConst({0, 1, 2, 3});
+        plan.constBcast4 = plan.addBroadcast(4);
+        plan.constBcast8 = plan.addBroadcast(8);
+        return true;
+    }
+
+    int vecPopFree(std::vector<int>& free) const {
+        if (free.empty()) throw std::logic_error("vector register exhaustion");
+        const int reg = free.back();
+        free.pop_back();
+        return reg;
+    }
+
+    void vecLoadConst(unsigned xmm, const VecLoopPlan& plan,
+                      const std::array<std::uint32_t, 4>& lanes) {
+        for (std::size_t i = 0; i < plan.constants.size(); ++i) {
+            if (plan.constants[i].lanes == lanes) {
+                asm_.movdquXmmLoad(xmm, x64::Reg::RBP, plan.constantDisps[i]);
+                return;
+            }
+        }
+        throw std::logic_error("missing vector constant");
+    }
+
+    void vecLoadConstIndex(unsigned xmm, const VecLoopPlan& plan, int index) {
+        if (index < 0 || static_cast<std::size_t>(index) >= plan.constantDisps.size()) {
+            throw std::logic_error("invalid vector constant");
+        }
+        asm_.movdquXmmLoad(xmm, x64::Reg::RBP, plan.constantDisps[static_cast<std::size_t>(index)]);
+    }
+
+    void vecLoadBroadcast(unsigned xmm, const VecLoopPlan& plan, std::uint32_t bits) {
+        vecLoadConst(xmm, plan, {bits, bits, bits, bits});
+    }
+
+    void vecNegate(int reg, std::vector<int>& free) {
+        const int t = vecPopFree(free);
+        asm_.pxorXmm(t, t);
+        asm_.psubdXmm(t, static_cast<unsigned>(reg));
+        asm_.movdqaXmm(static_cast<unsigned>(reg), static_cast<unsigned>(t));
+        free.push_back(t);
+    }
+
+    void emitVecMulConst(int dst, std::uint32_t bits, std::vector<int>& free) {
+        bits &= 0xFFFFFFFFu;
+        if (bits == 0) {
+            asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(dst));
+            return;
+        }
+        if ((bits & (bits - 1)) == 0) {
+            asm_.pslldXmmImm(static_cast<unsigned>(dst),
+                             static_cast<std::uint8_t>(std::countr_zero(bits)));
+            return;
+        }
+        bool neg = false;
+        std::uint32_t mag = bits;
+        if ((bits & 0x80000000u) != 0) {
+            neg = true;
+            mag = 0u - bits;
+        }
+        if ((mag & (mag - 1)) == 0) {
+            asm_.pslldXmmImm(static_cast<unsigned>(dst),
+                             static_cast<std::uint8_t>(std::countr_zero(mag)));
+        } else if (((mag + 1) & mag) == 0) {
+            const int k = static_cast<int>(std::countr_zero(mag + 1));
+            const int t = vecPopFree(free);
+            asm_.movdqaXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+            asm_.pslldXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(k));
+            asm_.psubdXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+            free.push_back(t);
+        } else if (((mag - 1) & (mag - 2)) == 0) {
+            const int k = static_cast<int>(std::countr_zero(mag - 1));
+            const int t = vecPopFree(free);
+            asm_.movdqaXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+            asm_.pslldXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(k));
+            asm_.padddXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+            free.push_back(t);
+        } else {
+            const int h = 31 - static_cast<int>(std::countl_zero(mag));
+            const int acc = vecPopFree(free);
+            asm_.movdqaXmm(static_cast<unsigned>(acc), static_cast<unsigned>(dst));
+            for (int k = h - 1; k >= 0; --k) {
+                asm_.padddXmm(static_cast<unsigned>(acc), static_cast<unsigned>(acc));
+                if ((mag & (1u << k)) != 0) {
+                    asm_.padddXmm(static_cast<unsigned>(acc), static_cast<unsigned>(dst));
+                }
+            }
+            asm_.movdqaXmm(static_cast<unsigned>(dst), static_cast<unsigned>(acc));
+            free.push_back(acc);
+        }
+        if (neg) vecNegate(dst, free);
+    }
+
+    void emitVecDivModPow2(int dst, TokenKind op, int shift, std::vector<int>& free) {
+        if (shift == 0) {
+            if (op == TokenKind::Percent) {
+                asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(dst));
+            }
+            return;
+        }
+        const int t = vecPopFree(free);
+        if (op == TokenKind::Slash) {
+            asm_.movdqaXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+            asm_.psradXmmImm(static_cast<unsigned>(t), 31);
+            asm_.psrldXmmImm(static_cast<unsigned>(t), static_cast<std::uint8_t>(32 - shift));
+            asm_.padddXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+            asm_.psradXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(shift));
+        } else {
+            asm_.movdqaXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+            asm_.psradXmmImm(static_cast<unsigned>(dst), 31);
+            asm_.psrldXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(32 - shift));
+            asm_.padddXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+            asm_.psradXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(shift));
+            asm_.pslldXmmImm(static_cast<unsigned>(dst), static_cast<std::uint8_t>(shift));
+            asm_.psubdXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+            asm_.movdqaXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+        }
+        free.push_back(t);
+    }
+
+    void emitVecExprInto(const Expr& e, int lane, int dst, std::vector<int>& free,
+                         const VecLoopPlan& plan) {
+        std::uint32_t literalBits = 0;
+        if (vecI32Literal(e, literalBits)) {
+            vecLoadBroadcast(static_cast<unsigned>(dst), plan, literalBits);
+            return;
+        }
+        if (e.kind == Expr::Kind::Var) {
+            asm_.movdqaXmm(static_cast<unsigned>(dst), static_cast<unsigned>(lane));
+            return;
+        }
+        if (e.kind == Expr::Kind::Unary) {
+            emitVecExprInto(*e.a, lane, dst, free, plan);
+            if (e.op == TokenKind::Minus) {
+                vecNegate(dst, free);
+            } else {
+                const int t = vecPopFree(free);
+                asm_.pcmpeqdXmm(static_cast<unsigned>(t), static_cast<unsigned>(t));
+                asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                free.push_back(t);
+            }
+            return;
+        }
+        if (e.kind != Expr::Kind::Binary || !e.a || !e.b) {
+            throw std::logic_error("invalid vector expression");
+        }
+        if (e.op == TokenKind::LtLt || e.op == TokenKind::GtGt) {
+            if (!vecI32Literal(*e.b, literalBits)) throw std::logic_error("invalid vector shift");
+            emitVecExprInto(*e.a, lane, dst, free, plan);
+            const std::uint8_t count = static_cast<std::uint8_t>(literalBits & 31u);
+            if (count != 0) {
+                if (e.op == TokenKind::LtLt) {
+                    asm_.pslldXmmImm(static_cast<unsigned>(dst), count);
+                } else {
+                    asm_.psradXmmImm(static_cast<unsigned>(dst), count);
+                }
+            }
+            return;
+        }
+        if (e.op == TokenKind::Star) {
+            if (vecI32Literal(*e.b, literalBits)) {
+                emitVecExprInto(*e.a, lane, dst, free, plan);
+            } else if (vecI32Literal(*e.a, literalBits)) {
+                emitVecExprInto(*e.b, lane, dst, free, plan);
+            } else {
+                throw std::logic_error("invalid vector multiply");
+            }
+            emitVecMulConst(dst, literalBits, free);
+            return;
+        }
+        if (e.op == TokenKind::Slash || e.op == TokenKind::Percent) {
+            if (!vecI32Literal(*e.b, literalBits) || literalBits == 0) {
+                throw std::logic_error("invalid vector divide");
+            }
+            emitVecExprInto(*e.a, lane, dst, free, plan);
+            emitVecDivModPow2(dst, e.op, static_cast<int>(std::countr_zero(literalBits)), free);
+            return;
+        }
+        if (e.op == TokenKind::Plus) {
+            const Expr* slash = nullptr;
+            const Expr* mod = nullptr;
+            if (e.a->kind == Expr::Kind::Binary && e.a->op == TokenKind::Slash &&
+                e.b->kind == Expr::Kind::Binary && e.b->op == TokenKind::Percent) {
+                slash = e.a.get();
+                mod = e.b.get();
+            } else if (e.a->kind == Expr::Kind::Binary && e.a->op == TokenKind::Percent &&
+                       e.b->kind == Expr::Kind::Binary && e.b->op == TokenKind::Slash) {
+                slash = e.b.get();
+                mod = e.a.get();
+            }
+            std::uint32_t slashDiv = 0;
+            std::uint32_t modDiv = 0;
+            int slashSlot = -1;
+            int modSlot = -1;
+            if (slash && mod && slash->a && mod->a &&
+                vecI32VarSlot(*slash->a, slashSlot) && slashSlot == plan.iSlot &&
+                vecI32VarSlot(*mod->a, modSlot) && modSlot == plan.iSlot &&
+                vecI32Literal(*slash->b, slashDiv) && vecI32Literal(*mod->b, modDiv) &&
+                slashDiv == modDiv && slashDiv != 0 &&
+                (slashDiv & (slashDiv - 1)) == 0 && slashDiv < 0x80000000u) {
+                asm_.movdqaXmm(static_cast<unsigned>(dst), static_cast<unsigned>(lane));
+                emitVecDivModPow2(dst, TokenKind::Slash,
+                                  static_cast<int>(std::countr_zero(slashDiv)), free);
+                emitVecMulConst(dst, slashDiv - 1, free);
+                const int t = vecPopFree(free);
+                asm_.movdqaXmm(static_cast<unsigned>(t), static_cast<unsigned>(lane));
+                asm_.psubdXmm(static_cast<unsigned>(t), static_cast<unsigned>(dst));
+                asm_.movdqaXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                free.push_back(t);
+                return;
+            }
+        }
+        emitVecExprInto(*e.a, lane, dst, free, plan);
+        const int t = vecPopFree(free);
+        emitVecExprInto(*e.b, lane, t, free, plan);
+        switch (e.op) {
+            case TokenKind::Plus:
+                asm_.padddXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                break;
+            case TokenKind::Minus:
+                asm_.psubdXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                break;
+            case TokenKind::Amp:
+                asm_.pandXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                break;
+            case TokenKind::Pipe:
+                asm_.porXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                break;
+            case TokenKind::Caret:
+                asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+                break;
+            default:
+                throw std::logic_error("invalid vector binary");
+        }
+        free.push_back(t);
+    }
+
+    void emitVecCondInto(const Expr& e, int lane, int dst, std::vector<int>& free,
+                         const VecLoopPlan& plan) {
+        if (e.kind == Expr::Kind::Binary && e.a && e.b &&
+            (e.op == TokenKind::AmpAmp || e.op == TokenKind::PipePipe)) {
+            std::vector<const Expr*> raw;
+            vecCollectCondOps(e, e.op, raw);
+            std::vector<const Expr*> ops;
+            ops.reserve(raw.size());
+            for (const Expr* op : raw) {
+                if (e.op == TokenKind::AmpAmp) {
+                    bool implied = false;
+                    for (const Expr* prior : ops) {
+                        if (conjunctImpliedBy(*prior, *op)) {
+                            implied = true;
+                            break;
+                        }
+                    }
+                    if (implied) continue;
+                }
+                ops.push_back(op);
+            }
+            std::stable_sort(ops.begin(), ops.end(), [&](const Expr* x, const Expr* y) {
+                return vecCondNeed(*x) > vecCondNeed(*y);
+            });
+            if (ops.empty()) throw std::logic_error("empty vector condition");
+            emitVecCondInto(*ops[0], lane, dst, free, plan);
+            for (std::size_t i = 1; i < ops.size(); ++i) {
+                const int rhs = vecPopFree(free);
+                emitVecCondInto(*ops[i], lane, rhs, free, plan);
+                if (e.op == TokenKind::AmpAmp) {
+                    asm_.pandXmm(static_cast<unsigned>(dst), static_cast<unsigned>(rhs));
+                } else {
+                    asm_.porXmm(static_cast<unsigned>(dst), static_cast<unsigned>(rhs));
+                }
+                free.push_back(rhs);
+            }
+            return;
+        }
+        if (e.kind == Expr::Kind::Unary && e.op == TokenKind::Bang) {
+            emitVecCondInto(*e.a, lane, dst, free, plan);
+            const int t = vecPopFree(free);
+            asm_.pcmpeqdXmm(static_cast<unsigned>(t), static_cast<unsigned>(t));
+            asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+            free.push_back(t);
+            return;
+        }
+        std::uint32_t mask = 0;
+        std::uint32_t value = 0;
+        if (!vecExtractMaskComparison(e, plan.iSlot, mask, value)) {
+            throw std::logic_error("invalid vector condition");
+        }
+        vecLoadBroadcast(static_cast<unsigned>(dst), plan, mask);
+        asm_.pandXmm(static_cast<unsigned>(dst), static_cast<unsigned>(lane));
+        const int t = vecPopFree(free);
+        if (value == 0) asm_.pxorXmm(static_cast<unsigned>(t), static_cast<unsigned>(t));
+        else vecLoadBroadcast(static_cast<unsigned>(t), plan, value);
+        asm_.pcmpeqdXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+        if (e.op == TokenKind::BangEq) {
+            asm_.pcmpeqdXmm(static_cast<unsigned>(t), static_cast<unsigned>(t));
+            asm_.pxorXmm(static_cast<unsigned>(dst), static_cast<unsigned>(t));
+        }
+        free.push_back(t);
+    }
+
+    void emitVectorLoop(VecLoopPlan& plan, std::uint32_t condLabel) {
+        const int savedNext = nextSlot_;
+        plan.constantDisps.assign(plan.constants.size(), 0);
+        for (std::size_t i = 0; i < plan.constants.size(); ++i) {
+            const int base = nextSlot_;
+            nextSlot_ += 2;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            plan.constantDisps[i] = slotDisp(base + 1);
+        }
+        for (std::size_t i = 0; i < plan.constants.size(); ++i) {
+            for (int j = 0; j < 4; ++j) {
+                asm_.movRi(x64::Reg::RAX, plan.constants[i].lanes[static_cast<std::size_t>(j)], false);
+                asm_.movStore(x64::Reg::RAX, x64::Reg::RBP,
+                              plan.constantDisps[i] + 4 * j, false);
+            }
+        }
+
+        loadSlot(x64::Reg::R8, plan.iSlot, Type::I32);
+        asm_.movsxd(x64::Reg::R8, x64::Reg::R8);
+        if (plan.limitLiteral) {
+            const auto value = static_cast<std::int64_t>(static_cast<std::int32_t>(plan.limitBits));
+            asm_.movRi(x64::Reg::R9, static_cast<std::uint64_t>(value), true);
+        } else {
+            loadSlot(x64::Reg::R9, plan.limitSlot, Type::I32);
+            asm_.movsxd(x64::Reg::R9, x64::Reg::R9);
+        }
+
+        if (plan.kind == VecLoopPlan::Kind::Loop) {
+            if (plan.le) {
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+                asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+                asm_.cmpImm(x64::Reg::RAX, 7, true);
+                asm_.jccLabel(x64::Cond::L, condLabel);
+                asm_.cmpImm(x64::Reg::R8, 2147483640, true);
+                asm_.jccLabel(x64::Cond::G, condLabel);
+            } else {
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+                asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+                asm_.cmpImm(x64::Reg::RAX, 8, true);
+                asm_.jccLabel(x64::Cond::L, condLabel);
+            }
+            asm_.movdXmm(x64::Reg::R8, 0);
+            asm_.pshufdXmm(0, 0, 0);
+            vecLoadConstIndex(3, plan, plan.constOffset0);
+            asm_.padddXmm(0, 3);
+            asm_.movdqaXmm(1, 0);
+            vecLoadConstIndex(3, plan, plan.constBcast4);
+            asm_.padddXmm(1, 3);
+            asm_.pxorXmm(2, 2);
+            const std::uint32_t loopLabel = asm_.newLabel();
+            asm_.bind(loopLabel);
+            for (int lane = 0; lane < 2; ++lane) {
+                std::vector<int> free = {4, 5};
+                if (plan.conditional) {
+                    emitVecCondInto(*plan.condExpr, lane, 3, free, plan);
+                    if (plan.condDelta == 1) {
+                        asm_.psubdXmm(2, 3);
+                    } else if (plan.condDelta == 0xFFFFFFFFu) {
+                        asm_.padddXmm(2, 3);
+                    } else if (plan.condDelta != 0) {
+                        vecLoadBroadcast(4, plan, plan.condDelta);
+                        asm_.pandXmm(3, 4);
+                        asm_.padddXmm(2, 3);
+                    }
+                } else {
+                    emitVecExprInto(*plan.accExpr, lane, 3, free, plan);
+                    asm_.padddXmm(2, 3);
+                }
+            }
+            asm_.addImm(x64::Reg::R8, 8, true);
+            vecLoadConstIndex(3, plan, plan.constBcast8);
+            asm_.padddXmm(0, 3);
+            asm_.padddXmm(1, 3);
+            if (plan.le) {
+                const std::uint32_t doneLabel = asm_.newLabel();
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+                asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+                asm_.cmpImm(x64::Reg::RAX, 7, true);
+                asm_.jccLabel(x64::Cond::L, doneLabel);
+                asm_.cmpImm(x64::Reg::R8, 2147483640, true);
+                asm_.jccLabel(x64::Cond::G, doneLabel);
+                asm_.jmpLabel(loopLabel);
+                asm_.bind(doneLabel);
+            } else {
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+                asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+                asm_.cmpImm(x64::Reg::RAX, 8, true);
+                asm_.jccLabel(x64::Cond::GE, loopLabel);
+            }
+            asm_.movdqaXmm(0, 2);
+            asm_.pshufdXmm(0, 0, 0x4E);
+            asm_.padddXmm(2, 0);
+            asm_.pshufdXmm(0, 2, 0xB1);
+            asm_.padddXmm(2, 0);
+            asm_.movdFromXmm(x64::Reg::RAX, 2);
+            loadSlot(x64::Reg::RCX, plan.accSlot, Type::I32);
+            if (plan.accSubtract) asm_.subRr(x64::Reg::RCX, x64::Reg::RAX, false);
+            else asm_.addRr(x64::Reg::RCX, x64::Reg::RAX, false);
+            storeSlotTyped(x64::Reg::RCX, plan.accSlot, Type::I32);
+            storeSlotTyped(x64::Reg::R8, plan.iSlot, Type::I32);
+            nextSlot_ = savedNext;
+            return;
+        }
+
+        asm_.testRr(x64::Reg::R8, true);
+        asm_.jccLabel(x64::Cond::L, condLabel);
+        loadSlot(x64::Reg::R10, plan.bufferSlot, Type::Buffer);
+        asm_.movLoad(x64::Reg::R11, x64::Reg::R10, -8, true);
+        asm_.testRr(x64::Reg::R11, true);
+        asm_.jccLabel(x64::Cond::L, condLabel);
+        asm_.cmpRr(x64::Reg::R9, x64::Reg::R11, true);
+        const std::uint32_t keepCap = asm_.newLabel();
+        asm_.jccLabel(x64::Cond::LE, keepCap);
+        asm_.movRr(x64::Reg::R9, x64::Reg::R11, true);
+        asm_.bind(keepCap);
+        asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+        asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+        asm_.cmpImm(x64::Reg::RAX, 32, true);
+        asm_.jccLabel(x64::Cond::L, condLabel);
+        asm_.addRr(x64::Reg::R10, x64::Reg::R8, true);
+        const std::uint32_t loopLabel = asm_.newLabel();
+
+        if (plan.kind == VecLoopPlan::Kind::Fill) {
+            asm_.movRr(x64::Reg::RAX, x64::Reg::R8, false);
+            if (plan.fillA == 0) {
+                asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+            } else if (plan.fillA != 1) {
+                asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX,
+                             static_cast<std::int32_t>(plan.fillA), false);
+            }
+            if (plan.fillB != 0) {
+                asm_.addImm(x64::Reg::RAX, static_cast<std::int32_t>(plan.fillB), false);
+            }
+            asm_.andImm(x64::Reg::RAX, 255, false);
+            asm_.imulImm(x64::Reg::RAX, x64::Reg::RAX, 0x01010101, false);
+            asm_.movdXmm(x64::Reg::RAX, 0);
+            asm_.pshufdXmm(0, 0, 0);
+            vecLoadConstIndex(3, plan, plan.fillOffset);
+            asm_.paddbXmm(0, 3);
+            asm_.movdqaXmm(1, 0);
+            vecLoadConstIndex(3, plan, plan.fillStep16);
+            asm_.paddbXmm(1, 3);
+            vecLoadConstIndex(2, plan, plan.fillStep32);
+            asm_.bind(loopLabel);
+            asm_.movdquXmmStore(0, x64::Reg::R10, 0);
+            asm_.movdquXmmStore(1, x64::Reg::R10, 16);
+            asm_.paddbXmm(0, 2);
+            asm_.paddbXmm(1, 2);
+            asm_.addImm(x64::Reg::R10, 32, true);
+            asm_.addImm(x64::Reg::R8, 32, true);
+            asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+            asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+            asm_.cmpImm(x64::Reg::RAX, 32, true);
+            asm_.jccLabel(x64::Cond::GE, loopLabel);
+            storeSlotTyped(x64::Reg::R8, plan.iSlot, Type::I32);
+            nextSlot_ = savedNext;
+            return;
+        }
+
+        asm_.pxorXmm(2, 2);
+        asm_.pxorXmm(3, 3);
+        asm_.pxorXmm(4, 4);
+        asm_.bind(loopLabel);
+        asm_.movdquXmmLoad(0, x64::Reg::R10, 0);
+        asm_.movdquXmmLoad(1, x64::Reg::R10, 16);
+        asm_.psadbwXmm(0, 4);
+        asm_.psadbwXmm(1, 4);
+        asm_.paddqXmm(2, 0);
+        asm_.paddqXmm(3, 1);
+        asm_.addImm(x64::Reg::R10, 32, true);
+        asm_.addImm(x64::Reg::R8, 32, true);
+        asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+        asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+        asm_.cmpImm(x64::Reg::RAX, 32, true);
+        asm_.jccLabel(x64::Cond::GE, loopLabel);
+        asm_.paddqXmm(2, 3);
+        asm_.movdqaXmm(0, 2);
+        asm_.pshufdXmm(0, 0, 0x4E);
+        asm_.paddqXmm(2, 0);
+        asm_.movdFromXmm(x64::Reg::RAX, 2);
+        loadSlot(x64::Reg::RCX, plan.accSlot, Type::I32);
+        asm_.addRr(x64::Reg::RCX, x64::Reg::RAX, false);
+        storeSlotTyped(x64::Reg::RCX, plan.accSlot, Type::I32);
+        storeSlotTyped(x64::Reg::R8, plan.iSlot, Type::I32);
+        nextSlot_ = savedNext;
+    }
+
+    bool tryEmitVectorLoop(Stmt& s, std::uint32_t condLabel) {
+        if (!stateEnabled()) return false;
+        VecLoopPlan plan;
+        if (!analyzeVectorLoop(s, plan)) return false;
+        emitVectorLoop(plan, condLabel);
+        return true;
+    }
+
     void genScope(Stmt& s) {
         const auto keep = owners_.size();
         const bool unsafeBlock = s.unsafeBlock;
@@ -3687,6 +4791,9 @@ private:
                     if (!loopScan.invalid && s.thenBranch) scanStmtMutations(*s.thenBranch, loopScan);
                     selectiveBounds = !loopScan.invalid;
                     loopProof = analyzeLoopProof(s);
+                }
+                if (!disableProofs && stateEnabled()) {
+                    tryEmitVectorLoop(s, condLabel);
                 }
                 std::unordered_map<int, std::int64_t> savedBounds;
                 std::unordered_map<int, std::uint64_t> savedConstants;
