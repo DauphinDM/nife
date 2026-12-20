@@ -728,6 +728,16 @@ private:
         return true;
     }
 
+    static bool readOnlyBuiltin(const std::string& builtin) {
+        return builtin == "$Buffer.ReadByte" || builtin == "$Buffer.Read32" ||
+               builtin == "$Buffer.Length" || builtin == "$Buffer.Pointer" ||
+               builtin == "$Str.Length" || builtin == "$Str.ByteAt" ||
+               builtin == "$F64.Abs" || builtin == "$F64.Bits" ||
+               builtin == "$F64.FromBits" || builtin == "$F64.Sqrt" ||
+               builtin == "$F32.Bits" || builtin == "$F32.FromBits" ||
+               builtin == "$U32.Bswap" || builtin == "$U64.Bswap";
+    }
+
     static bool mayMutateState(const Expr& e) {
         switch (e.kind) {
             case Expr::Kind::IntLit:
@@ -746,11 +756,18 @@ private:
             case Expr::Kind::Ternary:
                 return (e.a && mayMutateState(*e.a)) || (e.b && mayMutateState(*e.b)) ||
                        (e.c && mayMutateState(*e.c));
+            case Expr::Kind::Call:
+                if (readOnlyBuiltin(e.builtin)) {
+                    for (const auto& arg : e.args) {
+                        if (arg && mayMutateState(*arg)) return true;
+                    }
+                    return false;
+                }
+                return true;
             case Expr::Kind::Member:
             case Expr::Kind::Construct:
                 return true;
             case Expr::Kind::Assign:
-            case Expr::Kind::Call:
             case Expr::Kind::MethodCall:
             case Expr::Kind::Index:
                 return true;
@@ -1687,6 +1704,88 @@ private:
         }
     }
 
+    bool canEmitScratch(const Expr& e, int depth = 0) const {
+        if (depth > 16 || !isInteger(e.type)) return false;
+        std::uint64_t literal = 0;
+        if (negativeIntLiteral(e, literal)) return true;
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+                return true;
+            case Expr::Kind::Var:
+                return !e.take;
+            case Expr::Kind::Unary:
+                return (e.op == TokenKind::Minus || e.op == TokenKind::Tilde) && e.a &&
+                       canEmitScratch(*e.a, depth + 1);
+            case Expr::Kind::Cast:
+                return e.a && isInteger(e.a->type) && !isFloat(e.a->type) &&
+                       canEmitScratch(*e.a, depth + 1);
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b) return false;
+                switch (e.op) {
+                    case TokenKind::Plus:
+                    case TokenKind::Minus:
+                    case TokenKind::Star:
+                    case TokenKind::Amp:
+                    case TokenKind::Pipe:
+                    case TokenKind::Caret:
+                    case TokenKind::LtLt:
+                    case TokenKind::GtGt:
+                        break;
+                    default:
+                        return false;
+                }
+                std::uint32_t bits = 0;
+                if (!immediate32(*e.b, e.type, bits)) return false;
+                return canEmitScratch(*e.a, depth + 1);
+            }
+            default:
+                return false;
+        }
+    }
+
+    void emitScratch(x64::Reg dst, const Expr& e) {
+        std::uint64_t literal = 0;
+        if (negativeIntLiteral(e, literal)) {
+            asm_.movRi(dst, literal, is64Bit(e.type));
+            return;
+        }
+        const bool w = is64Bit(e.type);
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+                if (w) asm_.movRi(dst, e.intValue, true);
+                else asm_.movRi(dst, e.intValue & 0xFFFFFFFFULL, false);
+                return;
+            case Expr::Kind::Var:
+                emitLeaf(dst, e);
+                return;
+            case Expr::Kind::Unary:
+                emitScratch(dst, *e.a);
+                if (e.op == TokenKind::Minus) asm_.negR(dst, w);
+                else asm_.notR(dst, w);
+                return;
+            case Expr::Kind::Cast:
+                if (!inlineCall_ && !w && is64Bit(e.a->type) && e.a->type != e.type &&
+                    e.a->kind == Expr::Kind::Var && !e.a->indirect && !e.a->take &&
+                    e.a->symbol >= 0) {
+                    loadSlot(dst, e.a->symbol, e.type);
+                    return;
+                }
+                emitScratch(dst, *e.a);
+                if (w && e.a->type == Type::I32) asm_.movsxd(dst, dst);
+                else if (!w && e.a->type != e.type) asm_.movRr(dst, dst, false);
+                return;
+            case Expr::Kind::Binary: {
+                std::uint32_t bits = 0;
+                immediate32(*e.b, e.type, bits);
+                emitScratch(dst, *e.a);
+                emitBinaryImmediateTo(dst, e.op, e.type, bits);
+                return;
+            }
+            default:
+                throw std::logic_error("non-scratch operand");
+        }
+    }
+
     void placeArg(const ArgLocation& loc, int slot, bool inRax) {
         if (loc.stackOffset >= 0) {
             if (!inRax) loadSlot(x64::Reg::RAX, slot, Type::U64);
@@ -2216,13 +2315,87 @@ private:
         return true;
     }
 
-    static bool magic64Divisor(std::uint64_t value, Type t, std::uint64_t& magic,
-                               int& shift) {
+    struct Magic64Info {
+        enum class Kind { Signed, UnsignedAdd, UnsignedMul };
+        Kind kind = Kind::UnsignedAdd;
+        std::uint64_t magic = 0;
+        int shift = 0;
+        int preShift = 0;
+    };
+
+    static bool magic64Signed(std::uint64_t d, std::uint64_t& magic, int& shift) {
+        for (int s = 0; s < 63; ++s) {
+            if ((std::uint64_t{1} << s) >= d) break;
+            std::uint64_t rem = std::uint64_t{1} << s;
+            std::uint64_t q = 0;
+            for (int i = 0; i < 64; ++i) {
+                rem <<= 1;
+                q <<= 1;
+                if (rem >= d) {
+                    rem -= d;
+                    q |= 1;
+                }
+            }
+            if (rem == 0 || q == UINT64_MAX) continue;
+            const std::uint64_t err = d - rem;
+            if (err <= (std::uint64_t{1} << (s + 1))) {
+                magic = q + 1;
+                shift = s;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool magic64UnsignedMul(std::uint64_t odd, int preShift,
+                                   std::uint64_t& magic, int& shift) {
+        for (int s = 0; s < 63; ++s) {
+            if ((std::uint64_t{1} << s) >= odd) break;
+            std::uint64_t rem = std::uint64_t{1} << s;
+            std::uint64_t q = 0;
+            for (int i = 0; i < 64; ++i) {
+                rem <<= 1;
+                q <<= 1;
+                if (rem >= odd) {
+                    rem -= odd;
+                    q |= 1;
+                }
+            }
+            if (rem == 0 || q == UINT64_MAX) continue;
+            const std::uint64_t err = odd - rem;
+            if (static_cast<int>(std::bit_width(err)) <= s + preShift) {
+                magic = q + 1;
+                shift = s;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool magic64Divisor(std::uint64_t value, Type t, Magic64Info& info) {
         if (t != Type::I64 && t != Type::U64) return false;
         if (value < 2 || value > 0x7FFFFFFFFFFFFFFFULL) return false;
         if ((value & (value - 1)) == 0) return false;
-        shift = static_cast<int>(std::bit_width(value - 1));
-        const std::uint64_t a = std::uint64_t{1} << shift;
+        if (t == Type::I64) {
+            Magic64Info result;
+            result.kind = Magic64Info::Kind::Signed;
+            if (!magic64Signed(value, result.magic, result.shift)) return false;
+            info = result;
+            return true;
+        }
+        const int preShift = static_cast<int>(std::countr_zero(value));
+        const std::uint64_t odd = value >> preShift;
+        Magic64Info result;
+        if (magic64UnsignedMul(odd, preShift, result.magic, result.shift)) {
+            result.kind = Magic64Info::Kind::UnsignedMul;
+            result.preShift = preShift;
+            info = result;
+            return true;
+        }
+        result = Magic64Info{};
+        result.kind = Magic64Info::Kind::UnsignedAdd;
+        result.shift = static_cast<int>(std::bit_width(value - 1));
+        const std::uint64_t a = std::uint64_t{1} << result.shift;
         std::uint64_t rem = a - value;
         if (rem >= value) return false;
         std::uint64_t q = 0;
@@ -2235,54 +2408,73 @@ private:
             }
         }
         if (q == UINT64_MAX) return false;
-        magic = q + 1;
+        result.magic = q + 1;
+        info = result;
         return true;
     }
 
-    void emitDivModMagic64(TokenKind op, Type t, std::uint64_t magic, int shift,
+    void emitDivModMagic64(TokenKind op, Type t, const Magic64Info& info,
                            std::uint64_t divisor) {
-        const bool isSigned = t == Type::I64;
-        if (!isSigned) {
+        const bool percent = op == TokenKind::Percent;
+        if (info.kind == Magic64Info::Kind::Signed) {
             asm_.movRr(x64::Reg::R8, x64::Reg::RAX, true);
-            asm_.movRi(x64::Reg::R11, magic, true);
+            asm_.shiftImm(x64::ShiftOp::Sar, x64::Reg::R8, 63, true);
+            if (percent) asm_.movRr(x64::Reg::R9, x64::Reg::RAX, true);
+            asm_.movRi(x64::Reg::R11, info.magic, true);
             asm_.mulR(x64::Reg::R11, true);
-            asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, true);
-            asm_.addRr(x64::Reg::RDX, x64::Reg::R8, true);
-            asm_.adcRr(x64::Reg::RCX, x64::Reg::RCX, true);
-            asm_.shrdImm(x64::Reg::RDX, x64::Reg::RCX, static_cast<std::uint8_t>(shift));
-            if (op == TokenKind::Percent) {
-                asm_.movRr(x64::Reg::RCX, x64::Reg::RDX, true);
-                asm_.movRi(x64::Reg::R10, divisor, true);
-                asm_.imulRr(x64::Reg::RCX, x64::Reg::R10, true);
-                asm_.subRr(x64::Reg::R8, x64::Reg::RCX, true);
-                asm_.movRr(x64::Reg::RAX, x64::Reg::R8, true);
+            asm_.andRr(x64::Reg::R11, x64::Reg::R8, true);
+            asm_.subRr(x64::Reg::RDX, x64::Reg::R11, true);
+            if (info.shift > 0) {
+                asm_.shiftImm(x64::ShiftOp::Sar, x64::Reg::RDX,
+                              static_cast<std::uint8_t>(info.shift), true);
+            }
+            if (percent) {
+                asm_.subRr(x64::Reg::RDX, x64::Reg::R8, true);
+                emitConstantMultiply(x64::Reg::RDX, t, divisor);
+                asm_.subRr(x64::Reg::R9, x64::Reg::RDX, true);
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
+            } else {
+                asm_.movRr(x64::Reg::RAX, x64::Reg::RDX, true);
+                asm_.subRr(x64::Reg::RAX, x64::Reg::R8, true);
+            }
+            return;
+        }
+        if (info.kind == Magic64Info::Kind::UnsignedMul) {
+            if (percent) asm_.movRr(x64::Reg::R9, x64::Reg::RAX, true);
+            if (info.preShift > 0) {
+                asm_.shiftImm(x64::ShiftOp::Shr, x64::Reg::RAX,
+                              static_cast<std::uint8_t>(info.preShift), true);
+            }
+            asm_.movRi(x64::Reg::R11, info.magic, true);
+            asm_.mulR(x64::Reg::R11, true);
+            if (info.shift > 0) {
+                asm_.shiftImm(x64::ShiftOp::Shr, x64::Reg::RDX,
+                              static_cast<std::uint8_t>(info.shift), true);
+            }
+            if (percent) {
+                emitConstantMultiply(x64::Reg::RDX, t, divisor);
+                asm_.subRr(x64::Reg::R9, x64::Reg::RDX, true);
+                asm_.movRr(x64::Reg::RAX, x64::Reg::R9, true);
             } else {
                 asm_.movRr(x64::Reg::RAX, x64::Reg::RDX, true);
             }
             return;
         }
-        asm_.movRr(x64::Reg::R9, x64::Reg::RAX, true);
-        asm_.shiftImm(x64::ShiftOp::Sar, x64::Reg::R9, 63, true);
-        asm_.xorRr(x64::Reg::RAX, x64::Reg::R9, true);
-        asm_.subRr(x64::Reg::RAX, x64::Reg::R9, true);
         asm_.movRr(x64::Reg::R8, x64::Reg::RAX, true);
-        asm_.movRi(x64::Reg::R11, magic, true);
+        asm_.movRi(x64::Reg::R11, info.magic, true);
         asm_.mulR(x64::Reg::R11, true);
         asm_.xorRr(x64::Reg::RCX, x64::Reg::RCX, true);
         asm_.addRr(x64::Reg::RDX, x64::Reg::R8, true);
         asm_.adcRr(x64::Reg::RCX, x64::Reg::RCX, true);
-        asm_.shrdImm(x64::Reg::RDX, x64::Reg::RCX, static_cast<std::uint8_t>(shift));
-        if (op == TokenKind::Percent) {
+        asm_.shrdImm(x64::Reg::RDX, x64::Reg::RCX, static_cast<std::uint8_t>(info.shift));
+        if (percent) {
             asm_.movRr(x64::Reg::RCX, x64::Reg::RDX, true);
-            asm_.movRi(x64::Reg::R10, divisor, true);
-            asm_.imulRr(x64::Reg::RCX, x64::Reg::R10, true);
+            emitConstantMultiply(x64::Reg::RCX, t, divisor);
             asm_.subRr(x64::Reg::R8, x64::Reg::RCX, true);
             asm_.movRr(x64::Reg::RAX, x64::Reg::R8, true);
         } else {
             asm_.movRr(x64::Reg::RAX, x64::Reg::RDX, true);
         }
-        asm_.xorRr(x64::Reg::RAX, x64::Reg::R9, true);
-        asm_.subRr(x64::Reg::RAX, x64::Reg::R9, true);
     }
 
     void emitDivModMagic(TokenKind op, Type t, std::uint32_t magic, int shift,
@@ -2464,8 +2656,7 @@ private:
         int shift = 0;
         std::uint32_t magic = 0;
         int magicShift = 0;
-        std::uint64_t magic64 = 0;
-        int magicShift64 = 0;
+        Magic64Info magic64;
         const bool w = is64Bit(operandType);
         const bool optimizable = !isSigned(operandType) ||
                                  signedIntegerBits(slashDiv, operandType) > 0;
@@ -2474,8 +2665,8 @@ private:
         } else if (optimizable && magic32Divisor(slashDiv, operandType, magic, magicShift)) {
             emitDivModMagic(TokenKind::Slash, operandType, magic, magicShift,
                             static_cast<std::uint32_t>(slashDiv));
-        } else if (optimizable && magic64Divisor(slashDiv, operandType, magic64, magicShift64)) {
-            emitDivModMagic64(TokenKind::Slash, operandType, magic64, magicShift64, slashDiv);
+        } else if (optimizable && magic64Divisor(slashDiv, operandType, magic64)) {
+            emitDivModMagic64(TokenKind::Slash, operandType, magic64, slashDiv);
         } else {
             asm_.movRi(x64::Reg::RCX, slashDiv, w);
             if (isSigned(operandType)) {
@@ -2796,6 +2987,9 @@ private:
             genExpr(*e.b);
             asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
             genExpr(*e.a);
+        } else if (isInteger(operandType) && canEmitScratch(*e.b)) {
+            genExpr(*e.a);
+            emitScratch(x64::Reg::RCX, *e.b);
         } else {
             genExpr(*e.a);
             const int temp = spill();
@@ -3171,8 +3365,7 @@ private:
                 int shift = 0;
                 std::uint32_t magic = 0;
                 int magicShift = 0;
-                std::uint64_t magic64 = 0;
-                int magicShift64 = 0;
+                Magic64Info magic64;
                 std::uint64_t reciprocal = 0;
                 TokenKind fusedOp = TokenKind::End;
                 if (tryEmitFusedDivMod(e, fusedOp, operandType)) {
@@ -3206,9 +3399,9 @@ private:
                     emittedImmediate = true;
                 } else if (isInteger(operandType) && (e.op == TokenKind::Slash || e.op == TokenKind::Percent) &&
                            e.b->kind == Expr::Kind::IntLit &&
-                           magic64Divisor(e.b->intValue, operandType, magic64, magicShift64)) {
+                           magic64Divisor(e.b->intValue, operandType, magic64)) {
                     genExpr(*e.a);
-                    emitDivModMagic64(e.op, operandType, magic64, magicShift64, e.b->intValue);
+                    emitDivModMagic64(e.op, operandType, magic64, e.b->intValue);
                     emittedImmediate = true;
                 } else if (isFloat(operandType) && e.op == TokenKind::Slash &&
                            floatReciprocalBits(*e.b, operandType, reciprocal)) {
@@ -3244,6 +3437,9 @@ private:
                     genExpr(*e.b);
                     asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, w);
                     genExpr(*e.a);
+                } else if (isInteger(operandType) && canEmitScratch(*e.b)) {
+                    genExpr(*e.a);
+                    emitScratch(x64::Reg::RCX, *e.b);
                 } else {
                     genExpr(*e.a);
                     const int temp = spill();
@@ -3299,8 +3495,7 @@ private:
                     int shift = 0;
                     std::uint32_t magic = 0;
                     int magicShift = 0;
-                    std::uint64_t magic64 = 0;
-                    int magicShift64 = 0;
+                    Magic64Info magic64;
                     std::uint64_t reciprocal = 0;
                     if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
                         e.b->kind == Expr::Kind::IntLit && powerOfTwo(e.b->intValue, t, shift)) {
@@ -3316,9 +3511,9 @@ private:
                         emittedImmediate = true;
                     } else if (isInteger(t) && (op == TokenKind::Slash || op == TokenKind::Percent) &&
                                e.b->kind == Expr::Kind::IntLit &&
-                               magic64Divisor(e.b->intValue, t, magic64, magicShift64)) {
+                               magic64Divisor(e.b->intValue, t, magic64)) {
                         genExpr(*e.a);
-                        emitDivModMagic64(op, t, magic64, magicShift64, e.b->intValue);
+                        emitDivModMagic64(op, t, magic64, e.b->intValue);
                         emittedImmediate = true;
                     } else if (isFloat(t) && op == TokenKind::Slash &&
                                floatReciprocalBits(*e.b, t, reciprocal)) {
@@ -3344,6 +3539,9 @@ private:
                         genExpr(*e.b);
                         asm_.movRr(x64::Reg::RCX, x64::Reg::RAX, is64Bit(t));
                         loadSlot(x64::Reg::RAX, slot, t);
+                    } else if (isInteger(t) && canEmitScratch(*e.b)) {
+                        genExpr(*e.a);
+                        emitScratch(x64::Reg::RCX, *e.b);
                     } else {
                         genExpr(*e.a);
                         const int temp = spill();
