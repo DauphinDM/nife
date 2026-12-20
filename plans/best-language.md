@@ -12,7 +12,7 @@ Nife does not claim to be best until measurable scoreboards show it beating Rust
 4. **Memory and safety** — deterministic no-GC ownership, borrow/move correctness, zeroed buffers, bounds checks, no hidden runtime, safe FFI boundary.
 5. **Language completeness** — generics, traits/interfaces, classes/refcount, owned fields/RAII, arrays/slices, closures, `Option`/`Result`, exhaustive pattern matching (payload enums/bindings/match expressions), methods, enums, full modules.
 6. **Tooling** — package manager/registry, build/run/test/bundle, formatter, linter, LSP, debugger, stack traces/DWARF, profiler, docs generator, test framework.
-7. **Platform and interop** — native Linux and Windows verification, C ABI both directions, shared libraries, OS/network/threading/process APIs, WebFrame OS-WebView desktop stack, native widgets fallback.
+7. **Platform and interop** — native Linux and Windows verification, C ABI both directions, shared libraries, OS/network/threading/process APIs, WebFrame OS-WebView desktop stack, native widgets fallback; macOS support is postponed until the language is complete (`plans/macos-support.md`: `macos-x64` first, native `macos-arm64` later).
 8. **Standard library and ecosystem** — batteries included for JSON, codecs, compression, TLS/crypto, HTTP, SQLite, regex, XML/YAML/TOML, logging, CLI, GUI, audio/graphics; real applications and third-party packages.
 9. **Developer experience** — clear diagnostics, fast tests, stable syntax/semantics, readable docs, low ceremony, C#-like ergonomics without lifetime annotation friction.
 

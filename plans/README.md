@@ -21,6 +21,7 @@ The following historical milestone labels are not package versions:
 - [Memory model](memory-model.md) plans affine buffer ergonomics, inferred local views, arena library, and gate-bound refcount/owning-field/GC alternatives.
 - [Generics](generics.md) plans generic functions/structs/methods with cached monomorphization and later generic payload enums.
 - [Rust parity](rust-parity.md) and [Rust gap](rust-gap.md) track the head-to-head `rustc -O` harness and phased codegen work to close the runtime gap.
-- [Nife.WebFrame](webframe.md) covers the OS-WebView desktop app framework.
+- [Nife.WebFrame](webframe.md) covers the OS-WebView desktop app framework; [WebFrame phase 1](webframe-phase1.md) splits its first platform slice into work packages.
+- [macOS support](macos-support.md) is postponed until the language is complete: plans the `macos-x64` Mach-O/Darwin runtime/packaging port and defers native `macos-arm64` to a later backend milestone.
 
 For current usage, see the [root README](../README.md), [examples guide](../examples/README.md), [library reference](../lib/README.md), [source map](../src/README.md), and [test notes](../tests/README.md).
