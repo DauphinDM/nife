@@ -778,8 +778,16 @@ void Sema::resolveStructsAndLayout() {
         }
     }
     deferGenericLayout_ = false;
-    structLayoutState_.assign(program_.structs.size(), 0);
-    enumLayoutState_.assign(program_.enums.size(), 0);
+    const auto resetLayoutStates = [](std::vector<int>& states, std::size_t size) {
+        std::vector<std::size_t> failed;
+        for (std::size_t i = 0; i < states.size() && i < size; ++i) {
+            if (states[i] == 3) failed.push_back(i);
+        }
+        states.assign(size, 0);
+        for (const std::size_t index : failed) states[index] = 3;
+    };
+    resetLayoutStates(structLayoutState_, program_.structs.size());
+    resetLayoutStates(enumLayoutState_, program_.enums.size());
     layoutActive_.clear();
     for (std::size_t i = 0; i < program_.structs.size(); ++i) {
         ensureLayoutStates();
