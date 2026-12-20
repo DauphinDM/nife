@@ -626,6 +626,88 @@ void Sema::resolveTemplateBounds() {
     }
 }
 
+void Sema::recordBoundObligation(const std::vector<TypeParam>& params,
+                                 const std::vector<Type>& args, SourceLoc loc,
+                                 const std::string& templateDisplay,
+                                 const std::string& display, int functionIndex) {
+    if (params.size() != args.size()) return;
+    bool anyBound = false;
+    for (const auto& param : params) {
+        if (!param.bounds.empty()) {
+            anyBound = true;
+            break;
+        }
+    }
+    if (!anyBound) return;
+    PendingBoundObligation obligation;
+    obligation.loc = loc;
+    obligation.display = display;
+    obligation.templateDisplay = templateDisplay;
+    obligation.params = &params;
+    obligation.args = args;
+    obligation.functionIndex = functionIndex;
+    if (!boundsReady_) {
+        pendingBoundObligations_.push_back(std::move(obligation));
+        return;
+    }
+    if (checkBoundObligation(obligation)) {
+        reportedBoundFailure_ = true;
+        if (functionIndex >= 0) boundFailedFunctions_.insert(functionIndex);
+    }
+}
+
+bool Sema::checkBoundObligation(const PendingBoundObligation& obligation) {
+    if (!obligation.params || obligation.params->size() != obligation.args.size()) return false;
+    bool missing = false;
+    for (std::size_t i = 0; i < obligation.args.size(); ++i) {
+        const Type& arg = obligation.args[i];
+        if (arg == Type::Error) continue;
+        const TypeParam& param = (*obligation.params)[i];
+        std::unordered_set<int> reportedForParam;
+        for (const TypeBound& bound : param.bounds) {
+            if (bound.interfaceId < 0 ||
+                static_cast<std::size_t>(bound.interfaceId) >= program_.interfaces.size()) {
+                continue;
+            }
+            const InterfaceInfo& boundInfo =
+                interfaceInfos_[static_cast<std::size_t>(bound.interfaceId)];
+            if (!boundInfo.registered || boundInfo.invalid) continue;
+            std::vector<int> required = boundInfo.closure;
+            if (required.empty()) required.push_back(bound.interfaceId);
+            for (const int cid : required) {
+                if (cid < 0 || static_cast<std::size_t>(cid) >= program_.interfaces.size()) {
+                    continue;
+                }
+                const InterfaceInfo& cInfo = interfaceInfos_[static_cast<std::size_t>(cid)];
+                if (!cInfo.registered || cInfo.invalid) continue;
+                if (!reportedForParam.insert(cid).second) continue;
+                if (findImpl(cid, arg) != nullptr) continue;
+                missing = true;
+                const std::string ifaceName = interfaceQualifiedName(cid);
+                reportError(obligation.loc, "E0230",
+                            "type argument '" + typeName(arg) + "' for type parameter '" +
+                                param.name + "' of '" + obligation.templateDisplay +
+                                "' does not satisfy bound interface '" + ifaceName +
+                                "' (instantiation '" + obligation.display + "')");
+            }
+        }
+    }
+    return missing;
+}
+
+void Sema::resolvePendingBoundObligations() {
+    boundsReady_ = true;
+    std::vector<PendingBoundObligation> pending = std::move(pendingBoundObligations_);
+    pendingBoundObligations_.clear();
+    for (const auto& obligation : pending) {
+        if (!checkBoundObligation(obligation)) continue;
+        reportedBoundFailure_ = true;
+        if (obligation.functionIndex >= 0) {
+            boundFailedFunctions_.insert(obligation.functionIndex);
+        }
+    }
+}
+
 bool Sema::resolveImplTarget(ImplDef& def, ImplInfo&, Type& resolvedTarget) {
     resolvedTarget = Type::Error;
     const Type& raw = def.targetType;
@@ -2127,6 +2209,7 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
     ensureLayoutStates();
     structInstances_[cacheKey] = StructInstance{InstanceState::InProgress, id};
     activeStructTemplates_[templateIndex] = argsKey;
+    recordBoundObligation(tmpl.typeParams, args, loc, templateDisplay, display, -1);
 
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
@@ -2237,6 +2320,7 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
     ensureLayoutStates();
     enumInstances_[cacheKey] = EnumInstance{InstanceState::InProgress, id};
     activeEnumTemplates_[templateIndex] = argsKey;
+    recordBoundObligation(tmpl.typeParams, args, loc, templateDisplay, display, -1);
 
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
@@ -2362,6 +2446,9 @@ int Sema::instantiateFunctionTemplate(int templateIndex, const std::vector<Type>
     instantiationContext_ = savedContext;
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(clone));
+    recordBoundObligation(tmpl.typeParams, args, loc,
+                          genericTemplateDisplayName(tmpl.name, tmpl.typeParams),
+                          identity.display, index);
     FunctionInstance instance;
     instance.state = InstanceState::InProgress;
     instance.functionIndex = index;
@@ -2444,7 +2531,8 @@ int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& method
     const std::string linkName =
         genericMethodLinkName(ownerTmpl, owner.typeArgs, methodName, program_);
     auto clone = cloneFunctionTemplateForInstance(methodTmpl, bindings, owner.templateOrigin,
-                                                  owner.typeArgs, linkName, ownerStructId);
+                                                  owner.typeArgs, linkName, ownerStructId,
+                                                  &ownerTmpl.typeParams);
     clone->isMethod = true;
     clone->ownerId = ownerStructId;
     clone->ownerName = ownerTmpl.name;
@@ -2456,6 +2544,9 @@ int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& method
     instantiationContext_ = savedContext;
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(clone));
+    recordBoundObligation(ownerTmpl.typeParams, owner.typeArgs, loc,
+                          genericTemplateDisplayName(ownerTmpl.name, ownerTmpl.typeParams),
+                          identity.display, index);
     MethodInstance instance;
     instance.state = InstanceState::InProgress;
     instance.functionIndex = index;
@@ -2540,7 +2631,8 @@ int Sema::instantiateEnumMethodTemplate(int ownerEnumId, const std::string& meth
     const std::string linkName =
         genericEnumMethodLinkName(ownerTmpl, owner.typeArgs, methodName, program_);
     auto clone = cloneFunctionTemplateForInstance(methodTmpl, bindings, owner.templateOrigin,
-                                                  owner.typeArgs, linkName, ownerEnumId);
+                                                  owner.typeArgs, linkName, ownerEnumId,
+                                                  &ownerTmpl.typeParams);
     clone->isMethod = true;
     clone->ownerIsEnum = true;
     clone->ownerId = ownerEnumId;
@@ -2553,6 +2645,9 @@ int Sema::instantiateEnumMethodTemplate(int ownerEnumId, const std::string& meth
     instantiationContext_ = savedContext;
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(clone));
+    recordBoundObligation(ownerTmpl.typeParams, owner.typeArgs, loc,
+                          genericTemplateDisplayName(ownerTmpl.name, ownerTmpl.typeParams),
+                          identity.display, index);
     MethodInstance instance;
     instance.state = InstanceState::InProgress;
     instance.functionIndex = index;
@@ -3995,6 +4090,7 @@ Type Sema::dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& han
     if (eligible.size() == 1) {
         handled = true;
         const int ifaceId = eligible.front();
+        e.interfaceId = ifaceId;
         const InterfaceDef& iface = *program_.interfaces[static_cast<std::size_t>(ifaceId)];
         const ImplInfo* impl = findImpl(ifaceId, receiverType);
         if (!impl) return failMethodCall(e);
@@ -4037,6 +4133,94 @@ Type Sema::dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& han
     return Type::Error;
 }
 
+std::vector<int> Sema::expandBoundClosure(const BoundProvenance& provenance) const {
+    std::vector<int> out;
+    std::unordered_set<int> seen;
+    for (const int id : provenance.interfaces) {
+        if (id < 0 || static_cast<std::size_t>(id) >= interfaceInfos_.size()) continue;
+        const InterfaceInfo& info = interfaceInfos_[static_cast<std::size_t>(id)];
+        if (!info.registered || info.invalid) continue;
+        std::vector<int> closure = info.closure;
+        if (closure.empty()) closure.push_back(id);
+        for (const int cid : closure) {
+            if (cid < 0 || static_cast<std::size_t>(cid) >= interfaceInfos_.size()) continue;
+            const InterfaceInfo& cInfo = interfaceInfos_[static_cast<std::size_t>(cid)];
+            if (!cInfo.registered || cInfo.invalid) continue;
+            if (seen.insert(cid).second) out.push_back(cid);
+        }
+    }
+    return out;
+}
+
+Type Sema::dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
+                                      const std::vector<int>& closureInterfaces,
+                                      bool defaultSelf, bool& handled) {
+    handled = true;
+    std::vector<int> candidates;
+    std::unordered_set<int> seen;
+    for (const int cid : closureInterfaces) {
+        if (cid < 0 || static_cast<std::size_t>(cid) >= interfaceInfos_.size()) continue;
+        const InterfaceInfo& cinfo = interfaceInfos_[static_cast<std::size_t>(cid)];
+        if (!cinfo.registered || cinfo.invalid) continue;
+        if (!cinfo.methods.contains(e.name)) continue;
+        if (seen.insert(cid).second) candidates.push_back(cid);
+    }
+    if (candidates.empty()) {
+        if (defaultSelf) {
+            reportError(e.loc, "E0403",
+                        "method '" + e.name +
+                            "' is not available through the interface or its supertraits on 'this' in a default interface method");
+        } else {
+            reportError(e.loc, "E0403",
+                        "method '" + e.name +
+                            "' is not available through the declared bounds of a bounded type parameter");
+        }
+        return failMethodCall(e);
+    }
+    if (candidates.size() > 1) {
+        std::string names;
+        for (const int id : candidates) {
+            if (!names.empty()) names += ", ";
+            names += program_.interfaces[static_cast<std::size_t>(id)]->name;
+        }
+        if (defaultSelf) {
+            reportError(e.loc, "E0231",
+                        "ambiguous interface method '" + e.name +
+                            "' on 'this' in a default interface method");
+        } else {
+            reportError(e.loc, "E0231",
+                        "ambiguous interface method '" + e.name +
+                            "' on a bounded type parameter; candidates: " + names +
+                            "; use 'Interface." + e.name + "(receiver, ...)'");
+        }
+        return failMethodCall(e);
+    }
+    const int ifaceId = candidates.front();
+    e.interfaceId = ifaceId;
+    const InterfaceDef& iface = *program_.interfaces[static_cast<std::size_t>(ifaceId)];
+    if (!isNominalType(receiverType)) {
+        if (!reportedBoundFailure_ && !defaultSelf) {
+            reportError(e.loc, "E0403",
+                        "method '" + e.name + "' through interface '" + iface.name +
+                            "' requires a concrete nominal receiver type, found '" +
+                            typeName(receiverType) + "'");
+        }
+        return failMethodCall(e);
+    }
+    const ImplInfo* impl = findImpl(ifaceId, receiverType);
+    if (!impl || !impl->methods.contains(e.name)) {
+        if (!reportedBoundFailure_ && !defaultSelf) {
+            reportError(e.loc, "E0403",
+                        "no implementation of interface '" + iface.name +
+                            "' provides method '" + e.name + "' for type '" +
+                            typeName(receiverType) + "'");
+        }
+        return failMethodCall(e);
+    }
+    const auto fit = impl->methods.find(e.name);
+    return resolveMethodTarget(e, fit->second, "interface", iface.name, iface.namespaceName);
+}
+
 Type Sema::dispatchDefaultSelfCall(Expr& e, bool& handled) {
     handled = true;
     if (!currentFunction_) return failMethodCall(e);
@@ -4050,35 +4234,7 @@ Type Sema::dispatchDefaultSelfCall(Expr& e, bool& handled) {
     }
     const ImplInfo& selfImpl = implInfos_[static_cast<std::size_t>(implId)];
     const InterfaceInfo& selfInterface = interfaceInfos_[static_cast<std::size_t>(ifaceId)];
-    std::vector<int> matches;
-    for (const int cid : selfInterface.closure) {
-        if (cid < 0 || static_cast<std::size_t>(cid) >= program_.interfaces.size()) continue;
-        const InterfaceInfo& cinfo = interfaceInfos_[static_cast<std::size_t>(cid)];
-        if (!cinfo.registered || cinfo.invalid) continue;
-        if (!cinfo.methods.contains(e.name)) continue;
-        const ImplInfo* cimpl = cid == ifaceId ? &selfImpl : findImpl(cid, selfImpl.self);
-        if (!cimpl || !cimpl->methods.contains(e.name)) continue;
-        matches.push_back(cid);
-    }
-    if (matches.size() == 1) {
-        const int cid = matches.front();
-        const InterfaceDef& cdef = *program_.interfaces[static_cast<std::size_t>(cid)];
-        const ImplInfo* cimpl = cid == ifaceId ? &selfImpl : findImpl(cid, selfImpl.self);
-        if (!cimpl) return failMethodCall(e);
-        const auto fit = cimpl->methods.find(e.name);
-        if (fit == cimpl->methods.end()) return failMethodCall(e);
-        return resolveMethodTarget(e, fit->second, "interface", cdef.name, cdef.namespaceName);
-    }
-    if (matches.size() > 1) {
-        reportError(e.loc, "E0231",
-                    "ambiguous interface method '" + e.name +
-                        "' on 'this' in a default interface method");
-        return failMethodCall(e);
-    }
-    reportError(e.loc, "E0403",
-                "method '" + e.name +
-                    "' is not available through the interface or its supertraits on 'this' in a default interface method");
-    return failMethodCall(e);
+    return dispatchBoundInterfaceCall(e, selfImpl.self, selfInterface.closure, true, handled);
 }
 
 Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
@@ -4130,6 +4286,21 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
     const Type receiverType = checkExpr(*e.a, Type::Error);
     allowSyntheticThisValue_ = savedThis;
     if (receiverType == Type::Error) return failMethodCall(e);
+    if (e.a && e.a->provenance.hasOrigin) {
+        bool inBounds = false;
+        for (const int cid : expandBoundClosure(e.a->provenance)) {
+            if (cid == iface.id) {
+                inBounds = true;
+                break;
+            }
+        }
+        if (!inBounds) {
+            reportError(e.loc, "E0403",
+                        "interface '" + iface.name +
+                            "' is not a declared bound for this generic receiver; add it to the type parameter bounds");
+            return failMethodCall(e);
+        }
+    }
     const auto mit = info.methods.find(e.name);
     if (mit == info.methods.end()) {
         if (!info.invalidMethods.contains(e.name)) {
@@ -4138,6 +4309,7 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
         }
         return failMethodCall(e);
     }
+    e.interfaceId = iface.id;
     if (!isNominalType(receiverType)) {
         reportError(e.loc, "E0233",
                     "interface method '" + iface.name + "." + e.name +
@@ -4358,6 +4530,11 @@ Type Sema::checkMethodCall(Expr& e) {
         exprRootedAtThis(e.a.get())) {
         bool handled = false;
         return dispatchDefaultSelfCall(e, handled);
+    }
+    if (e.a && e.a->provenance.hasOrigin) {
+        const std::vector<int> closure = expandBoundClosure(e.a->provenance);
+        bool handled = false;
+        return dispatchBoundInterfaceCall(e, receiverType, closure, false, handled);
     }
     if (receiverType.isEnum()) {
         const int enumId = receiverType.enumId;
@@ -4729,6 +4906,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             }
             e.field = fieldIndex;
             actual = field.type;
+            e.provenance = field.provenance;
             break;
         }
         case Expr::Kind::Construct:
@@ -4825,6 +5003,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = local->type;
                 e.symbol = local->slot;
                 e.indirect = local->mode != Mode::Value && actual != Type::Buffer;
+                e.provenance = local->provenance;
             }
             break;
         }
@@ -5253,10 +5432,15 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                              "duplicate binding '" + binding.name + "' in match pattern");
             }
             Type bindingType = Type::Error;
+            BoundProvenance bindingProvenance;
             if (payloadVariant && i < variant.payloadTypes.size()) {
                 bindingType = variant.payloadTypes[i];
+                if (i < variant.payloadProvenance.size()) {
+                    bindingProvenance = variant.payloadProvenance[i];
+                }
             }
             binding.type = bindingType;
+            binding.provenance = bindingProvenance;
             const int slots = valueSlots(bindingType);
             const int slot = currentLocalCount_;
             currentLocalCount_ += slots;
@@ -5268,6 +5452,7 @@ void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* 
                 info.slot = slot;
                 info.mode = Mode::Value;
                 info.kind = LocalKind::Binding;
+                info.provenance = bindingProvenance;
                 scopes_.back()[binding.name] = info;
                 PlaceInfo place;
                 place.type = bindingType;
@@ -5490,6 +5675,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             info.slot = slot;
             info.mode = Mode::Value;
             info.kind = LocalKind::Value;
+            info.provenance = s.provenance;
             scopes_.back()[s.name] = info;
             PlaceInfo place;
             place.type = s.declaredType;
@@ -5726,6 +5912,7 @@ void Sema::checkFunction(Function& fn) {
         info.slot = slot;
         info.mode = p.mode;
         info.kind = kind;
+        info.provenance = p.provenance;
         scopes_.back()[p.name] = info;
         PlaceInfo place;
         place.type = p.type;
@@ -5776,6 +5963,10 @@ bool Sema::analyze() {
     activeEnumTemplates_.clear();
     currentChain_.clear();
     pendingChecks_.clear();
+    pendingBoundObligations_.clear();
+    boundFailedFunctions_.clear();
+    boundsReady_ = false;
+    reportedBoundFailure_ = false;
     deferGenericLayout_ = false;
     instantiationContext_.clear();
     structLayoutState_.clear();
@@ -5930,10 +6121,11 @@ bool Sema::analyze() {
             }
         }
     }
-    resolveInterfaces();
     resolveTemplateBounds();
+    resolveInterfaces();
     registerImpls();
     checkImplContracts();
+    resolvePendingBoundObligations();
     deferGenericLayout_ = true;
     resolveEnumPayloads();
     resolveStructsAndLayout();
@@ -5995,6 +6187,10 @@ bool Sema::analyze() {
         PendingFunctionCheck entry = pendingChecks_[head];
         if (entry.functionIndex < 0 ||
             static_cast<std::size_t>(entry.functionIndex) >= program_.functions.size()) {
+            continue;
+        }
+        if (boundFailedFunctions_.contains(entry.functionIndex)) {
+            finishPendingInstance(entry, true);
             continue;
         }
         Function& fn = *program_.functions[static_cast<std::size_t>(entry.functionIndex)];

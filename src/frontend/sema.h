@@ -26,6 +26,7 @@ private:
         Mode mode = Mode::Value;
         LocalKind kind = LocalKind::Value;
         int ownerSlot = -1;
+        BoundProvenance provenance;
     };
 
     struct PlaceInfo {
@@ -154,6 +155,15 @@ private:
         std::string qualifiedName;
     };
 
+    struct PendingBoundObligation {
+        SourceLoc loc;
+        std::string display;
+        std::string templateDisplay;
+        const std::vector<TypeParam>* params = nullptr;
+        std::vector<Type> args;
+        int functionIndex = -1;
+    };
+
     void reportError(SourceLoc loc, std::string code, std::string message);
     Type concreteStructType(int structId) const;
 
@@ -191,6 +201,16 @@ private:
                              const std::string& ownerName, const std::string& ownerNamespace);
     Type dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& handled);
     Type dispatchDefaultSelfCall(Expr& e, bool& handled);
+    Type dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
+                                    const std::vector<int>& closureInterfaces,
+                                    bool defaultSelf, bool& handled);
+    std::vector<int> expandBoundClosure(const BoundProvenance& provenance) const;
+    void recordBoundObligation(const std::vector<TypeParam>& params,
+                                const std::vector<Type>& args, SourceLoc loc,
+                                const std::string& templateDisplay,
+                                const std::string& display, int functionIndex);
+    bool checkBoundObligation(const PendingBoundObligation& obligation);
+    void resolvePendingBoundObligations();
     Type checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
                                      const InterfaceInfo& info);
     Type checkMethodCall(Expr& e);
@@ -319,6 +339,10 @@ private:
     std::unordered_map<int, std::string> activeEnumTemplates_;
     std::vector<GenericIdentity> currentChain_;
     std::vector<PendingFunctionCheck> pendingChecks_;
+    std::vector<PendingBoundObligation> pendingBoundObligations_;
+    std::unordered_set<int> boundFailedFunctions_;
+    bool boundsReady_ = false;
+    bool reportedBoundFailure_ = false;
     bool deferGenericLayout_ = false;
     std::string instantiationContext_;
     std::vector<int> structLayoutState_;

@@ -135,11 +135,20 @@ inline std::string typeName(const Type& t) {
 struct Expr;
 struct MatchExprArm;
 
+// Sema-only provenance for values whose static type originated from a bounded
+// generic type parameter (including the synthetic Self bound). This is carried
+// through template cloning and never affects layout, codegen, or type equality.
+struct BoundProvenance {
+    bool hasOrigin = false;
+    std::vector<int> interfaces;
+};
+
 struct PatternBinding {
     std::string name;
     SourceLoc loc;
     Type type = Type::Error;
     int slot = -1;
+    BoundProvenance provenance;
 };
 
 struct Pattern {
@@ -179,6 +188,8 @@ struct Expr {
     int enumId = -1;
     int variant = -1;
     std::int32_t discriminant = 0;
+    int interfaceId = -1;
+    BoundProvenance provenance;
     std::vector<MatchExprArm> matchArms;
     bool exhaustive = false;
 };
@@ -209,6 +220,7 @@ struct Stmt {
     bool unsafeBlock = false;
     bool exhaustive = false;
     Type declaredType = Type::Error;
+    BoundProvenance provenance;
     std::string name;
     int localSlot = -1;
     std::unique_ptr<Expr> expr;
@@ -225,6 +237,7 @@ struct Param {
     SourceLoc loc;
     int slot = -1;
     bool isMut = false;
+    BoundProvenance provenance;
 };
 
 struct StructField {
@@ -233,6 +246,7 @@ struct StructField {
     bool isPublic = false;
     SourceLoc loc;
     std::uint32_t offset = 0;
+    BoundProvenance provenance;
 };
 
 struct TypeBound {
@@ -275,6 +289,7 @@ struct EnumVariant {
     SourceLoc loc;
     std::vector<Type> payloadTypes;
     std::vector<std::uint32_t> payloadOffsets;
+    std::vector<BoundProvenance> payloadProvenance;
     bool hasPayloadList = false;
 };
 

@@ -35,7 +35,7 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
 std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
-    int ownerId);
+    int ownerId, const std::vector<TypeParam>* ownerTypeParams = nullptr);
 std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     const EnumDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs);
