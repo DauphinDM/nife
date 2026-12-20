@@ -355,3 +355,17 @@ Acceptance criteria:
 - **Coherence/orphan holes:** namespace and generic-instance canonicalization could admit duplicate or foreign impls. Mitigate with exact canonical `(interface, self)` keys, template-namespace orphan checks, and tests across files/namespaces/generic instances.
 - **Scope creep into dynamic dispatch:** object model and vtable work would expand ABI/backend risk. Keep M2 gated behind concrete need, collection/lifetime prerequisites, and a separate design; reject interface-as-value in M1 clearly.
 - **E0210/stale fixture fallout:** active tests/docs currently claim impl/interface are unsupported and `struct_nested_decl.nife` expects `E0210`. Update/remove fixtures and run the stale-claim search; historical plan notes are left as history.
+
+## WP-T3 same-file #6 correctness audit addendum
+
+Reproduced on the temp Linux probes after WP-T3; fixes stay in `src/frontend/sema.cpp` with no repository test edits.
+
+- **Early generic layout completion:** resolving interface method signatures can instantiate a concrete generic before `deferGenericLayout_`/concrete field resolution; `Box<Outer>` where `Outer` contains `Leaf` then marks layouts failed and crashes codegen (`vector::_M_range_check`). Defer generic layout completion before resolving interfaces; complete in the existing post-field layout pass.
+- **Generic interface args in impl header:** `impl Named<i32> for P` silently succeeds because only raw interface name is looked up. Reject `def.interfaceType.hasTypeArgs()` with `E0234`.
+- **Exact interface vs free-function hijack:** `A.I.M(s)` in namespace `A.I` resolves a free function `A.I.M` before interface `A`, hijacking UFCS; local/field value roots such as `A.F()` named like a namespace function are also hijacked. Prioritize non-default value roots and exact interface UFCS before qualified free-function lookup.
+- **Synthetic default implicit-field shadowing:** default methods treat concrete owner fields as implicit value roots (`field I` shadows `I.M(this)`) and mark `enumPathRootIsValue`. Exclude `SynthesizedDefault` from implicit-field value-root/enum-path shadowing.
+- **Default verified Self visibility:** a public interface default body using `I.M(this)` for a private target type in another namespace reports `E0404` at UFCS target accessibility even though the receiver is the verified synthetic Self. Skip concrete target visibility for verified Self receivers in default bodies.
+- **Explicit UFCS receiver mode:** `I.M(ref s)` overwrites the explicit receiver mode in `resolveMethodTarget` without checking it. Enforce non-default receiver modes against the method receiver mode with `E0360` before rewriting.
+- **Explicit type arguments bypass:** `this.M::<i32>()` in a default method and `I::<i32>.M(s)` bypass `E0502` because default/bound dispatch precedes method-type-arg checks and UFCS ignores qualifier type arguments. Reject both with `E0502`.
+- **Interface declaration parameter checks:** interface methods without an impl never reach `checkFunction`, so duplicate parameter names and `void` parameters are accepted. Validate duplicate/`this` names (`E0304`) and `void` parameter types (`E0305`) during interface declaration resolution.
+- **Distinct bound origins:** provenance remains keyed per parameter/local/field/binding/declared parameter rather than concrete type, preserving distinct `T` vs `U` bound sets when both substitute to the same concrete type; verify with a focused probe.

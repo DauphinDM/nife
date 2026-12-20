@@ -504,9 +504,18 @@ void Sema::resolveInterfaces() {
             }
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
                                             method.loc);
+            std::unordered_set<std::string> paramNames;
+            paramNames.insert("this");
             for (std::size_t p = 1; p < method.params.size(); ++p) {
-                method.params[p].type = resolveType(method.params[p].type, def.namespaceName,
-                                                    def.usings, method.params[p].loc);
+                Param& param = method.params[p];
+                param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+                if (param.type == Type::Void) {
+                    reportError(param.loc, "E0305",
+                                "parameter '" + param.name + "' cannot have type 'void'");
+                }
+                if (param.name == "this" || !paramNames.insert(param.name).second) {
+                    reportError(param.loc, "E0304", "redefinition of '" + param.name + "'");
+                }
             }
             method.params.front().type = Type::typeParam("Self");
             method.params.front().mode = method.mutatesReceiver ? Mode::Ref : Mode::In;
@@ -755,6 +764,11 @@ void Sema::registerImpls() {
         if (!def.typeParams.empty()) {
             reportError(def.loc, "E0234",
                         "generic impl headers are not supported in this milestone");
+            continue;
+        }
+        if (def.interfaceType.hasTypeArgs()) {
+            reportError(def.interfaceLoc, "E0234",
+                        "generic interface arguments are not supported in impl headers");
             continue;
         }
         if (def.interfaceName.empty() || def.interfaceName == "<error>") continue;
@@ -2936,6 +2950,7 @@ bool Sema::enumPathRootIsValue(const Expr& expr) const {
     if (root->kind != Expr::Kind::Var) return true;
     if (root->name == "this" || findLocal(root->name) != nullptr) return true;
     if (currentFunction_ && currentFunction_->isMethod && !currentFunction_->ownerIsEnum &&
+        currentFunction_->methodKind != MethodKind::SynthesizedDefault &&
         currentFunction_->ownerId >= 0 &&
         static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size()) {
         const StructDef& owner =
@@ -4033,6 +4048,10 @@ Type Sema::resolveMethodTarget(Expr& e, int methodIndex, const std::string& owne
                                          "' on immutable receiver '" + root->name + "'");
     }
     const Mode receiverMode = method.mutatesReceiver ? Mode::Ref : Mode::In;
+    if (e.a->mode != Mode::Value && e.a->mode != receiverMode) {
+        reportError(e.a->loc, "E0360",
+                    "receiver mode does not match method '" + e.name + "'");
+    }
     e.a->mode = receiverMode;
     const std::size_t paramCount = method.params.size();
     const std::size_t explicitParams = paramCount == 0 ? 0 : paramCount - 1;
@@ -4241,6 +4260,10 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
                                        const InterfaceInfo& info) {
     if (!currentFunction_) return failMethodCall(e);
     const bool savedThis = allowSyntheticThisValue_;
+    if (e.a && exprChainHasExplicitTypeArgs(e.a.get())) {
+        reportError(e.a->loc, "E0502",
+                    "interface '" + iface.name + "' does not take type arguments");
+    }
     if (e.hasExplicitTypeArgs) {
         reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
     }
@@ -4316,7 +4339,10 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
                         "' cannot be called on receiver of type '" + typeName(receiverType) + "'");
         return failMethodCall(e);
     }
-    if (!isTargetTypeAccessible(receiverType, currentFunction_->namespaceName)) {
+    const bool verifiedSelf =
+        currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
+        exprRootedAtThis(e.a.get());
+    if (!verifiedSelf && !isTargetTypeAccessible(receiverType, currentFunction_->namespaceName)) {
         reportError(e.loc, "E0404", "type '" + typeName(receiverType) + "' is private");
         return failMethodCall(e);
     }
@@ -4348,117 +4374,8 @@ Type Sema::checkMethodCall(Expr& e) {
     const std::string receiverPath = qualifiedPath(*e.a);
     if (!receiverPath.empty() && currentFunction_) {
         const std::string fullName = receiverPath + "." + e.name;
-        const CallLookup probe = lookupCall(fullName, *currentFunction_);
-        if (probe.ctorId >= 0 || probe.enumId >= 0 || probe.structTemplateId >= 0 ||
-            probe.enumTemplateId >= 0 || probe.functionTemplateId >= 0 || !probe.target.empty() ||
-            probe.ambiguous || probe.inaccessible || probe.ctorPrivate || probe.enumPrivate) {
-            e.kind = Expr::Kind::Call;
-            e.name = fullName;
-            e.a.reset();
-            return checkCall(e);
-        }
-        if (!enumPathRootIsValue(*e.a)) {
-            const EnumLookup enumReceiver = lookupEnumName(
-                receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
-            if (enumReceiver.status == EnumLookup::Status::Found) {
-                const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumReceiver.enumId)];
-                if (e.hasExplicitTypeArgs || exprChainHasExplicitTypeArgs(e.a.get())) {
-                    reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
-                }
-                int variantIndex = -1;
-                for (std::size_t i = 0; i < def.variants.size(); ++i) {
-                    if (def.variants[i].name == e.name) {
-                        variantIndex = static_cast<int>(i);
-                        break;
-                    }
-                }
-                if (variantIndex < 0) {
-                    const std::string key = methodKey(def.id, e.name);
-                    if (enumMethods_.contains(key) || invalidEnumMethods_.contains(key)) {
-                        reportError(e.loc, "E0406",
-                                    "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-                    } else {
-                        reportError(e.loc, "E0412", "enum '" + def.name +
-                                                         "' has no variant '" + e.name + "'");
-                    }
-                    return finishWithError();
-                }
-                const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
-                if (variant.payloadTypes.empty()) {
-                    reportError(e.loc, "E0429", "unit variant '" + def.name + "." + variant.name +
-                                                     "' cannot be called with arguments");
-                    return finishWithError();
-                }
-                if (e.args.size() != variant.payloadTypes.size()) {
-                    reportError(e.loc, "E0429", "variant '" + def.name + "." + variant.name + "' expects " +
-                                                     std::to_string(variant.payloadTypes.size()) +
-                                                     " argument(s), got " + std::to_string(e.args.size()));
-                }
-                for (std::size_t i = 0; i < e.args.size(); ++i) {
-                    Expr& arg = *e.args[i];
-                    if (arg.mode != Mode::Value) {
-                        reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
-                    }
-                    if (directView(arg)) {
-                        reportError(arg.loc, "E0608",
-                                    "view '" + arg.name + "' cannot be used where an owned value is required");
-                    }
-                    if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
-                    else checkExpr(arg, Type::Error);
-                }
-                e.kind = Expr::Kind::EnumConstruct;
-                e.name = variant.name;
-                e.enumId = enumReceiver.enumId;
-                e.variant = variantIndex;
-                e.discriminant = variant.value;
-                e.a.reset();
-                e.b.reset();
-                e.c.reset();
-                e.builtin.clear();
-                e.symbol = -1;
-                e.field = -1;
-                e.mode = Mode::Value;
-                e.indirect = false;
-                e.take = false;
-                const Type result = enumTypeFor(enumReceiver.enumId);
-                e.type = result;
-                return result;
-            }
-            if (enumReceiver.status == EnumLookup::Status::TemplateFound) {
-                return checkGenericEnumVariantCall(e, enumReceiver.templateId);
-            }
-            if (enumReceiver.status == EnumLookup::Status::Private) {
-                reportError(e.loc, "E0413", "enum '" + receiverPath + "' is private");
-                return Type::Error;
-            }
-            if (enumReceiver.status == EnumLookup::Status::Ambiguous) {
-                reportError(e.loc, "E0332", "ambiguous enum type '" + receiverPath + "'");
-                return Type::Error;
-            }
-            const EnumLookup enumFull = lookupEnumName(
-                fullName, currentFunction_->namespaceName, currentFunction_->usings);
-            if (enumFull.status == EnumLookup::Status::Found) {
-                reportError(e.loc, "E0416", "enum type '" + fullName +
-                                                 "' cannot be called as a constructor");
-                return Type::Error;
-            }
-            if (enumFull.status == EnumLookup::Status::Private) {
-                reportError(e.loc, "E0413", "enum '" + fullName + "' is private");
-                return Type::Error;
-            }
-            if (enumFull.status == EnumLookup::Status::Ambiguous) {
-                reportError(e.loc, "E0332", "ambiguous enum type '" + fullName + "'");
-                return Type::Error;
-            }
-            const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
-            if (receiverValue.status == EnumValueLookup::Status::Found ||
-                receiverValue.status == EnumValueLookup::Status::TemplateFound) {
-                reportError(e.loc, "E0406",
-                            "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-                return finishWithError();
-            }
-        }
         bool valueRoot = false;
+        bool implicitOwnerField = false;
         const Expr* base = e.a.get();
         while (base && base->kind == Expr::Kind::Member) base = base->a.get();
         if (base && base->kind == Expr::Kind::Var) {
@@ -4471,7 +4388,10 @@ Type Sema::checkMethodCall(Expr& e) {
                     *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
                 for (const auto& field : owner.fields) {
                     if (field.name == base->name) {
-                        valueRoot = true;
+                        implicitOwnerField = true;
+                        if (currentFunction_->methodKind != MethodKind::SynthesizedDefault) {
+                            valueRoot = true;
+                        }
                         break;
                     }
                 }
@@ -4498,18 +4418,133 @@ Type Sema::checkMethodCall(Expr& e) {
                 if (!iinfo.registered || iinfo.invalid) return failMethodCall(e);
                 return checkInterfaceQualifiedCall(e, iface, iinfo);
             }
-            if (!isKnownNamespaceName(receiverPath) &&
-                !isNonInterfaceSymbol(receiverPath, currentFunction_->namespaceName,
-                                      currentFunction_->usings)) {
-                reportError(e.loc, "E0225",
-                            "unknown interface '" + receiverPath +
-                                "' in interface-qualified call");
-                return failMethodCall(e);
+            const CallLookup probe = lookupCall(fullName, *currentFunction_);
+            if (probe.ctorId >= 0 || probe.enumId >= 0 || probe.structTemplateId >= 0 ||
+                probe.enumTemplateId >= 0 || probe.functionTemplateId >= 0 || !probe.target.empty() ||
+                probe.ambiguous || probe.inaccessible || probe.ctorPrivate || probe.enumPrivate) {
+                e.kind = Expr::Kind::Call;
+                e.name = fullName;
+                e.a.reset();
+                return checkCall(e);
             }
-            e.kind = Expr::Kind::Call;
-            e.name = fullName;
-            e.a.reset();
-            return checkCall(e);
+            if (!enumPathRootIsValue(*e.a)) {
+                const EnumLookup enumReceiver = lookupEnumName(
+                    receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
+                if (enumReceiver.status == EnumLookup::Status::Found) {
+                    const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumReceiver.enumId)];
+                    if (e.hasExplicitTypeArgs || exprChainHasExplicitTypeArgs(e.a.get())) {
+                        reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
+                    }
+                    int variantIndex = -1;
+                    for (std::size_t i = 0; i < def.variants.size(); ++i) {
+                        if (def.variants[i].name == e.name) {
+                            variantIndex = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                    if (variantIndex < 0) {
+                        const std::string key = methodKey(def.id, e.name);
+                        if (enumMethods_.contains(key) || invalidEnumMethods_.contains(key)) {
+                            reportError(e.loc, "E0406",
+                                        "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+                        } else {
+                            reportError(e.loc, "E0412", "enum '" + def.name +
+                                                             "' has no variant '" + e.name + "'");
+                        }
+                        return finishWithError();
+                    }
+                    const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
+                    if (variant.payloadTypes.empty()) {
+                        reportError(e.loc, "E0429", "unit variant '" + def.name + "." + variant.name +
+                                                         "' cannot be called with arguments");
+                        return finishWithError();
+                    }
+                    if (e.args.size() != variant.payloadTypes.size()) {
+                        reportError(e.loc, "E0429", "variant '" + def.name + "." + variant.name + "' expects " +
+                                                         std::to_string(variant.payloadTypes.size()) +
+                                                         " argument(s), got " + std::to_string(e.args.size()));
+                    }
+                    for (std::size_t i = 0; i < e.args.size(); ++i) {
+                        Expr& arg = *e.args[i];
+                        if (arg.mode != Mode::Value) {
+                            reportError(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+                        }
+                        if (directView(arg)) {
+                            reportError(arg.loc, "E0608",
+                                        "view '" + arg.name + "' cannot be used where an owned value is required");
+                        }
+                        if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
+                        else checkExpr(arg, Type::Error);
+                    }
+                    e.kind = Expr::Kind::EnumConstruct;
+                    e.name = variant.name;
+                    e.enumId = enumReceiver.enumId;
+                    e.variant = variantIndex;
+                    e.discriminant = variant.value;
+                    e.a.reset();
+                    e.b.reset();
+                    e.c.reset();
+                    e.builtin.clear();
+                    e.symbol = -1;
+                    e.field = -1;
+                    e.mode = Mode::Value;
+                    e.indirect = false;
+                    e.take = false;
+                    const Type result = enumTypeFor(enumReceiver.enumId);
+                    e.type = result;
+                    return result;
+                }
+                if (enumReceiver.status == EnumLookup::Status::TemplateFound) {
+                    return checkGenericEnumVariantCall(e, enumReceiver.templateId);
+                }
+                if (enumReceiver.status == EnumLookup::Status::Private) {
+                    reportError(e.loc, "E0413", "enum '" + receiverPath + "' is private");
+                    return Type::Error;
+                }
+                if (enumReceiver.status == EnumLookup::Status::Ambiguous) {
+                    reportError(e.loc, "E0332", "ambiguous enum type '" + receiverPath + "'");
+                    return Type::Error;
+                }
+                const EnumLookup enumFull = lookupEnumName(
+                    fullName, currentFunction_->namespaceName, currentFunction_->usings);
+                if (enumFull.status == EnumLookup::Status::Found) {
+                    reportError(e.loc, "E0416", "enum type '" + fullName +
+                                                     "' cannot be called as a constructor");
+                    return Type::Error;
+                }
+                if (enumFull.status == EnumLookup::Status::Private) {
+                    reportError(e.loc, "E0413", "enum '" + fullName + "' is private");
+                    return Type::Error;
+                }
+                if (enumFull.status == EnumLookup::Status::Ambiguous) {
+                    reportError(e.loc, "E0332", "ambiguous enum type '" + fullName + "'");
+                    return Type::Error;
+                }
+                const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
+                if (receiverValue.status == EnumValueLookup::Status::Found ||
+                    receiverValue.status == EnumValueLookup::Status::TemplateFound) {
+                    reportError(e.loc, "E0406",
+                                "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+                    return finishWithError();
+                }
+            }
+            const bool defaultFieldFallthrough =
+                implicitOwnerField &&
+                currentFunction_->methodKind == MethodKind::SynthesizedDefault;
+            if (!defaultFieldFallthrough) {
+                if (!isKnownNamespaceName(receiverPath) &&
+                    !isNonInterfaceSymbol(receiverPath, currentFunction_->namespaceName,
+                                          currentFunction_->usings)) {
+                    reportError(e.loc, "E0225",
+                                "unknown interface '" + receiverPath +
+                                    "' in interface-qualified call");
+                    return failMethodCall(e);
+                }
+                e.kind = Expr::Kind::Call;
+                e.name = fullName;
+                e.a.reset();
+                return checkCall(e);
+            }
         }
     }
     const Expr* chain = e.a.get();
@@ -4526,6 +4561,9 @@ Type Sema::checkMethodCall(Expr& e) {
     const Type receiverType = checkExpr(*e.a, Type::Error);
     allowSyntheticThisValue_ = savedAllowThis;
     if (receiverType == Type::Error) return finishWithError();
+    if (e.hasExplicitTypeArgs) {
+        reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+    }
     if (currentFunction_ && currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
         exprRootedAtThis(e.a.get())) {
         bool handled = false;
@@ -4540,9 +4578,6 @@ Type Sema::checkMethodCall(Expr& e) {
         const int enumId = receiverType.enumId;
         if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) {
             return finishWithError();
-        }
-        if (e.hasExplicitTypeArgs) {
-            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
         }
         const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
         const int enumDefId = def.id;
@@ -4587,9 +4622,6 @@ Type Sema::checkMethodCall(Expr& e) {
     if (receiverType.structId < 0 ||
         static_cast<std::size_t>(receiverType.structId) >= program_.structs.size()) {
         return finishWithError();
-    }
-    if (e.hasExplicitTypeArgs) {
-        reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
     }
     const StructDef& def = *program_.structs[static_cast<std::size_t>(receiverType.structId)];
     int methodIndex = -1;
@@ -6121,12 +6153,12 @@ bool Sema::analyze() {
             }
         }
     }
+    deferGenericLayout_ = true;
     resolveTemplateBounds();
     resolveInterfaces();
     registerImpls();
     checkImplContracts();
     resolvePendingBoundObligations();
-    deferGenericLayout_ = true;
     resolveEnumPayloads();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
