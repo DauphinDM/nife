@@ -169,6 +169,18 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
           find release-assets -type f -print | sort
           test -n "$(find release-assets -type f -print -quit)"
+      - name: Extract release changelog
+        run: |
+          previous="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          {
+            python3 packaging/release_notes.py "$RELEASE_TAG"
+            if [ -n "$previous" ]; then
+              printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+                "$GITHUB_REPOSITORY" "$previous" "$RELEASE_TAG"
+            fi
+          } > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,9 +188,11 @@ jobs:
           mapfile -t assets < <(find release-assets -type f -print | sort)
           ls -lh "${assets[@]}"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "Nife ${RELEASE_TAG#v}" --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag \
+              --title "Nife ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
   aur-publish:

@@ -1,0 +1,233 @@
+# Changelog
+
+All notable changes to Nife are documented in this file. Each published
+release uses the matching section below as its GitHub release changelog,
+extracted by `packaging/release_notes.py`.
+
+## [Unreleased]
+
+### Added
+
+- Structs M3.3: payload enums with positional payload fields and deterministic
+  tag/payload layout, immutable by-value binding patterns, and `match`
+  expressions returning scalars, `str`, structs, or payload enums.
+- Diagnostics `E0426`–`E0434` for payload declarations and layout, payload
+  construction and pattern shape, binding rules, match-expression result and
+  arm-body restrictions, and deferred match guards; `E0425` is retired.
+- Internal System V `MEMORY` and Windows by-reference/sret lowering for payload
+  enums and structs containing them; payload enums remain rejected at the C ABI
+  boundary.
+- `Arena` library: fixed-capacity checkpoint allocations over one owned buffer
+  slab (`Create`, `Alloc`, `AllocZeroed`, `Mark`, `ResetTo`, `Reset`, `Used`,
+  `Capacity`). It is an ergonomics library, not a measured performance win.
+- Language roadmap plans for the memory model, generics, an optimizing IR, and
+  the best-language scoreboard, plus baseline memory benchmarks (`mem_moves`,
+  `mem_view_copy`, `mem_slice_copy`, and the paired frame baseline/arena
+  fixtures).
+
+### Performance
+
+- Pass 73: loop-invariant vector constants are hoisted into spare XMM
+  registers, vector block counts are precomputed in 64-bit GPRs, fused
+  power-of-two div/mod accumulation is shortened, and simple scalar guard
+  functions return before the prologue on their fast path.
+- Full-suite runtime 383.823 -> 378.357 ms (-1.42%) against the pre-pass-73
+  baseline with identical outputs and artifact hashes: `cond` -13.0%, `divpow`
+  -12.1%, `fib` -24.0%, `loop` -4.0%.
+- The Rust `bytescopy` oracle now keeps all 30 copy/move rounds with per-round
+  `black_box`; the head-to-head result is Nife faster on runtime geomean
+  (Rust/Nife 1.05x) with 7 Nife wins, 4 Rust wins, and 4 ties.
+
+### Fixed
+
+- Removed the transitional `Pattern` expression adapter; codegen and tests
+  consume `Pattern` fields directly.
+
+### Tests
+
+- Added payload-enum, binding-pattern, and match-expression coverage across
+  Linux and Windows/Wine: new unit target `payload_enum_unit`, positive cases,
+  an application with bounds checks, and 52 new negative fixtures plus
+  repurposed `enum_unsupported.nife`/`match_payload_pattern.nife`.
+- Full `tests/run_tests.py --require-windows` 528 passed; applications and
+  `struct_abi.py` passed on Linux and Windows/Wine; CTest now has 16 default
+  targets (9 C++ unit, 7 Python-driven) plus optional OpenGL/Vulkan tests.
+
+### Notes
+
+- Windows runtime testing is verified through Wine; native Windows hardware
+  execution is still unverified.
+- AUR publication remains on hold until credentials are configured.
+
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- Value-struct M2a internal by-value parameters and returns with platform
+  aggregate ABI (System V and Windows), plus nested and `str` fields.
+- Value-struct M2b numeric-only structs across the C ABI: export by-value
+  signatures, native `extern` by-value/pointer calls, and the C interop test
+  harness (`tests/struct_abi.py`).
+- Struct methods and `this` (M3.1): read-only and `mut` receivers, implicit
+  fields, nested-field lvalues, visibility, recursion, and methods excluded
+  from exports and entry points.
+- C-like enums and statement `match` (M3.2): nominal 4-byte discriminants,
+  explicit/automatic values, enum equality/ternary/fields/methods,
+  exhaustive multi-pattern `match` with optional `else`, arm scopes/drops,
+  `alwaysReturns`, and enum C ABI rejection.
+- Rust-gap phases 1-2: exact constant propagation, bounds/alias proofs and
+  reseeding, fused div/mod and quotient cache, `test` mask compares, SSE2
+  loop and byte-buffer vectorization, direct register updates, and 4x16-byte
+  SSE2 buffer copy/move unrolling.
+
+### Performance
+
+- Pass 70-72 runtime work: 64-bit magic division, pure RHS scratch lowering,
+  non-loop callee-saved register placement, direct register parameter setup,
+  and `Sort` radix cleanup.
+- Full-suite runtime 400.835 -> 387.077 ms (-3.43%) across the pass 71-72
+  batch; `magicdiv64` -50.5%, `i64fmt` -26.3%, `sort` -16.4%,
+  `resize` -13.6%, `wav` -10.9%, `collections` -10.2%.
+
+### Fixed
+
+- Revalidated bounds proofs after index evaluation so side-effecting index
+  calls cannot reuse stale buffer-length facts.
+- Unified enum/struct/function/builtin lookup, cross-kind ambiguity handling,
+  private-type visibility, and enum test failure codes.
+- Hardened the shared-library export table and `Main`-named method regressions.
+
+### Tests
+
+- CTest expanded to 15 targets with new `method_unit` and `enum_match_unit`
+  targets; full non-GPU CTest 15/15 and `run_tests.py` Linux + Windows/Wine
+  coverage.
+- Windows installer expanded to a 7-release catalog (0.8.0 latest plus
+  granular 0.7.0/0.6.2/0.6.1/0.6.0 and bundles for 0.5.0/0.4.0).
+
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- Value structs M1: declarations, aligned layout, positional construction,
+  field access, local value copies/nesting, and `in`/`ref` parameters.
+- Struct documentation and constructor/function lookup fix.
+
+### Performance
+
+- Pass 69: iterative rel32-to-rel8 branch relaxation with dead jump removal
+  and fixup compaction, shrinking generated binaries by ~8.4% at equal
+  outputs.
+- Linux `nifec` packages statically link the C++ runtime on GCC/Clang builds.
+
+### Tests
+
+- CTest expanded to 11 targets; Windows installer expanded to a 6-release
+  catalog including granular 0.6.2.
+
+## [0.6.2] - 2026-12-19
+
+### Added
+
+- Two-slot medium/large buffer allocator cache, unsafe-gated
+  `Buffer.NewUninitialized`, and a fifth loop register (R15).
+- Head-to-head Nife vs Rust benchmark harness (`tests/rust_parity.py`) with
+  15 equivalent fixtures.
+- Native SSE2 JSON string scanning, SWAR JSON number/key scans, and exact
+  string-literal length/byte folding.
+- Hardware float math (`F64.Sqrt`/`F64.Abs`), negative float literal folding,
+  and exact power-of-two float division lowering.
+- Hardware `bswap` for `U32`/`U64` and inlined `Endian` bounds checks.
+- CSV pair-loop single-word reads and a Win64 RDI/RSI preservation fix.
+
+### Performance
+
+- Passes 63-68: canonical loop-induction and relative buffer-length bounds
+  proofs, native whitespace trim scans, JSON scanners, hardware math,
+  `Endian` bswap, and CSV single-load pair scanning.
+- Hardware math and string folding delivered `strlen` -86.5%, `floatmath`
+  -84.0%, `floatops` -24.9%, and `endian` -40.2% against their pass baselines.
+
+### Fixed
+
+- Bounds proof epoch revalidation after side-effecting index expressions.
+- Plus-guard offset overflow budgeting in loop bounds proofs.
+- Preserved Win64 RDI/RSI in the CSV pair scanner.
+
+### Tests
+
+- CTest expanded to 10 targets with Rust parity, loop-bound, JSON scan, float,
+  and CSV oracle coverage; full run Linux + Windows/Wine and libraries pass.
+
+## [0.6.1] - 2026-12-19
+
+### Added
+
+- Native CSV count/field scanners, native SSE2 whitespace trim scanning, and
+  compact JSON delimiter fast paths.
+- SIB indexed buffer addressing, multiply-by-constant strength reduction, and
+  compile-time bounds-check elision for provable loops/constants.
+- Two-digit decimal formatting and lean stdout write fast paths for console
+  output.
+- Native codec helpers and Path/trim/example optimizations, including
+  zero-copy `Str.Find`/`Buffer.Find`.
+
+### Fixed
+
+- Negative literal folding and column-width boundary handling in new codecs.
+
+### Tests
+
+- Pass 59-62 focused and full suites passed Linux + Windows/Wine; 10/10 CTest
+  and libraries both targets.
+
+## [0.6.0] - 2026-12-19
+
+### Added
+
+- Library catalog with `using` imports and granular Windows package
+  components for every module.
+- Small-buffer free-list allocator, shared-library cache spinlock, and
+  zeroed `Buffer.New` reuse.
+- Register allocation for up to five hot loop locals and bounded pure-function
+  inlining.
+- SSE2 string length, equality, case-fold compare, first-byte scanning, and
+  buffer compare/copy/move paths.
+- Native statistics MinMax/Mean/compensated Variance, JSON whitespace helpers,
+  reverse string scans, zero-copy Path helpers, and constant-time civil-date
+  conversions.
+- Vulkan 3D renderer, engine plugins, software drawing/audio/image/JSON/codec
+  libraries, and package index submissions.
+
+### Performance
+
+- Passes 40-52 focused on collection header/loop cleanup, graphics spans,
+  codec/JSON/UTF-8/audio/CSV hot paths, 64-bit magic division, word buffer
+  operations, SSE2 bulk helpers, and buffer reuse; all outputs verified on
+  Linux and Windows/Wine.
+
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- Initial public Nife release: C++20 compiler emitting static x86-64 ELF64 and
+  Windows PE32+ binaries without LLVM, external linker, or separate runtime
+  for standalone programs.
+- Built-in console/file I/O, owned buffers, UTF-8 strings, C ABI shared
+  libraries and native `extern` calls, library documentation, examples, and
+  engine host.
+- Linux, Nix, Arch, Debian, AppImage, RPM, portable Windows, and Windows
+  installer packaging, plus Homebrew/package index notes.
+
+### Notes
+
+- Windows runtime checks are performed under Wine in CI/local tests; AUR
+  publication is on hold.
+
+[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/DauphinDM/nife/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/DauphinDM/nife/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/DauphinDM/nife/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/DauphinDM/nife/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/DauphinDM/nife/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/DauphinDM/nife/releases/tag/v0.5.0
