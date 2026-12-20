@@ -63,7 +63,7 @@ Pass 72 parity summary: Nife 5 wins, Rust 5, tie 5; geomean Rust/Nife compile 73
 
 - Buffer/ownership ergonomics without lifetime annotation friction; safe defaults with explicit `unsafe` escape hatches.
 - Fast compiles, small binaries, clear diagnostics.
-- Each accepted milestone: full CTest, Linux/Nix/Windows packaging smoke tests, updated README/lib/tests/src docs, commit/push both `feature/library-catalog` and `main`, periodic release tags without moving old tags; AUR publish remains on hold.
+- Each accepted milestone: full CTest, Linux/Nix/Windows packaging smoke tests, updated README/lib/tests/src docs, merge verified changes into long-lived `development` and push `development` only (short-lived local `dev/<topic>` branches from `development`, since Git disallows `development/<topic>`; delete merged temporary branches); release tags are created only from `main` after verified, clean, frozen `development` is promoted by fast-forward, without moving old tags; AUR publish remains on hold.
 
 ## Acceptance evidence
 
