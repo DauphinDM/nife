@@ -14,7 +14,8 @@ The following historical milestone labels are not package versions:
 ## Language and performance roadmaps
 
 - [Language completeness](language-completeness.md) tracks removal of temporary language, platform, library and tooling limits.
-- [Structs M1](structs-m1.md) records the value-struct milestone (layout, construction, fields, copies/nesting, `in`/`ref` parameters) and M2+ phases.
+- [Structs M1](structs-m1.md) records the first value-struct milestone (layout, construction, fields, copies/nesting, `in`/`ref` parameters).
+- [Structs M2](structs-m2.md) records M2a internal by-value params/returns and aggregate ABI (landed) and M2b numeric-only C ABI exports/extern interop (pending).
 - [Rust parity](rust-parity.md) and [Rust gap](rust-gap.md) track the head-to-head `rustc -O` harness and phased codegen work to close the runtime gap.
 - [Nife.WebFrame](webframe.md) covers the OS-WebView desktop app framework.
 

@@ -6,7 +6,7 @@ Performance ambition: be measurably **better than Rust** — faster runtime on h
 
 ## Current known limits to remove
 
-- Language: value structs M1 landed (layout/construction/fields/copies/nesting/`in`+`ref`); missing by-value struct ABI, enums/unions, generics/monomorphized containers, interfaces/traits/impls, limited namespaces/modules, pattern matching, limited error handling, closures/delegates, first-class arrays/slices beyond buffers, user-defined operators/conversions.
+- Language: value structs M2a landed (M1 layout/construction/fields/copies/nesting/`in`+`ref`; M2a internal by-value params/returns with nested/`str` fields, recursion, copy isolation, and System V/Windows aggregate ABI); missing M2b numeric-only struct exports/extern C interop, methods/`this`, owned fields, arrays/slices beyond buffers, enums/unions, generics/monomorphized containers, interfaces/traits/impls, limited namespaces/modules, pattern matching, limited error handling, closures/delegates, user-defined operators/conversions.
 - Compiler/tooling: no debug symbols/stack traces, no LSP/formatter/linter, limited diagnostics, JSON nesting cap 64 and any other artificial caps must be justified or raised/removed.
 - Platform: native Windows runtime and Unity engine integration verified only via Wine/limited checks; no native Linux desktop widget toolkit; OS/network/threading APIs only via extern/small wrappers.
 - Libraries: missing broad GUI/widget toolkit, networking, HTTP, SQLite/databases, compression, archives, TLS/crypto beyond checksums/encodings, XML/YAML/TOML, regex, logging, CLI/UI helpers.
@@ -15,7 +15,7 @@ Performance ambition: be measurably **better than Rust** — faster runtime on h
 ## Execution phases
 
 1. Finish current verified performance batch, commit/push, and release next version.
-2. Core language type system: structs, enums, tuples/value aggregates; generics with monomorphization and type inference; interfaces/traits/impl dispatch; tests and ABI/layout rules.
+2. Core language type system: finish structs M2b (numeric-only C ABI exports/extern interop); then enums, tuples/value aggregates, generics with monomorphization and type inference, interfaces/traits/impl dispatch; tests and ABI/layout rules.
 3. Language expressiveness/safety: pattern matching, option/result-style errors, closures/delegates, destructors/RAII where compatible with buffer ownership, compile-time constants/generics, module visibility; remove arbitrary caps.
 4. Platform/runtime: native Windows CI/runtime verification, Unity/NifeEngine host verification, GUI widget toolkit on SDL2/OpenGL/Vulkan, OS/network/threading/filesystem APIs, debug info/stack traces.
 5. Libraries/tooling: networking/HTTP/TLS, compression/archives, databases, regex/XML/YAML/TOML, package manager, formatter/linter/LSP, docs and app scaffolding.

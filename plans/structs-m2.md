@@ -221,6 +221,21 @@ Review the full M2 diff for ABI correctness, atomic rollback, hidden sret/regist
 
 Run the commands below on the integrated tree, require both targets with Wine, and report exact outcomes and skipped-tool conditions. Do not modify source files.
 
+## Results
+
+### M2a (landed)
+
+- `997d5d8` (A1, frontend): allow internal by-value struct parameters/returns; multi-cell parameter slots; by-value parameters immutable; export/extern restrictions retained.
+- `fa4b719` (A2, codegen/ABI): new header-only `src/codegen/abi.h` implementing System V AMD64 and Windows x64 aggregate classification/placement; staged aggregate call/return lowering; hidden sret; Windows direct 1/2/4/8-byte versus by-reference temporaries; independent System V GPR/XMM counters with atomic rollback; exact-width 1..8-byte copies/zeroing; 16-bit `mov` load/store encoders; frame probes and outgoing accounting; inliner/loop/proof exclusions preserved.
+- `9239730` (A3, tests): new `struct_abi_unit` CTest target from `tests/unit/struct_abi_tests.cpp`; five positive `structs_by_value*` cases plus `struct_values_app` bounds modes; cross-file by-value app; six new compile-fail negatives; `struct_param_by_value.nife` removed and `struct_return_by_value.nife` repurposed as `struct_by_value_param_mutate.nife`. Struct coverage: 9 positive struct cases, 37 struct compile-fail cases; `run_tests.py` struct filter 106 passed; full `run_tests.py` 262 passed.
+- Scope: internal by-value parameters/returns including nested structs, `str` field pointer-copy semantics, recursion, ownership, evaluation order, and exact-width ABI placement. Not included: methods/`this`, arrays, owned fields, equality/ternary/casts, rvalue member access, and M2b numeric-only exports/extern C interop (still rejected).
+- `3d0409a` (review fixes): SysV register exhaustion clamp and `sysVCanFitInRegisters` remaining-counter check so scalar GPR/XMM spills do not block aggregates of the other class; classifier cycle detection via active path replaces depth-64 cutoff; added over-exhausted oracle, deep 72-level nesting, cycle fallback, and post-spill aggregate integration tests. Also fixed pass70 short-circuit condition FlowState leak with regressions.
+- Verification: unit layout/ABI 2/2; struct filter 106 passed Linux+Wine; full `run_tests.py` 262 passed Linux + Windows/Wine; applications Linux + Wine; full integrated CTest 12/12 passed after review fixes.
+
+### M2b (pending)
+
+Wave 2 (numeric-only C ABI allowlist, aggregate interop lowering audit, C/Wine harness, and `struct_interop`) is not implemented; struct export and native `extern` signatures remain rejected.
+
 ## Test matrix
 
 ### Unit layout/ABI oracle (`struct_abi_unit`, `tests/unit/struct_abi_tests.cpp`)
