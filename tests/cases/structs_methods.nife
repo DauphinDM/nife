@@ -158,6 +158,8 @@ private void ShiftViaRef(ref Point p, i32 d) { p.Shift(d); }
 
 public struct PairBox { public Point P; public i32 Tag; }
 
+public struct EntryName { public i32 Value; public i32 Main() => Value * 2; }
+
 public i32 Main() {
     Point p = Point(3, 4);
     if (p.Sum() != 7) { return 1; }
@@ -260,5 +262,7 @@ public i32 Main() {
     if (box.P.X != 5 || box.P.Y != 6 || box.Tag != 50) { return 47; }
     if (box.P.Sum() != 11) { return 48; }
     if (p.Sum() != 7) { return 49; }
+    EntryName named = EntryName(21);
+    if (named.Main() != 42) { return 50; }
     return 42;
 }

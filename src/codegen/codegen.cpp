@@ -715,6 +715,7 @@ private:
                 return true;
             case Expr::Kind::Assign:
             case Expr::Kind::Call:
+            case Expr::Kind::MethodCall:
             case Expr::Kind::Index:
                 return true;
         }
@@ -2946,7 +2947,8 @@ private:
 
     bool emitInlineCall(const Expr& call) {
         const auto& fn = *program_.functions.at(static_cast<std::size_t>(call.symbol));
-        if (fn.isExternal() || fn.isUnsafe || fn.isExport || fn.returnType == Type::Buffer ||
+        if (fn.isExternal() || fn.isUnsafe || fn.isExport || fn.isMethod ||
+            fn.returnType == Type::Buffer ||
             fn.returnType == Type::Void || fn.returnType.isAggregate() ||
             !fn.body || fn.body->unsafeBlock || fn.body->stmts.size() != 1 ||
             fn.params.size() > 4 || fn.params.size() != call.args.size()) return false;
@@ -2992,6 +2994,8 @@ private:
                 break;
             case Expr::Kind::Index:
                 throw std::logic_error("unlowered index expression");
+            case Expr::Kind::MethodCall:
+                throw std::logic_error("unlowered method call expression");
             case Expr::Kind::Member:
                 if (e.type.isAggregate()) {
                     emitLvalueAddress(e, x64::Reg::RAX);
@@ -4976,8 +4980,8 @@ MachineModule Codegen::generate() {
     for (const auto& fn : program_.functions) {
         if (fn->isExternal()) continue;
         functions.emplace(fn->linkName(), fn.get());
-        if (fn->isExport) exportFns.push_back(fn.get());
-        if (fn->name == "Main" && fn->isPublic) mainFn = fn.get();
+        if (fn->isExport && !fn->isMethod) exportFns.push_back(fn.get());
+        if (fn->name == "Main" && fn->isPublic && !fn->isMethod) mainFn = fn.get();
     }
     if (shared_) {
         if (exportFns.empty()) {
