@@ -1,0 +1,6 @@
+{
+  "name": "{{NAME}}",
+  "entry": "index.html",
+  "width": 1280,
+  "height": 720
+}
