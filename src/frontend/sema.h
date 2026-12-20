@@ -110,6 +110,7 @@ private:
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc);
+    bool checkMethodGenericChain(const StructDef& owner, const std::string& methodName, SourceLoc loc);
     bool validateMethodClone(Function& clone, const StructDef& owner);
     bool checkGenericChain(const GenericIdentity& identity, SourceLoc loc);
     std::vector<GenericIdentity> extendChain(const GenericIdentity& identity) const;

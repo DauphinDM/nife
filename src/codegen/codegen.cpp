@@ -6422,7 +6422,9 @@ MachineModule Codegen::generate() {
         if (fn->isExternal()) continue;
         functions.emplace(fn->linkName(), fn.get());
         if (fn->isExport && !fn->isMethod) exportFns.push_back(fn.get());
-        if (fn->name == "Main" && fn->isPublic && !fn->isMethod) mainFn = fn.get();
+        if (fn->name == "Main" && fn->isPublic && !fn->isMethod && fn->templateOrigin < 0) {
+            mainFn = fn.get();
+        }
     }
     if (shared_) {
         if (exportFns.empty()) {

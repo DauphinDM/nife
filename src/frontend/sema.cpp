@@ -1030,21 +1030,12 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
     const std::string templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
     const std::string display = genericInstanceDisplayName(tmpl.name, args);
     const std::string argsKey = genericArgsKey(args, program_);
-    const auto activeIt = activeStructTemplates_.find(templateIndex);
-    if (activeIt != activeStructTemplates_.end()) {
-        if (activeIt->second != argsKey) {
-            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
-                                          "' with different type arguments");
-        } else {
-            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
-                                          "' with type arguments '" + display + "'");
-        }
-        return -1;
-    }
     const std::string cacheKey = std::to_string(templateIndex) + "#" + argsKey;
     const auto cached = structInstances_.find(cacheKey);
     if (cached != structInstances_.end()) {
-        if (cached->second.state == InstanceState::Complete && cached->second.structId >= 0) {
+        if ((cached->second.state == InstanceState::Complete ||
+             cached->second.state == InstanceState::InProgress) &&
+            cached->second.structId >= 0) {
             return cached->second.structId;
         }
         if (cached->second.state == InstanceState::InProgress) {
@@ -1053,23 +1044,31 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         }
         return -1;
     }
-    StructInstance pending;
-    pending.state = InstanceState::InProgress;
-    pending.structId = -1;
-    structInstances_[cacheKey] = pending;
-    activeStructTemplates_[templateIndex] = argsKey;
+    const auto activeIt = activeStructTemplates_.find(templateIndex);
+    if (activeIt != activeStructTemplates_.end()) {
+        reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                      "' with different type arguments");
+        return -1;
+    }
 
     std::unordered_map<std::string, Type> bindings;
     for (std::size_t i = 0; i < tmpl.typeParams.size(); ++i) {
         bindings[tmpl.typeParams[i].name] = args[i];
     }
     auto clone = cloneStructTemplateForInstance(tmpl, bindings, templateIndex, args);
+    const int id = static_cast<int>(program_.structs.size());
+    clone->id = id;
+    StructDef* clonePtr = clone.get();
+    program_.structs.push_back(std::move(clone));
+    ensureLayoutStates();
+    structInstances_[cacheKey] = StructInstance{InstanceState::InProgress, id};
+    activeStructTemplates_[templateIndex] = argsKey;
 
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
     bool fieldsOk = true;
-    for (auto& field : clone->fields) {
-        field.type = resolveType(field.type, clone->namespaceName, clone->usings, field.loc);
+    for (auto& field : clonePtr->fields) {
+        field.type = resolveType(field.type, clonePtr->namespaceName, clonePtr->usings, field.loc);
         if (field.type == Type::Error) {
             fieldsOk = false;
             continue;
@@ -1093,10 +1092,6 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         activeStructTemplates_.erase(templateIndex);
         return -1;
     }
-    const int id = static_cast<int>(program_.structs.size());
-    clone->id = id;
-    program_.structs.push_back(std::move(clone));
-    ensureLayoutStates();
     {
         const auto it = structInstances_.find(cacheKey);
         if (it != structInstances_.end()) {
@@ -1104,7 +1099,8 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
             it->second.state = InstanceState::Complete;
         }
     }
-    if (!deferGenericLayout_) {
+    activeStructTemplates_.erase(templateIndex);
+    if (!deferGenericLayout_ && activeStructTemplates_.empty()) {
         const std::string saved = instantiationContext_;
         instantiationContext_ = saved.empty() ? display : saved + " -> " + display;
         const bool ok = computeStructLayout(*program_.structs[static_cast<std::size_t>(id)]);
@@ -1112,11 +1108,9 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         if (!ok) {
             const auto it = structInstances_.find(cacheKey);
             if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
-            activeStructTemplates_.erase(templateIndex);
             return -1;
         }
     }
-    activeStructTemplates_.erase(templateIndex);
     return id;
 }
 
@@ -1182,6 +1176,24 @@ bool Sema::validateMethodClone(Function& clone, const StructDef& owner) {
         return false;
     }
     return true;
+}
+
+bool Sema::checkMethodGenericChain(const StructDef& owner, const std::string& methodName,
+                                   SourceLoc loc) {
+    if (owner.templateOrigin < 0 ||
+        static_cast<std::size_t>(owner.templateOrigin) >= program_.structTemplates.size()) {
+        return true;
+    }
+    const StructDef& ownerTmpl =
+        *program_.structTemplates[static_cast<std::size_t>(owner.templateOrigin)];
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::Method;
+    identity.templateIndex = owner.templateOrigin;
+    identity.methodName = methodName;
+    identity.argsKey = genericArgsKey(owner.typeArgs, program_);
+    identity.display =
+        genericInstanceDisplayName(ownerTmpl.name, owner.typeArgs) + "." + methodName;
+    return checkGenericChain(identity, loc);
 }
 
 int Sema::instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc) {
@@ -1387,15 +1399,31 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
     bool sawOther = false;
     const auto visibleStruct = [&](const std::string& key) {
         const auto it = structs_.find(key);
-        if (it == structs_.end()) return false;
-        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
-        return def.isPublic || def.namespaceName == namespaceName;
+        if (it != structs_.end()) {
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
+            return def.isPublic || def.namespaceName == namespaceName;
+        }
+        const auto tmpl = structTemplateIndices_.find(key);
+        if (tmpl != structTemplateIndices_.end()) {
+            const StructDef& def =
+                *program_.structTemplates[static_cast<std::size_t>(tmpl->second)];
+            return def.isPublic || def.namespaceName == namespaceName;
+        }
+        return false;
     };
     const auto visibleFunction = [&](const std::string& key) {
         const auto it = functions_.find(key);
-        if (it == functions_.end()) return isBuiltin(key);
-        const Function& fn = *program_.functions[static_cast<std::size_t>(it->second)];
-        return fn.isPublic || fn.namespaceName == namespaceName;
+        if (it != functions_.end()) {
+            const Function& fn = *program_.functions[static_cast<std::size_t>(it->second)];
+            return fn.isPublic || fn.namespaceName == namespaceName;
+        }
+        const auto tmpl = functionTemplateIndices_.find(key);
+        if (tmpl != functionTemplateIndices_.end()) {
+            const Function& fn =
+                *program_.functionTemplates[static_cast<std::size_t>(tmpl->second)];
+            return fn.isPublic || fn.namespaceName == namespaceName;
+        }
+        return isBuiltin(key);
     };
     const auto hasVisibleCandidate = [&](const std::string& key) {
         const auto eit = enums_.find(key);
@@ -2372,6 +2400,10 @@ Type Sema::checkMethodCall(Expr& e) {
     int methodIndex = -1;
     const auto methodIt = methods_.find(methodKey(def.id, e.name));
     if (methodIt != methods_.end()) {
+        if (def.templateOrigin >= 0 &&
+            !checkMethodGenericChain(def, e.name, e.loc)) {
+            return finishWithError();
+        }
         methodIndex = methodIt->second;
     } else if (def.templateOrigin >= 0) {
         const auto tmplMethod =
