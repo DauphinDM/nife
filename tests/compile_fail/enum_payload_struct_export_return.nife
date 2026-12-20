@@ -1,0 +1,6 @@
+// expect-error: E0391
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+public struct Box { public Result R; public i32 N; }
+export public Box Get() => Box(Result.None, 1);
+public i32 Main() { return 0; }

@@ -1,0 +1,474 @@
+// expect-exit: 42
+namespace TestsPayloadEnums;
+using std;
+
+// M3.2 payload-free enums keep their scalar values and operations.
+public enum Color { Red, Green, Blue }
+public enum Code { Ok, Fail = -1, Skip = -10 }
+public enum Seq { Base = 5, Next, Reset = -2, AfterReset }
+
+// Payload variants with numeric, bool, str, unit, and nested aggregate fields.
+public enum Result { Ok(i32, str), Err(i32), None }
+public enum Flags { Single(f32), Pair(i64, bool), Empty }
+public enum Phase { Start(i32), Idle, Done, Running(str, i32) }
+public enum Disc {
+    First(i32) = 5,
+    Second(bool) = -2,
+    Third(str),
+    Fourth,
+    Fifth(u32) = 100,
+    Sixth
+}
+public enum Inner { One(i32), None }
+public enum Wrap { P(Point), R(Result), I(Inner), U }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+    public mut void Shift(i32 d) { X = X + d; Y = Y + d; }
+}
+
+public struct Holder {
+    public i32 X;
+    public i32 Base;
+    public i32 Read(Result r) {
+        match (r) {
+            Result.Ok(X, s) => { return X + Str.Length(s) + Base; }
+            Result.Err(X) => { return X + Base; }
+            Result.None => { return Base; }
+        }
+    }
+    public i32 ReadField() => X;
+}
+
+private i32 Score(Result r) {
+    match (r) {
+        Result.Ok(n, s) => return n + Str.Length(s);
+        Result.Err(e) => return e - 100;
+        Result.None => return -1;
+    }
+}
+
+private i32 FlagScore(Flags f) {
+    match (f) {
+        Flags.Single(x) => return x == 1.5 ? 1 : 0;
+        Flags.Pair(n, b) => return (n as i32) + (b ? 100 : 0);
+        Flags.Empty => return -1;
+    }
+}
+
+private i32 PhaseScore(Phase p) {
+    match (p) {
+        Phase.Start(n) => return n + 1;
+        Phase.Idle, Phase.Done => return 20;
+        Phase.Running(s, n) => return Str.Length(s) + n;
+    }
+}
+
+private i32 DiscScore(Disc d) {
+    match (d) {
+        Disc.First(a) => return a + 1;
+        Disc.Second(b) => return b ? 20 : 21;
+        Disc.Third(s) => return Str.Length(s) + 30;
+        Disc.Fourth => return 40;
+        Disc.Fifth(u) => return (u as i32) + 50;
+        Disc.Sixth => return 60;
+    }
+}
+
+private i32 WrapScore(Wrap w) {
+    match (w) {
+        Wrap.P(p) => return p.Sum() + 1;
+        Wrap.R(r) => {
+            i32 value = match (r) {
+                Result.Ok(a, s) => a + Str.Length(s),
+                Result.Err(e) => e,
+                Result.None => -10,
+            };
+            return value + 100;
+        }
+        Wrap.I(i) => {
+            i32 value = match (i) {
+                Inner.One(n) => n,
+                Inner.None => -1,
+            };
+            return value + 200;
+        }
+        Wrap.U => return 300;
+    }
+}
+
+private i32 ShadowAndCopy() {
+    mut i32 x = 100;
+    mut i32 touched = 0;
+    Result r = Result.Ok(7, "abcd");
+    match (r) {
+        Result.Ok(x, s) => {
+            mut i32 inner = 0;
+            {
+                inner = x + Str.Length(s);
+                touched = inner;
+            }
+        }
+        Result.Err(e) => { touched = e; }
+        Result.None => { touched = 0; }
+    }
+    if (x != 100) { return -1; }
+    if (touched != 11) { return -2; }
+    return x + touched;
+}
+
+private i32 ShadowParam(i32 x, Result r) {
+    match (r) {
+        Result.Ok(x, s) => { return x + Str.Length(s) + 1000; }
+        Result.Err(x) => { return x + 2000; }
+        Result.None => { return x + 3000; }
+    }
+    return x;
+}
+
+private i32 CopyAggregate() {
+    mut Point p = Point(3, 4);
+    Wrap w = Wrap.P(p);
+    p.Shift(5);
+    mut i32 result = 0;
+    match (w) {
+        Wrap.P(q) => { result = q.Sum(); }
+        Wrap.R(r) => { result = Score(r); }
+        Wrap.I(i) => { result = 99; }
+        Wrap.U => { result = 98; }
+    }
+    p.Shift(1);
+    if (p.Sum() != 19) { return -1; }
+    return result;
+}
+
+private i32 UnitVariants() {
+    Result a = Result.None;
+    Wrap b = Wrap.U;
+    Flags c = Flags.Empty;
+    Inner d = Inner.None;
+    mut i32 total = Score(a) + 10;
+    total = total + match (b) {
+        Wrap.P(p) => p.Sum(),
+        Wrap.R(r) => Score(r),
+        Wrap.I(i) => 5,
+        Wrap.U => 20,
+    };
+    total = total + match (c) {
+        Flags.Single(x) => 1,
+        Flags.Pair(n, f) => 2,
+        Flags.Empty => 30,
+    };
+    total = total + match (d) {
+        Inner.One(n) => n,
+        Inner.None => 40,
+    };
+    return total;
+}
+
+private i32 UnitOnlyPatterns(Color c, Phase p) {
+    mut i32 total = 0;
+    match (c) {
+        Color.Red => { total = total + 1; }
+        Color.Green, Color.Blue => { total = total + 2; }
+    }
+    match (p) {
+        Phase.Start(n) => { total = total + n; }
+        Phase.Idle, Phase.Done => { total = total + 10; }
+        Phase.Running(s, n) => { total = total + Str.Length(s) + n; }
+    }
+    match (c) {
+        Color.Red => { total = total + 100; }
+        else => { total = total + 200; }
+    }
+    return total;
+}
+
+private i32 ArmDrops(i32 which) {
+    mut u64 ptr = 0;
+    mut i32 value = 0;
+    mut Result r = Result.None;
+    if (which == 0) { r = Result.Ok(1, "a"); }
+    if (which == 1) { r = Result.Err(2); }
+    match (r) {
+        Result.Ok(a, s) => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 9;
+            ptr = Buffer.Pointer(in temp);
+            value = a + Str.Length(s);
+        }
+        Result.Err(e) => {
+            mut buffer temp = Buffer.New(64);
+            temp[1] = 8;
+            ptr = Buffer.Pointer(in temp);
+            value = e * 10;
+        }
+        Result.None => {
+            mut buffer temp = Buffer.New(64);
+            temp[2] = 7;
+            ptr = Buffer.Pointer(in temp);
+            value = 3;
+        }
+    }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != ptr) { return -1; }
+    if (reused[0] != 0 || reused[1] != 0 || reused[2] != 0) { return -2; }
+    return value;
+}
+
+private i32 ArmFlow(Result r) {
+    mut i32 x = 5;
+    match (r) {
+        Result.Ok(a, s) => {
+            x = a;
+            return x + Str.Length(s);
+        }
+        Result.Err(e) => { x = x + e; }
+        Result.None => { x = 0; }
+    }
+    return x;
+}
+
+private i32 LoopFlow(i32 n) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    mut u64 lastPtr = 0;
+    while (i < n) {
+        i = i + 1;
+        mut Result r = Result.None;
+        if (i == 2) { r = Result.Ok(10, "ab"); }
+        if (i == 4) { r = Result.Err(5); }
+        match (r) {
+            Result.Ok(a, s) => {
+                mut buffer local = Buffer.New(32);
+                local[0] = 1;
+                lastPtr = Buffer.Pointer(in local);
+                sum = sum + a + Str.Length(s) + local[0];
+                continue;
+            }
+            Result.Err(e) => {
+                mut buffer local = Buffer.New(32);
+                local[0] = 2;
+                lastPtr = Buffer.Pointer(in local);
+                sum = sum + e + local[0];
+                break;
+            }
+            Result.None => {
+                sum = sum + 1;
+            }
+        }
+    }
+    mut buffer reused = Buffer.New(32);
+    if (Buffer.Pointer(in reused) != lastPtr || reused[0] != 0) { return -1; }
+    return sum + i * 100;
+}
+
+private i32 Trace(ref i32 c, i32 v) {
+    c = c * 10 + v;
+    return v;
+}
+
+private str TraceStr(ref i32 c, str s) {
+    c = c * 10 + Str.Length(s);
+    return s;
+}
+
+private i32 EvalOrder() {
+    mut i32 c = 0;
+    Result r = Result.Ok(Trace(ref c, 3), TraceStr(ref c, "abcd"));
+    if (c != 34) { return -1; }
+    if (Score(r) != 7) { return -2; }
+    Wrap w = Wrap.R(Result.Ok(Trace(ref c, 1), TraceStr(ref c, "xy")));
+    // c = 34 -> 341 -> 3412
+    if (c != 3412) { return -3; }
+    if (WrapScore(w) != 103) { return -4; }
+    Point p = Point(Trace(ref c, 4), Trace(ref c, 5));
+    // c = 3412 -> 34124 -> 341245
+    if (c != 341245 || p.Sum() != 9) { return -5; }
+    Result unit = Result.None;
+    if (c != 341245) { return -6; }
+    return Score(unit) + 100;
+}
+
+private Result Observe(ref i32 c, i32 which) {
+    c = c + 1;
+    if (which == 0) { return Result.Ok(7, "abc"); }
+    if (which == 1) { return Result.Err(4); }
+    return Result.None;
+}
+
+private i32 Tick(ref i32 c, i32 v) {
+    c = c + 1;
+    return v;
+}
+
+private i32 SingleScrutinee() {
+    mut i32 c = 0;
+    i32 v = match (Observe(ref c, 0)) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    if (c != 1) { return -1; }
+    if (v != 10) { return -2; }
+    mut i32 total = v + Tick(ref c, 5);
+    if (c != 2) { return -3; }
+    if (total != 15) { return -4; }
+    match (Observe(ref c, 1)) {
+        Result.Ok(a, s) => { total = total + a; }
+        Result.Err(e) => { total = total + e; }
+        Result.None => { total = 0; }
+    }
+    if (c != 3) { return -5; }
+    if (total != 19) { return -6; }
+    return total * 10;
+}
+
+private i32 MatchExpressions() {
+    mut i32 c = 0;
+    Result r = Result.Ok(4, "zzz");
+    i32 n = match (r) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => -1,
+    };
+    if (n != 7) { return -1; }
+    str t = match (r) {
+        Result.Ok(a, s) => s,
+        Result.Err(e) => "err",
+        Result.None => "none",
+    };
+    if (t != "zzz") { return -2; }
+    Point p = match (r) {
+        Result.Ok(a, s) => Point(a, Str.Length(s)),
+        Result.Err(e) => Point(e, 0),
+        Result.None => Point(-1, -1),
+    };
+    if (p.Sum() != 7) { return -3; }
+    Result q = match (r) {
+        Result.Ok(a, s) => Result.Err(a + 1),
+        Result.Err(e) => Result.Ok(e, "err"),
+        Result.None => Result.None,
+    };
+    if (Score(q) != 5 - 100) { return -4; }
+    Wrap w = match (r) {
+        Result.Ok(a, s) => Wrap.P(Point(a, 2)),
+        Result.Err(e) => Wrap.U,
+        Result.None => Wrap.U,
+    };
+    if (WrapScore(w) != 7) { return -5; }
+
+    i32 nested = match (r) {
+        Result.Ok(a, s) => match (q) {
+            Result.Ok(x, y) => x + Str.Length(y),
+            Result.Err(e) => e,
+            Result.None => 0,
+        },
+        Result.Err(e) => match (r) {
+            Result.Ok(x, y) => x,
+            Result.Err(z) => z,
+            Result.None => 0,
+        },
+        Result.None => 0,
+    };
+    if (nested != 5) { return -6; }
+
+    i32 twice = match (match (r) {
+        Result.Ok(a, s) => Result.Ok(a + 1, s),
+        Result.Err(e) => Result.Err(e),
+        Result.None => Result.None,
+    }) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    if (twice != 8) { return -7; }
+
+    i32 armOnly = match (r) {
+        Result.Ok(a, s) => Tick(ref c, a + Str.Length(s)),
+        Result.Err(e) => Tick(ref c, e + 100),
+        Result.None => Tick(ref c, 200),
+    };
+    if (armOnly != 7 || c != 1) { return -8; }
+
+    i32 elseValue = match (Color.Green) {
+        Color.Red => 10,
+        else => 30,
+    };
+    if (elseValue != 30) { return -9; }
+
+    Result none = match (Color.Blue) {
+        Color.Red => Result.Ok(1, "r"),
+        Color.Green => Result.Ok(2, "g"),
+        Color.Blue => Result.None,
+    };
+    if (Score(none) != -1) { return -10; }
+    return n + Str.Length(t) + p.Sum() + 100;
+}
+
+private i32 PayloadFree() {
+    Color c = Color.Red;
+    Code k = Code.Fail;
+    Seq s = Seq.Next;
+    if (c == Color.Green || c != Color.Red) { return -1; }
+    if (Code.Fail == Code.Skip || Code.Fail == Code.Ok) { return -2; }
+    if (k != Code.Fail || k == Code.Skip) { return -3; }
+    Color t = c == Color.Red ? Color.Green : Color.Blue;
+    if (t != Color.Green) { return -4; }
+    if (Seq.Next != Seq.Next || s == Seq.Base) { return -5; }
+    if (Seq.Reset == Seq.AfterReset || Seq.AfterReset == Seq.Next) { return -6; }
+    return 7;
+}
+
+public i32 Main() {
+    if (PayloadFree() != 7) { return 1; }
+    if (Score(Result.Ok(5, "abcd")) != 9) { return 2; }
+    if (Score(Result.Err(123)) != 23) { return 3; }
+    if (Score(Result.None) != -1) { return 4; }
+    if (FlagScore(Flags.Single(1.5)) != 1) { return 5; }
+    if (FlagScore(Flags.Pair(12, true)) != 112) { return 6; }
+    if (FlagScore(Flags.Empty) != -1) { return 7; }
+    if (PhaseScore(Phase.Start(4)) != 5) { return 8; }
+    if (PhaseScore(Phase.Idle) != 20 || PhaseScore(Phase.Done) != 20) { return 9; }
+    if (PhaseScore(Phase.Running("abc", 2)) != 5) { return 10; }
+    if (DiscScore(Disc.First(8)) != 9) { return 11; }
+    if (DiscScore(Disc.Second(true)) != 20 || DiscScore(Disc.Second(false)) != 21) { return 12; }
+    if (DiscScore(Disc.Third("xy")) != 32) { return 13; }
+    if (DiscScore(Disc.Fourth) != 40) { return 14; }
+    if (DiscScore(Disc.Fifth(3)) != 53) { return 15; }
+    if (DiscScore(Disc.Sixth) != 60) { return 16; }
+
+    if (WrapScore(Wrap.P(Point(2, 3))) != 6) { return 17; }
+    if (WrapScore(Wrap.R(Result.Ok(4, "ab"))) != 106) { return 18; }
+    if (WrapScore(Wrap.I(Inner.One(9))) != 209) { return 19; }
+    if (WrapScore(Wrap.I(Inner.None)) != 199) { return 20; }
+    if (WrapScore(Wrap.U) != 300) { return 21; }
+
+    if (ShadowAndCopy() != 111) { return 22; }
+    if (ShadowParam(99, Result.Ok(3, "ab")) != 1005) { return 23; }
+    if (ShadowParam(99, Result.Err(9)) != 2009) { return 24; }
+    if (ShadowParam(99, Result.None) != 3099) { return 25; }
+    Holder h = Holder(7, 100);
+    if (h.Read(Result.Ok(3, "ab")) != 105) { return 26; }
+    if (h.Read(Result.Err(9)) != 109) { return 27; }
+    if (h.Read(Result.None) != 100) { return 28; }
+    if (h.ReadField() != 7) { return 29; }
+    if (CopyAggregate() != 7) { return 30; }
+    if (UnitVariants() != 99) { return 31; }
+    if (UnitOnlyPatterns(Color.Green, Phase.Idle) != 212) { return 32; }
+    if (UnitOnlyPatterns(Color.Red, Phase.Start(5)) != 106) { return 33; }
+    if (UnitOnlyPatterns(Color.Blue, Phase.Running("ab", 3)) != 207) { return 34; }
+    if (ArmDrops(0) != 2 || ArmDrops(1) != 20 || ArmDrops(2) != 3) { return 35; }
+    if (ArmFlow(Result.Ok(6, "xy")) != 8) { return 36; }
+    if (ArmFlow(Result.Err(4)) != 9) { return 37; }
+    if (ArmFlow(Result.None) != 0) { return 38; }
+    // i=1 None sum=1; i=2 Ok +10+2+1=13 -> 14 continue; i=3 None 15;
+    // i=4 Err +5+2=7 -> 22 break; result = 22 + 4*100 = 422.
+    if (LoopFlow(6) != 422) { return 39; }
+    if (EvalOrder() != 99) { return 40; }
+    if (SingleScrutinee() != 190) { return 41; }
+    if (MatchExpressions() != 117) { return 42; }
+    return 42;
+}

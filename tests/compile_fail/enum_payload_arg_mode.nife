@@ -1,0 +1,8 @@
+// expect-error: E0360
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+public i32 Main() {
+    i32 n = 3;
+    Result r = Result.Ok(in n, "a");
+    return n;
+}

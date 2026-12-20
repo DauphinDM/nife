@@ -1,0 +1,5 @@
+// expect-error: E0428
+namespace Bad;
+public struct S { public E e; }
+public enum E { A(S) }
+public i32 Main() { return 0; }

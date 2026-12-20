@@ -1,0 +1,356 @@
+using std;
+
+public enum Color { Red, Green, Blue }
+public enum Result { Ok(i32, str), Err(i32), None }
+public enum Action { Read(i32), Write(i32, i32), ReadLoop(i32), Idle, Done }
+public enum Small { A(bool), B(i32) }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+    public mut void Shift(i32 d) { X = X + d; Y = Y + d; }
+}
+
+public enum Wrap { P(Point), Empty }
+
+public struct Holder {
+    public Result R;
+    public Action A;
+    public i32 Base;
+
+    public i32 Score() {
+        return match (R) {
+            Result.Ok(n, s) => Base + n + Str.Length(s),
+            Result.Err(e) => Base + e,
+            Result.None => Base - 1,
+        };
+    }
+
+    public mut void Set(Result r) { R = r; }
+    public Result Get() => R;
+
+    public i32 ShadowBase(Result r) {
+        match (r) {
+            Result.Ok(Base, s) => { return Base + Str.Length(s) + 1000; }
+            Result.Err(Base) => { return Base + 2000; }
+            Result.None => { return Base; }
+        }
+    }
+
+    public Result Pick(in Result other, Result third) {
+        return match (R) {
+            Result.Ok(n, s) => Result.Ok(n + ScoreResult(other), s),
+            Result.Err(e) => Result.Err(e + ScoreResult(other)),
+            Result.None => third,
+        };
+    }
+
+    public i32 ReadVia(Action a, in buffer data) {
+        match (a) {
+            Action.Read(idx) => return Buffer.ReadByte(in data, idx);
+            Action.Write(idx, v) => return 0;
+            else => return 0;
+        }
+    }
+
+    public i32 ReadLoopVia(Action a, in buffer data) {
+        mut i32 total = 0;
+        mut i32 i = 0;
+        while (i < 2) {
+            match (a) {
+                Action.ReadLoop(idx) => {
+                    total = total + Buffer.ReadByte(in data, idx + i);
+                }
+                Action.Read(idx) => { total = total + Buffer.ReadByte(in data, idx); }
+                else => { total = total + 1; }
+            }
+            i = i + 1;
+        }
+        return total;
+    }
+}
+
+private i32 ScoreResult(Result r) {
+    match (r) {
+        Result.Ok(n, s) => return n + Str.Length(s);
+        Result.Err(e) => return e;
+        Result.None => return -1;
+    }
+}
+
+private i32 ScoreSmall(Small s) {
+    match (s) {
+        Small.A(b) => return b ? 1 : 0;
+        Small.B(n) => return n;
+    }
+}
+
+private i32 ScoreAction(Action a) {
+    match (a) {
+        Action.Read(idx) => return idx;
+        Action.Write(idx, v) => return idx + v;
+        Action.ReadLoop(idx) => return idx * 2;
+        Action.Idle, Action.Done => return 50;
+    }
+}
+
+private Result MakeResult(i32 which, i32 n, str s) {
+    if (which == 0) { return Result.Ok(n, s); }
+    if (which == 1) { return Result.Err(n); }
+    return Result.None;
+}
+
+private Result Observe(ref i32 c, i32 which) {
+    c = c + 1;
+    if (which == 0) { return Result.Ok(5, "abc"); }
+    if (which == 1) { return Result.Err(4); }
+    return Result.None;
+}
+
+private i32 Tick(ref i32 c, i32 v) {
+    c = c + 1;
+    return v;
+}
+
+private i32 ShadowCopy() {
+    mut i32 x = 50;
+    mut Point p = Point(3, 4);
+    Wrap w = Wrap.P(p);
+    p.Shift(5);
+    i32 value = match (Result.Ok(7, "abcd")) {
+        Result.Ok(x, s) => x + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => -1,
+    };
+    if (x != 50 || value != 11) { return -1; }
+    i32 sum = match (w) {
+        Wrap.P(q) => q.Sum(),
+        Wrap.Empty => 0,
+    };
+    if (p.Sum() != 17 || sum != 7) { return -2; }
+    return value + sum;
+}
+
+private i32 MatchExprKinds() {
+    mut i32 c = 0;
+    Result r = Result.Ok(4, "zz");
+    i32 n = match (r) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => -1,
+    };
+    str t = match (r) {
+        Result.Ok(a, s) => s,
+        Result.Err(e) => "err",
+        Result.None => "none",
+    };
+    Point p = match (r) {
+        Result.Ok(a, s) => Point(a, Str.Length(s)),
+        Result.Err(e) => Point(e, 0),
+        Result.None => Point(-1, -1),
+    };
+    Result q = match (r) {
+        Result.Ok(a, s) => Result.Err(a + 1),
+        Result.Err(e) => Result.Ok(e, "err"),
+        Result.None => Result.None,
+    };
+    i32 nested = match (q) {
+        Result.Ok(a, s) => match (r) {
+            Result.Ok(b, y) => a + b + Str.Length(y),
+            Result.Err(e) => e,
+            Result.None => 0,
+        },
+        Result.Err(e) => match (r) {
+            Result.Ok(b, y) => e + b + Str.Length(y),
+            Result.Err(z) => z,
+            Result.None => 0,
+        },
+        Result.None => 0,
+    };
+    i32 twice = match (match (r) {
+        Result.Ok(a, s) => Result.Ok(a + 1, s),
+        Result.Err(e) => Result.Err(e),
+        Result.None => Result.None,
+    }) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    i32 only = match (r) {
+        Result.Ok(a, s) => Tick(ref c, a + Str.Length(s)),
+        Result.Err(e) => Tick(ref c, e + 100),
+        Result.None => Tick(ref c, 200),
+    };
+    if (n != 6 || t != "zz" || p.Sum() != 6) { return -1; }
+    if (ScoreResult(q) != 5) { return -2; }
+    // q Err(5); nested matches Err(e) => e + b + len("zz") = 5+4+2=11.
+    if (nested != 11) { return -3; }
+    if (twice != 7 || only != 6 || c != 1) { return -4; }
+    return n + Str.Length(t) + p.Sum() + nested;
+}
+
+private i32 ArmDrops(i32 which) {
+    mut u64 ptr = 0;
+    mut i32 value = 0;
+    mut Result r = Result.None;
+    if (which == 0) { r = Result.Ok(1, "a"); }
+    if (which == 1) { r = Result.Err(2); }
+    match (r) {
+        Result.Ok(a, s) => {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = 9;
+            ptr = Buffer.Pointer(in temp);
+            value = a + Str.Length(s);
+        }
+        Result.Err(e) => {
+            mut buffer temp = Buffer.New(64);
+            temp[1] = 8;
+            ptr = Buffer.Pointer(in temp);
+            value = e * 10;
+        }
+        Result.None => {
+            mut buffer temp = Buffer.New(64);
+            temp[2] = 7;
+            ptr = Buffer.Pointer(in temp);
+            value = 3;
+        }
+    }
+    mut buffer reused = Buffer.New(64);
+    if (Buffer.Pointer(in reused) != ptr) { return -1; }
+    if (reused[0] != 0 || reused[1] != 0 || reused[2] != 0) { return -2; }
+    return value;
+}
+
+private i32 LoopPayload(i32 n) {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    while (i < n) {
+        i = i + 1;
+        mut Result r = Result.None;
+        if (i == 2) { r = Result.Ok(10, "ab"); }
+        if (i == 4) { r = Result.Err(5); }
+        match (r) {
+            Result.Ok(a, s) => {
+                sum = sum + a + Str.Length(s) + 1;
+                continue;
+            }
+            Result.Err(e) => {
+                sum = sum + e + 2;
+                break;
+            }
+            Result.None => { sum = sum + 1; }
+        }
+    }
+    return sum + i * 100;
+}
+
+private i32 SingleScrutinee() {
+    mut i32 c = 0;
+    i32 v = match (Observe(ref c, 0)) {
+        Result.Ok(a, s) => a + Str.Length(s),
+        Result.Err(e) => e,
+        Result.None => 0,
+    };
+    if (c != 1 || v != 8) { return -1; }
+    mut i32 total = v;
+    match (Observe(ref c, 1)) {
+        Result.Ok(a, s) => { total = total + a; }
+        Result.Err(e) => { total = total + e; }
+        Result.None => { total = 0; }
+    }
+    if (c != 2 || total != 12) { return -2; }
+    return total;
+}
+
+private i32 ReadBound(Action a, in buffer data) {
+    match (a) {
+        Action.Read(idx) => return Buffer.ReadByte(in data, idx);
+        Action.Write(idx, v) => return 0;
+        Action.ReadLoop(idx) => return 0;
+        Action.Idle, Action.Done => return 0;
+    }
+}
+
+private i32 BoundsExpr(Action a, in buffer data) {
+    return match (a) {
+        Action.Read(idx) => Buffer.ReadByte(in data, idx),
+        Action.Write(idx, v) => 0,
+        Action.ReadLoop(idx) => 0,
+        Action.Idle => 0,
+        Action.Done => 0,
+    };
+}
+
+private i32 BoundsLoop(Action a, in buffer data) {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < 2) {
+        match (a) {
+            Action.ReadLoop(idx) => {
+                total = total + Buffer.ReadByte(in data, idx + i);
+            }
+            Action.Read(idx) => { total = total + Buffer.ReadByte(in data, idx); }
+            else => { total = total + 1; }
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+private i32 RunNormal() {
+    Color c = Color.Red;
+    if (c != Color.Red || c == Color.Blue) { return 1; }
+    if (ScoreResult(Result.Ok(5, "abcd")) != 9) { return 3; }
+    if (ScoreResult(Result.Err(123)) != 123) { return 4; }
+    if (ScoreResult(Result.None) != -1) { return 5; }
+    if (ScoreSmall(Small.A(true)) != 1 || ScoreSmall(Small.A(false)) != 0 ||
+        ScoreSmall(Small.B(41)) != 41) { return 6; }
+    if (ScoreAction(Action.Read(7)) != 7 || ScoreAction(Action.Write(2, 5)) != 7 ||
+        ScoreAction(Action.ReadLoop(3)) != 6 || ScoreAction(Action.Idle) != 50 ||
+        ScoreAction(Action.Done) != 50) { return 7; }
+
+    if (ShadowCopy() != 18) { return 8; }
+    if (MatchExprKinds() != 25) { return 9; }
+    if (ArmDrops(0) != 2 || ArmDrops(1) != 20 || ArmDrops(2) != 3) { return 10; }
+    // i=1 None +1=1; i=2 Ok +10+2+1+1=14 ->15; i=3 None ->16;
+    // i=4 Err +5+2=7 ->22 break; return 22 + 400 = 422.
+    if (LoopPayload(6) != 422) { return 11; }
+    if (SingleScrutinee() != 12) { return 12; }
+
+    Holder h = Holder(Result.Ok(2, "ab"), Action.Idle, 100);
+    if (h.Score() != 104 || ScoreResult(h.Get()) != 4) { return 13; }
+    if (h.ShadowBase(Result.Ok(3, "ab")) != 1005 ||
+        h.ShadowBase(Result.Err(9)) != 2009 ||
+        h.ShadowBase(Result.None) != 100) { return 15; }
+    Result otherErr = Result.Err(4);
+    Result picked = h.Pick(in otherErr, Result.Ok(9, "z"));
+    // Ok(2 + ScoreResult(Err4)=6, "ab").
+    if (ScoreResult(picked) != 8) { return 16; }
+    mut Holder mh = Holder(Result.None, Action.Idle, 10);
+    if (mh.Score() != 9) { return 17; }
+    mh.Set(Result.Ok(3, "abc"));
+    if (ScoreResult(mh.Get()) != 6) { return 18; }
+    Result otherOk = Result.Ok(1, "zz");
+    Result pickedNone = mh.Pick(in otherOk, Result.None);
+    // Ok(3 + 3, "abc") -> 6 + 3 = 9.
+    if (ScoreResult(pickedNone) != 9) { return 19; }
+    // Nested match and expressions in return position.
+    return 0;
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    mut buffer data = Buffer.New(4);
+    data[0] = 10;
+    data[1] = 20;
+    data[2] = 30;
+    data[3] = 40;
+    mut Holder h = Holder(Result.Ok(2, "ab"), Action.Idle, 100);
+    if (op == "bounds-bind") { return ReadBound(Action.Read(9), in data); }
+    if (op == "bounds-expr") { return BoundsExpr(Action.Read(4), in data); }
+    if (op == "bounds-loop") { return BoundsLoop(Action.ReadLoop(3), in data); }
+    if (op == "bounds-method") { return h.ReadVia(Action.Read(4), in data); }
+    if (op == "bounds-loop-method") { return h.ReadLoopVia(Action.ReadLoop(3), in data); }
+    return RunNormal();
+}

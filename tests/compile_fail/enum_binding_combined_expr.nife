@@ -1,0 +1,8 @@
+// expect-error: E0430
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+private i32 Read(Result r) => match (r) {
+    Result.Ok(a, s), Result.None => a,
+    Result.Err(e) => e,
+};
+public i32 Main() { return Read(Result.None); }

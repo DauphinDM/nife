@@ -56,6 +56,18 @@ const StructDef* structNamed(const Program& program, std::string_view name) {
     return index < 0 ? nullptr : program.structs[static_cast<std::size_t>(index)].get();
 }
 
+int enumIndex(const Program& program, std::string_view name) {
+    for (std::size_t i = 0; i < program.enums.size(); ++i) {
+        if (program.enums[i] && program.enums[i]->name == name) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+const EnumDef* enumNamed(const Program& program, std::string_view name) {
+    const int index = enumIndex(program, name);
+    return index < 0 ? nullptr : program.enums[static_cast<std::size_t>(index)].get();
+}
+
 std::string className(abi::SysVClass cls) {
     switch (cls) {
         case abi::SysVClass::NoClass: return "NoClass";
@@ -135,6 +147,57 @@ void expectWindows(const Program& program, std::string_view name, std::uint32_t 
                      "classifyWindowsAggregate(Type)");
         checkWindows(abi::classifyWindows(type, program), name, size, "classifyWindows(Type)");
     }
+}
+
+void checkWindowsForcedNonDirect(const abi::WindowsClassification& actual, std::string_view name,
+                                 std::uint32_t size, const std::string& which) {
+    const std::string label = std::string(name) + " (" + which + ")";
+    checkEq(actual.size, size, label + " size");
+    check(!actual.direct, label + " direct must be false even at a direct size");
+    check(actual.byReference, label + " byReference");
+    check(actual.sret, label + " sret");
+}
+
+void expectWindowsForcedNonDirect(const Program& program, std::string_view name,
+                                  std::uint32_t size) {
+    const StructDef* def = structNamed(program, name);
+    check(def != nullptr, std::string(name) + ": struct missing for non-direct Windows classification");
+    if (!def) return;
+    checkEq(def->size, size, std::string(name) + " declared Windows size");
+    checkWindowsForcedNonDirect(abi::classifyWindowsAggregate(*def, program), name, size,
+                                "classifyWindowsAggregate(struct)");
+    checkWindowsForcedNonDirect(abi::classifyWindows(*def, program), name, size,
+                                "classifyWindows(struct)");
+    const int index = structIndex(program, name);
+    if (index >= 0) {
+        const Type type = Type::structType(index, std::string(name));
+        checkWindowsForcedNonDirect(abi::classifyWindowsAggregate(type, program), name, size,
+                                    "classifyWindowsAggregate(Type)");
+        checkWindowsForcedNonDirect(abi::classifyWindows(type, program), name, size,
+                                    "classifyWindows(Type)");
+    }
+}
+
+void expectPayloadEnumLayout(const Program& program, std::string_view name, std::uint32_t size,
+                             std::uint32_t align) {
+    const EnumDef* def = enumNamed(program, name);
+    check(def != nullptr, std::string(name) + ": payload enum missing");
+    if (!def) return;
+    check(def->hasPayload, std::string(name) + " has payload");
+    checkEq(def->size, size, std::string(name) + " declared size");
+    checkEq(def->align, align, std::string(name) + " declared align");
+    const int index = enumIndex(program, name);
+    const Type type = Type::payloadEnumType(index, std::string(name));
+    check(type.isAggregate() && type.isEnum() && type.isPayloadEnum(),
+          std::string(name) + " Type payload enum predicates");
+    checkSysV(abi::classifySysVAggregate(type, program), name, size, true, {}, 0, 0,
+              "classifySysVAggregate(payload enum Type)");
+    checkSysV(abi::classifySysV(type, program), name, size, true, {}, 0, 0,
+              "classifySysV(payload enum Type)");
+    checkWindowsForcedNonDirect(abi::classifyWindowsAggregate(type, program), name, size,
+                                "Windows payload enum Type");
+    checkWindowsForcedNonDirect(abi::classifyWindows(type, program), name, size,
+                                "Windows payload enum Type");
 }
 
 void expectState(const abi::SysVRegisterState& state, unsigned gpr, unsigned xmm,
@@ -232,6 +295,16 @@ public struct Enum24 { public Kind K; public i64 X; public i64 Y; }
 public struct EnumNested { public EnumOnly E; public i32 N; }
 public struct EnumPadNested { public bool B; public EnumOnly E; }
 
+public enum PayloadSmall { A(bool), B(i32) }
+public enum PayloadWide { A(i64), B(f32, bool) }
+public enum PayloadResult { Ok(i32, str), Err(i32), None }
+public struct Payload8 { public PayloadSmall S; }
+public struct Payload16 { public PayloadWide W; }
+public struct Payload24 { public PayloadResult R; }
+public struct Payload16Pair { public PayloadSmall A; public PayloadSmall B; }
+public struct Payload24Mixed { public PayloadWide W; public i32 N; }
+public struct PayloadNested { public Payload16 W; public i32 N; }
+
 public i32 Main() => 0;
 )";
 
@@ -311,6 +384,18 @@ public i32 Main() => 0;
     expectSysV(program, "EnumPadNested", 12, false,
                {abi::SysVClass::Integer, abi::SysVClass::Integer}, 2, 0);
 
+    // Payload enums and structs containing them are always MEMORY-class on
+    // System V, never split into register chunks, regardless of size.
+    expectSysV(program, "Payload8", 8, true, {}, 0, 0);
+    expectSysV(program, "Payload16", 16, true, {}, 0, 0);
+    expectSysV(program, "Payload24", 24, true, {}, 0, 0);
+    expectSysV(program, "Payload16Pair", 16, true, {}, 0, 0);
+    expectSysV(program, "Payload24Mixed", 24, true, {}, 0, 0);
+    expectSysV(program, "PayloadNested", 24, true, {}, 0, 0);
+    expectPayloadEnumLayout(program, "PayloadSmall", 8, 4);
+    expectPayloadEnumLayout(program, "PayloadWide", 16, 8);
+    expectPayloadEnumLayout(program, "PayloadResult", 24, 8);
+
     const StructDef* enumOnlyDef = structNamed(program, "EnumOnly");
     check(enumOnlyDef != nullptr, "EnumOnly struct present");
     if (enumOnlyDef) {
@@ -355,6 +440,31 @@ public i32 Main() => 0;
         const auto enumScalarWin =
             abi::classifyWindowsAggregate(Type::enumType(0, "Kind"), program);
         checkWindows(enumScalarWin, "Kind", 0, "enum type is not aggregate");
+
+        StructDef rawPayload;
+        rawPayload.name = "RawPayload";
+        rawPayload.size = 8;
+        rawPayload.align = 4;
+        const int payloadSmallId = enumIndex(program, "PayloadSmall");
+        StructField payloadField;
+        payloadField.name = "P";
+        payloadField.type = Type::payloadEnumType(payloadSmallId, "PayloadSmall");
+        payloadField.offset = 0;
+        rawPayload.fields.push_back(payloadField);
+        const auto rawPayloadCls = abi::classifySysVAggregate(rawPayload, program);
+        checkSysV(rawPayloadCls, "RawPayload", 8, true, {}, 0, 0,
+                  "manual payload enum field");
+        const auto rawPayloadWin = abi::classifyWindowsAggregate(rawPayload, program);
+        checkWindowsForcedNonDirect(rawPayloadWin, "RawPayload", 8,
+                                    "manual payload enum field");
+        const auto rawPayloadTypeCls =
+            abi::classifySysVAggregate(payloadField.type, program);
+        checkSysV(rawPayloadTypeCls, "PayloadSmall", 8, true, {}, 0, 0,
+                  "manual payload enum Type");
+        const auto rawPayloadTypeWin =
+            abi::classifyWindowsAggregate(payloadField.type, program);
+        checkWindowsForcedNonDirect(rawPayloadTypeWin, "PayloadSmall", 8,
+                                    "manual payload enum Type");
 
         const auto nonAggregate = abi::classifySysVAggregate(Type::I32, program);
         checkSysV(nonAggregate, "I32", 0, true, {}, 0, 0, "non-aggregate type");
@@ -410,6 +520,15 @@ public i32 Main() => 0;
     expectWindows(program, "Enum24", 24);
     expectWindows(program, "EnumNested", 12);
     expectWindows(program, "EnumPadNested", 12);
+
+    // Payload enums and containing structs stay non-direct/by-reference/sret
+    // on Windows even for otherwise direct sizes 8, 16, or 24.
+    expectWindowsForcedNonDirect(program, "Payload8", 8);
+    expectWindowsForcedNonDirect(program, "Payload16", 16);
+    expectWindowsForcedNonDirect(program, "Payload24", 24);
+    expectWindowsForcedNonDirect(program, "Payload16Pair", 16);
+    expectWindowsForcedNonDirect(program, "Payload24Mixed", 24);
+    expectWindowsForcedNonDirect(program, "PayloadNested", 24);
 
     for (std::uint32_t size = 0; size <= 33; ++size) {
         const bool direct = size == 1 || size == 2 || size == 4 || size == 8;

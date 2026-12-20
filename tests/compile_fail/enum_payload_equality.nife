@@ -1,0 +1,8 @@
+// expect-error: E0313
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+public i32 Main() {
+    Result a = Result.Ok(1, "a");
+    Result b = Result.None;
+    return a == b ? 1 : 0;
+}

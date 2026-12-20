@@ -1,0 +1,5 @@
+// expect-error: E0393
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+export public i32 Take(Result r) => 0;
+public i32 Main() { return 0; }

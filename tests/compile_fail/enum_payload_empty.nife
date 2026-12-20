@@ -1,0 +1,4 @@
+// expect-error: E0426
+namespace Bad;
+public enum Result { Ok(), Err }
+public i32 Main() { return 0; }

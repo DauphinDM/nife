@@ -1,0 +1,7 @@
+// expect-error: E0310
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+public i32 Main() {
+    Result r = Result.Ok("bad", 5);
+    return 0;
+}

@@ -1,0 +1,33 @@
+// expect-error: E0427
+namespace Bad;
+public enum E0 { A(i32) }
+public enum E1 { A(E0, E0) }
+public enum E2 { A(E1, E1) }
+public enum E3 { A(E2, E2) }
+public enum E4 { A(E3, E3) }
+public enum E5 { A(E4, E4) }
+public enum E6 { A(E5, E5) }
+public enum E7 { A(E6, E6) }
+public enum E8 { A(E7, E7) }
+public enum E9 { A(E8, E8) }
+public enum E10 { A(E9, E9) }
+public enum E11 { A(E10, E10) }
+public enum E12 { A(E11, E11) }
+public enum E13 { A(E12, E12) }
+public enum E14 { A(E13, E13) }
+public enum E15 { A(E14, E14) }
+public enum E16 { A(E15, E15) }
+public enum E17 { A(E16, E16) }
+public enum E18 { A(E17, E17) }
+public enum E19 { A(E18, E18) }
+public enum E20 { A(E19, E19) }
+public enum E21 { A(E20, E20) }
+public enum E22 { A(E21, E21) }
+public enum E23 { A(E22, E22) }
+public enum E24 { A(E23, E23) }
+public enum E25 { A(E24, E24) }
+public enum E26 { A(E25, E25) }
+public enum E27 { A(E26, E26) }
+public enum E28 { A(E27, E27) }
+public enum E29 { A(E28, E28) }
+public i32 Main() { return 0; }

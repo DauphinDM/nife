@@ -1,0 +1,12 @@
+// expect-error: E0310
+namespace Bad;
+public enum Color { Red, Green }
+private i32 Pick(Color c) {
+    mut i32 v = 0;
+    v = match (c) {
+        Color.Red => 1,
+        Color.Green => "bad",
+    };
+    return v;
+}
+public i32 Main() { return 0; }

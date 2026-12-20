@@ -317,6 +317,7 @@ def suite(nifec, target, cwd, env, runner):
         "struct_values_app": [APPS / "struct_values_app.nife"],
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "enums_app": [APPS / "enums_app.nife"],
+        "payload_enums_app": [APPS / "payload_enums_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -464,6 +465,80 @@ def suite(nifec, target, cwd, env, runner):
         "    }\n"
         "}\n", encoding="utf-8")
     run([*compiler, "-o", "enums_multi" + suffix, enums_lib, enums_peer, enums_client], cwd, env)
+    payload_lib = cwd / "payload_lib.nife"
+    payload_peer = cwd / "payload_peer.nife"
+    payload_client = cwd / "payload_client.nife"
+    payload_lib.write_text(
+        "namespace PayloadLib;\n"
+        "using std;\n"
+        "public enum Shape { Dot(i32), Pair(i32, str), Empty }\n"
+        "public enum Flag { On, Off = -2, Maybe = 3 }\n"
+        "private enum Secret { Hidden(i32), Gone }\n"
+        "public i32 ScoreSecret() {\n"
+        "    Secret s = Secret.Hidden(9);\n"
+        "    return match (s) { Secret.Hidden(n) => n, Secret.Gone => 0 };\n"
+        "}\n"
+        "public Shape Next(Shape s) {\n"
+        "    return match (s) {\n"
+        "        Shape.Dot(n) => Shape.Pair(n + 1, \"x\"),\n"
+        "        Shape.Pair(n, t) => Shape.Empty,\n"
+        "        Shape.Empty => Shape.Dot(1),\n"
+        "    };\n"
+        "}\n"
+        "public i32 Score(Shape s) {\n"
+        "    match (s) {\n"
+        "        Shape.Dot(n) => return n;\n"
+        "        Shape.Pair(n, t) => return n + Str.Length(t);\n"
+        "        Shape.Empty => return -1;\n"
+        "    }\n"
+        "}\n"
+        "public struct Holder {\n"
+        "    public Shape S;\n"
+        "    public i32 N;\n"
+        "    public i32 Total() => Score(S) + N;\n"
+        "    public mut void Set(Shape s, i32 n) { S = s; N = n; }\n"
+        "}\n", encoding="utf-8")
+    payload_peer.write_text(
+        "namespace PayloadLib;\n"
+        "public i32 PeerSecret() {\n"
+        "    Secret s = Secret.Gone;\n"
+        "    return match (s) { Secret.Hidden(n) => n, Secret.Gone => 7 };\n"
+        "}\n", encoding="utf-8")
+    payload_client.write_text(
+        "namespace PayloadClient;\n"
+        "using PayloadLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Shape s = Shape.Dot(4);\n"
+        "    if (PayloadLib.Score(s) != 4) { return 1; }\n"
+        "    Shape p = PayloadLib.Next(s);\n"
+        "    if (PayloadLib.Score(p) != 6) { return 2; }\n"
+        "    Shape empty = PayloadLib.Next(p);\n"
+        "    if (PayloadLib.Score(empty) != -1) { return 3; }\n"
+        "    if (PayloadLib.Score(Shape.Pair(3, \"ab\")) != 5) { return 4; }\n"
+        "    if (PayloadLib.Score(PayloadLib.Shape.Empty) != -1) { return 5; }\n"
+        "    if (PayloadLib.ScoreSecret() != 9 || PayloadLib.PeerSecret() != 7) { return 6; }\n"
+        "    mut PayloadLib.Holder h = PayloadLib.Holder(Shape.Dot(2), 10);\n"
+        "    if (h.Total() != 12) { return 7; }\n"
+        "    h.Set(Shape.Pair(4, \"xy\"), 5);\n"
+        "    if (h.Total() != 11) { return 8; }\n"
+        "    Flag f = Flag.Maybe;\n"
+        "    if (f != Flag.Maybe || f == Flag.Off) { return 9; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "payload_multi" + suffix, payload_lib, payload_peer, payload_client], cwd, env)
+    payload_private_client = cwd / "payload_private_client.nife"
+    payload_private_client.write_text(
+        "namespace PayloadClient;\n"
+        "using PayloadLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Secret s = Secret.Gone;\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", payload_lib, payload_private_client], cwd, env, status=1)
+    check(payload_private_client.name.encode() in result.stderr and b"error[E0413]" in result.stderr,
+          f"E0413: private payload enum use was accepted: {result.stderr!r}")
     check_rejections(compiler, cwd, env)
     if runner is None:
         print(f"{target}: compile checks passed, execution skipped")
@@ -487,8 +562,13 @@ def suite(nifec, target, cwd, env, runner):
     app("enums_app")
     for op in ("bounds-read", "bounds-write", "bounds-match", "bounds-loop"):
         app("enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("payload_enums_app")
+    for op in ("bounds-bind", "bounds-expr", "bounds-loop", "bounds-method",
+               "bounds-loop-method"):
+        app("payload_enums_app", op, stderr=b"buffer index out of bounds\n", status=101)
     app("methods_multi")
     app("enums_multi")
+    app("payload_multi")
     shared_env = env.copy()
     if target == "linux-x64":
         shared_env["LD_LIBRARY_PATH"] = str(cwd) + (

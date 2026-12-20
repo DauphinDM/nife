@@ -1,0 +1,6 @@
+// expect-error: E0385
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+public struct Box { public Result R; public i32 N; }
+extern("libc.so.6", "msvcrt.dll") Box Get();
+public i32 Main() { return 0; }

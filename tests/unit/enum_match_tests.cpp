@@ -201,6 +201,13 @@ bool isEnumValue(const Expr* expr, int enumId, std::string_view name, int varian
            expr->type.enumId == enumId;
 }
 
+bool isEnumPattern(const Pattern& pattern, int enumId, std::string_view path,
+                   int variant, std::int32_t discriminant) {
+    return !pattern.malformed && pattern.path == path && pattern.enumId == enumId &&
+           pattern.variant == variant && pattern.discriminant == discriminant &&
+           !pattern.hasBindingList && pattern.bindings.empty();
+}
+
 void expectEnumDiag(const std::string& label, const std::string& source, std::string_view code) {
     expectCode(label, source, code);
 }
@@ -489,8 +496,8 @@ public i32 Main() { return 0; }
                 const MatchArm& second = match->arms[1];
                 check(!first.isElse, "first arm is pattern arm");
                 checkEq(first.patterns.size(), 1, "first arm pattern count");
-                check(isEnumValue(first.patterns[0].get(), colorId, "Red", 0, 0),
-                      "first pattern EnumValue Red");
+                check(isEnumPattern(first.patterns[0], colorId, "Color.Red", 0, 0),
+                      "first pattern Pattern Red");
                 check(first.body && first.body->kind == Stmt::Kind::Return,
                       "first arm non-block body is Return");
                 if (first.body && first.body->kind == Stmt::Kind::Return) {
@@ -500,9 +507,9 @@ public i32 Main() { return 0; }
                 check(!second.isElse, "second arm is pattern arm");
                 checkEq(second.patterns.size(), 2, "multi-pattern arm pattern count");
                 if (second.patterns.size() == 2) {
-                    check(isEnumValue(second.patterns[0].get(), colorId, "Green", 1, 5),
+                    check(isEnumPattern(second.patterns[0], colorId, "Color.Green", 1, 5),
                           "multi pattern Green=5");
-                    check(isEnumValue(second.patterns[1].get(), colorId, "Blue", 2, 6),
+                    check(isEnumPattern(second.patterns[1], colorId, "Color.Blue", 2, 6),
                           "multi pattern Blue=6");
                 }
                 check(second.body && second.body->kind == Stmt::Kind::Block,
@@ -798,13 +805,12 @@ public i32 Main() { return 0; }
                    "namespace Bad; public enum Color { Red } public i32 Main() { "
                    "Color c = Color.Red; match (c) { else => return 0; Color.Red => return 1; } }",
                    "E0424");
-    expectEnumDiag("payload enum declaration",
-                   "namespace Bad; public enum Result { Ok(i32), Err } public i32 Main() => 0;",
-                   "E0425");
-    expectEnumDiag("payload match pattern",
-                   "namespace Bad; public enum Result { Ok, Err } public i32 Main() { "
-                   "Result r = Result.Ok; match (r) { Result.Ok(x) => return x; "
-                   "else => return 0; } }", "E0425");
+    expectClean("payload enum declaration",
+                "namespace Good; public enum Result { Ok(i32), Err } public i32 Main() => 0;");
+    expectClean("payload match binding pattern",
+                "namespace Good; public enum Result { Ok(i32), Err } public i32 Main() { "
+                "Result r = Result.Ok(1); match (r) { Result.Ok(x) => return x; "
+                "Result.Err => return 0; } }");
 
     // alwaysReturns interactions with match.
     expectClean("exhaustive match without else always returns",

@@ -1,0 +1,537 @@
+// expect-exit: 42
+namespace TestsPayloadEnumsAbi;
+using std;
+
+public enum Color { Red, Green, Blue }
+
+// 8-byte payload enum (tag + padding + bool/i32 union).
+public enum Small { A(bool), B(i32) }
+// 8-byte single-f32 payload enum.
+public enum Single { A(f32) }
+// 16-byte payload enum with i64 and mixed f32/bool payloads.
+public enum Wide { A(i64), B(f32, bool) }
+// 24-byte payload enum with i32+str and i32 payloads plus a unit variant.
+public enum Result { Ok(i32, str), Err(i32), None }
+// 32-byte payload enum nesting another payload enum.
+public enum Nested { Wrap(Result), SmallWrap(Small), Empty }
+
+public struct StrPair { public str Text; public i32 N; }
+// 24-byte payload enum with a struct payload.
+public enum WithStruct { Pair(StrPair), Empty }
+
+// Structs containing payload enums at exactly 8, 16, and 24 bytes.
+public struct SmallBox { public Small S; }
+public struct WideBox { public Wide W; }
+public struct ResultBox { public Result R; }
+
+public struct NestedBox {
+    public Small S;
+    public Result R;
+    public Wide W;
+}
+
+public struct EnumAndScalar {
+    public Color C;
+    public Small S;
+    public i32 N;
+}
+
+public struct ColorBox {
+    public Color C;
+    public i32 N;
+}
+
+public struct Holder {
+    public Color C;
+    public Small S;
+    public Wide W;
+    public Result R;
+    public Nested N;
+    public WithStruct WS;
+
+    public Result GetResult() => R;
+    public Small GetSmall() => S;
+    public Wide GetWide() => W;
+    public Nested GetNested() => N;
+    public WithStruct GetWithStruct() => WS;
+
+    public i32 Score() =>
+        ScoreResult(R) + ScoreSmall(S) + ScoreWide(W) + ScoreNested(N) +
+        ScoreWithStruct(WS) + (C == Color.Green ? 10000 : 0);
+
+    public mut void SetResult(Result r) { R = r; }
+    public mut Result SwapResult(Result next) {
+        Result old = R;
+        R = next;
+        return old;
+    }
+    public mut Result SwapResultRef(ref Result other, Result next) {
+        Result old = other;
+        other = R;
+        R = next;
+        return old;
+    }
+    public mut Small SwapSmall(ref Small other, Small next) {
+        Small old = other;
+        other = S;
+        S = next;
+        return old;
+    }
+    public Result Combine(in Result other, Result third) {
+        return match (R) {
+            Result.Ok(n, s) => Result.Ok(n + ScoreResult(other), s),
+            Result.Err(e) => Result.Err(e + ScoreResult(other)),
+            Result.None => third,
+        };
+    }
+    public i32 TakeNested(Nested n, in Result r, ref Small small) {
+        small = Small.B(ScoreResult(r));
+        return ScoreNested(n) + ScoreResult(R);
+    }
+}
+
+private i32 ScoreSmall(Small v) {
+    match (v) {
+        Small.A(b) => return b ? 1 : 0;
+        Small.B(n) => return n;
+    }
+}
+
+private i32 ScoreSingle(Single v) {
+    match (v) {
+        Single.A(f) => return (f * 2.0) as i32;
+    }
+}
+
+private i64 ScoreWide64(Wide v) {
+    match (v) {
+        Wide.A(n) => return n;
+        Wide.B(f, b) => return (f as i64) + (b ? 1000 : 0);
+    }
+}
+
+private i32 ScoreWide(Wide v) => ScoreWide64(v) as i32;
+
+private i32 ScoreResult(Result v) {
+    match (v) {
+        Result.Ok(n, s) => return n + Str.Length(s);
+        Result.Err(e) => return e;
+        Result.None => return -1;
+    }
+}
+
+private i32 ScoreNested(Nested v) {
+    match (v) {
+        Nested.Wrap(r) => return ScoreResult(r) + 10000;
+        Nested.SmallWrap(s) => return ScoreSmall(s) + 20000;
+        Nested.Empty => return 30000;
+    }
+}
+
+private i32 ScoreWithStruct(WithStruct v) {
+    match (v) {
+        WithStruct.Pair(p) => return Str.Length(p.Text) + p.N;
+        WithStruct.Empty => return -1;
+    }
+}
+
+private Small MakeSmall(bool flag, i32 n) {
+    if (flag) { return Small.A(flag); }
+    return Small.B(n);
+}
+
+private Small EchoSmall(Small v) => v;
+private Small EchoSmallIn(in Small v) => v;
+
+private Small ReplaceSmall(ref Small v, bool flag, i32 n) {
+    Small old = v;
+    v = MakeSmall(flag, n);
+    return old;
+}
+
+private Single MakeSingle(f32 f) => Single.A(f);
+private Single EchoSingle(Single v) => v;
+private Single EchoSingleIn(in Single v) => v;
+
+private Single ReplaceSingle(ref Single v, f32 f) {
+    Single old = v;
+    v = Single.A(f);
+    return old;
+}
+
+private Wide MakeWide(i32 which, i64 n, f32 f, bool b) {
+    if (which == 0) { return Wide.A(n); }
+    return Wide.B(f, b);
+}
+
+private Wide EchoWide(Wide v) => v;
+private Wide EchoWideIn(in Wide v) => v;
+
+private Wide ReplaceWide(ref Wide v, i32 which, i64 n, f32 f, bool b) {
+    Wide old = v;
+    v = MakeWide(which, n, f, b);
+    return old;
+}
+
+private Result MakeResult(i32 which, i32 n, str s) {
+    if (which == 0) { return Result.Ok(n, s); }
+    if (which == 1) { return Result.Err(n); }
+    return Result.None;
+}
+
+private Result EchoResult(Result v) => v;
+private Result EchoResultIn(in Result v) => v;
+
+private Result ReplaceResult(ref Result v, i32 which, i32 n, str s) {
+    Result old = v;
+    v = MakeResult(which, n, s);
+    return old;
+}
+
+private Nested MakeNested(i32 which, i32 n, str s) {
+    if (which == 0) { return Nested.Wrap(MakeResult(0, n, s)); }
+    if (which == 1) { return Nested.SmallWrap(Small.B(n)); }
+    return Nested.Empty;
+}
+
+private Nested EchoNested(Nested v) => v;
+private Nested EchoNestedIn(in Nested v) => v;
+
+private Nested ReplaceNested(ref Nested v, Nested next) {
+    Nested old = v;
+    v = next;
+    return old;
+}
+
+private WithStruct MakeWithStruct(bool full, str text, i32 n) {
+    if (full) { return WithStruct.Pair(StrPair(text, n)); }
+    return WithStruct.Empty;
+}
+
+private WithStruct EchoWithStruct(WithStruct v) => v;
+private WithStruct EchoWithStructIn(in WithStruct v) => v;
+
+private WithStruct ReplaceWithStruct(ref WithStruct v, bool full, str text, i32 n) {
+    WithStruct old = v;
+    v = MakeWithStruct(full, text, n);
+    return old;
+}
+
+private SmallBox MakeSmallBox(bool flag, i32 n) => SmallBox(MakeSmall(flag, n));
+private SmallBox EchoSmallBox(SmallBox v) => v;
+private SmallBox EchoSmallBoxIn(in SmallBox v) => v;
+
+private SmallBox ReplaceSmallBox(ref SmallBox box, Small next) {
+    SmallBox old = box;
+    box.S = next;
+    return old;
+}
+
+private WideBox MakeWideBox(i32 which, i64 n, f32 f, bool b) =>
+    WideBox(MakeWide(which, n, f, b));
+private WideBox EchoWideBox(WideBox v) => v;
+private WideBox EchoWideBoxIn(in WideBox v) => v;
+
+private WideBox ReplaceWideBox(ref WideBox box, Wide next) {
+    WideBox old = box;
+    box.W = next;
+    return old;
+}
+
+private ResultBox MakeResultBox(i32 which, i32 n, str s) =>
+    ResultBox(MakeResult(which, n, s));
+private ResultBox EchoResultBox(ResultBox v) => v;
+private ResultBox EchoResultBoxIn(in ResultBox v) => v;
+
+private ResultBox ReplaceResultBox(ref ResultBox box, Result next) {
+    ResultBox old = box;
+    box.R = next;
+    return old;
+}
+
+private NestedBox MakeNestedBox(bool flag, i32 n, str s) =>
+    NestedBox(Small.B(n),
+              MakeResult(flag ? 0 : 1, n, s),
+              MakeWide(flag ? 0 : 1, (n as i64) + 1, 2.5, flag));
+
+private NestedBox EchoNestedBox(NestedBox v) => v;
+private NestedBox EchoNestedBoxIn(in NestedBox v) => v;
+
+private i32 ScoreNestedBox(NestedBox b) =>
+    ScoreSmall(b.S) + ScoreResult(b.R) + ScoreWide(b.W);
+
+private EnumAndScalar MakeEnumAndScalar(Color c, bool flag, i32 n) =>
+    EnumAndScalar(c, MakeSmall(flag, n), n + 1);
+
+private EnumAndScalar EchoEnumAndScalar(EnumAndScalar v) => v;
+private EnumAndScalar EchoEnumAndScalarIn(in EnumAndScalar v) => v;
+
+private i32 ScoreEnumAndScalar(EnumAndScalar v) {
+    i32 colorScore = v.C == Color.Green ? 10 : (v.C == Color.Blue ? 20 : 0);
+    return colorScore + ScoreSmall(v.S) + v.N;
+}
+
+private ColorBox MakeColorBox(Color c, i32 n) => ColorBox(c, n);
+private ColorBox EchoColorBox(ColorBox v) => v;
+private ColorBox EchoColorBoxIn(in ColorBox v) => v;
+
+private i32 ScoreColorBox(ColorBox v) => (v.C == Color.Blue ? 1 : 0) + v.N;
+
+private i32 MutateRefs(in Small a, ref Small b, in Wide c, ref Result d, Result e) {
+    b = a;
+    d = e;
+    return ScoreSmall(b) * 100 + ScoreResult(d) + ScoreWide(c);
+}
+
+private i32 MutateBigRefs(ref Nested a, in Nested b, ref WithStruct c, in WithStruct d) {
+    Nested old = a;
+    a = b;
+    c = d;
+    return ScoreNested(old) * 1000 + ScoreWithStruct(c);
+}
+
+private i64 MixAll(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f,
+                   Small s, in Wide w, Result r, in Nested n, WithStruct ws, f64 tail) {
+    i64 base = (a as i64) + (b as i64) * 2 + (c as i64) * 3 + (d as i64) * 4 +
+               (e as i64) * 5 + (f as i64) * 6;
+    return base + (ScoreSmall(s) as i64) * 100 +
+           (ScoreWide(w) as i64) * 10000 +
+           (ScoreResult(r) as i64) * 1000000 +
+           (ScoreNested(n) as i64) * 100000000 +
+           ((ScoreWithStruct(ws) + 5) as i64) * 10000000000 +
+           (tail as i64) * 1000000000000;
+}
+
+private Result RecursiveResult(i32 n) {
+    if (n <= 0) { return Result.None; }
+    if (n == 1) { return Result.Ok(1, "x"); }
+    Result prev = RecursiveResult(n - 1);
+    return match (prev) {
+        Result.Ok(a, s) => Result.Ok(a + n, s),
+        Result.Err(e) => Result.Err(e),
+        Result.None => Result.None,
+    };
+}
+
+public i32 Main() {
+    // 8-byte Small payload enum: by value, in, ref, copies, unit-like bool payload.
+    Small sm = MakeSmall(true, 5);
+    if (ScoreSmall(sm) != 1) { return 1; }
+    Small smB = MakeSmall(false, 23);
+    if (ScoreSmall(smB) != 23) { return 2; }
+    mut Small smCopy = smB;
+    if (ScoreSmall(EchoSmall(smCopy)) != 23 || ScoreSmall(EchoSmallIn(in smCopy)) != 23) { return 3; }
+    Small oldSm = ReplaceSmall(ref smCopy, true, 9);
+    if (ScoreSmall(oldSm) != 23 || ScoreSmall(smCopy) != 1 || ScoreSmall(smB) != 23) { return 4; }
+    Small oldSm2 = ReplaceSmall(ref smCopy, false, 31);
+    if (ScoreSmall(oldSm2) != 1 || ScoreSmall(smCopy) != 31) { return 5; }
+
+    // 8-byte Single f32 payload enum.
+    Single single = MakeSingle(1.25);
+    if (ScoreSingle(single) != 2) { return 6; }
+    mut Single singleCopy = EchoSingleIn(in single);
+    if (ScoreSingle(singleCopy) != 2 || ScoreSingle(EchoSingle(single)) != 2) { return 7; }
+    Single oldSingle = ReplaceSingle(ref singleCopy, 4.5);
+    if (ScoreSingle(oldSingle) != 2 || ScoreSingle(singleCopy) != 9) { return 8; }
+
+    // 16-byte Wide: i64 payload and mixed f32/bool payload.
+    Wide w0 = MakeWide(0, 5000000000, 0.0, false);
+    if (ScoreWide64(w0) != 5000000000) { return 9; }
+    Wide w1 = MakeWide(1, 0, 7.0, true);
+    if (ScoreWide(w1) != 1007) { return 10; }
+    mut Wide w1Copy = EchoWide(w1);
+    Wide w1In = EchoWideIn(in w1Copy);
+    if (ScoreWide(w1In) != 1007 || ScoreWide(w1Copy) != 1007) { return 11; }
+    Wide oldWide = ReplaceWide(ref w1Copy, 0, -12, 0.0, false);
+    if (ScoreWide(oldWide) != 1007 || ScoreWide(w1Copy) != -12 || ScoreWide(w1) != 1007) { return 12; }
+    Wide oldWide2 = ReplaceWide(ref w1Copy, 1, 0, -3.0, true);
+    if (ScoreWide(oldWide2) != -12 || ScoreWide(w1Copy) != 997) { return 13; }
+
+    // 24-byte Result: Ok(i32, str), Err(i32), None.
+    mut Result none = MakeResult(2, 0, "");
+    if (ScoreResult(none) != -1) { return 14; }
+    Result err = MakeResult(1, 77, "");
+    if (ScoreResult(err) != 77) { return 15; }
+    Result ok = MakeResult(0, 5, "abcd");
+    if (ScoreResult(ok) != 9) { return 16; }
+    mut Result okCopy = EchoResult(ok);
+    Result okIn = EchoResultIn(in okCopy);
+    if (ScoreResult(okIn) != 9 || ScoreResult(okCopy) != 9) { return 17; }
+    Result oldResult = ReplaceResult(ref okCopy, 1, 40, "");
+    if (ScoreResult(oldResult) != 9 || ScoreResult(okCopy) != 40 || ScoreResult(ok) != 9) { return 18; }
+    Result oldResult2 = ReplaceResult(ref okCopy, 0, 8, "xyz");
+    if (ScoreResult(oldResult2) != 40 || ScoreResult(okCopy) != 11) { return 19; }
+    Result noneCopy = ReplaceResult(ref none, 0, -10, "q");
+    if (ScoreResult(noneCopy) != -1 || ScoreResult(none) != -9) { return 20; }
+    Result noneAgain = ReplaceResult(ref none, 2, 0, "");
+    if (ScoreResult(noneAgain) != -9 || ScoreResult(none) != -1) { return 21; }
+
+    // 32-byte Nested payload enum containing a payload enum.
+    Nested nEmpty = MakeNested(2, 0, "");
+    if (ScoreNested(nEmpty) != 30000) { return 22; }
+    Nested nSmall = MakeNested(1, 44, "");
+    if (ScoreNested(nSmall) != 20044) { return 23; }
+    Nested nWrap = MakeNested(0, 6, "abc");
+    if (ScoreNested(nWrap) != 10009) { return 24; }
+    mut Nested nCopy = EchoNested(nWrap);
+    Nested nIn = EchoNestedIn(in nCopy);
+    if (ScoreNested(nIn) != 10009 || ScoreNested(nCopy) != 10009) { return 25; }
+    Nested oldNested = ReplaceNested(ref nCopy, nSmall);
+    if (ScoreNested(oldNested) != 10009 || ScoreNested(nCopy) != 20044) { return 26; }
+    Nested oldNested2 = ReplaceNested(ref nCopy, nEmpty);
+    if (ScoreNested(oldNested2) != 20044 || ScoreNested(nCopy) != 30000) { return 27; }
+
+    // 24-byte WithStruct payload enum containing a struct with str.
+    WithStruct wsEmpty = MakeWithStruct(false, "", 0);
+    if (ScoreWithStruct(wsEmpty) != -1) { return 28; }
+    str text = "hello";
+    WithStruct ws = MakeWithStruct(true, text, 17);
+    if (ScoreWithStruct(ws) != 22) { return 29; }
+    mut WithStruct wsCopy = EchoWithStruct(ws);
+    WithStruct wsIn = EchoWithStructIn(in wsCopy);
+    if (ScoreWithStruct(wsIn) != 22 || ScoreWithStruct(wsCopy) != 22) { return 30; }
+    WithStruct oldWs = ReplaceWithStruct(ref wsCopy, false, "", 0);
+    if (ScoreWithStruct(oldWs) != 22 || ScoreWithStruct(wsCopy) != -1) { return 31; }
+    WithStruct oldWs2 = ReplaceWithStruct(ref wsCopy, true, "xy", 3);
+    if (ScoreWithStruct(oldWs2) != -1 || ScoreWithStruct(wsCopy) != 5 ||
+        ScoreWithStruct(ws) != 22) { return 32; }
+
+    // Structs containing payload enums at 8/16/24 bytes.
+    mut SmallBox sb = MakeSmallBox(false, 37);
+    if (ScoreSmall(sb.S) != 37) { return 33; }
+    SmallBox sbIn = EchoSmallBoxIn(in sb);
+    SmallBox sbVal = EchoSmallBox(sb);
+    if (ScoreSmall(sbIn.S) != 37 || ScoreSmall(sbVal.S) != 37) { return 34; }
+    SmallBox oldSb = ReplaceSmallBox(ref sb, Small.A(true));
+    if (ScoreSmall(oldSb.S) != 37 || ScoreSmall(sb.S) != 1 || ScoreSmall(sbVal.S) != 37) { return 35; }
+
+    mut WideBox wb = MakeWideBox(1, 0, 4.0, true);
+    if (ScoreWide(wb.W) != 1004) { return 36; }
+    WideBox wbIn = EchoWideBoxIn(in wb);
+    WideBox wbVal = EchoWideBox(wb);
+    if (ScoreWide(wbIn.W) != 1004 || ScoreWide(wbVal.W) != 1004) { return 37; }
+    WideBox oldWb = ReplaceWideBox(ref wb, Wide.A(29));
+    if (ScoreWide(oldWb.W) != 1004 || ScoreWide(wb.W) != 29 || ScoreWide(wbVal.W) != 1004) { return 38; }
+
+    mut ResultBox rb = MakeResultBox(0, 3, "ab");
+    if (ScoreResult(rb.R) != 5) { return 39; }
+    ResultBox rbIn = EchoResultBoxIn(in rb);
+    ResultBox rbVal = EchoResultBox(rb);
+    if (ScoreResult(rbIn.R) != 5 || ScoreResult(rbVal.R) != 5) { return 40; }
+    ResultBox oldRb = ReplaceResultBox(ref rb, Result.Err(-8));
+    if (ScoreResult(oldRb.R) != 5 || ScoreResult(rb.R) != -8 ||
+        ScoreResult(rbVal.R) != 5) { return 41; }
+    ResultBox oldRb2 = ReplaceResultBox(ref rb, Result.None);
+    if (ScoreResult(oldRb2.R) != -8 || ScoreResult(rb.R) != -1) { return 42; }
+
+    // Larger nested struct containing 8/24/16-byte payload enums.
+    NestedBox nb = MakeNestedBox(true, 9, "abc");
+    // Small.B(9)=9; Result.Ok(9,"abc")=12; Wide.A(10)=10; total 31.
+    if (ScoreNestedBox(nb) != 31) { return 43; }
+    NestedBox nbIn = EchoNestedBoxIn(in nb);
+    NestedBox nbVal = EchoNestedBox(nb);
+    if (ScoreNestedBox(nbIn) != 31 || ScoreNestedBox(nbVal) != 31) { return 44; }
+    NestedBox nbFalse = MakeNestedBox(false, 4, "ignored");
+    // Small.B(4)=4; Result.Err(4)=4; Wide.B(2.5,false)=2; total 10.
+    if (ScoreNestedBox(nbFalse) != 10) { return 45; }
+
+    // Scalar enum + payload enum mixed struct, and scalar-only enum struct.
+    EnumAndScalar es = MakeEnumAndScalar(Color.Green, false, 20);
+    if (ScoreEnumAndScalar(es) != 10 + 20 + 21) { return 46; }
+    EnumAndScalar esIn = EchoEnumAndScalarIn(in es);
+    EnumAndScalar esVal = EchoEnumAndScalar(es);
+    if (ScoreEnumAndScalar(esIn) != 51 || ScoreEnumAndScalar(esVal) != 51) { return 47; }
+    ColorBox cb = MakeColorBox(Color.Blue, 5);
+    if (ScoreColorBox(EchoColorBox(cb)) != 6 ||
+        ScoreColorBox(EchoColorBoxIn(in cb)) != 6) { return 48; }
+
+    // Mixed in/ref/value payload enum parameters, including whole reassignment.
+    Small refA = Small.B(12);
+    mut Small refB = Small.B(34);
+    Wide refWide = Wide.B(6.0, true);
+    mut Result refResult = Result.Ok(1, "z");
+    Result refNext = Result.Ok(3, "yz");
+    i32 mutated = MutateRefs(in refA, ref refB, in refWide, ref refResult, refNext);
+    // b = ScoreSmall(A)=12, d = ScoreResult(Ok(3,"yz"))=5, c W=1006.
+    // return 12*100 + 5 + 1006 = 2211.
+    if (mutated != 2211) { return 49; }
+    if (ScoreSmall(refB) != 12 || ScoreResult(refResult) != 5 ||
+        ScoreSmall(refA) != 12 || ScoreWide(refWide) != 1006) { return 50; }
+
+    mut Nested bigRef = MakeNested(0, 2, "abc");
+    Nested bigIn = MakeNested(1, 50, "");
+    mut WithStruct wsRef = MakeWithStruct(true, "abc", 1);
+    WithStruct wsInBig = MakeWithStruct(true, "wxyz", 9);
+    i32 bigMut = MutateBigRefs(ref bigRef, in bigIn, ref wsRef, in wsInBig);
+    // old bigRef score 10000+5=10005 *1000; new wsRef score 4+9=13.
+    if (bigMut != 10005013) { return 51; }
+    if (ScoreNested(bigRef) != 20050 || ScoreWithStruct(wsRef) != 13 ||
+        ScoreNested(bigIn) != 20050 || ScoreWithStruct(wsInBig) != 13) { return 52; }
+
+    // Struct methods on containing struct: by value, in, ref, field copies.
+    Holder h = Holder(Color.Green, Small.B(5), Wide.B(2.0, true), Result.Ok(4, "ab"),
+                      MakeNested(0, 1, "x"), MakeWithStruct(true, "abc", 2));
+    // Scores: R=6, S=5, W=1002, N=10000+2=10002, WS=5, Color=10000 => 31020.
+    if (h.Score() != 21020) { return 53; }
+    if (ScoreResult(h.GetResult()) != 6 || ScoreSmall(h.GetSmall()) != 5 ||
+        ScoreWide(h.GetWide()) != 1002 || ScoreNested(h.GetNested()) != 10002 ||
+        ScoreWithStruct(h.GetWithStruct()) != 5) { return 54; }
+    mut Holder mh = Holder(Color.Red, Small.B(8), Wide.A(-4), Result.Err(20),
+                           MakeNested(1, 7, ""), MakeWithStruct(false, "", 0));
+    // Score = 20 + 8 + (-4) + 20007 + (-1) + 0 = 20030.
+    if (mh.Score() != 20030) { return 55; }
+    mh.SetResult(Result.Ok(2, "abc"));
+    if (ScoreResult(mh.GetResult()) != 5) { return 56; }
+    Result swapped = mh.SwapResult(Result.Err(11));
+    if (ScoreResult(swapped) != 5 || ScoreResult(mh.GetResult()) != 11) { return 57; }
+    mut Result external = Result.Ok(9, "zz");
+    Result swappedRef = mh.SwapResultRef(ref external, Result.None);
+    if (ScoreResult(swappedRef) != 11 || ScoreResult(external) != 11 ||
+        ScoreResult(mh.GetResult()) != -1) { return 58; }
+    mut Small smallOther = Small.B(77);
+    Small swappedSmall = mh.SwapSmall(ref smallOther, Small.A(true));
+    if (ScoreSmall(swappedSmall) != 77 || ScoreSmall(smallOther) != 8 ||
+        ScoreSmall(mh.GetSmall()) != 1) { return 59; }
+    mh.SetResult(Result.Ok(3, "abc"));
+    Result combined = mh.Combine(in external, Result.Ok(100, "q"));
+    // n=3 + ScoreResult(external)=11 -> 14; text "abc".
+    if (ScoreResult(combined) != 17) { return 60; }
+    mh.SetResult(Result.Err(2));
+    Result combinedErr = mh.Combine(in external, Result.Ok(100, "q"));
+    if (ScoreResult(combinedErr) != 13) { return 61; }
+    mh.SetResult(Result.None);
+    Result combinedNone = mh.Combine(in external, Result.Ok(100, "q"));
+    if (ScoreResult(combinedNone) != 101) { return 62; }
+    mut Small takenSmall = Small.B(0);
+    i32 taken = mh.TakeNested(MakeNested(1, 3, ""), in external, ref takenSmall);
+    // ScoreNested(SmallWrap(3))=20003, ScoreResult(R=None)=-1 => 20002.
+    if (taken != 20002 || ScoreSmall(takenSmall) != 11) { return 63; }
+
+    // Register pressure with mixed payload enum arguments and stack/sret traffic.
+    Small mixSmall = Small.B(4);
+    Wide mixWide = Wide.B(3.0, true);
+    Result mixResult = Result.Ok(2, "abc");
+    Nested mixNested = MakeNested(1, 5, "");
+    WithStruct mixWs = MakeWithStruct(true, "xy", 6);
+    i64 mixed = MixAll(1, 2, 3, 4, 5, 6, mixSmall, in mixWide, mixResult,
+                       in mixNested, mixWs, 2.0);
+    // base = 1+4+9+16+25+36 = 91
+    // + 4*100 = 400
+    // + 1003*10000 = 10030000
+    // + 5*1000000 = 5000000
+    // + 20005*100000000 = 2000500000000
+    // + (8+5=13)*10000000000 = 130000000000
+    // + 2*1000000000000 = 2000000000000
+    i64 expectedMixed = 91 + 400 + 10030000 + 5000000 + 2000500000000 +
+                        130000000000 + 2000000000000;
+    if (mixed != expectedMixed) { return 64; }
+
+    // Recursive payload enum sret path.
+    Result rec0 = RecursiveResult(0);
+    Result rec1 = RecursiveResult(1);
+    Result rec5 = RecursiveResult(5);
+    // Ok(1,"x")->6 (1+2+3+4+5=15 + len1 = 16? compute: 1+2+3+4+5=15, +1 = 16)
+    if (ScoreResult(rec0) != -1 || ScoreResult(rec1) != 2 || ScoreResult(rec5) != 16) { return 65; }
+
+    return 42;
+}

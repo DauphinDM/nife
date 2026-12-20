@@ -1,0 +1,11 @@
+// expect-error: E0429
+namespace Bad;
+public enum Result { Ok(i32, str), Err(i32), None }
+private i32 Read(Result r) {
+    match (r) {
+        Result.Ok => return 1;
+        Result.Err(e) => return e;
+        Result.None => return 0;
+    }
+}
+public i32 Main() { return Read(Result.None); }

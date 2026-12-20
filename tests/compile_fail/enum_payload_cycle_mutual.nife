@@ -1,0 +1,5 @@
+// expect-error: E0428
+namespace Bad;
+public enum E { A(F), B }
+public enum F { X(E), Y }
+public i32 Main() { return 0; }
