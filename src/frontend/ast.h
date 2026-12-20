@@ -11,7 +11,7 @@
 namespace nife {
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct, Enum };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct, Enum, PayloadEnum };
 
     Kind kind = Kind::Error;
     int structId = -1;
@@ -46,8 +46,17 @@ struct Type {
         return t;
     }
 
-    bool isAggregate() const { return kind == Kind::Struct; }
-    bool isEnum() const { return kind == Kind::Enum; }
+    static Type payloadEnumType(int id, std::string name = {}) {
+        Type t;
+        t.kind = Kind::PayloadEnum;
+        t.enumId = id;
+        t.name = std::move(name);
+        return t;
+    }
+
+    bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum; }
+    bool isEnum() const { return kind == Kind::Enum || kind == Kind::PayloadEnum; }
+    bool isPayloadEnum() const { return kind == Kind::PayloadEnum; }
 
     bool operator==(const Type& other) const {
         return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name;
@@ -94,13 +103,45 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
         case Type::Kind::Struct: return t.name.empty() ? "<struct>" : t.name;
-        case Type::Kind::Enum: return t.name.empty() ? "<enum>" : t.name;
+        case Type::Kind::Enum:
+        case Type::Kind::PayloadEnum: return t.name.empty() ? "<enum>" : t.name;
         default: return "<error>";
     }
 }
 
+struct Expr;
+struct MatchExprArm;
+
+struct PatternBinding {
+    std::string name;
+    SourceLoc loc;
+    Type type = Type::Error;
+    int slot = -1;
+};
+
+struct Pattern {
+    SourceLoc loc;
+    std::string path;
+    int enumId = -1;
+    int variant = -1;
+    std::int32_t discriminant = 0;
+    bool hasBindingList = false;
+    bool malformed = false;
+    std::vector<PatternBinding> bindings;
+
+    // Transitional adapter for codegen paths that still treat patterns as
+    // expression nodes; codegen consumes the fields above once updated.
+    const Expr* get() const { return compatExpr(); }
+    const Expr* operator->() const { return compatExpr(); }
+    const Expr& operator*() const { return *compatExpr(); }
+    explicit operator bool() const { return !malformed; }
+
+private:
+    const Expr* compatExpr() const;
+};
+
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -123,11 +164,39 @@ struct Expr {
     int enumId = -1;
     int variant = -1;
     std::int32_t discriminant = 0;
+    std::vector<MatchExprArm> matchArms;
+    bool exhaustive = false;
 };
+
+struct MatchExprArm {
+    std::vector<Pattern> patterns;
+    std::unique_ptr<Expr> body;
+    bool isElse = false;
+    SourceLoc loc;
+};
+
+inline const Expr* Pattern::compatExpr() const {
+    static thread_local Expr compat;
+    compat = Expr{};
+    compat.enumId = enumId;
+    compat.variant = variant;
+    compat.discriminant = discriminant;
+    compat.name = path;
+    const auto dot = path.rfind('.');
+    if (dot != std::string::npos) compat.name = path.substr(dot + 1);
+    if (!malformed && !hasBindingList) {
+        compat.kind = Expr::Kind::EnumValue;
+        if (enumId >= 0) compat.type = Type::enumType(enumId, {});
+    } else {
+        compat.kind = Expr::Kind::EnumConstruct;
+        if (enumId >= 0) compat.type = Type::payloadEnumType(enumId, {});
+    }
+    return &compat;
+}
 
 struct Stmt;
 struct MatchArm {
-    std::vector<std::unique_ptr<Expr>> patterns;
+    std::vector<Pattern> patterns;
     std::unique_ptr<Stmt> body;
     bool isElse = false;
     SourceLoc loc;
@@ -183,6 +252,9 @@ struct EnumVariant {
     std::int32_t value = 0;
     bool hasExplicitValue = false;
     SourceLoc loc;
+    std::vector<Type> payloadTypes;
+    std::vector<std::uint32_t> payloadOffsets;
+    bool hasPayloadList = false;
 };
 
 struct EnumDef {
@@ -193,6 +265,12 @@ struct EnumDef {
     SourceLoc loc;
     std::vector<EnumVariant> variants;
     int id = -1;
+    bool hasPayload = false;
+    std::uint32_t size = 0;
+    std::uint32_t align = 1;
+    std::uint32_t payloadOffset = 0;
+    std::uint32_t payloadAlign = 1;
+    std::uint32_t payloadSize = 0;
 };
 
 struct Function {

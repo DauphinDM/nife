@@ -108,10 +108,17 @@ const char* opSpelling(TokenKind k) {
 Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
     : program_(program), diags_(diagnostics), shared_(shared) {}
 
+Type Sema::enumTypeFor(int enumId) const {
+    if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) return Type::Error;
+    const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+    return def.hasPayload ? Type::payloadEnumType(enumId, def.name)
+                          : Type::enumType(enumId, def.name);
+}
+
 Type Sema::resolveType(Type type, const std::string& namespaceName,
                        const std::vector<std::string>& usings, SourceLoc loc) {
     if (!type.isAggregate()) return type;
-    if (type.structId >= 0) return type;
+    if (type.structId >= 0 || type.enumId >= 0) return type;
     const std::string& name = type.name;
     int foundKind = -1;
     int foundId = -1;
@@ -160,8 +167,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         return Type::structType(foundId, def.name);
     }
     if (foundKind == 1) {
-        const EnumDef& def = *program_.enums[static_cast<std::size_t>(foundId)];
-        return Type::enumType(foundId, def.name);
+        return enumTypeFor(foundId);
     }
     if (privateEnum) {
         diags_.error(loc, "E0413", "enum '" + name + "' is private");
@@ -173,12 +179,29 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     return Type::Error;
 }
 
-bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
+bool Sema::cycleInvolvesEnum(const std::pair<bool, int>& target,
+                             const std::vector<std::pair<bool, int>>& active) const {
+    bool started = false;
+    for (const auto& node : active) {
+        if (!started) {
+            if (!(node == target)) continue;
+            started = true;
+        }
+        if (node.first) return true;
+    }
+    return false;
+}
+
+bool Sema::computeStructLayout(StructDef& def, std::vector<int>& state,
+                               std::vector<std::pair<bool, int>>& active) {
     const int id = def.id;
-    if (id < 0 || static_cast<std::size_t>(id) >= state.size()) return false;
+    if (id < 0 || static_cast<std::size_t>(id) >= program_.structs.size()) return false;
     if (state[static_cast<std::size_t>(id)] == 2) return true;
     if (state[static_cast<std::size_t>(id)] == 3) return false;
+    if (state[static_cast<std::size_t>(id)] == 1) return false;
     state[static_cast<std::size_t>(id)] = 1;
+    active.push_back({false, id});
+    const std::uint32_t structCount = static_cast<std::uint32_t>(program_.structs.size());
     std::uint64_t offset = 0;
     std::uint32_t maxAlign = 1;
     bool ok = true;
@@ -189,20 +212,55 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
         }
         std::uint64_t size = 0;
         std::uint32_t align = 1;
-        if (field.type.isAggregate()) {
-            if (field.type.structId < 0 ||
-                static_cast<std::size_t>(field.type.structId) >= program_.structs.size()) {
+        if (field.type.kind == Type::Kind::Struct) {
+            const int nestedId = field.type.structId;
+            if (nestedId < 0 || static_cast<std::size_t>(nestedId) >= program_.structs.size()) {
                 ok = false;
                 continue;
             }
-            StructDef& nested = *program_.structs[static_cast<std::size_t>(field.type.structId)];
-            if (state[static_cast<std::size_t>(nested.id)] == 1) {
-                diags_.error(field.loc, "E0317", "struct '" + def.name +
-                              "' has a recursive layout through field '" + field.name + "'");
+            StructDef& nested = *program_.structs[static_cast<std::size_t>(nestedId)];
+            if (state[static_cast<std::size_t>(nestedId)] == 1) {
+                if (cycleInvolvesEnum({false, nestedId}, active)) {
+                    diags_.error(field.loc, "E0428",
+                                 "struct '" + def.name + "' has a recursive layout involving a payload enum through field '" +
+                                     field.name + "'");
+                } else {
+                    diags_.error(field.loc, "E0317", "struct '" + def.name +
+                                                          "' has a recursive layout through field '" + field.name + "'");
+                }
                 ok = false;
                 continue;
             }
-            if (!computeLayout(nested, state)) {
+            if (state[static_cast<std::size_t>(nestedId)] == 3) {
+                ok = false;
+                continue;
+            }
+            if (!computeStructLayout(nested, state, active)) {
+                ok = false;
+                continue;
+            }
+            size = nested.size;
+            align = nested.align;
+        } else if (field.type.kind == Type::Kind::PayloadEnum) {
+            const int enumId = field.type.enumId;
+            if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) {
+                ok = false;
+                continue;
+            }
+            EnumDef& nested = *program_.enums[static_cast<std::size_t>(enumId)];
+            const int node = static_cast<int>(structCount) + enumId;
+            if (state[static_cast<std::size_t>(node)] == 1) {
+                diags_.error(field.loc, "E0428",
+                             "struct '" + def.name + "' has a recursive layout involving payload enum '" +
+                                 nested.name + "' through field '" + field.name + "'");
+                ok = false;
+                continue;
+            }
+            if (state[static_cast<std::size_t>(node)] == 3) {
+                ok = false;
+                continue;
+            }
+            if (!computeEnumLayout(nested, state, active)) {
                 ok = false;
                 continue;
             }
@@ -212,7 +270,7 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
             size = 1;
             align = 1;
         } else if (field.type == Type::I32 || field.type == Type::U32 || field.type == Type::F32 ||
-                   field.type.isEnum()) {
+                   field.type.kind == Type::Kind::Enum) {
             size = 4;
             align = 4;
         } else if (field.type == Type::I64 || field.type == Type::U64 ||
@@ -220,6 +278,10 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
             size = 8;
             align = 8;
         } else {
+            ok = false;
+            continue;
+        }
+        if (align == 0) {
             ok = false;
             continue;
         }
@@ -247,7 +309,161 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
         def.align = maxAlign;
         def.size = 0;
     }
+    active.pop_back();
     state[static_cast<std::size_t>(id)] = ok ? 2 : 3;
+    return ok;
+}
+
+bool Sema::computeEnumLayout(EnumDef& def, std::vector<int>& state,
+                             std::vector<std::pair<bool, int>>& active) {
+    const int enumId = def.id;
+    if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) return false;
+    const int node = static_cast<int>(program_.structs.size()) + enumId;
+    if (static_cast<std::size_t>(node) >= state.size()) return false;
+    if (state[static_cast<std::size_t>(node)] == 2) return true;
+    if (state[static_cast<std::size_t>(node)] == 3) return false;
+    if (state[static_cast<std::size_t>(node)] == 1) return false;
+    if (!def.hasPayload) {
+        if (def.size == 0) {
+            def.size = 4;
+            def.align = 4;
+        }
+        state[static_cast<std::size_t>(node)] = 2;
+        return true;
+    }
+    state[static_cast<std::size_t>(node)] = 1;
+    active.push_back({true, enumId});
+    const std::uint32_t structCount = static_cast<std::uint32_t>(program_.structs.size());
+    std::uint32_t payloadAlign = 1;
+    std::uint64_t unionEnd = 0;
+    bool ok = true;
+    for (auto& variant : def.variants) {
+        variant.payloadOffsets.assign(variant.payloadTypes.size(), 0);
+        std::uint64_t relative = 0;
+        for (std::size_t i = 0; i < variant.payloadTypes.size(); ++i) {
+            Type& payloadType = variant.payloadTypes[i];
+            std::uint64_t size = 0;
+            std::uint32_t align = 1;
+            if (payloadType == Type::Error) {
+                ok = false;
+                continue;
+            }
+            if (payloadType.kind == Type::Kind::Struct) {
+                const int fieldStructId = payloadType.structId;
+                if (fieldStructId < 0 || static_cast<std::size_t>(fieldStructId) >= program_.structs.size()) {
+                    ok = false;
+                    continue;
+                }
+                StructDef& nested = *program_.structs[static_cast<std::size_t>(fieldStructId)];
+                if (state[static_cast<std::size_t>(fieldStructId)] == 1) {
+                    if (cycleInvolvesEnum({false, fieldStructId}, active)) {
+                        diags_.error(variant.loc, "E0428",
+                                     "payload variant '" + def.name + "." + variant.name +
+                                         "' has a recursive layout involving a payload enum");
+                    } else {
+                        diags_.error(variant.loc, "E0428",
+                                     "payload variant '" + def.name + "." + variant.name +
+                                         "' has a recursive layout");
+                    }
+                    ok = false;
+                    continue;
+                }
+                if (state[static_cast<std::size_t>(fieldStructId)] == 3) {
+                    ok = false;
+                    continue;
+                }
+                if (!computeStructLayout(nested, state, active)) {
+                    ok = false;
+                    continue;
+                }
+                size = nested.size;
+                align = nested.align;
+            } else if (payloadType.kind == Type::Kind::PayloadEnum) {
+                const int fieldEnumId = payloadType.enumId;
+                if (fieldEnumId < 0 || static_cast<std::size_t>(fieldEnumId) >= program_.enums.size()) {
+                    ok = false;
+                    continue;
+                }
+                EnumDef& nested = *program_.enums[static_cast<std::size_t>(fieldEnumId)];
+                const int fieldNode = static_cast<int>(structCount) + fieldEnumId;
+                if (state[static_cast<std::size_t>(fieldNode)] == 1) {
+                    diags_.error(variant.loc, "E0428",
+                                 "payload variant '" + def.name + "." + variant.name +
+                                     "' has a recursive layout involving payload enum '" + nested.name + "'");
+                    ok = false;
+                    continue;
+                }
+                if (state[static_cast<std::size_t>(fieldNode)] == 3) {
+                    ok = false;
+                    continue;
+                }
+                if (!computeEnumLayout(nested, state, active)) {
+                    ok = false;
+                    continue;
+                }
+                size = nested.size;
+                align = nested.align;
+            } else if (payloadType == Type::Bool) {
+                size = 1;
+                align = 1;
+            } else if (payloadType == Type::I32 || payloadType == Type::U32 ||
+                       payloadType == Type::F32 || payloadType.kind == Type::Kind::Enum) {
+                size = 4;
+                align = 4;
+            } else if (payloadType == Type::I64 || payloadType == Type::U64 ||
+                       payloadType == Type::F64 || payloadType == Type::Str) {
+                size = 8;
+                align = 8;
+            } else {
+                ok = false;
+                continue;
+            }
+            if (align == 0) {
+                ok = false;
+                continue;
+            }
+            relative = (relative + align - 1) & ~(static_cast<std::uint64_t>(align) - 1);
+            if (relative + size > 0x7FFFFFFFULL) {
+                diags_.error(variant.loc, "E0427",
+                             "payload variant '" + def.name + "." + variant.name +
+                                 "' overflows the supported layout size");
+                ok = false;
+                continue;
+            }
+            variant.payloadOffsets[i] = static_cast<std::uint32_t>(relative);
+            relative += size;
+            if (align > payloadAlign) payloadAlign = align;
+            if (relative > unionEnd) unionEnd = relative;
+        }
+    }
+    if (ok) {
+        const std::uint64_t payloadOffset =
+            (4 + static_cast<std::uint64_t>(payloadAlign) - 1) &
+            ~(static_cast<std::uint64_t>(payloadAlign) - 1);
+        const std::uint32_t align = std::max<std::uint32_t>(4, payloadAlign);
+        const std::uint64_t end = payloadOffset + unionEnd;
+        const std::uint64_t total =
+            (end + static_cast<std::uint64_t>(align) - 1) & ~(static_cast<std::uint64_t>(align) - 1);
+        if (end > 0x7FFFFFFFULL || total > 0x7FFFFFFFULL) {
+            diags_.error(def.loc, "E0427", "payload enum '" + def.name + "' overflows the supported layout size");
+            ok = false;
+        } else {
+            def.payloadAlign = payloadAlign;
+            def.payloadOffset = static_cast<std::uint32_t>(payloadOffset);
+            def.payloadSize = static_cast<std::uint32_t>(unionEnd);
+            def.align = align;
+            def.size = static_cast<std::uint32_t>(total);
+        }
+    }
+    if (!ok) {
+        def.payloadAlign = payloadAlign;
+        def.payloadOffset = 0;
+        def.payloadSize = 0;
+        def.align = std::max<std::uint32_t>(4, payloadAlign);
+        def.size = 0;
+    }
+    active.pop_back();
+    state[static_cast<std::size_t>(node)] = ok ? 2 : 3;
     return ok;
 }
 
@@ -315,6 +531,50 @@ bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
     return checkNumericStructFields(type.structId, "", active, valid, reason);
 }
 
+void Sema::resolveEnumPayloads() {
+    for (auto& up : program_.enums) {
+        EnumDef& def = *up;
+        def.hasPayload = false;
+        for (const auto& variant : def.variants) {
+            if (!variant.payloadTypes.empty()) {
+                def.hasPayload = true;
+                break;
+            }
+        }
+        if (!def.hasPayload) {
+            def.size = 4;
+            def.align = 4;
+            def.payloadOffset = 0;
+            def.payloadAlign = 1;
+            def.payloadSize = 0;
+        }
+    }
+    for (auto& up : program_.enums) {
+        EnumDef& def = *up;
+        for (auto& variant : def.variants) {
+            if (variant.hasPayloadList && variant.payloadTypes.empty()) {
+                diags_.error(variant.loc, "E0426", "payload variant '" + def.name + "." + variant.name +
+                                                       "' must declare at least one payload type");
+                continue;
+            }
+            for (auto& payloadType : variant.payloadTypes) {
+                payloadType = resolveType(payloadType, def.namespaceName, def.usings, variant.loc);
+                if (payloadType == Type::Error) continue;
+                if (payloadType == Type::Void || payloadType == Type::Buffer) {
+                    diags_.error(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
+                                                           "' payload field cannot have type '" +
+                                                           typeName(payloadType) + "'");
+                } else if (!payloadType.isAggregate() && !payloadType.isEnum() &&
+                           !(isNumeric(payloadType) || payloadType == Type::Bool || payloadType == Type::Str)) {
+                    diags_.error(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
+                                                           "' has disallowed payload type '" +
+                                                           typeName(payloadType) + "'");
+                }
+            }
+        }
+    }
+}
+
 void Sema::resolveStructsAndLayout() {
     for (auto& up : program_.structs) {
         StructDef& def = *up;
@@ -339,9 +599,17 @@ void Sema::resolveStructsAndLayout() {
             }
         }
     }
-    std::vector<int> state(program_.structs.size(), 0);
+    std::vector<int> state(program_.structs.size() + program_.enums.size(), 0);
+    std::vector<std::pair<bool, int>> active;
     for (auto& up : program_.structs) {
-        if (up->id >= 0 && state[static_cast<std::size_t>(up->id)] == 0) computeLayout(*up, state);
+        if (up->id >= 0 && state[static_cast<std::size_t>(up->id)] == 0) {
+            computeStructLayout(*up, state, active);
+        }
+    }
+    for (auto& up : program_.enums) {
+        if (up->id < 0) continue;
+        const std::size_t node = program_.structs.size() + static_cast<std::size_t>(up->id);
+        if (node < state.size() && state[node] == 0) computeEnumLayout(*up, state, active);
     }
 }
 
@@ -450,12 +718,18 @@ Sema::EnumValueLookup Sema::lookupEnumValueExpr(const Expr& expr) const {
     if (!currentFunction_) return result;
     const std::string path = qualifiedPath(expr);
     if (path.empty() || enumPathRootIsValue(expr)) return result;
+    return lookupEnumPath(path, currentFunction_->namespaceName, currentFunction_->usings);
+}
+
+Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::string& namespaceName,
+                                           const std::vector<std::string>& usings) const {
+    EnumValueLookup result;
+    if (path.empty()) return result;
     const std::size_t dot = path.rfind('.');
     if (dot != std::string::npos) {
         const std::string prefix = path.substr(0, dot);
         const std::string last = path.substr(dot + 1);
-        const EnumLookup el = lookupEnumName(prefix, currentFunction_->namespaceName,
-                                             currentFunction_->usings);
+        const EnumLookup el = lookupEnumName(prefix, namespaceName, usings);
         if (el.status == EnumLookup::Status::Found) {
             const EnumDef& def = *program_.enums[static_cast<std::size_t>(el.enumId)];
             result.enumId = el.enumId;
@@ -482,8 +756,7 @@ Sema::EnumValueLookup Sema::lookupEnumValueExpr(const Expr& expr) const {
             result.enumName = prefix;
             return result;
         }
-        const EnumLookup whole = lookupEnumName(path, currentFunction_->namespaceName,
-                                                currentFunction_->usings);
+        const EnumLookup whole = lookupEnumName(path, namespaceName, usings);
         if (whole.status == EnumLookup::Status::Found) {
             result.status = EnumValueLookup::Status::EnumType;
             result.enumId = whole.enumId;
@@ -497,8 +770,7 @@ Sema::EnumValueLookup Sema::lookupEnumValueExpr(const Expr& expr) const {
         }
         return result;
     }
-    const EnumLookup el = lookupEnumName(path, currentFunction_->namespaceName,
-                                         currentFunction_->usings);
+    const EnumLookup el = lookupEnumName(path, namespaceName, usings);
     if (el.status == EnumLookup::Status::Found) {
         result.status = EnumValueLookup::Status::EnumType;
         result.enumId = el.enumId;
@@ -521,7 +793,7 @@ void Sema::applyEnumValue(Expr& expr, int enumId, int variant) const {
     expr.enumId = enumId;
     expr.variant = variant;
     expr.discriminant = value.value;
-    expr.type = Type::enumType(enumId, def.name);
+    expr.type = enumTypeFor(enumId);
     expr.builtin.clear();
     expr.a.reset();
     expr.b.reset();
@@ -895,9 +1167,55 @@ Type Sema::checkMethodCall(Expr& e) {
             const EnumLookup enumReceiver = lookupEnumName(
                 receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
             if (enumReceiver.status == EnumLookup::Status::Found) {
-                diags_.error(e.loc, "E0425",
-                             "payload enum variants and patterns are not supported in this compiler slice");
-                return Type::Error;
+                const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumReceiver.enumId)];
+                int variantIndex = -1;
+                for (std::size_t i = 0; i < def.variants.size(); ++i) {
+                    if (def.variants[i].name == e.name) {
+                        variantIndex = static_cast<int>(i);
+                        break;
+                    }
+                }
+                if (variantIndex < 0) {
+                    diags_.error(e.loc, "E0412", "enum '" + def.name +
+                                                     "' has no variant '" + e.name + "'");
+                    return finishWithError();
+                }
+                const EnumVariant& variant = def.variants[static_cast<std::size_t>(variantIndex)];
+                if (variant.payloadTypes.empty()) {
+                    diags_.error(e.loc, "E0429", "unit variant '" + def.name + "." + variant.name +
+                                                     "' cannot be called with arguments");
+                    return finishWithError();
+                }
+                if (e.args.size() != variant.payloadTypes.size()) {
+                    diags_.error(e.loc, "E0429", "variant '" + def.name + "." + variant.name + "' expects " +
+                                                     std::to_string(variant.payloadTypes.size()) +
+                                                     " argument(s), got " + std::to_string(e.args.size()));
+                }
+                for (std::size_t i = 0; i < e.args.size(); ++i) {
+                    Expr& arg = *e.args[i];
+                    if (arg.mode != Mode::Value) {
+                        diags_.error(arg.loc, "E0360", "payload constructor arguments must be passed by value");
+                    }
+                    if (i < variant.payloadTypes.size()) checkExpr(arg, variant.payloadTypes[i]);
+                    else checkExpr(arg, Type::Error);
+                }
+                e.kind = Expr::Kind::EnumConstruct;
+                e.name = variant.name;
+                e.enumId = enumReceiver.enumId;
+                e.variant = variantIndex;
+                e.discriminant = variant.value;
+                e.a.reset();
+                e.b.reset();
+                e.c.reset();
+                e.builtin.clear();
+                e.symbol = -1;
+                e.field = -1;
+                e.mode = Mode::Value;
+                e.indirect = false;
+                e.take = false;
+                const Type result = enumTypeFor(enumReceiver.enumId);
+                e.type = result;
+                return result;
             }
             if (enumReceiver.status == EnumLookup::Status::Private) {
                 diags_.error(e.loc, "E0413", "enum '" + receiverPath + "' is private");
@@ -962,6 +1280,11 @@ Type Sema::checkMethodCall(Expr& e) {
     }
     const Type receiverType = checkExpr(*e.a, Type::Error);
     if (receiverType == Type::Error) return finishWithError();
+    if (receiverType.isEnum()) {
+        diags_.error(e.loc, "E0412", "enum '" + typeName(receiverType) +
+                                         "' has no member '" + e.name + "'");
+        return finishWithError();
+    }
     if (!receiverType.isAggregate()) {
         if (receiverType.isEnum()) {
             diags_.error(e.loc, "E0412", "enum '" + typeName(receiverType) +
@@ -1090,10 +1413,39 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const EnumValueLookup enumPath = lookupEnumValueExpr(e);
             if (enumPath.status != EnumValueLookup::Status::NotEnumPath) {
                 switch (enumPath.status) {
-                    case EnumValueLookup::Status::Found:
-                        applyEnumValue(e, enumPath.enumId, enumPath.variant);
-                        actual = e.type;
+                    case EnumValueLookup::Status::Found: {
+                        const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumPath.enumId)];
+                        const EnumVariant& variant = def.variants[static_cast<std::size_t>(enumPath.variant)];
+                        if (def.hasPayload) {
+                            if (!variant.payloadTypes.empty()) {
+                                diags_.error(e.loc, "E0429", "payload variant '" + def.name + "." +
+                                                                 variant.name + "' requires arguments");
+                                actual = Type::Error;
+                            } else {
+                                e.kind = Expr::Kind::EnumConstruct;
+                                e.name = variant.name;
+                                e.enumId = enumPath.enumId;
+                                e.variant = enumPath.variant;
+                                e.discriminant = variant.value;
+                                e.builtin.clear();
+                                e.a.reset();
+                                e.b.reset();
+                                e.c.reset();
+                                e.args.clear();
+                                e.symbol = -1;
+                                e.field = -1;
+                                e.mode = Mode::Value;
+                                e.indirect = false;
+                                e.take = false;
+                                e.type = enumTypeFor(enumPath.enumId);
+                                actual = e.type;
+                            }
+                        } else {
+                            applyEnumValue(e, enumPath.enumId, enumPath.variant);
+                            actual = e.type;
+                        }
                         break;
+                    }
                     case EnumValueLookup::Status::UnknownVariant:
                         diags_.error(e.loc, "E0412", "enum '" + enumPath.enumName +
                                                          "' has no variant '" + enumPath.variantName + "'");
@@ -1168,10 +1520,20 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             break;
         case Expr::Kind::EnumValue:
             if (e.enumId >= 0 && static_cast<std::size_t>(e.enumId) < program_.enums.size()) {
-                actual = Type::enumType(e.enumId, program_.enums[static_cast<std::size_t>(e.enumId)]->name);
+                actual = enumTypeFor(e.enumId);
             } else {
                 actual = Type::Error;
             }
+            break;
+        case Expr::Kind::EnumConstruct:
+            if (e.enumId >= 0 && static_cast<std::size_t>(e.enumId) < program_.enums.size()) {
+                actual = enumTypeFor(e.enumId);
+            } else {
+                actual = Type::Error;
+            }
+            break;
+        case Expr::Kind::Match:
+            actual = checkMatchExpr(e, expected);
             break;
         case Expr::Kind::Var: {
             if (e.name == "this" && !(currentFunction_ && currentFunction_->isMethod)) {
@@ -1229,8 +1591,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             }
             const Type t = checkExpr(*e.a, isNumeric(expected) ? expected : Type::Error);
             if (t != Type::Error && !(e.op == TokenKind::Tilde ? isInteger(t) : isNumeric(t))) {
-                diags_.error(e.loc, "E0312", std::string("unary operator '") + opSpelling(e.op) +
-                             "' cannot be applied to '" + typeName(t) + "'");
+                const bool enumOperand = t.isPayloadEnum();
+                std::string message = enumOperand ? "operator '" : "unary operator '";
+                message += opSpelling(e.op);
+                if (enumOperand) message += "' cannot be applied to enum operands";
+                else message += "' cannot be applied to '" + typeName(t) + "'";
+                diags_.error(e.loc, enumOperand ? "E0311" : "E0312", message);
                 actual = Type::Error;
             } else {
                 actual = t;
@@ -1255,8 +1621,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
                     e.args.push_back(std::move(e.a));
                     e.args.push_back(std::move(e.b));
-                } else if (t != Type::Error && !isNumeric(t) && t != Type::Bool && !t.isEnum()) {
-                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool, enum or str operands of the same type");
+                } else if (t != Type::Error &&
+                           (t.isPayloadEnum() || (!isNumeric(t) && t != Type::Bool && !t.isEnum()))) {
+                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");
                 }
                 actual = Type::Bool;
                 break;
@@ -1390,6 +1757,114 @@ Type Sema::checkExpr(Expr& e, Type expected) {
     return finishType(e, actual, expected, e.loc);
 }
 
+void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
+                                 const Type& scrutineeType, std::vector<char>& covered,
+                                 bool seenElse) {
+    if (patterns.size() > 1) {
+        for (const auto& pattern : patterns) {
+            if (pattern.hasBindingList) {
+                diags_.error(pattern.loc, "E0430",
+                             "a binding pattern cannot be combined with other patterns in one match arm");
+            }
+        }
+    }
+    for (auto& pattern : patterns) {
+        if (seenElse) {
+            diags_.error(pattern.loc, "E0422", "match pattern after 'else' is unreachable");
+        }
+        if (pattern.malformed || pattern.path.empty()) {
+            if (def) {
+                diags_.error(pattern.loc, "E0421",
+                             "match pattern must be a variant constant of enum '" + def->name + "'");
+            } else {
+                diags_.error(pattern.loc, "E0421", "match pattern must be a variant constant");
+            }
+            continue;
+        }
+        if (!def || !currentFunction_) continue;
+        const EnumValueLookup value = lookupEnumPath(pattern.path, currentFunction_->namespaceName,
+                                                     currentFunction_->usings);
+        switch (value.status) {
+            case EnumValueLookup::Status::Found: {
+                if (value.enumId != scrutineeType.enumId) {
+                    diags_.error(pattern.loc, "E0421",
+                                 "match pattern is not a variant of enum '" + def->name + "'");
+                    break;
+                }
+                pattern.enumId = value.enumId;
+                pattern.variant = value.variant;
+                pattern.discriminant = value.discriminant;
+                if (!seenElse) {
+                    if (covered[static_cast<std::size_t>(value.variant)]) {
+                        diags_.error(pattern.loc, "E0422",
+                                     "duplicate match pattern variant '" + value.variantName + "'");
+                    }
+                    covered[static_cast<std::size_t>(value.variant)] = 1;
+                }
+                const EnumVariant& variant = def->variants[static_cast<std::size_t>(value.variant)];
+                const bool payloadVariant = !variant.payloadTypes.empty();
+                if (payloadVariant) {
+                    if (!pattern.hasBindingList) {
+                        diags_.error(pattern.loc, "E0429",
+                                     "payload variant '" + def->name + "." + variant.name +
+                                         "' requires " + std::to_string(variant.payloadTypes.size()) +
+                                         " binding(s)");
+                    } else if (pattern.bindings.size() != variant.payloadTypes.size()) {
+                        diags_.error(pattern.loc, "E0429",
+                                     "variant '" + def->name + "." + variant.name + "' expects " +
+                                         std::to_string(variant.payloadTypes.size()) + " binding(s), got " +
+                                         std::to_string(pattern.bindings.size()));
+                    }
+                } else if (pattern.hasBindingList) {
+                    diags_.error(pattern.loc, "E0429",
+                                 "unit variant '" + def->name + "." + variant.name +
+                                     "' cannot have binding patterns");
+                }
+                std::unordered_map<std::string, int> bindingNames;
+                for (std::size_t i = 0; i < pattern.bindings.size(); ++i) {
+                    PatternBinding& binding = pattern.bindings[i];
+                    if (binding.name.empty() || binding.name == "_") {
+                        diags_.error(binding.loc, "E0431", "unsupported match pattern binding");
+                    } else if (!bindingNames.emplace(binding.name, 1).second) {
+                        diags_.error(binding.loc, "E0430",
+                                     "duplicate binding '" + binding.name + "' in match pattern");
+                    }
+                    Type bindingType = Type::Error;
+                    if (payloadVariant && i < variant.payloadTypes.size()) {
+                        bindingType = variant.payloadTypes[i];
+                    }
+                    binding.type = bindingType;
+                    const int slots = valueSlots(bindingType);
+                    const int slot = currentLocalCount_;
+                    currentLocalCount_ += slots;
+                    binding.slot = slot;
+                    if (!binding.name.empty() && binding.name != "_") {
+                        scopes_.back()[binding.name] = LocalInfo{bindingType, false, slot, Mode::Value};
+                    }
+                }
+                break;
+            }
+            case EnumValueLookup::Status::UnknownVariant:
+                diags_.error(pattern.loc, "E0412", "enum '" + value.enumName +
+                                                         "' has no variant '" + value.variantName + "'");
+                diags_.error(pattern.loc, "E0421",
+                             "match pattern must be a variant constant of enum '" + def->name + "'");
+                break;
+            case EnumValueLookup::Status::Private:
+                diags_.error(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
+                break;
+            case EnumValueLookup::Status::Ambiguous:
+                diags_.error(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
+                break;
+            case EnumValueLookup::Status::EnumType:
+            case EnumValueLookup::Status::NotEnumPath:
+                diags_.error(pattern.loc, "E0421",
+                             "match pattern must be a variant constant of enum '" + def->name + "'");
+                break;
+        }
+    }
+}
+
 void Sema::checkMatch(Stmt& s, Function& fn) {
     const Type scrutineeType = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
     const EnumDef* def = nullptr;
@@ -1415,68 +1890,15 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
                 diags_.error(arm.loc, "E0424", "'else' arm must be the last match arm");
             }
             seenElse = true;
-        } else {
-            if (seenElse) {
-                if (arm.patterns.empty()) {
-                    diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
-                } else {
-                    for (const auto& pattern : arm.patterns) {
-                        if (pattern) {
-                            diags_.error(pattern->loc, "E0422", "match pattern after 'else' is unreachable");
-                        }
-                    }
-                }
-            }
-            for (auto& pattern : arm.patterns) {
-                if (!pattern) continue;
-                if (pattern->kind == Expr::Kind::MethodCall) {
-                    diags_.error(pattern->loc, "E0425",
-                                 "payload enum variants and patterns are not supported in this compiler slice");
-                    continue;
-                }
-                if (!def) continue;
-                const EnumValueLookup value = lookupEnumValueExpr(*pattern);
-                switch (value.status) {
-                    case EnumValueLookup::Status::Found:
-                        if (value.enumId != scrutineeType.enumId) {
-                            diags_.error(pattern->loc, "E0421",
-                                         "match pattern is not a variant of enum '" + def->name + "'");
-                        } else {
-                            if (!seenElse) {
-                                if (covered[static_cast<std::size_t>(value.variant)]) {
-                                    diags_.error(pattern->loc, "E0422",
-                                                 "duplicate match pattern variant '" + value.variantName + "'");
-                                }
-                                covered[static_cast<std::size_t>(value.variant)] = 1;
-                            }
-                            applyEnumValue(*pattern, value.enumId, value.variant);
-                        }
-                        break;
-                    case EnumValueLookup::Status::UnknownVariant:
-                        diags_.error(pattern->loc, "E0412", "enum '" + value.enumName +
-                                                                 "' has no variant '" + value.variantName + "'");
-                        diags_.error(pattern->loc, "E0421",
-                                     "match pattern must be a variant constant of enum '" + def->name + "'");
-                        break;
-                    case EnumValueLookup::Status::Private:
-                        diags_.error(pattern->loc, "E0413", "enum '" + value.enumName + "' is private");
-                        break;
-                    case EnumValueLookup::Status::Ambiguous:
-                        diags_.error(pattern->loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
-                        break;
-                    case EnumValueLookup::Status::EnumType:
-                    case EnumValueLookup::Status::NotEnumPath:
-                        diags_.error(pattern->loc, "E0421",
-                                     "match pattern must be a variant constant of enum '" + def->name + "'");
-                        break;
-                }
-            }
+        } else if (seenElse && arm.patterns.empty()) {
+            diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
         }
-        if (arm.body) {
-            scopes_.emplace_back();
-            checkStmt(*arm.body, fn);
-            scopes_.pop_back();
+        scopes_.emplace_back();
+        if (!arm.isElse) {
+            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse);
         }
+        if (arm.body) checkStmt(*arm.body, fn);
+        scopes_.pop_back();
     }
     bool allCovered = def != nullptr;
     if (def) {
@@ -1495,6 +1917,79 @@ void Sema::checkMatch(Stmt& s, Function& fn) {
         diags_.error(s.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
                                          (missing.empty() ? std::string() : "; missing " + missing));
     }
+}
+
+Type Sema::checkMatchExpr(Expr& e, Type expected) {
+    const Type scrutineeType = e.a ? checkExpr(*e.a, Type::Error) : Type::Error;
+    const EnumDef* def = nullptr;
+    if (scrutineeType != Type::Error) {
+        if (scrutineeType.isEnum() && scrutineeType.enumId >= 0 &&
+            static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
+            def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
+        } else {
+            diags_.error(e.a ? e.a->loc : e.loc, "E0420", "match scrutinee must be an enum type");
+        }
+    }
+    std::vector<char> covered(def ? def->variants.size() : 0, 0);
+    bool seenElse = false;
+    bool anyElse = false;
+    bool invalidResult = false;
+    const bool expectedSupplied = expected != Type::Error;
+    Type common = Type::Error;
+    bool haveCommon = false;
+    for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
+        MatchExprArm& arm = e.matchArms[i];
+        if (arm.isElse) {
+            anyElse = true;
+            if (seenElse) {
+                diags_.error(arm.loc, "E0424", "duplicate 'else' arm in match");
+            }
+            if (i + 1 < e.matchArms.size()) {
+                diags_.error(arm.loc, "E0424", "'else' arm must be the last match arm");
+            }
+            seenElse = true;
+        } else if (seenElse && arm.patterns.empty()) {
+            diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
+        }
+        scopes_.emplace_back();
+        if (!arm.isElse) {
+            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse);
+        }
+        if (arm.body) {
+            Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
+            const Type actual = checkExpr(*arm.body, armExpected);
+            if (actual == Type::Void || actual == Type::Buffer) invalidResult = true;
+            if (!expectedSupplied && !haveCommon && actual != Type::Error) {
+                common = actual;
+                haveCommon = true;
+            }
+        }
+        scopes_.pop_back();
+    }
+    bool allCovered = def != nullptr;
+    if (def) {
+        for (char value : covered) {
+            if (!value) allCovered = false;
+        }
+    }
+    e.exhaustive = (def == nullptr) ? true : (anyElse || allCovered);
+    if (def && !anyElse && !allCovered) {
+        std::string missing;
+        for (std::size_t i = 0; i < def->variants.size(); ++i) {
+            if (covered[i]) continue;
+            if (!missing.empty()) missing += ", ";
+            missing += def->variants[i].name;
+        }
+        diags_.error(e.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
+                                         (missing.empty() ? std::string() : "; missing " + missing));
+    }
+    Type result = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
+    if (result == Type::Void || result == Type::Buffer) invalidResult = true;
+    if (invalidResult) {
+        diags_.error(e.loc, "E0432", "match expression result type must not be 'void' or 'buffer'");
+        result = Type::Error;
+    }
+    return result;
 }
 
 void Sema::checkStmt(Stmt& s, Function& fn) {
@@ -1520,12 +2015,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 if (s.declaredType == Type::Buffer) checkOwner(*s.expr, false);
                 else checkExpr(*s.expr, s.declaredType);
             }
-            int slots = 1;
-            if (s.declaredType.isAggregate() && s.declaredType.structId >= 0 &&
-                static_cast<std::size_t>(s.declaredType.structId) < program_.structs.size()) {
-                const StructDef& def = *program_.structs[static_cast<std::size_t>(s.declaredType.structId)];
-                slots = std::max(1, static_cast<int>((def.size + 7) / 8));
-            }
+            const int slots = valueSlots(s.declaredType);
             const int slot = currentLocalCount_;
             currentLocalCount_ += slots;
             s.localSlot = slot;
@@ -1607,6 +2097,24 @@ bool Sema::alwaysReturns(const Stmt& s) const {
     }
 }
 
+std::uint32_t Sema::valueSize(const Type& type) const {
+    if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+        static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        return program_.structs[static_cast<std::size_t>(type.structId)]->size;
+    }
+    if (type.kind == Type::Kind::PayloadEnum && type.enumId >= 0 &&
+        static_cast<std::size_t>(type.enumId) < program_.enums.size()) {
+        return program_.enums[static_cast<std::size_t>(type.enumId)]->size;
+    }
+    return 0;
+}
+
+int Sema::valueSlots(const Type& type) const {
+    const std::uint32_t size = valueSize(type);
+    if (size == 0) return 1;
+    return std::max(1, static_cast<int>((size + 7u) / 8u));
+}
+
 void Sema::checkFunction(Function& fn) {
     currentFunction_ = &fn;
     scopes_.clear();
@@ -1628,7 +2136,7 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(fn.loc, "E0385", "native function cannot return enum '" + typeName(fn.returnType) +
                                               "': enums are not supported in the C ABI");
         }
-        if (fn.returnType.isAggregate()) {
+        if (fn.returnType.isAggregate() && !fn.returnType.isEnum()) {
             std::string reason;
             if (!checkNumericStruct(fn.returnType, reason)) {
                 diags_.error(fn.loc, "E0385", "native function cannot return struct '" +
@@ -1697,7 +2205,7 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use enum '" +
                                               typeName(p.type) + "': enums are not supported in the C ABI");
         }
-        if (fn.isExternal() && p.type.isAggregate()) {
+        if (fn.isExternal() && p.type.isAggregate() && !p.type.isEnum()) {
             std::string reason;
             if (!checkNumericStruct(p.type, reason)) {
                 diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use struct '" +
@@ -1711,10 +2219,8 @@ void Sema::checkFunction(Function& fn) {
             diags_.error(p.loc, "E0384", "native functions cannot take bool; use an explicit integer width");
         }
         int slots = 1;
-        if (p.type.isAggregate() && p.mode == Mode::Value && p.type.structId >= 0 &&
-            static_cast<std::size_t>(p.type.structId) < program_.structs.size()) {
-            const StructDef& def = *program_.structs[static_cast<std::size_t>(p.type.structId)];
-            slots = std::max(1, static_cast<int>((def.size + 7) / 8));
+        if (p.type.isAggregate() && p.mode == Mode::Value) {
+            slots = valueSlots(p.type);
         }
         const int slot = currentLocalCount_;
         currentLocalCount_ += slots;
@@ -1824,6 +2330,7 @@ bool Sema::analyze() {
     }
 
     validateEnums();
+    resolveEnumPayloads();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
 

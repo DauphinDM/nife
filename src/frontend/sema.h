@@ -60,16 +60,31 @@ private:
                               const std::vector<std::string>& usings) const;
     bool enumPathRootIsValue(const Expr& expr) const;
     EnumValueLookup lookupEnumValueExpr(const Expr& expr) const;
+    EnumValueLookup lookupEnumPath(const std::string& path, const std::string& namespaceName,
+                                   const std::vector<std::string>& usings) const;
     void applyEnumValue(Expr& expr, int enumId, int variant) const;
+    Type enumTypeFor(int enumId) const;
     void validateEnums();
+    void resolveEnumPayloads();
     void checkMatch(Stmt& stmt, Function& fn);
+    void checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
+                               const Type& scrutineeType, std::vector<char>& covered,
+                               bool seenElse);
+    Type checkMatchExpr(Expr& expr, Type expected);
     Type checkIndex(Expr& expr);
     bool rewriteImplicitField(Expr& expr);
     Type resolveType(Type type, const std::string& namespaceName,
                      const std::vector<std::string>& usings, SourceLoc loc);
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
-    bool computeLayout(StructDef& def, std::vector<int>& state);
+    std::uint32_t valueSize(const Type& type) const;
+    int valueSlots(const Type& type) const;
+    bool computeStructLayout(StructDef& def, std::vector<int>& state,
+                             std::vector<std::pair<bool, int>>& active);
+    bool computeEnumLayout(EnumDef& def, std::vector<int>& state,
+                           std::vector<std::pair<bool, int>>& active);
+    bool cycleInvolvesEnum(const std::pair<bool, int>& target,
+                           const std::vector<std::pair<bool, int>>& active) const;
     bool checkNumericStructFields(int structId, const std::string& prefix,
                                   std::vector<int>& active, std::vector<char>& valid,
                                   std::string& reason) const;

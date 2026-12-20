@@ -36,6 +36,10 @@ private:
     std::unique_ptr<Stmt> parseBlock();
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseMatch();
+    Pattern parsePattern();
+    void parsePatternList(std::vector<Pattern>& patterns);
+    void skipGuardToArrow();
+    std::unique_ptr<Expr> parseMatchExpr();
     std::unique_ptr<Stmt> parseVarDecl(bool isMut);
     std::unique_ptr<Expr> parseExpr();
     std::unique_ptr<Expr> parseAssignment();

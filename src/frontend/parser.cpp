@@ -208,18 +208,53 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
         EnumVariant variant;
         variant.name = vtok.text;
         variant.loc = vtok.loc;
-        if (at(TokenKind::LParen)) {
-            errorAt(peek(), "E0425", "payload enum variants are not supported in this compiler slice");
-            int depth = 0;
-            while (!atEnd()) {
-                if (at(TokenKind::LParen)) {
-                    ++depth;
-                    advance();
-                } else if (at(TokenKind::RParen)) {
-                    advance();
-                    if (--depth == 0) break;
-                } else {
-                    advance();
+        if (match(TokenKind::LParen)) {
+            variant.hasPayloadList = true;
+            if (at(TokenKind::RParen)) {
+                errorAt(peek(), "E0426", "payload variant '" + variant.name +
+                                                "' must declare at least one payload type");
+                advance();
+            } else {
+                bool stopPayload = false;
+                while (!stopPayload && !atEnd()) {
+                    if (at(TokenKind::Eq)) break;
+                    if (!at(TokenKind::Identifier)) {
+                        errorAt(peek(), "E0426", "expected payload field type in variant '" +
+                                                         variant.name + "'");
+                        while (!atEnd() && !at(TokenKind::RParen) && !at(TokenKind::Comma) &&
+                               !at(TokenKind::RBrace) && !at(TokenKind::Eq)) {
+                            advance();
+                        }
+                        if (match(TokenKind::RParen)) break;
+                        break;
+                    }
+                    Type payloadType = parseType();
+                    variant.payloadTypes.push_back(std::move(payloadType));
+                    if (match(TokenKind::Comma)) {
+                        if (at(TokenKind::RParen)) {
+                            errorAt(peek(), "E0426", "expected payload field type after ',' in variant '" +
+                                                            variant.name + "'");
+                            advance();
+                            break;
+                        }
+                        if (at(TokenKind::RBrace) || at(TokenKind::Eq) || atEnd()) {
+                            errorAt(peek(), "E0426", "expected payload field type in variant '" +
+                                                             variant.name + "'");
+                            break;
+                        }
+                        continue;
+                    }
+                    if (match(TokenKind::RParen)) break;
+                    errorAt(peek(), "E0426", "expected ',' or ')' in payload variant '" +
+                                                     variant.name + "'");
+                    while (!atEnd() && !at(TokenKind::RParen) && !at(TokenKind::Comma) &&
+                           !at(TokenKind::RBrace) && !at(TokenKind::Eq)) {
+                        advance();
+                    }
+                    if (match(TokenKind::RParen)) break;
+                    if (at(TokenKind::Comma) || at(TokenKind::RBrace) || at(TokenKind::Eq)) {
+                        stopPayload = true;
+                    }
                 }
             }
         }
@@ -448,6 +483,158 @@ std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
     return s;
 }
 
+void Parser::skipGuardToArrow() {
+    int parens = 0;
+    int brackets = 0;
+    int braces = 0;
+    while (!atEnd()) {
+        const TokenKind kind = peek().kind;
+        if (kind == TokenKind::Arrow && parens == 0 && brackets == 0 && braces == 0) return;
+        if (kind == TokenKind::LParen) ++parens;
+        else if (kind == TokenKind::RParen && parens > 0) --parens;
+        else if (kind == TokenKind::LBracket) ++brackets;
+        else if (kind == TokenKind::RBracket && brackets > 0) --brackets;
+        else if (kind == TokenKind::LBrace) ++braces;
+        else if (kind == TokenKind::RBrace && braces > 0) --braces;
+        advance();
+    }
+}
+
+Pattern Parser::parsePattern() {
+    Pattern pattern;
+    pattern.loc = peek().loc;
+    if ((at(TokenKind::Identifier) && peek().text == "_") ||
+        at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref)) {
+        errorAt(peek(), "E0431", "unsupported match pattern form");
+        pattern.malformed = true;
+        while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
+               !at(TokenKind::If) && !at(TokenKind::RBrace)) {
+            advance();
+        }
+        return pattern;
+    }
+    if (!at(TokenKind::Identifier)) {
+        pattern.malformed = true;
+        while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
+               !at(TokenKind::If) && !at(TokenKind::RBrace)) {
+            advance();
+        }
+        return pattern;
+    }
+    pattern.path = advance().text;
+    while (at(TokenKind::Dot)) {
+        const Token dot = advance();
+        if (!at(TokenKind::Identifier)) {
+            errorAt(dot, "E0202", "expected identifier after '.' in match pattern");
+            pattern.malformed = true;
+            while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
+                   !at(TokenKind::If) && !at(TokenKind::RBrace)) {
+                advance();
+            }
+            return pattern;
+        }
+        pattern.path += ".";
+        pattern.path += advance().text;
+    }
+    if (!match(TokenKind::LParen)) return pattern;
+    pattern.hasBindingList = true;
+    if (match(TokenKind::RParen)) return pattern;
+    const auto skipBindingJunk = [&]() {
+        int depth = 0;
+        while (!atEnd()) {
+            const TokenKind kind = peek().kind;
+            if (kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace) {
+                ++depth;
+                advance();
+                continue;
+            }
+            if (kind == TokenKind::RParen) {
+                if (depth == 0) break;
+                --depth;
+                advance();
+                continue;
+            }
+            if (kind == TokenKind::RBracket || kind == TokenKind::RBrace) {
+                if (depth == 0) break;
+                --depth;
+                advance();
+                continue;
+            }
+            if (depth == 0 && (kind == TokenKind::Comma || kind == TokenKind::Arrow ||
+                               kind == TokenKind::If || kind == TokenKind::RBrace)) {
+                break;
+            }
+            advance();
+        }
+    };
+    for (;;) {
+        if (at(TokenKind::RParen)) {
+            advance();
+            break;
+        }
+        bool bad = false;
+        if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref)) {
+            bad = true;
+        } else if (at(TokenKind::Identifier)) {
+            if (peek().text == "_") {
+                bad = true;
+            } else {
+                const TokenKind nextKind = peek(1).kind;
+                if (nextKind != TokenKind::Comma && nextKind != TokenKind::RParen) bad = true;
+            }
+        } else {
+            bad = true;
+        }
+        if (bad) {
+            errorAt(peek(), "E0431", "unsupported pattern form; bindings must be plain identifiers");
+            skipBindingJunk();
+        } else {
+            const Token id = advance();
+            PatternBinding binding;
+            binding.name = id.text;
+            binding.loc = id.loc;
+            pattern.bindings.push_back(std::move(binding));
+        }
+        if (match(TokenKind::Comma)) {
+            if (at(TokenKind::RParen)) {
+                advance();
+                break;
+            }
+            if (atEnd() || at(TokenKind::Arrow) || at(TokenKind::If) || at(TokenKind::RBrace)) {
+                errorAt(peek(), "E0200", "expected ')' after pattern bindings");
+                break;
+            }
+            continue;
+        }
+        if (match(TokenKind::RParen)) break;
+        if (atEnd() || at(TokenKind::Arrow) || at(TokenKind::If) || at(TokenKind::RBrace)) {
+            break;
+        }
+        break;
+    }
+    return pattern;
+}
+
+void Parser::parsePatternList(std::vector<Pattern>& patterns) {
+    for (;;) {
+        if (at(TokenKind::Arrow) || at(TokenKind::Comma) || at(TokenKind::RBrace) ||
+            at(TokenKind::If) || atEnd()) {
+            errorHere("E0200", "expected match pattern");
+            break;
+        }
+        patterns.push_back(parsePattern());
+        if (!match(TokenKind::Comma)) break;
+        if (at(TokenKind::Arrow) || at(TokenKind::RBrace) || at(TokenKind::If) || atEnd()) {
+            errorHere("E0200", "expected match pattern after ','");
+            break;
+        }
+    }
+    if (at(TokenKind::If)) {
+        errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+        skipGuardToArrow();
+    }
+}
+
 std::unique_ptr<Stmt> Parser::parseMatch() {
     const Token kw = advance();
     auto s = makeStmt(Stmt::Kind::Match, kw.loc);
@@ -461,22 +648,19 @@ std::unique_ptr<Stmt> Parser::parseMatch() {
         arm.loc = peek().loc;
         if (match(TokenKind::Else)) {
             arm.isElse = true;
+            if (at(TokenKind::If)) {
+                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                skipGuardToArrow();
+            }
         } else if (at(TokenKind::Arrow) || at(TokenKind::Comma)) {
             errorHere("E0200", "expected match pattern or 'else'");
             while (at(TokenKind::Comma)) advance();
-        } else {
-            for (;;) {
-                if (at(TokenKind::Comma) || at(TokenKind::Arrow) || at(TokenKind::RBrace)) {
-                    errorHere("E0200", "expected match pattern");
-                    break;
-                }
-                arm.patterns.push_back(parseExpr());
-                if (!match(TokenKind::Comma)) break;
-                if (at(TokenKind::Arrow)) {
-                    errorHere("E0200", "expected match pattern after ','");
-                    break;
-                }
+            if (at(TokenKind::If)) {
+                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                skipGuardToArrow();
             }
+        } else {
+            parsePatternList(arm.patterns);
         }
         expect(TokenKind::Arrow, "'=>' after match pattern");
         arm.body = parseStatement();
@@ -605,6 +789,109 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
 
 std::unique_ptr<Expr> Parser::parseExpr() { return parseAssignment(); }
 
+std::unique_ptr<Expr> Parser::parseMatchExpr() {
+    const Token kw = advance();
+    auto e = makeExpr(Expr::Kind::Match, kw.loc);
+    expect(TokenKind::LParen, "'(' after 'match'");
+    e->a = parseExpr();
+    expect(TokenKind::RParen, "')' after match scrutinee");
+    expect(TokenKind::LBrace, "'{' after match header");
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        MatchExprArm arm;
+        arm.loc = peek().loc;
+        if (match(TokenKind::Else)) {
+            arm.isElse = true;
+            if (at(TokenKind::If)) {
+                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                skipGuardToArrow();
+            }
+        } else if (at(TokenKind::Arrow) || at(TokenKind::Comma)) {
+            errorHere("E0200", "expected match pattern or 'else'");
+            while (at(TokenKind::Comma)) advance();
+            if (at(TokenKind::If)) {
+                errorAt(peek(), "E0434", "match guards are not supported in this milestone");
+                skipGuardToArrow();
+            }
+        } else {
+            parsePatternList(arm.patterns);
+        }
+        expect(TokenKind::Arrow, "'=>' after match pattern");
+        if (at(TokenKind::LBrace)) {
+            errorAt(peek(), "E0433", "match expression arm must be a value expression");
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LBrace)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RBrace)) {
+                    advance();
+                    if (--depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+        } else if (at(TokenKind::Return) || at(TokenKind::Break) || at(TokenKind::Continue)) {
+            errorAt(peek(), "E0433", "match expression arm must be a value expression");
+            int parens = 0;
+            int brackets = 0;
+            int braces = 0;
+            while (!atEnd()) {
+                const TokenKind kind = peek().kind;
+                if (parens == 0 && brackets == 0 && braces == 0 &&
+                    (kind == TokenKind::Comma || kind == TokenKind::RBrace)) {
+                    break;
+                }
+                if (kind == TokenKind::LParen) ++parens;
+                else if (kind == TokenKind::RParen && parens > 0) --parens;
+                else if (kind == TokenKind::LBracket) ++brackets;
+                else if (kind == TokenKind::RBracket && brackets > 0) --brackets;
+                else if (kind == TokenKind::LBrace) ++braces;
+                else if (kind == TokenKind::RBrace && braces > 0) --braces;
+                advance();
+            }
+        } else {
+            arm.body = parseExpr();
+        }
+        e->matchArms.push_back(std::move(arm));
+        if (match(TokenKind::Comma)) {
+            if (at(TokenKind::RBrace)) break;
+            continue;
+        }
+        if (at(TokenKind::RBrace)) break;
+        errorHere("E0200", "expected ',' or '}' after match expression arm");
+        int parens = 0;
+        int brackets = 0;
+        int braces = 0;
+        while (!atEnd()) {
+            const TokenKind kind = peek().kind;
+            if (parens == 0 && brackets == 0 && braces == 0 &&
+                (kind == TokenKind::Comma || kind == TokenKind::RBrace || kind == TokenKind::Else)) {
+                break;
+            }
+            if (kind == TokenKind::LParen) ++parens;
+            else if (kind == TokenKind::RParen && parens > 0) --parens;
+            else if (kind == TokenKind::LBracket) ++brackets;
+            else if (kind == TokenKind::RBracket && brackets > 0) --brackets;
+            else if (kind == TokenKind::LBrace) ++braces;
+            else if (kind == TokenKind::RBrace && braces > 0) --braces;
+            advance();
+        }
+        if (match(TokenKind::Comma)) {
+            if (at(TokenKind::RBrace)) break;
+            continue;
+        }
+        if (at(TokenKind::RBrace)) break;
+        if (at(TokenKind::Else)) {
+            if (pos_ == before) advance();
+            continue;
+        }
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after match arms");
+    return e;
+}
+
 std::unique_ptr<Expr> Parser::parseAssignment() {
     auto lhs = parseTernary();
     if (isAssignOp(peek().kind)) {
@@ -726,6 +1013,7 @@ std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
 }
 
 std::unique_ptr<Expr> Parser::parsePrimary() {
+    if (at(TokenKind::Match)) return parseMatchExpr();
     if (at(TokenKind::FloatLiteral)) {
         const Token& tok = advance();
         auto e = makeExpr(Expr::Kind::FloatLit, tok.loc);
