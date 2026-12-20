@@ -1,0 +1,9 @@
+// expect-error: E0507
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public struct Holder<T> {
+    public Option<T> O;
+    public i32 N;
+}
+export public i32 Take(Holder<i32> h) => h.N;
+public i32 Main() => 0;

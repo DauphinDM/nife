@@ -1,0 +1,7 @@
+// expect-error: E0506
+namespace Bad;
+public enum List<T> { Nil, Cons(T, List<T>) }
+public i32 Main() {
+    List<i32> l = List::<i32>.Nil;
+    return 0;
+}

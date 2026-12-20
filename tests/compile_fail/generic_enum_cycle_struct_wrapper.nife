@@ -1,0 +1,11 @@
+// expect-error: E0506
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public struct Node<T> {
+    public T V;
+    public Option<Node<T>> Next;
+}
+public i32 Main() {
+    Node<i32> n = Node::<i32>(1, Option::<Node<i32>>.None);
+    return 0;
+}

@@ -1,0 +1,7 @@
+// expect-error: E0504
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<i32> x = Option.None;
+    return 0;
+}

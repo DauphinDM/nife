@@ -1,0 +1,7 @@
+// expect-error: E0503
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<void> x = Option::<void>.None;
+    return 0;
+}

@@ -1,0 +1,8 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> { public T V; }
+public enum Node<T> { Leaf, Branch(Box<Node<T>>) }
+public i32 Main() {
+    Node<i32> n = Node::<i32>.Leaf;
+    return 0;
+}

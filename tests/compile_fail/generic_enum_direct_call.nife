@@ -1,0 +1,8 @@
+// expect-error: E0416
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option(1);
+    Option::<i32>(1);
+    return 0;
+}

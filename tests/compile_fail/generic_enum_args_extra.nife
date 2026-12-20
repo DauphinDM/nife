@@ -1,0 +1,7 @@
+// expect-error: E0502
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<i32, i64> x = Option::<i32, i64>.None;
+    return 0;
+}

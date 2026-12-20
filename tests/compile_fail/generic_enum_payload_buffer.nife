@@ -1,0 +1,4 @@
+// expect-error: E0426
+namespace Bad;
+public enum Bad<T> { V(buffer), O(T) }
+public i32 Main() => 0;

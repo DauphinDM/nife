@@ -1,0 +1,9 @@
+// expect-error: E0504
+namespace Bad;
+public enum Result<T, E> { Ok(T), Err(E) }
+public enum Partial<T, E> { Only(T), Both(T, E) }
+public i32 Main() {
+    Result<i32, str> r = Result.Ok(1);
+    Partial<i32, str> p = Partial.Only(2);
+    return 0;
+}

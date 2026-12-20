@@ -12,7 +12,139 @@ public struct Box<T> {
 public struct Pair<A, B> { public A First; public B Second; }
 private T Pick<T>(T a, T b, bool first) => first ? a : b;
 
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+public enum Tagged<T> {
+    First(T) = 10,
+    Second,
+    Third(T, i32) = -3,
+    Last,
+}
+public enum Unit<T> { A = 7, B, C = -2 }
+public enum PairResult<A, B> { Both(A, B), Only(A), Empty }
+public enum Holder<T> {
+    H(Box<T>),
+    P(Pair<T, str>),
+}
+public enum Wrap {
+    O(Option<i32>),
+    R(Result<i32, str>),
+    U,
+}
+
+public struct Container<T> {
+    public Option<T> Item;
+    public Result<T, str> Last;
+    public Option<T> Get() => Item;
+    public T Or(T fallback) {
+        match (Item) {
+            Option.None => { return fallback; }
+            Option.Some(v) => { return v; }
+        }
+        return fallback;
+    }
+    public mut void Put(Option<T> item) { Item = item; }
+    public Result<T, str> Swap(ref Result<T, str> other) {
+        Result<T, str> old = other;
+        other = Last;
+        return old;
+    }
+}
+
+private Option<T> SomeOf<T>(T v) => Option::<T>.Some(v);
+private Option<T> NoneOf<T>() => Option::<T>.None;
+private T UnwrapOr<T>(Option<T> o, T fallback) {
+    match (o) {
+        Option.None => { return fallback; }
+        Option.Some(v) => { return v; }
+    }
+    return fallback;
+}
+private T UnwrapIn<T>(in Option<T> o, T fallback) {
+    match (o) {
+        Option.None => { return fallback; }
+        Option.Some(v) => { return v; }
+    }
+    return fallback;
+}
+private Option<i32> Toggle(Option<i32> o) {
+    match (o) {
+        Option.None => { return Option::<i32>.Some(1); }
+        Option.Some(v) => { return Option::<i32>.None; }
+    }
+    return Option::<i32>.None;
+}
+private i64 WideValue(Option<i64> o) {
+    match (o) {
+        Option.None => { return 100; }
+        Option.Some(v) => { return v; }
+    }
+    return 0;
+}
+private i64 WideValueIn(in Option<i64> o) {
+    match (o) {
+        Option.None => { return 100; }
+        Option.Some(v) => { return v; }
+    }
+    return 0;
+}
+private Option<i64> MakeWide(i64 v) => Option::<i64>.Some(v);
+private i32 StrLenOption(Option<str> o) {
+    match (o) {
+        Option.None => { return -1; }
+        Option.Some(v) => { return Str.Length(v); }
+    }
+    return -2;
+}
+private i32 ScoreResult(Result<i32, str> r) {
+    match (r) {
+        Result.Ok(v) => { return v; }
+        Result.Err(s) => { return 0 - Str.Length(s); }
+    }
+    return -100;
+}
+private i32 TakenByValue(Result<Pair<i32, str>, i32> r) {
+    return match (r) {
+        Result.Ok(p) => p.First + Str.Length(p.Second),
+        Result.Err(v) => v,
+    };
+}
+private i32 TakenIn(in Result<Pair<i32, str>, i32> r) {
+    return match (r) {
+        Result.Ok(p) => p.First + Str.Length(p.Second),
+        Result.Err(v) => v,
+    };
+}
+private Result<Pair<i32, str>, i32> MakeNestedResult(i32 n, str s) =>
+    Result::<Pair<i32, str>, i32>.Ok(Pair::<i32, str>(n, s));
+private i32 ScoreTagged(Tagged<i32> t) {
+    match (t) {
+        Tagged.First(v) => { return v; }
+        Tagged.Second => { return 20; }
+        Tagged.Third(v, n) => { return v + n; }
+        Tagged.Last => { return 40; }
+    }
+    return -1;
+}
+private i32 ScoreUnit(Unit<i64> u) {
+    match (u) {
+        Unit.A => { return 1; }
+        Unit.B => { return 2; }
+        Unit.C => { return 3; }
+    }
+    return 0;
+}
+private i32 ScoreHolder(Holder<i32> h) {
+    return match (h) {
+        Holder.H(b) => b.Get(),
+        Holder.P(p) => p.First + Str.Length(p.Second),
+    };
+}
+private Result<Option<T>, str> WrapOk<T>(T v) =>
+    Result::<Option<T>, str>.Ok(Option::<T>.Some(v));
+
 public i32 Main() {
+    // G1: non-generic enum used as a generic struct/function type argument.
     mut Box<Color> c = Box::<Color>(Color.Green);
     if (c.Get() != Color.Green || !c.Same(c.Get(), Color.Green)) { return 1; }
     c.Set(Color.Blue);
@@ -25,5 +157,147 @@ public i32 Main() {
     if (pair.First != Color.Green || pair.Second != 7) { return 5; }
     Pair<i32, Color> swapped = Pair(pair.Second, pair.First);
     if (swapped.First != 7 || swapped.Second != Color.Green) { return 6; }
+
+    // G2: generic payload enums and payload-free generic enums.
+    Option<i32> oi = Option::<i32>.Some(7);
+    Option<i32> on = Option::<i32>.None;
+    Option<i32> oiInferred = Option.Some(8);
+    if (UnwrapOr(oi, 99) != 7 || UnwrapOr(on, 99) != 99) { return 7; }
+    if (UnwrapOr(oiInferred, 0) != 8) { return 8; }
+    if (UnwrapIn(in oi, 0) != 7 || UnwrapIn(in on, 99) != 99) { return 9; }
+    Option<i32> toggled = Toggle(oi);
+    if (UnwrapOr(toggled, 0) != 0 || UnwrapOr(Toggle(on), 0) != 1) { return 10; }
+
+    Option<i64> wide = MakeWide(5000000000);
+    Option<i64> wideNone = Option::<i64>.None;
+    if (WideValue(wide) != 5000000000 || WideValueIn(in wide) != 5000000000) { return 11; }
+    if (WideValue(wideNone) != 100 || WideValueIn(in wideNone) != 100) { return 12; }
+
+    Option<str> text = Option.Some("nife");
+    Option<str> textNone = Option::<str>.None;
+    if (StrLenOption(text) != 4 || StrLenOption(textNone) != -1) { return 13; }
+    if (StrLenOption(SomeOf("ok")) != 2 || StrLenOption(NoneOf::<str>()) != -1) { return 14; }
+
+    Option<Color> colored = Option.Some(Color.Green);
+    if (match (colored) { Option.None => Color.Red, Option.Some(v) => v, } != Color.Green) {
+        return 15;
+    }
+    if (match (Option::<Color>.Some(Color.Blue)) {
+        Option.None => Color.Red,
+        Option.Some(v) => v,
+    } != Color.Blue) { return 16; }
+
+    Option<Pair<i32, str>> pairOpt = Option.Some(Pair(4, "ab"));
+    if (match (pairOpt) {
+        Option.None => 0,
+        Option.Some(v) => v.First + Str.Length(v.Second),
+    } != 6) { return 17; }
+    mut Box<i32> box = Box::<i32>(9);
+    Option<Box<i32>> boxOpt = Option.Some(box);
+    box.Set(10);
+    if (match (boxOpt) { Option.None => 0, Option.Some(v) => v.Get(), } != 9) { return 18; }
+
+    Holder<i32> hHeld = Holder.H(Box::<i32>(11));
+    Holder<i32> hPair = Holder.P(Pair::<i32, str>(12, "xy"));
+    if (ScoreHolder(hHeld) != 11 || ScoreHolder(hPair) != 14) { return 19; }
+
+    mut Container<i32> container =
+        Container::<i32>(Option.Some(5), Result::<i32, str>.Ok(6));
+    if (UnwrapOr(container.Get(), 0) != 5 || container.Or(99) != 5) { return 20; }
+    container.Put(Option::<i32>.None);
+    if (UnwrapOr(container.Get(), 0) != 0 || container.Or(99) != 99) { return 21; }
+    mut Result<i32, str> otherRes = Result::<i32, str>.Err("bad");
+    Result<i32, str> oldRes = container.Swap(ref otherRes);
+    if (ScoreResult(oldRes) != -3 || ScoreResult(otherRes) != 6) { return 22; }
+
+    Result<i32, str> okRes = Result::<i32, str>.Ok(3);
+    Result<i32, str> errRes = Result::<i32, str>.Err("bad");
+    if (ScoreResult(okRes) != 3 || ScoreResult(errRes) != -3) { return 23; }
+
+    Result<Pair<i32, str>, i32> wrapped = MakeNestedResult(7, "abc");
+    if (TakenByValue(wrapped) != 10 || TakenIn(in wrapped) != 10) { return 24; }
+    Result<Pair<i32, str>, i32> wrappedErr = Result::<Pair<i32, str>, i32>.Err(5);
+    if (TakenByValue(wrappedErr) != 5 || TakenIn(in wrappedErr) != 5) { return 25; }
+
+    Option<Option<i32>> nested = Option.Some(Option::<i32>.Some(4));
+    Option<Option<i32>> nestedNone = Option.Some(Option::<i32>.None);
+    Option<Option<i32>> outerNone = Option::<Option<i32>>.None;
+    i32 n1 = match (nested) {
+        Option.None => -1,
+        Option.Some(inner) => match (inner) {
+            Option.None => -2,
+            Option.Some(x) => x,
+        },
+    };
+    i32 n2 = match (nestedNone) {
+        Option.None => -1,
+        Option.Some(inner) => match (inner) {
+            Option.None => -2,
+            Option.Some(x) => x,
+        },
+    };
+    i32 n3 = match (outerNone) {
+        Option.None => -1,
+        Option.Some(inner) => 0,
+    };
+    if (n1 != 4 || n2 != -2 || n3 != -1) { return 26; }
+
+    Result<Option<i32>, str> nestedRes = WrapOk(9);
+    Result<Option<str>, str> nestedStrRes = WrapOk("hi");
+    i32 nr = match (nestedRes) {
+        Result.Ok(o) => match (o) { Option.None => 0, Option.Some(v) => v, },
+        Result.Err(s) => 0 - Str.Length(s),
+    };
+    i32 nsr = match (nestedStrRes) {
+        Result.Ok(o) => match (o) { Option.None => -1, Option.Some(t) => Str.Length(t), },
+        Result.Err(s) => 0 - Str.Length(s),
+    };
+    if (nr != 9 || nsr != 2) { return 27; }
+
+    Wrap wrapO = Wrap.O(Option::<i32>.Some(13));
+    Wrap wrapR = Wrap.R(Result::<i32, str>.Err("xy"));
+    Wrap wrapU = Wrap.U;
+    i32 wo = match (wrapO) {
+        Wrap.O(o) => match (o) { Option.None => 0, Option.Some(v) => v, },
+        Wrap.R(r) => ScoreResult(r),
+        Wrap.U => -1,
+    };
+    i32 wr = match (wrapR) { Wrap.O(o) => 0, Wrap.R(r) => ScoreResult(r), Wrap.U => 1, };
+    i32 wu = match (wrapU) { Wrap.O(o) => 0, Wrap.R(r) => 0, Wrap.U => 5, };
+    if (wo != 13 || wr != -2 || wu != 5) { return 28; }
+
+    PairResult<i32, str> both = PairResult.Both(7, "yes");
+    if (match (both) {
+        PairResult.Both(n, s) => n + Str.Length(s),
+        PairResult.Only(n) => n,
+        PairResult.Empty => 0,
+    } != 10) { return 29; }
+    PairResult<i32, str> only = PairResult::<i32, str>.Only(4);
+    PairResult<i32, str> empty = PairResult::<i32, str>.Empty;
+    if (match (only) {
+        PairResult.Both(n, s) => 0,
+        PairResult.Only(n) => n,
+        PairResult.Empty => -1,
+    } != 4) { return 30; }
+    if (match (empty) {
+        PairResult.Both(n, s) => 0,
+        PairResult.Only(n) => 0,
+        PairResult.Empty => 7,
+    } != 7) { return 31; }
+
+    Tagged<i32> tf = Tagged::<i32>.First(1);
+    Tagged<i32> ts = Tagged::<i32>.Second;
+    Tagged<i32> tt = Tagged::<i32>.Third(5, 6);
+    Tagged<i32> tl = Tagged::<i32>.Last;
+    if (ScoreTagged(tf) != 1 || ScoreTagged(ts) != 20 ||
+        ScoreTagged(tt) != 11 || ScoreTagged(tl) != 40) { return 32; }
+
+    Unit<i64> ua = Unit::<i64>.A;
+    Unit<i64> ub = Unit::<i64>.B;
+    Unit<i64> uc = Unit::<i64>.C;
+    if (ScoreUnit(ua) != 1 || ScoreUnit(ub) != 2 || ScoreUnit(uc) != 3) { return 33; }
+
+    Tests.Option<i32> qualified = Tests.Option::<i32>.Some(3);
+    if (UnwrapOr(qualified, 0) != 3) { return 34; }
     return 42;
 }

@@ -237,6 +237,133 @@ const StructField* fieldNamed(const StructDef& def, std::string_view name) {
     return nullptr;
 }
 
+const EnumDef* templateEnum(const Program& program, std::string_view name) {
+    for (const auto& up : program.enumTemplates) {
+        if (up && up->name == name) return up.get();
+    }
+    return nullptr;
+}
+
+int templateEnumIndex(const Program& program, std::string_view name) {
+    for (std::size_t i = 0; i < program.enumTemplates.size(); ++i) {
+        if (program.enumTemplates[i] && program.enumTemplates[i]->name == name) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+const EnumDef* concreteEnum(const Program& program, std::string_view name,
+                            std::initializer_list<std::string_view> args) {
+    for (const auto& up : program.enums) {
+        if (!up || up->name != name || up->templateOrigin < 0 ||
+            up->typeArgs.size() != args.size()) {
+            continue;
+        }
+        std::size_t i = 0;
+        bool match = true;
+        for (const std::string_view arg : args) {
+            if (typeName(up->typeArgs[i]) != arg) {
+                match = false;
+                break;
+            }
+            ++i;
+        }
+        if (match) return up.get();
+    }
+    return nullptr;
+}
+
+int countConcreteEnumInstances(const Program& program, std::string_view name,
+                               std::initializer_list<std::string_view> args) {
+    int count = 0;
+    for (const auto& up : program.enums) {
+        if (!up || up->name != name || up->templateOrigin < 0 ||
+            up->typeArgs.size() != args.size()) {
+            continue;
+        }
+        std::size_t i = 0;
+        bool match = true;
+        for (const std::string_view arg : args) {
+            if (typeName(up->typeArgs[i]) != arg) {
+                match = false;
+                break;
+            }
+            ++i;
+        }
+        if (match) ++count;
+    }
+    return count;
+}
+
+int countGenericEnumClones(const Program& program) {
+    int count = 0;
+    for (const auto& up : program.enums) {
+        if (up && up->templateOrigin >= 0) ++count;
+    }
+    return count;
+}
+
+const EnumVariant* enumVariantNamed(const EnumDef& def, std::string_view name) {
+    for (const auto& variant : def.variants) {
+        if (variant.name == name) return &variant;
+    }
+    return nullptr;
+}
+
+Type concreteEnumType(const EnumDef& def) {
+    Type type = def.hasPayload ? Type::payloadEnumType(def.id, def.name)
+                               : Type::enumType(def.id, def.name);
+    type.typeArgs = def.typeArgs;
+    type.hasExplicitTypeArgs = true;
+    return type;
+}
+
+const EnumDef* plainEnum(const Program& program, std::string_view name) {
+    for (const auto& up : program.enums) {
+        if (up && up->name == name && up->templateOrigin < 0) return up.get();
+    }
+    return nullptr;
+}
+
+const StructDef* plainStruct(const Program& program, std::string_view name) {
+    for (const auto& up : program.structs) {
+        if (up && up->name == name && up->templateOrigin < 0) return up.get();
+    }
+    return nullptr;
+}
+
+const Function* plainFunction(const Program& program, std::string_view name) {
+    for (const auto& up : program.functions) {
+        if (up && up->name == name && !up->isMethod && up->templateOrigin < 0) return up.get();
+    }
+    return nullptr;
+}
+
+void checkPattern(const Pattern& pattern, int enumId, int variant, std::int32_t discriminant,
+                  std::string_view path, bool hasBindingList, std::size_t bindingCount,
+                  const std::string& label) {
+    check(!pattern.malformed, label + " not malformed");
+    checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(pattern.enumId)),
+            static_cast<std::uint64_t>(static_cast<std::uint32_t>(enumId)), label + " enumId");
+    checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(pattern.variant)),
+            static_cast<std::uint64_t>(static_cast<std::uint32_t>(variant)), label + " variant");
+    checkEq(static_cast<std::uint64_t>(static_cast<std::uint32_t>(pattern.discriminant)),
+            static_cast<std::uint64_t>(static_cast<std::uint32_t>(discriminant)),
+            label + " discriminant");
+    check(pattern.path == path, label + " path '" + pattern.path + "'");
+    check(pattern.hasBindingList == hasBindingList, label + " hasBindingList");
+    checkEq(pattern.bindings.size(), bindingCount, label + " binding count");
+}
+
+void checkPayloadEnumWindows(const abi::WindowsClassification& actual, const std::string& label,
+                             std::uint32_t size) {
+    checkEq(actual.size, size, label + " size");
+    check(!actual.direct, label + " direct false");
+    check(actual.byReference, label + " byReference");
+    check(actual.sret, label + " sret");
+}
+
 void checkFieldOffset(const StructDef& def, std::string_view name, std::uint32_t offset,
                       const std::string& label) {
     const StructField* field = fieldNamed(def, name);
@@ -1322,6 +1449,1036 @@ public i32 Main() {
     }
 }
 
+void testGenericEnumSubstitutionAndLayout() {
+    const std::string source = R"(
+namespace G2;
+using std;
+
+public enum Color { Red, Green = 5, Blue }
+public struct Box<T> { public T V; public T Get() => V; }
+public struct Pair<A, B> { public A First; public B Second; }
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+public enum Tagged<T> {
+    First(T) = 10,
+    Second,
+    Third(T, i32) = -3,
+    Last,
+}
+public enum Unit<T> { A = 7, B, C = -2 }
+public enum Holder<T> { H(Box<T>), P(Pair<T, str>) }
+public enum PairResult<A, B> { Both(A, B), Only(A), Empty }
+public enum Unused<T> { X(T), Y }
+public struct Container<T> {
+    public Option<T> Item;
+    public Result<T, str> Last;
+}
+public struct Wrap {
+    public Option<i32> O;
+    public i32 N;
+}
+private i32 UnwrapOpt(Option<i32> o) {
+    match (o) {
+        Option.None => { return 0; }
+        Option.Some(v) => { return v; }
+    }
+    return -1;
+}
+private i32 UnwrapStr(Option<str> o) {
+    return match (o) {
+        Option.None => -1,
+        Option.Some(s) => Str.Length(s),
+    };
+}
+private i32 UnwrapNested(Option<Option<i32>> o) {
+    return match (o) {
+        Option.None => -1,
+        Option.Some(inner) => match (inner) {
+            Option.None => -2,
+            Option.Some(x) => x,
+        },
+    };
+}
+private i32 ScoreResult(Result<i32, str> r) {
+    match (r) {
+        Result.Ok(v) => { return v; }
+        Result.Err(s) => { return 0 - Str.Length(s); }
+    }
+    return -100;
+}
+private i32 ScoreTagged(Tagged<i32> t) {
+    match (t) {
+        Tagged.First(v) => { return v; }
+        Tagged.Second => { return 20; }
+        Tagged.Third(v, n) => { return v + n; }
+        Tagged.Last => { return 40; }
+    }
+    return -1;
+}
+private i32 ScoreUnit(Unit<i64> u) {
+    match (u) {
+        Unit.A => { return 1; }
+        Unit.B => { return 2; }
+        Unit.C => { return 3; }
+    }
+    return 0;
+}
+private i32 ScorePairResult(PairResult<i32, str> pr) {
+    return match (pr) {
+        PairResult.Both(n, s) => n + Str.Length(s),
+        PairResult.Only(n) => n,
+        PairResult.Empty => 0,
+    };
+}
+private i32 ScoreHolder(Holder<i32> h) {
+    return match (h) {
+        Holder.H(b) => b.Get(),
+        Holder.P(p) => p.First + Str.Length(p.Second),
+    };
+}
+public i32 Main() {
+    Option<i32> oi = Option::<i32>.Some(1);
+    Option<i32> oi2 = Option.Some(2);
+    Option<i32> on = Option::<i32>.None;
+    Option<i64> ol = Option::<i64>.Some(3 as i64);
+    Option<str> os = Option.Some("abc");
+    Option<Color> oc = Option.Some(Color.Green);
+    Option<Option<i32>> oo = Option.Some(Option::<i32>.Some(4));
+    Option<Box<i32>> ob = Option.Some(Box::<i32>(5));
+    Result<i32, str> r = Result::<i32, str>.Ok(6);
+    Result<i32, str> re = Result::<i32, str>.Err("xy");
+    Result<i32, i32> rii = Result::<i32, i32>.Ok(7);
+    Tagged<i32> tf = Tagged::<i32>.First(8);
+    Tagged<i32> tt = Tagged::<i32>.Third(9, 1);
+    Tagged<i32> ts = Tagged::<i32>.Second;
+    Tagged<i32> tl = Tagged::<i32>.Last;
+    Unit<i64> ua = Unit::<i64>.A;
+    Holder<i32> hh = Holder::<i32>.H(Box::<i32>(10));
+    Holder<i32> hp = Holder.P(Pair::<i32, str>(11, "z"));
+    PairResult<i32, str> pr = PairResult.Both(12, "qw");
+    Container<i32> c = Container::<i32>(oi, r);
+    Wrap w = Wrap(oi, 1);
+    if (UnwrapOpt(oi) != 1 || UnwrapOpt(oi2) != 2 || UnwrapOpt(on) != 0) { return 1; }
+    if (UnwrapStr(os) != 3) { return 2; }
+    if (UnwrapNested(oo) != 4) { return 3; }
+    if (ScoreResult(r) != 6 || ScoreResult(re) != -2) { return 4; }
+    if (ScoreTagged(tf) != 8 || ScoreTagged(tt) != 10 ||
+        ScoreTagged(ts) != 20 || ScoreTagged(tl) != 40) { return 5; }
+    if (ScoreUnit(ua) != 1) { return 6; }
+    if (ScorePairResult(pr) != 14) { return 7; }
+    if (ScoreHolder(hh) != 10 || ScoreHolder(hp) != 12) { return 8; }
+    if (UnwrapOpt(c.Item) != 1 || UnwrapOpt(w.O) != 1 || w.N != 1) { return 9; }
+    return 0;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic enum substitution/layout source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+
+    checkEq(program.enumTemplates.size(), 7, "seven generic enum templates retained separately");
+    checkEq(countGenericEnumClones(program), 12, "one generic enum clone per concrete instance");
+    const int optionTemplate = templateEnumIndex(program, "Option");
+    check(optionTemplate >= 0, "Option template index present");
+
+    const EnumDef* color = plainEnum(program, "Color");
+    const EnumDef* optI32 = concreteEnum(program, "Option", {"i32"});
+    const EnumDef* optI64 = concreteEnum(program, "Option", {"i64"});
+    const EnumDef* optStr = concreteEnum(program, "Option", {"str"});
+    const EnumDef* optColor = concreteEnum(program, "Option", {"Color"});
+    const EnumDef* optOpt = concreteEnum(program, "Option", {"Option<i32>"});
+    const EnumDef* optBox = concreteEnum(program, "Option", {"Box<i32>"});
+    const EnumDef* resIS = concreteEnum(program, "Result", {"i32", "str"});
+    const EnumDef* resII = concreteEnum(program, "Result", {"i32", "i32"});
+    const EnumDef* taggedI = concreteEnum(program, "Tagged", {"i32"});
+    const EnumDef* unitL = concreteEnum(program, "Unit", {"i64"});
+    const EnumDef* holderI = concreteEnum(program, "Holder", {"i32"});
+    const EnumDef* pairRes = concreteEnum(program, "PairResult", {"i32", "str"});
+    check(color && optI32 && optI64 && optStr && optColor && optOpt && optBox && resIS &&
+              resII && taggedI && unitL && holderI && pairRes,
+          "all expected generic enum instances present");
+    if (!(color && optI32 && optI64 && optStr && optColor && optOpt && optBox && resIS &&
+          resII && taggedI && unitL && holderI && pairRes)) {
+        return;
+    }
+
+    const EnumDef* optionTmpl = templateEnum(program, "Option");
+    check(optionTmpl != nullptr, "Option template present");
+    if (optionTmpl) {
+        check(optionTmpl->typeParams.size() == 1 && optionTmpl->typeParams[0].name == "T",
+              "Option template type parameter T");
+        const EnumVariant* tmplNone = enumVariantNamed(*optionTmpl, "None");
+        const EnumVariant* tmplSome = enumVariantNamed(*optionTmpl, "Some");
+        check(tmplNone && tmplSome, "Option template variants present");
+        if (tmplNone) {
+            check(!tmplNone->hasPayloadList && tmplNone->payloadTypes.empty(),
+                  "Option template None payloadless");
+        }
+        if (tmplSome) {
+            check(tmplSome->hasPayloadList && tmplSome->payloadTypes.size() == 1 &&
+                      tmplSome->payloadTypes[0] == Type::typeParam("T"),
+                  "Option template Some payload retains type parameter T");
+        }
+    }
+    check(templateEnum(program, "Result") != nullptr, "Result template present");
+    check(templateEnum(program, "Unused") != nullptr, "Unused template retained without clones");
+    check(concreteEnum(program, "Unused", {"i32"}) == nullptr,
+          "unused generic enum template is never cloned");
+    check(concreteEnum(program, "Option", {"f64"}) == nullptr, "unused Option<f64> absent");
+
+    checkEq(countConcreteEnumInstances(program, "Option", {"i32"}), 1,
+            "Option<i32> cached once");
+    checkEq(countConcreteEnumInstances(program, "Option", {"i64"}), 1,
+            "Option<i64> cached once");
+    checkEq(countConcreteEnumInstances(program, "Option", {"Option<i32>"}), 1,
+            "Option<Option<i32>> cached once");
+    checkEq(countConcreteEnumInstances(program, "Result", {"i32", "str"}), 1,
+            "Result<i32, str> cached once");
+    checkEq(countConcreteEnumInstances(program, "Holder", {"i32"}), 1,
+            "Holder<i32> cached once");
+
+    checkEq(static_cast<std::uint64_t>(optI32->templateOrigin),
+            static_cast<std::uint64_t>(optionTemplate), "Option<i32> template origin");
+    check(optI32->typeParams.empty(), "Option<i32> clone type parameters cleared");
+    check(optI32->typeArgs.size() == 1 && optI32->typeArgs[0] == Type::I32,
+          "Option<i32> concrete type args");
+    check(optI32->id != optI64->id && optI32->id != optOpt->id && optI64->id != optOpt->id,
+          "Option instances have distinct enum ids");
+    check(concreteEnumType(*optI32) != concreteEnumType(*optI64),
+          "Option<i32> and Option<i64> are distinct types");
+    check(typeName(concreteEnumType(*optI32)) == "Option<i32>" &&
+              typeName(concreteEnumType(*optI64)) == "Option<i64>" &&
+              typeName(concreteEnumType(*optOpt)) == "Option<Option<i32>>",
+          "generic enum instance display names");
+    check(concreteEnumType(*optI32).isPayloadEnum() && concreteEnumType(*optI32).isAggregate() &&
+              concreteEnumType(*optI32).isEnum(),
+          "generic payload enum type classification");
+    check(concreteEnumType(*unitL).kind == Type::Kind::Enum && !unitL->hasPayload,
+          "payload-free generic enum stays scalar enum kind");
+
+    check(optI32->hasPayload && optI32->variants.size() == 2, "Option<i32> payload metadata");
+    const EnumVariant* some32 = enumVariantNamed(*optI32, "Some");
+    const EnumVariant* none32 = enumVariantNamed(*optI32, "None");
+    check(some32 && none32, "Option<i32> variants present");
+    if (some32 && none32) {
+        check(some32->hasPayloadList && some32->payloadTypes.size() == 1 &&
+                  some32->payloadTypes[0] == Type::I32,
+              "Option<i32>.Some payload substituted i32");
+        check(some32->payloadOffsets.size() == 1 && some32->payloadOffsets[0] == 0,
+              "Option<i32>.Some payload offset 0");
+        checkEq(static_cast<std::uint32_t>(some32->value), 1,
+                "Option<i32>.Some discriminant");
+        check(!some32->hasExplicitValue, "Option<i32>.Some implicit discriminant");
+        check(!none32->hasPayloadList && none32->payloadTypes.empty() &&
+                  none32->payloadOffsets.empty(),
+              "Option<i32>.None has no payload");
+        checkEq(static_cast<std::uint32_t>(none32->value), 0,
+                "Option<i32>.None discriminant");
+    }
+
+    const EnumVariant* some64 = enumVariantNamed(*optI64, "Some");
+    check(some64 && some64->payloadTypes.size() == 1 && some64->payloadTypes[0] == Type::I64,
+          "Option<i64>.Some payload substituted i64");
+    const EnumVariant* someStr = enumVariantNamed(*optStr, "Some");
+    check(someStr && someStr->payloadTypes.size() == 1 && someStr->payloadTypes[0] == Type::Str,
+          "Option<str>.Some payload substituted str");
+    const EnumVariant* someColor = enumVariantNamed(*optColor, "Some");
+    check(someColor && someColor->payloadTypes.size() == 1 &&
+              someColor->payloadTypes[0] == Type::enumType(color->id, "Color"),
+          "Option<Color>.Some payload substituted scalar enum");
+    const EnumVariant* someOpt = enumVariantNamed(*optOpt, "Some");
+    check(someOpt && someOpt->payloadTypes.size() == 1 &&
+              someOpt->payloadTypes[0] == concreteEnumType(*optI32),
+          "Option<Option<i32>>.Some payload points at cached inner clone");
+    const EnumVariant* someBox = enumVariantNamed(*optBox, "Some");
+    const StructDef* box32 = concreteStruct(program, "Box", {"i32"});
+    const StructDef* pairIS = concreteStruct(program, "Pair", {"i32", "str"});
+    check(box32 && pairIS, "generic structs used as enum payloads present");
+    if (someBox && box32) {
+        check(someBox->payloadTypes.size() == 1 &&
+                  someBox->payloadTypes[0].kind == Type::Kind::Struct &&
+                  someBox->payloadTypes[0].structId == box32->id &&
+                  typeName(someBox->payloadTypes[0]) == "Box<i32>",
+              "Option<Box<i32>>.Some payload substituted generic struct");
+    }
+
+    checkEq(optI32->size, 8, "Option<i32> size");
+    checkEq(optI32->align, 4, "Option<i32> align");
+    checkEq(optI32->payloadOffset, 4, "Option<i32> payloadOffset");
+    checkEq(optI32->payloadAlign, 4, "Option<i32> payloadAlign");
+    checkEq(optI32->payloadSize, 4, "Option<i32> payloadSize");
+    checkEq(optI64->size, 16, "Option<i64> size");
+    checkEq(optI64->align, 8, "Option<i64> align");
+    checkEq(optI64->payloadOffset, 8, "Option<i64> payloadOffset");
+    checkEq(optI64->payloadAlign, 8, "Option<i64> payloadAlign");
+    checkEq(optI64->payloadSize, 8, "Option<i64> payloadSize");
+    checkEq(optStr->size, 16, "Option<str> size");
+    checkEq(optStr->align, 8, "Option<str> align");
+    checkEq(optStr->payloadOffset, 8, "Option<str> payloadOffset");
+    checkEq(optStr->payloadAlign, 8, "Option<str> payloadAlign");
+    checkEq(optStr->payloadSize, 8, "Option<str> payloadSize");
+    checkEq(optColor->size, 8, "Option<Color> size");
+    checkEq(optColor->align, 4, "Option<Color> align");
+    checkEq(optColor->payloadOffset, 4, "Option<Color> payloadOffset");
+    checkEq(optColor->payloadAlign, 4, "Option<Color> payloadAlign");
+    checkEq(optColor->payloadSize, 4, "Option<Color> payloadSize");
+    checkEq(optOpt->size, 12, "Option<Option<i32>> size");
+    checkEq(optOpt->align, 4, "Option<Option<i32>> align");
+    checkEq(optOpt->payloadOffset, 4, "Option<Option<i32>> payloadOffset");
+    checkEq(optOpt->payloadAlign, 4, "Option<Option<i32>> payloadAlign");
+    checkEq(optOpt->payloadSize, 8, "Option<Option<i32>> payloadSize");
+    checkEq(optBox->size, 8, "Option<Box<i32>> size");
+    checkEq(optBox->align, 4, "Option<Box<i32>> align");
+    checkEq(optBox->payloadOffset, 4, "Option<Box<i32>> payloadOffset");
+    checkEq(optBox->payloadAlign, 4, "Option<Box<i32>> payloadAlign");
+    checkEq(optBox->payloadSize, 4, "Option<Box<i32>> payloadSize");
+
+    check(resIS->hasPayload && resIS->variants.size() == 2, "Result<i32, str> metadata");
+    checkEq(resIS->size, 16, "Result<i32, str> size");
+    checkEq(resIS->align, 8, "Result<i32, str> align");
+    checkEq(resIS->payloadOffset, 8, "Result<i32, str> payloadOffset");
+    checkEq(resIS->payloadAlign, 8, "Result<i32, str> payloadAlign");
+    checkEq(resIS->payloadSize, 8, "Result<i32, str> payloadSize");
+    const EnumVariant* okIS = enumVariantNamed(*resIS, "Ok");
+    const EnumVariant* errIS = enumVariantNamed(*resIS, "Err");
+    check(okIS && errIS, "Result<i32, str> variants present");
+    if (okIS && errIS) {
+        check(okIS->payloadTypes.size() == 1 && okIS->payloadTypes[0] == Type::I32,
+              "Result<i32, str>.Ok T substituted i32");
+        check(okIS->payloadOffsets.size() == 1 && okIS->payloadOffsets[0] == 0,
+              "Result<i32, str>.Ok payload offset");
+        check(errIS->payloadTypes.size() == 1 && errIS->payloadTypes[0] == Type::Str,
+              "Result<i32, str>.Err E substituted str");
+        check(errIS->payloadOffsets.size() == 1 && errIS->payloadOffsets[0] == 0,
+              "Result<i32, str>.Err payload offset");
+        checkEq(static_cast<std::uint32_t>(okIS->value), 0, "Result<i32, str>.Ok discriminant");
+        checkEq(static_cast<std::uint32_t>(errIS->value), 1, "Result<i32, str>.Err discriminant");
+    }
+    checkEq(resII->size, 8, "Result<i32, i32> size");
+    checkEq(resII->align, 4, "Result<i32, i32> align");
+    checkEq(resII->payloadOffset, 4, "Result<i32, i32> payloadOffset");
+    checkEq(resII->payloadAlign, 4, "Result<i32, i32> payloadAlign");
+    checkEq(resII->payloadSize, 4, "Result<i32, i32> payloadSize");
+    const EnumVariant* okII = enumVariantNamed(*resII, "Ok");
+    const EnumVariant* errII = enumVariantNamed(*resII, "Err");
+    check(okII && errII, "Result<i32, i32> variants present");
+    if (okII && errII) {
+        check(okII->payloadTypes.size() == 1 && okII->payloadTypes[0] == Type::I32,
+              "Result<i32, i32>.Ok T substituted i32");
+        check(okII->payloadOffsets.size() == 1 && okII->payloadOffsets[0] == 0,
+              "Result<i32, i32>.Ok payload offset");
+        check(errII->payloadTypes.size() == 1 && errII->payloadTypes[0] == Type::I32,
+              "Result<i32, i32>.Err E substituted i32");
+    }
+
+    checkEq(taggedI->size, 12, "Tagged<i32> size");
+    checkEq(taggedI->align, 4, "Tagged<i32> align");
+    checkEq(taggedI->payloadOffset, 4, "Tagged<i32> payloadOffset");
+    checkEq(taggedI->payloadAlign, 4, "Tagged<i32> payloadAlign");
+    checkEq(taggedI->payloadSize, 8, "Tagged<i32> payloadSize");
+    const EnumVariant* tFirst = enumVariantNamed(*taggedI, "First");
+    const EnumVariant* tSecond = enumVariantNamed(*taggedI, "Second");
+    const EnumVariant* tThird = enumVariantNamed(*taggedI, "Third");
+    const EnumVariant* tLast = enumVariantNamed(*taggedI, "Last");
+    check(tFirst && tSecond && tThird && tLast, "Tagged<i32> variants present");
+    if (tFirst && tSecond && tThird && tLast) {
+        checkEq(static_cast<std::uint32_t>(tFirst->value), 10, "Tagged.First discriminant");
+        check(tFirst->hasExplicitValue && tFirst->payloadTypes.size() == 1 &&
+                  tFirst->payloadTypes[0] == Type::I32,
+              "Tagged.First explicit i32 payload");
+        checkEq(static_cast<std::uint32_t>(tSecond->value), 11, "Tagged.Second auto discriminant");
+        check(!tSecond->hasExplicitValue && tSecond->payloadTypes.empty(),
+              "Tagged.Second unit variant");
+        checkEq(static_cast<std::uint32_t>(tThird->value),
+                static_cast<std::uint32_t>(-3), "Tagged.Third discriminant");
+        check(tThird->hasExplicitValue && tThird->payloadTypes.size() == 2 &&
+                  tThird->payloadTypes[0] == Type::I32 &&
+                  tThird->payloadTypes[1] == Type::I32,
+              "Tagged.Third explicit payload substitution");
+        check(tThird->payloadOffsets.size() == 2 && tThird->payloadOffsets[0] == 0 &&
+                  tThird->payloadOffsets[1] == 4,
+              "Tagged.Third payload offsets");
+        checkEq(static_cast<std::uint32_t>(tLast->value),
+                static_cast<std::uint32_t>(-2), "Tagged.Last auto discriminant");
+        check(!tLast->hasExplicitValue && tLast->payloadTypes.empty(),
+              "Tagged.Last unit variant");
+    }
+
+    check(!unitL->hasPayload, "Unit<i64> has no payload");
+    checkEq(unitL->size, 4, "Unit<i64> size");
+    checkEq(unitL->align, 4, "Unit<i64> align");
+    checkEq(unitL->payloadSize, 0, "Unit<i64> payloadSize");
+    const EnumVariant* uA = enumVariantNamed(*unitL, "A");
+    const EnumVariant* uB = enumVariantNamed(*unitL, "B");
+    const EnumVariant* uC = enumVariantNamed(*unitL, "C");
+    check(uA && uB && uC, "Unit<i64> variants present");
+    if (uA && uB && uC) {
+        checkEq(static_cast<std::uint32_t>(uA->value), 7, "Unit.A discriminant");
+        checkEq(static_cast<std::uint32_t>(uB->value), 8, "Unit.B auto discriminant");
+        checkEq(static_cast<std::uint32_t>(uC->value),
+                static_cast<std::uint32_t>(-2), "Unit.C discriminant");
+        check(uA->hasExplicitValue && !uB->hasExplicitValue && uC->hasExplicitValue,
+              "Unit explicit discriminant metadata");
+        check(uA->payloadTypes.empty() && uB->payloadTypes.empty() && uC->payloadTypes.empty(),
+              "Unit variants payloadless");
+    }
+
+    checkEq(holderI->size, 24, "Holder<i32> size");
+    checkEq(holderI->align, 8, "Holder<i32> align");
+    checkEq(holderI->payloadOffset, 8, "Holder<i32> payloadOffset");
+    checkEq(holderI->payloadAlign, 8, "Holder<i32> payloadAlign");
+    checkEq(holderI->payloadSize, 16, "Holder<i32> payloadSize");
+    const EnumVariant* hH = enumVariantNamed(*holderI, "H");
+    const EnumVariant* hP = enumVariantNamed(*holderI, "P");
+    check(hH && hP, "Holder<i32> variants present");
+    if (hH && hP && box32 && pairIS) {
+        check(hH->payloadTypes.size() == 1 && hH->payloadTypes[0].kind == Type::Kind::Struct &&
+                  hH->payloadTypes[0].structId == box32->id,
+              "Holder<i32>.H payload Box<i32>");
+        check(hH->payloadOffsets.size() == 1 && hH->payloadOffsets[0] == 0,
+              "Holder<i32>.H payload offset");
+        check(hP->payloadTypes.size() == 1 && hP->payloadTypes[0].kind == Type::Kind::Struct &&
+                  hP->payloadTypes[0].structId == pairIS->id,
+              "Holder<i32>.P payload Pair<i32, str>");
+        check(hP->payloadOffsets.size() == 1 && hP->payloadOffsets[0] == 0,
+              "Holder<i32>.P payload offset");
+    }
+
+    checkEq(pairRes->size, 24, "PairResult<i32, str> size");
+    checkEq(pairRes->align, 8, "PairResult<i32, str> align");
+    checkEq(pairRes->payloadOffset, 8, "PairResult<i32, str> payloadOffset");
+    checkEq(pairRes->payloadAlign, 8, "PairResult<i32, str> payloadAlign");
+    checkEq(pairRes->payloadSize, 16, "PairResult<i32, str> payloadSize");
+    const EnumVariant* prBoth = enumVariantNamed(*pairRes, "Both");
+    const EnumVariant* prOnly = enumVariantNamed(*pairRes, "Only");
+    const EnumVariant* prEmpty = enumVariantNamed(*pairRes, "Empty");
+    check(prBoth && prOnly && prEmpty, "PairResult<i32, str> variants present");
+    if (prBoth && prOnly && prEmpty) {
+        check(prBoth->payloadTypes.size() == 2 && prBoth->payloadTypes[0] == Type::I32 &&
+                  prBoth->payloadTypes[1] == Type::Str,
+              "PairResult.Both payload substitution");
+        check(prBoth->payloadOffsets.size() == 2 && prBoth->payloadOffsets[0] == 0 &&
+                  prBoth->payloadOffsets[1] == 8,
+              "PairResult.Both payload offsets");
+        check(prOnly->payloadTypes.size() == 1 && prOnly->payloadTypes[0] == Type::I32,
+              "PairResult.Only payload substitution");
+        check(prOnly->payloadOffsets.size() == 1 && prOnly->payloadOffsets[0] == 0,
+              "PairResult.Only payload offset");
+        check(prEmpty->payloadTypes.empty() && prEmpty->payloadOffsets.empty(),
+              "PairResult.Empty payloadless");
+    }
+
+    const StructDef* containerI = concreteStruct(program, "Container", {"i32"});
+    check(containerI != nullptr, "Container<i32> struct clone present");
+    if (containerI) {
+        checkEq(containerI->size, 24, "Container<i32> size");
+        checkEq(containerI->align, 8, "Container<i32> align");
+        const StructField* itemField = fieldNamed(*containerI, "Item");
+        const StructField* lastField = fieldNamed(*containerI, "Last");
+        check(itemField && itemField->offset == 0 &&
+                  itemField->type == concreteEnumType(*optI32),
+              "Container<i32>.Item references Option<i32> clone");
+        check(lastField && lastField->offset == 8 &&
+                  lastField->type == concreteEnumType(*resIS),
+              "Container<i32>.Last references Result<i32, str> clone");
+    }
+    const StructDef* wrapStruct = plainStruct(program, "Wrap");
+    check(wrapStruct != nullptr, "Wrap struct present");
+    if (wrapStruct) {
+        checkEq(wrapStruct->size, 12, "Wrap size");
+        checkEq(wrapStruct->align, 4, "Wrap align");
+        const StructField* oField = fieldNamed(*wrapStruct, "O");
+        const StructField* nField = fieldNamed(*wrapStruct, "N");
+        check(oField && oField->offset == 0 && oField->type == concreteEnumType(*optI32),
+              "Wrap.O references concrete Option<i32>");
+        check(nField && nField->offset == 8, "Wrap.N offset 8");
+    }
+
+    auto checkEnumAbi = [&](const EnumDef* def, std::uint32_t size, const std::string& label) {
+        check(def != nullptr, label + " enum present");
+        if (!def) return;
+        const Type type = concreteEnumType(*def);
+        checkSysV(abi::classifySysVAggregate(type, program), label + " Type SysV aggregate", size,
+                  true, {}, 0, 0);
+        checkSysV(abi::classifySysV(type, program), label + " Type SysV", size, true, {}, 0, 0);
+        checkPayloadEnumWindows(abi::classifyWindowsAggregate(type, program),
+                                label + " Type Windows aggregate", size);
+        checkPayloadEnumWindows(abi::classifyWindows(type, program), label + " Type Windows", size);
+    };
+    checkEnumAbi(optI32, 8, "Option<i32>");
+    checkEnumAbi(optI64, 16, "Option<i64>");
+    checkEnumAbi(optStr, 16, "Option<str>");
+    checkEnumAbi(optColor, 8, "Option<Color>");
+    checkEnumAbi(optOpt, 12, "Option<Option<i32>>");
+    checkEnumAbi(resIS, 16, "Result<i32, str>");
+    checkEnumAbi(taggedI, 12, "Tagged<i32>");
+    checkEnumAbi(holderI, 24, "Holder<i32>");
+    if (containerI) expectSysV(program, containerI, 24, true, {}, 0, 0);
+    if (wrapStruct) {
+        expectSysV(program, wrapStruct, 12, true, {}, 0, 0);
+        expectWindows(program, wrapStruct, 12);
+    }
+
+    auto bodyStmt = [](const Function* fn, std::size_t index) -> const Stmt* {
+        if (!fn || !fn->body || index >= fn->body->stmts.size()) return nullptr;
+        return fn->body->stmts[index].get();
+    };
+
+    const Function* unwrapOptFn = plainFunction(program, "UnwrapOpt");
+    const Stmt* unwrapOptMatch = bodyStmt(unwrapOptFn, 0);
+    check(unwrapOptMatch && unwrapOptMatch->kind == Stmt::Kind::Match,
+          "UnwrapOpt match statement present");
+    if (unwrapOptMatch && unwrapOptMatch->kind == Stmt::Kind::Match) {
+        check(unwrapOptMatch->exhaustive, "UnwrapOpt match exhaustive");
+        check(unwrapOptMatch->expr &&
+                  unwrapOptMatch->expr->type == concreteEnumType(*optI32),
+              "UnwrapOpt scrutinee is Option<i32>");
+        checkEq(unwrapOptMatch->arms.size(), 2, "UnwrapOpt arm count");
+        if (unwrapOptMatch->arms.size() == 2) {
+            const MatchArm& noneArm = unwrapOptMatch->arms[0];
+            check(noneArm.patterns.size() == 1, "UnwrapOpt None pattern count");
+            if (noneArm.patterns.size() == 1) {
+                checkPattern(noneArm.patterns[0], optI32->id, 0, 0, "Option.None", false, 0,
+                             "UnwrapOpt None pattern");
+            }
+            const MatchArm& someArm = unwrapOptMatch->arms[1];
+            check(someArm.patterns.size() == 1, "UnwrapOpt Some pattern count");
+            if (someArm.patterns.size() == 1) {
+                const Pattern& pat = someArm.patterns[0];
+                checkPattern(pat, optI32->id, 1, 1, "Option.Some", true, 1,
+                             "UnwrapOpt Some pattern");
+                if (pat.bindings.size() == 1) {
+                    check(pat.bindings[0].name == "v", "UnwrapOpt Some binding name");
+                    check(pat.bindings[0].type == Type::I32, "UnwrapOpt Some binding type i32");
+                }
+            }
+        }
+    }
+
+    const Function* unwrapStrFn = plainFunction(program, "UnwrapStr");
+    const Stmt* unwrapStrReturn = bodyStmt(unwrapStrFn, 0);
+    check(unwrapStrReturn && unwrapStrReturn->kind == Stmt::Kind::Return &&
+              unwrapStrReturn->expr && unwrapStrReturn->expr->kind == Expr::Kind::Match,
+          "UnwrapStr match expression present");
+    if (unwrapStrReturn && unwrapStrReturn->expr &&
+        unwrapStrReturn->expr->kind == Expr::Kind::Match) {
+        const Expr& match = *unwrapStrReturn->expr;
+        check(match.exhaustive, "UnwrapStr match exhaustive");
+        check(match.type == Type::I32, "UnwrapStr match type i32");
+        check(match.a && match.a->type == concreteEnumType(*optStr),
+              "UnwrapStr scrutinee is Option<str>");
+        checkEq(match.matchArms.size(), 2, "UnwrapStr match arm count");
+        if (match.matchArms.size() == 2) {
+            const MatchExprArm& noneArm = match.matchArms[0];
+            checkEq(noneArm.patterns.size(), 1, "UnwrapStr None pattern count");
+            if (!noneArm.patterns.empty()) {
+                checkPattern(noneArm.patterns[0], optStr->id, 0, 0, "Option.None", false, 0,
+                             "UnwrapStr None pattern");
+            }
+            const MatchExprArm& someArm = match.matchArms[1];
+            checkEq(someArm.patterns.size(), 1, "UnwrapStr Some pattern count");
+            if (!someArm.patterns.empty()) {
+                const Pattern& pat = someArm.patterns[0];
+                checkPattern(pat, optStr->id, 1, 1, "Option.Some", true, 1,
+                             "UnwrapStr Some pattern");
+                if (pat.bindings.size() == 1) {
+                    check(pat.bindings[0].name == "s", "UnwrapStr Some binding name");
+                    check(pat.bindings[0].type == Type::Str, "UnwrapStr Some binding type str");
+                }
+            }
+        }
+    }
+
+    const Function* unwrapNestedFn = plainFunction(program, "UnwrapNested");
+    const Stmt* nestedReturn = bodyStmt(unwrapNestedFn, 0);
+    check(nestedReturn && nestedReturn->kind == Stmt::Kind::Return &&
+              nestedReturn->expr && nestedReturn->expr->kind == Expr::Kind::Match,
+          "UnwrapNested match expression present");
+    if (nestedReturn && nestedReturn->expr &&
+        nestedReturn->expr->kind == Expr::Kind::Match) {
+        const Expr& outer = *nestedReturn->expr;
+        check(outer.exhaustive, "UnwrapNested outer match exhaustive");
+        check(outer.a && outer.a->type == concreteEnumType(*optOpt),
+              "UnwrapNested outer scrutinee is Option<Option<i32>>");
+        checkEq(outer.matchArms.size(), 2, "UnwrapNested outer arm count");
+        if (outer.matchArms.size() == 2) {
+            const MatchExprArm& someArm = outer.matchArms[1];
+            check(someArm.patterns.size() == 1, "UnwrapNested outer Some pattern count");
+            if (!someArm.patterns.empty()) {
+                const Pattern& pat = someArm.patterns[0];
+                checkPattern(pat, optOpt->id, 1, 1, "Option.Some", true, 1,
+                             "UnwrapNested outer Some pattern");
+                if (pat.bindings.size() == 1) {
+                    check(pat.bindings[0].name == "inner",
+                          "UnwrapNested outer binding name");
+                    check(pat.bindings[0].type == concreteEnumType(*optI32),
+                          "UnwrapNested outer binding type Option<i32>");
+                }
+            }
+            check(someArm.body && someArm.body->kind == Expr::Kind::Match,
+                  "UnwrapNested inner match expression present");
+            if (someArm.body && someArm.body->kind == Expr::Kind::Match) {
+                const Expr& inner = *someArm.body;
+                check(inner.exhaustive, "UnwrapNested inner match exhaustive");
+                check(inner.a && inner.a->type == concreteEnumType(*optI32),
+                      "UnwrapNested inner scrutinee is Option<i32>");
+                checkEq(inner.matchArms.size(), 2, "UnwrapNested inner arm count");
+                if (inner.matchArms.size() == 2) {
+                    const MatchExprArm& innerNone = inner.matchArms[0];
+                    const MatchExprArm& innerSome = inner.matchArms[1];
+                    checkEq(innerNone.patterns.size(), 1, "UnwrapNested inner None pattern count");
+                    if (!innerNone.patterns.empty()) {
+                        checkPattern(innerNone.patterns[0], optI32->id, 0, 0, "Option.None",
+                                     false, 0, "UnwrapNested inner None pattern");
+                    }
+                    checkEq(innerSome.patterns.size(), 1, "UnwrapNested inner Some pattern count");
+                    if (!innerSome.patterns.empty()) {
+                        const Pattern& pat = innerSome.patterns[0];
+                        checkPattern(pat, optI32->id, 1, 1, "Option.Some", true, 1,
+                                     "UnwrapNested inner Some pattern");
+                        if (pat.bindings.size() == 1) {
+                            check(pat.bindings[0].type == Type::I32,
+                                  "UnwrapNested inner binding type i32");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const Function* scoreResultFn = plainFunction(program, "ScoreResult");
+    const Stmt* resultMatch = bodyStmt(scoreResultFn, 0);
+    check(resultMatch && resultMatch->kind == Stmt::Kind::Match,
+          "ScoreResult match statement present");
+    if (resultMatch && resultMatch->kind == Stmt::Kind::Match) {
+        check(resultMatch->exhaustive, "ScoreResult match exhaustive");
+        check(resultMatch->expr &&
+                  resultMatch->expr->type == concreteEnumType(*resIS),
+              "ScoreResult scrutinee is Result<i32, str>");
+        checkEq(resultMatch->arms.size(), 2, "ScoreResult arm count");
+        if (resultMatch->arms.size() == 2) {
+            const MatchArm& okArm = resultMatch->arms[0];
+            const MatchArm& errArm = resultMatch->arms[1];
+            check(okArm.patterns.size() == 1 && errArm.patterns.size() == 1,
+                  "ScoreResult pattern counts");
+            if (okArm.patterns.size() == 1) {
+                const Pattern& pat = okArm.patterns[0];
+                checkPattern(pat, resIS->id, 0, 0, "Result.Ok", true, 1, "ScoreResult Ok pattern");
+                if (pat.bindings.size() == 1) {
+                    check(pat.bindings[0].type == Type::I32, "ScoreResult Ok binding i32");
+                }
+            }
+            if (errArm.patterns.size() == 1) {
+                const Pattern& pat = errArm.patterns[0];
+                checkPattern(pat, resIS->id, 1, 1, "Result.Err", true, 1,
+                             "ScoreResult Err pattern");
+                if (pat.bindings.size() == 1) {
+                    check(pat.bindings[0].type == Type::Str, "ScoreResult Err binding str");
+                }
+            }
+        }
+    }
+
+    const Function* scoreTaggedFn = plainFunction(program, "ScoreTagged");
+    const Stmt* taggedMatch = bodyStmt(scoreTaggedFn, 0);
+    check(taggedMatch && taggedMatch->kind == Stmt::Kind::Match,
+          "ScoreTagged match statement present");
+    if (taggedMatch && taggedMatch->kind == Stmt::Kind::Match) {
+        check(taggedMatch->exhaustive, "ScoreTagged match exhaustive");
+        check(taggedMatch->expr && taggedMatch->expr->type == concreteEnumType(*taggedI),
+              "ScoreTagged scrutinee is Tagged<i32>");
+        checkEq(taggedMatch->arms.size(), 4, "ScoreTagged arm count");
+        if (taggedMatch->arms.size() == 4) {
+            check(taggedMatch->arms[0].patterns.size() == 1 &&
+                      taggedMatch->arms[1].patterns.size() == 1 &&
+                      taggedMatch->arms[2].patterns.size() == 1 &&
+                      taggedMatch->arms[3].patterns.size() == 1,
+                  "ScoreTagged pattern counts");
+            if (taggedMatch->arms[0].patterns.size() == 1 &&
+                taggedMatch->arms[1].patterns.size() == 1 &&
+                taggedMatch->arms[2].patterns.size() == 1 &&
+                taggedMatch->arms[3].patterns.size() == 1) {
+                const Pattern& first = taggedMatch->arms[0].patterns[0];
+                const Pattern& second = taggedMatch->arms[1].patterns[0];
+                const Pattern& third = taggedMatch->arms[2].patterns[0];
+                const Pattern& last = taggedMatch->arms[3].patterns[0];
+                checkPattern(first, taggedI->id, 0, 10, "Tagged.First", true, 1,
+                             "ScoreTagged First pattern");
+                checkPattern(second, taggedI->id, 1, 11, "Tagged.Second", false, 0,
+                             "ScoreTagged Second pattern");
+                checkPattern(third, taggedI->id, 2, -3, "Tagged.Third", true, 2,
+                             "ScoreTagged Third pattern");
+                checkPattern(last, taggedI->id, 3, -2, "Tagged.Last", false, 0,
+                             "ScoreTagged Last pattern");
+                if (first.bindings.size() == 1) {
+                    check(first.bindings[0].type == Type::I32, "Tagged.First binding i32");
+                }
+                if (third.bindings.size() == 2) {
+                    check(third.bindings[0].type == Type::I32 &&
+                              third.bindings[1].type == Type::I32,
+                          "Tagged.Third bindings i32 and i32");
+                }
+            }
+        }
+    }
+
+    const Function* scoreUnitFn = plainFunction(program, "ScoreUnit");
+    const Stmt* unitMatch = bodyStmt(scoreUnitFn, 0);
+    check(unitMatch && unitMatch->kind == Stmt::Kind::Match,
+          "ScoreUnit match statement present");
+    if (unitMatch && unitMatch->kind == Stmt::Kind::Match) {
+        check(unitMatch->exhaustive, "ScoreUnit match exhaustive");
+        check(unitMatch->expr && unitMatch->expr->type == concreteEnumType(*unitL),
+              "ScoreUnit scrutinee is Unit<i64>");
+        checkEq(unitMatch->arms.size(), 3, "ScoreUnit arm count");
+        if (unitMatch->arms.size() == 3 &&
+            unitMatch->arms[0].patterns.size() == 1 &&
+            unitMatch->arms[1].patterns.size() == 1 &&
+            unitMatch->arms[2].patterns.size() == 1) {
+            checkPattern(unitMatch->arms[0].patterns[0], unitL->id, 0, 7, "Unit.A", false, 0,
+                         "ScoreUnit A pattern");
+            checkPattern(unitMatch->arms[1].patterns[0], unitL->id, 1, 8, "Unit.B", false, 0,
+                         "ScoreUnit B pattern");
+            checkPattern(unitMatch->arms[2].patterns[0], unitL->id, 2, -2, "Unit.C", false, 0,
+                         "ScoreUnit C pattern");
+        }
+    }
+
+    const Function* scorePairResultFn = plainFunction(program, "ScorePairResult");
+    const Stmt* pairResultReturn = bodyStmt(scorePairResultFn, 0);
+    check(pairResultReturn && pairResultReturn->kind == Stmt::Kind::Return &&
+              pairResultReturn->expr && pairResultReturn->expr->kind == Expr::Kind::Match,
+          "ScorePairResult match expression present");
+    if (pairResultReturn && pairResultReturn->expr &&
+        pairResultReturn->expr->kind == Expr::Kind::Match) {
+        const Expr& match = *pairResultReturn->expr;
+        check(match.exhaustive, "ScorePairResult match exhaustive");
+        check(match.type == Type::I32, "ScorePairResult match type i32");
+        check(match.a && match.a->type == concreteEnumType(*pairRes),
+              "ScorePairResult scrutinee is PairResult<i32, str>");
+        checkEq(match.matchArms.size(), 3, "ScorePairResult arm count");
+        if (match.matchArms.size() == 3 &&
+            match.matchArms[0].patterns.size() == 1 &&
+            match.matchArms[1].patterns.size() == 1 &&
+            match.matchArms[2].patterns.size() == 1) {
+            const Pattern& bothPat = match.matchArms[0].patterns[0];
+            const Pattern& onlyPat = match.matchArms[1].patterns[0];
+            const Pattern& emptyPat = match.matchArms[2].patterns[0];
+            checkPattern(bothPat, pairRes->id, 0, 0, "PairResult.Both", true, 2,
+                         "ScorePairResult Both pattern");
+            checkPattern(onlyPat, pairRes->id, 1, 1, "PairResult.Only", true, 1,
+                         "ScorePairResult Only pattern");
+            checkPattern(emptyPat, pairRes->id, 2, 2, "PairResult.Empty", false, 0,
+                         "ScorePairResult Empty pattern");
+            if (bothPat.bindings.size() == 2) {
+                check(bothPat.bindings[0].type == Type::I32 &&
+                          bothPat.bindings[1].type == Type::Str,
+                      "PairResult.Both bindings i32 and str");
+            }
+            if (onlyPat.bindings.size() == 1) {
+                check(onlyPat.bindings[0].type == Type::I32, "PairResult.Only binding i32");
+            }
+        }
+    }
+
+    const Function* scoreHolderFn = plainFunction(program, "ScoreHolder");
+    const Stmt* holderReturn = bodyStmt(scoreHolderFn, 0);
+    check(holderReturn && holderReturn->kind == Stmt::Kind::Return &&
+              holderReturn->expr && holderReturn->expr->kind == Expr::Kind::Match,
+          "ScoreHolder match expression present");
+    if (holderReturn && holderReturn->expr &&
+        holderReturn->expr->kind == Expr::Kind::Match) {
+        const Expr& match = *holderReturn->expr;
+        check(match.exhaustive, "ScoreHolder match exhaustive");
+        check(match.a && match.a->type == concreteEnumType(*holderI),
+              "ScoreHolder scrutinee is Holder<i32>");
+        checkEq(match.matchArms.size(), 2, "ScoreHolder arm count");
+        if (match.matchArms.size() == 2 &&
+            match.matchArms[0].patterns.size() == 1 &&
+            match.matchArms[1].patterns.size() == 1) {
+            const Pattern& hPat = match.matchArms[0].patterns[0];
+            const Pattern& pPat = match.matchArms[1].patterns[0];
+            checkPattern(hPat, holderI->id, 0, 0, "Holder.H", true, 1, "ScoreHolder H pattern");
+            checkPattern(pPat, holderI->id, 1, 1, "Holder.P", true, 1, "ScoreHolder P pattern");
+            if (hPat.bindings.size() == 1 && box32) {
+                check(hPat.bindings[0].type.kind == Type::Kind::Struct &&
+                          hPat.bindings[0].type.structId == box32->id,
+                      "Holder.H binding type Box<i32>");
+            }
+            if (pPat.bindings.size() == 1 && pairIS) {
+                check(pPat.bindings[0].type.kind == Type::Kind::Struct &&
+                          pPat.bindings[0].type.structId == pairIS->id,
+                      "Holder.P binding type Pair<i32, str>");
+            }
+        }
+    }
+
+    Diagnostics multiDiags;
+    Program multi = analyzeFiles(
+        {"namespace Lib; public enum Option<T> { None, Some(T) } public enum Result<T, E> { Ok(T), Err(E) }",
+         "namespace App; using Lib; using std; "
+         "private i32 Unwrap(Option<i32> o) { match (o) { Option.None => { return 0; } Option.Some(v) => { return v; } } return -1; } "
+         "public i32 Main() { Option<str> s = Option.Some(\"xy\"); Result<i32, str> r = Result::<i32, str>.Ok(1); "
+         "return Unwrap(Option::<i32>.Some(2)) + Str.Length(match (s) { Option.None => \"\", Option.Some(v) => v, }) + "
+         "match (r) { Result.Ok(v) => v, Result.Err(e) => 0, }; }"},
+        multiDiags);
+    check(!multiDiags.hasErrors(), "generic enum multi-file source should analyze cleanly");
+    if (!multiDiags.hasErrors()) {
+        check(concreteEnum(multi, "Option", {"i32"}) != nullptr,
+              "multi-file Option<i32> instance present");
+        check(concreteEnum(multi, "Option", {"str"}) != nullptr,
+              "multi-file Option<str> instance present");
+        check(concreteEnum(multi, "Result", {"i32", "str"}) != nullptr,
+              "multi-file Result<i32, str> instance present");
+    }
+}
+
+void testGenericEnumDiagnostics() {
+    expectCode("generic enum duplicate type parameter",
+               "namespace B; public enum Option<T, T> { None, Some(T) } public i32 Main() => 0;",
+               "E0501");
+    expectCode("generic enum builtin type parameter",
+               "namespace B; public enum Option<i32> { None, Some(i32) } public i32 Main() => 0;",
+               "E0501");
+    expectCode("generic enum self-named type parameter",
+               "namespace B; public enum Option<Option> { None, Some(i32) } public i32 Main() => 0;",
+               "E0501");
+    expectCode("generic enum missing type arguments",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option x = Option::<i32>.None; return 0; }",
+               "E0502");
+    expectCode("generic enum extra type arguments",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32, i64> x = Option::<i32, i64>.None; return 0; }",
+               "E0502");
+    expectCode("generic enum explicit path wrong arity",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> x = Option::<i32, i64>.None; return 0; }",
+               "E0502");
+    expectCode("non-generic enum type arguments",
+               "namespace B; public enum Color { Red } public i32 Main() { Color<i32> c = Color.Red; return 0; }",
+               "E0502");
+    expectCode("non-generic enum explicit path arguments",
+               "namespace B; public enum Color { Red } public i32 Main() { Color c = Color::<i32>.Red; return 0; }",
+               "E0502");
+    expectCode("generic enum void type argument",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<void> x = Option::<void>.None; return 0; }",
+               "E0503");
+    expectCode("generic enum buffer type argument",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<buffer> x = Option::<buffer>.None; return 0; }",
+               "E0503");
+    expectCode("generic enum inferred void type argument",
+               "namespace B; public enum Option<T> { None, Some(T) } public void Noop() {} public i32 Main() { Option<i32> x = Option.Some(Noop()); return 0; }",
+               "E0503");
+    expectCode("generic enum payloadless inference",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> x = Option.None; return 0; }",
+               "E0504");
+    expectCode("generic enum partial payload inference",
+               "namespace B; public enum Result<T, E> { Ok(T), Err(E) } public i32 Main() { Result<i32, str> r = Result.Ok(1); return 0; }",
+               "E0504");
+    expectCode("generic enum payloadless variant requires explicit arguments",
+               "namespace B; public enum Tagged<T> { First(T), Second } public i32 Main() { Tagged<i32> t = Tagged.Second; return 0; }",
+               "E0504");
+    expectCode("generic enum conflicting payload inference",
+               "namespace B; public enum Both<T> { Pair(T, T), One(T) } public i32 Main() { Both<i32> b = Both.Pair(1, 2 as i64); return 0; }",
+               "E0505");
+    expectCode("generic enum nested pattern inference conflict",
+               "namespace B; public struct Box<T> { public T V; } public enum Holder<T> { H(Box<T>), N } public i32 Main() { Holder<i32> h = Holder.H(5); return 0; }",
+               "E0505");
+    expectCode("generic enum direct payload cycle",
+               "namespace B; public enum List<T> { Nil, Cons(T, List<T>) } public i32 Main() { List<i32> l = List::<i32>.Nil; return 0; }",
+               "E0506");
+    expectCode("generic enum growing payload cycle",
+               "namespace B; public struct Box<T> { public T V; } public enum Grow<T> { More(Grow<Box<T>>), End } public i32 Main() { Grow<i32> g = Grow::<i32>.End; return 0; }",
+               "E0506");
+    expectCode("generic enum mutual payload cycle",
+               "namespace B; public enum A<T> { X(B<T>), N } public enum B<T> { Y(A<T>), N } public i32 Main() { A<i32> a = A::<i32>.N; return 0; }",
+               "E0506");
+    expectCode("generic enum payload wrapper cycle",
+               "namespace B; public struct Box<T> { public T V; } public enum Node<T> { Leaf, Branch(Box<Node<T>>) } public i32 Main() { Node<i32> n = Node::<i32>.Leaf; return 0; }",
+               "E0506");
+    expectCode("generic struct wrapping generic enum cycle",
+               "namespace B; public enum Option<T> { None, Some(T) } public struct Node<T> { public T V; public Option<Node<T>> Next; } public i32 Main() { Node<i32> n = Node::<i32>(1, Option::<Node<i32>>.None); return 0; }",
+               "E0506");
+    expectCode("generic enum export parameter",
+               "namespace B; public enum Option<T> { None, Some(T) } export public i32 Take(Option<i32> o) => 1; public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum export return",
+               "namespace B; public enum Option<T> { None, Some(T) } export public Option<i32> Make() { return Option::<i32>.None; } public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum extern parameter",
+               "namespace B; public enum Option<T> { None, Some(T) } extern(\"libc.so.6\", \"ucrtbase.dll\") void Use(Option<i32> o); public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum extern return",
+               "namespace B; public enum Option<T> { None, Some(T) } extern(\"libc.so.6\", \"ucrtbase.dll\") Option<i32> Make(); public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum transitive export struct",
+               "namespace B; public enum Option<T> { None, Some(T) } public struct Holder { public Option<i32> O; public i32 N; } export public i32 Take(Holder h) => h.N; public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum transitive extern enum",
+               "namespace B; public enum Option<T> { None, Some(T) } public enum Wrap { A(Option<i32>), B } extern(\"libc.so.6\", \"ucrtbase.dll\") void Use(Wrap w); public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum transitive export generic struct",
+               "namespace B; public enum Option<T> { None, Some(T) } public struct Holder<T> { public Option<T> O; public i32 N; } export public i32 Take(Holder<i32> h) => h.N; public i32 Main() => 0;",
+               "E0507");
+    expectCode("generic enum direct constructor call",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option(1); return 0; }",
+               "E0416");
+    expectCode("generic enum turbofish direct constructor call",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option::<i32>(1); return 0; }",
+               "E0416");
+    expectCode("generic enum unit variant call rejected",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.None(); return 0; }",
+               "E0429");
+    expectCode("generic enum payload binding arity",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.Some(1); return match (o) { Option.None => 0, Option.Some(a, b) => a + b, }; }",
+               "E0429");
+    expectCode("generic enum nonexhaustive match",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.Some(1); return match (o) { Option.Some(v) => v, }; }",
+               "E0423");
+    expectCode("generic enum member method rejected",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = Option::<i32>.None; return o.Unwrap(); }",
+               "E0412");
+    expectCode("generic enum buffer payload template",
+               "namespace B; public enum Bad<T> { V(buffer), O(T) } public i32 Main() => 0;",
+               "E0426");
+
+    {
+        Diagnostics diags;
+        analyze("namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> x = Option.None; return 0; }",
+                diags);
+        check(hasCode(diags, "E0504"), "generic enum payloadless inference reports E0504");
+        check(hasMessageContaining(diags, "cannot infer type parameter 'T'"),
+              "generic enum E0504 message names T");
+    }
+    {
+        Diagnostics diags;
+        analyze("namespace B; public enum Option<T> { None, Some(T) } export public Option<i32> Make() { return Option::<i32>.None; } public i32 Main() => 0;",
+                diags);
+        check(hasCode(diags, "E0507"), "generic enum export return reports E0507");
+        check(hasMessageContaining(diags, "cannot return generic-derived type 'Option<i32>'"),
+              "generic enum E0507 message names generic-derived type");
+    }
+}
+
+void testGenericEnumCodegenSymbols() {
+    const std::string source = R"(
+namespace G2C;
+using std;
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+public enum Unused<T> { X(T), Y }
+public struct Container<T> { public Option<T> Item; }
+private T Unwrap<T>(Option<T> o, T fallback) {
+    match (o) {
+        Option.None => { return fallback; }
+        Option.Some(v) => { return v; }
+    }
+    return fallback;
+}
+private i64 Dead(i64 x) {
+    Option<i64> o = Option::<i64>.Some(x);
+    return match (o) {
+        Option.None => 0 as i64,
+        Option.Some(v) => v,
+    };
+}
+public i32 Main() {
+    Option<i32> o = Option.Some(7);
+    Container<i32> c = Container::<i32>(o);
+    return Unwrap(c.Item, 0);
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic enum codegen source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+    check(concreteEnum(program, "Option", {"i32"}) != nullptr,
+          "reachable Option<i32> clone exists before codegen");
+    check(concreteEnum(program, "Option", {"i64"}) != nullptr,
+          "unreachable concrete function still instantiates Option<i64> before codegen");
+    check(concreteEnum(program, "Unused", {"i32"}) == nullptr,
+          "unused generic enum template is never cloned");
+    check(concreteEnum(program, "Result", {"i32", "str"}) == nullptr,
+          "unused Result template is never cloned");
+
+    for (Target target : {Target::LinuxX64, Target::WindowsX64}) {
+        const std::string targetName = target == Target::LinuxX64 ? "linux" : "windows";
+        Diagnostics codegenDiags;
+        Codegen codegen(program, codegenDiags, target, false);
+        const MachineModule module = codegen.generate();
+        check(!codegenDiags.hasErrors(), "generic enum codegen clean on " + targetName);
+        std::set<std::string> symbols;
+        for (const auto& symbol : module.symbols) symbols.insert(symbol.name);
+        check(symbols.count("G2C.Main") == 1, targetName + " Main symbol emitted");
+        check(symbols.count("G2C.Unwrap$g1$I") == 1,
+              targetName + " reachable generic function symbol emitted");
+        check(symbols.count("G2C.Dead") == 0, targetName + " dead function symbol absent");
+        for (const auto& name : symbols) {
+            check(name.find("Option") == std::string::npos &&
+                      name.find("Result") == std::string::npos &&
+                      name.find("Container") == std::string::npos &&
+                      name.find("Unused") == std::string::npos,
+                  targetName + " generic enum template has no emitted symbol: " + name);
+        }
+    }
+
+    const std::string sharedSource = R"(
+namespace G2Shared;
+using std;
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+private T Unwrap<T>(Option<T> o, T fallback) {
+    match (o) {
+        Option.None => { return fallback; }
+        Option.Some(v) => { return v; }
+    }
+    return fallback;
+}
+export i32 EnumApi(i32 x) {
+    Option<i32> o = Option::<i32>.Some(x);
+    Result<i32, str> r = Result::<i32, str>.Ok(Unwrap(o, 0));
+    return match (r) {
+        Result.Ok(v) => v + 1,
+        Result.Err(t) => 0 - Str.Length(t),
+    };
+}
+public i32 Main() => 0;
+)";
+    Diagnostics sharedDiags;
+    Program sharedProgram = analyze(sharedSource, sharedDiags);
+    check(!sharedDiags.hasErrors(), "generic enum shared wrapper source should analyze cleanly");
+    if (sharedDiags.hasErrors()) {
+        for (const auto& d : sharedDiags.items()) std::cerr << "  " << d.code << ": " << d.message << '\n';
+        return;
+    }
+    Diagnostics sharedCodegenDiags;
+    Codegen sharedCodegen(sharedProgram, sharedCodegenDiags, Target::LinuxX64, true);
+    const MachineModule sharedModule = sharedCodegen.generate();
+    check(!sharedCodegenDiags.hasErrors(), "generic enum shared wrapper codegen clean");
+    checkEq(sharedModule.exports.size(), 1, "shared wrapper exports one symbol");
+    if (sharedModule.exports.size() == 1) {
+        check(sharedModule.exports[0].name == "EnumApi",
+              "shared wrapper only exports plain wrapper name");
+    }
+    std::set<std::string> sharedSymbols;
+    for (const auto& symbol : sharedModule.symbols) sharedSymbols.insert(symbol.name);
+    check(sharedSymbols.count("G2Shared.EnumApi") == 1,
+          "shared wrapper symbol emitted");
+    check(sharedSymbols.count("G2Shared.Unwrap$g1$I") == 1,
+          "shared wrapper internal generic function emitted");
+    check(sharedSymbols.count("G2Shared.Main") == 0,
+          "shared wrapper does not emit concrete Main");
+    for (const auto& name : sharedSymbols) {
+        check(name.find("Option") == std::string::npos &&
+                  name.find("Result") == std::string::npos,
+              "shared wrapper has no generic enum symbol: " + name);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1331,6 +2488,9 @@ int main() {
     testMangling();
     testAbiClassifier();
     testCodegenSymbols();
+    testGenericEnumSubstitutionAndLayout();
+    testGenericEnumDiagnostics();
+    testGenericEnumCodegenSymbols();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";
     }

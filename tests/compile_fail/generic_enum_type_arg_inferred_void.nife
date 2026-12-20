@@ -1,0 +1,8 @@
+// expect-error: E0503
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public void Noop() {}
+public i32 Main() {
+    Option<i32> x = Option.Some(Noop());
+    return 0;
+}

@@ -1,0 +1,6 @@
+// expect-error: E0507
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public enum Wrap { A(Option<i32>), B }
+extern("libc.so.6", "ucrtbase.dll") void Use(Wrap w);
+public i32 Main() => 0;

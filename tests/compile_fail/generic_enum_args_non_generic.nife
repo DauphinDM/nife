@@ -1,0 +1,8 @@
+// expect-error: E0502
+namespace Bad;
+public enum Color { Red, Green }
+public i32 Main() {
+    Color<i32> c = Color.Red;
+    Color d = Color::<i32>.Red;
+    return 0;
+}

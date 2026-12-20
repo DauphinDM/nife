@@ -1,0 +1,5 @@
+// expect-error: E0507
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+extern("libc.so.6", "ucrtbase.dll") void Use(Option<i32> o);
+public i32 Main() => 0;

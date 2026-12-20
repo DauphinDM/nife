@@ -1,0 +1,10 @@
+// expect-error: E0429
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return match (o) {
+        Option.None => 0,
+        Option.Some(a, b) => a + b,
+    };
+}

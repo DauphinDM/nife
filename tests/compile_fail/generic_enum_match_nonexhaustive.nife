@@ -1,0 +1,9 @@
+// expect-error: E0423
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+public i32 Main() {
+    Option<i32> o = Option::<i32>.Some(1);
+    return match (o) {
+        Option.Some(v) => v,
+    };
+}

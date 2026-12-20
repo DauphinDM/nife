@@ -1,0 +1,8 @@
+// expect-error: E0505
+namespace Bad;
+public struct Box<T> { public T V; }
+public enum Holder<T> { H(Box<T>), N }
+public i32 Main() {
+    Holder<i32> h = Holder.H(5);
+    return 0;
+}

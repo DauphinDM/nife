@@ -1,0 +1,5 @@
+// expect-error: E0507
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+export public i32 Take(Option<i32> o) => 1;
+public i32 Main() => 0;

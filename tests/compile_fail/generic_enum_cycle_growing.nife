@@ -1,0 +1,8 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> { public T V; }
+public enum Grow<T> { More(Grow<Box<T>>), End }
+public i32 Main() {
+    Grow<i32> g = Grow::<i32>.End;
+    return 0;
+}

@@ -1,0 +1,8 @@
+// expect-error: E0506
+namespace Bad;
+public enum A<T> { X(B<T>), N }
+public enum B<T> { Y(A<T>), N }
+public i32 Main() {
+    A<i32> a = A::<i32>.N;
+    return 0;
+}

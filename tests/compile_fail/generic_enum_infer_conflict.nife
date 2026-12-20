@@ -1,0 +1,7 @@
+// expect-error: E0505
+namespace Bad;
+public enum Both<T> { Pair(T, T), One(T) }
+public i32 Main() {
+    Both<i32> b = Both.Pair(1, 2 as i64);
+    return 0;
+}
