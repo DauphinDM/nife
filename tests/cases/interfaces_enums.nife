@@ -1,0 +1,111 @@
+// expect-exit: 0
+namespace InterfacesEnums;
+using std;
+
+public interface Coded {
+    i32 Code();
+    mut void SetColor(Color c);
+    bool IsPositive() => this.Code() > 0;
+}
+
+public enum Color {
+    Red, Green, Blue,
+}
+
+impl Coded for Color {
+    i32 Code() => match (this) { Color.Red => -1, Color.Green => 0, Color.Blue => 1, };
+    mut void SetColor(Color c) { this = c; }
+}
+
+public interface ResultLike {
+    i32 Score();
+    mut void Clear();
+    i32 Doubled() => this.Score() * 2;
+}
+
+public enum Result {
+    Ok(i32, str), Err(i32), None,
+}
+
+impl ResultLike for Result {
+    i32 Score() => match (this) {
+        Result.Ok(n, s) => n + Str.Length(s),
+        Result.Err(e) => -e,
+        Result.None => -1,
+    };
+    mut void Clear() { this = Result.None; }
+}
+
+public interface ValueCode {
+    i32 Code();
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+public enum Option<T> {
+    None, Some(T),
+}
+
+impl ValueCode for Option<i32> {
+    i32 Code() => match (this) { Option.Some(v) => v, Option.None => -7, };
+}
+
+public struct Holder {
+    public Color Mode;
+    public i32 Total(i32 bias) => this.Mode.Code() + bias;
+}
+
+public interface PairOps {
+    i32 Sum(in Result other);
+    mut void CopyFrom(in Result other);
+}
+
+public struct PairHost {
+    public i32 base;
+}
+
+impl PairOps for PairHost {
+    i32 Sum(in Result other) => this.base + other.Score();
+    mut void CopyFrom(in Result other) { this.base = other.Score(); }
+}
+
+public i32 Main() {
+    mut Color c = Color.Red;
+    if (c.Code() != -1 || c.IsPositive()) { return 1; }
+    c.SetColor(Color.Blue);
+    if (c.Code() != 1 || !c.IsPositive()) { return 2; }
+    if (Coded.Code(c) != 1 || !Coded.IsPositive(c)) { return 3; }
+    c.SetColor(Color.Green);
+    if (c.Code() != 0 || c.IsPositive()) { return 4; }
+
+    mut Result r = Result.Ok(6, "ab");
+    if (r.Score() != 8 || r.Doubled() != 16) { return 5; }
+    r.Clear();
+    if (r.Score() != -1 || r.Doubled() != -2) { return 6; }
+    mut Result e = Result.Err(4);
+    if (e.Score() != -4) { return 7; }
+    ResultLike.Clear(e);
+    if (e.Score() != -1) { return 8; }
+
+    mut Option<i32> o = Option::<i32>.Some(5);
+    if (o.Code() != 5) { return 9; }
+    o = Option::<i32>.None;
+    if (o.Code() != -7) { return 10; }
+    Option<i32> o9 = Option::<i32>.Some(9);
+    if (ValueCode.Code(o9) != 9) { return 11; }
+
+    mut Holder h = Holder(Color.Red);
+    if (h.Total(10) != 9) { return 12; }
+    h.Mode.SetColor(Color.Blue);
+    if (h.Total(10) != 11) { return 13; }
+
+    mut PairHost host = PairHost(10);
+    Result ok = Result.Ok(3, "xyz");
+    if (host.Sum(in ok) != 16) { return 14; }
+    host.CopyFrom(in ok);
+    if (host.Sum(in e) != 5) { return 15; }
+
+    return 0;
+}

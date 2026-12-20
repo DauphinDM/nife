@@ -1,0 +1,9 @@
+// expect-error: E0231
+namespace Bad;
+public interface A { i32 Score(); }
+public interface B { i32 Score(); }
+public struct S { public i32 x; }
+impl A for S { i32 Score() => 1; }
+impl B for S { i32 Score() => 2; }
+public i32 Use<T: A + B>(in T x) => x.Score();
+public i32 Main() { S s = S(0); return Use(s); }

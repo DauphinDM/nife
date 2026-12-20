@@ -1,0 +1,6 @@
+// expect-error: E0331
+namespace Bad;
+public interface I { i32 Add(i32 a); }
+public struct S { public i32 x; }
+impl I for S { i32 Add(i32 a) => this.x + a; }
+public i32 Main() { S s = S(1); return s.Add(); }

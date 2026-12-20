@@ -1,0 +1,20 @@
+namespace InterfaceAbi;
+
+public interface Score {
+    i32 Score();
+}
+
+public struct PairI32 {
+    public i32 A;
+    public i32 B;
+}
+
+impl Score for PairI32 {
+    i32 Score() => this.A + this.B;
+}
+
+public i32 UseScore<T: Score>(in T value) => value.Score();
+
+export i32 InterfaceScore(PairI32 p) => UseScore(p);
+
+public i32 Main() => 0;

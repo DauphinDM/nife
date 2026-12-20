@@ -389,6 +389,7 @@ def suite(nifec, target, cwd, env, runner):
         "payload_enums_app": [APPS / "payload_enums_app.nife"],
         "match_guards_app": [APPS / "match_guards_app.nife"],
         "enum_methods_app": [APPS / "enum_methods_app.nife"],
+        "interfaces_app": [APPS / "interfaces_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -707,6 +708,178 @@ def suite(nifec, target, cwd, env, runner):
     check(enum_exported == {"EnumMethodApi"},
           f"{target}: expected only EnumMethodApi enum export, got {sorted(enum_exported)}")
 
+    interfaces_lib = cwd / "interfaces_lib.nife"
+    interfaces_types = cwd / "interfaces_types.nife"
+    interfaces_trait_impl = cwd / "interfaces_trait_impl.nife"
+    interfaces_main = cwd / "interfaces_main.nife"
+    interfaces_lib.write_text(
+        "namespace InterfacesLib;\n"
+        "public interface Named { i32 Score(); i32 Weighted() => this.Score() * 2; }\n"
+        "public interface Ranked : Named { i32 Rank(); }\n"
+        "public interface Scored { i32 Score(); }\n"
+        "private interface Hidden { i32 Secret(); }\n"
+        "public struct Opaque { public i32 V; }\n"
+        "impl Hidden for Opaque { i32 Secret() => this.V; }\n"
+        "public i32 Inside() { Opaque o = Opaque(4); return o.Secret(); }\n", encoding="utf-8")
+    interfaces_types.write_text(
+        "namespace InterfacesTypes;\n"
+        "using InterfacesLib;\n"
+        "public struct A { public i32 X; }\n"
+        "public struct R { public i32 X; }\n"
+        "public struct B { public i32 Y; }\n"
+        "public struct C { public i32 Z; }\n"
+        "impl InterfacesLib.Scored for B { i32 Score() => this.Y + 10; }\n"
+        "impl InterfacesLib.Ranked for R { i32 Rank() => this.X / 2; }\n", encoding="utf-8")
+    interfaces_trait_impl.write_text(
+        "namespace InterfacesLib;\n"
+        "using InterfacesTypes;\n"
+        "impl Named for InterfacesTypes.A { i32 Score() => this.X + 1; }\n"
+        "impl Named for InterfacesTypes.R { i32 Score() => this.X + 2; }\n", encoding="utf-8")
+    interfaces_main.write_text(
+        "namespace InterfacesApp;\n"
+        "using InterfacesLib;\n"
+        "using InterfacesTypes;\n"
+        "public i32 Main() {\n"
+        "    A a = A(3);\n"
+        "    R r = R(8);\n"
+        "    B b = B(5);\n"
+        "    if (a.Score() != 4 || a.Weighted() != 8) { return 1; }\n"
+        "    if (r.Score() != 10 || r.Rank() != 4 || r.Weighted() != 20) { return 2; }\n"
+        "    if (b.Score() != 15) { return 3; }\n"
+        "    if (Inside() != 4) { return 4; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "interfaces_multi" + suffix, interfaces_lib, interfaces_types,
+         interfaces_trait_impl, interfaces_main], cwd, env)
+    interfaces_private_client = cwd / "interfaces_private_client.nife"
+    interfaces_private_client.write_text(
+        "namespace InterfacesApp;\n"
+        "using InterfacesLib;\n"
+        "public i32 Main() { Opaque o = Opaque(1); return o.Secret(); }\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", interfaces_lib, interfaces_private_client],
+                 cwd, env, status=1)
+    check(interfaces_private_client.name.encode() in result.stderr and
+          b"error[E0404]" in result.stderr,
+          f"E0404: private interface call was accepted: {result.stderr!r}")
+
+    interfaces_oos_iface = cwd / "interfaces_oos_iface.nife"
+    interfaces_oos_types = cwd / "interfaces_oos_types.nife"
+    interfaces_oos_client = cwd / "interfaces_oos_client.nife"
+    interfaces_oos_ufcs = cwd / "interfaces_oos_ufcs.nife"
+    interfaces_oos_iface.write_text(
+        "namespace OosIface;\n"
+        "public interface OosNamed { i32 Score(); }\n", encoding="utf-8")
+    interfaces_oos_types.write_text(
+        "namespace OosTypes;\n"
+        "using OosIface;\n"
+        "public struct OosS { public i32 X; }\n"
+        "impl OosIface.OosNamed for OosS { i32 Score() => this.X; }\n", encoding="utf-8")
+    interfaces_oos_client.write_text(
+        "namespace OosApp;\n"
+        "using OosTypes;\n"
+        "public i32 Main() { OosS s = OosS(3); return s.Score(); }\n", encoding="utf-8")
+    interfaces_oos_ufcs.write_text(
+        "namespace OosApp;\n"
+        "using OosTypes;\n"
+        "public i32 Main() {\n"
+        "    OosS s = OosS(3);\n"
+        "    if (OosIface.OosNamed.Score(s) != 3) { return 1; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", interfaces_oos_iface, interfaces_oos_types,
+                  interfaces_oos_client], cwd, env, status=1)
+    check(interfaces_oos_client.name.encode() in result.stderr and
+          b"error[E0232]" in result.stderr,
+          f"E0232: out-of-scope interface call was accepted: {result.stderr!r}")
+    run([*compiler, "-o", "interfaces_oos_ufcs" + suffix, interfaces_oos_iface,
+         interfaces_oos_types, interfaces_oos_ufcs], cwd, env)
+
+    interfaces_orphan = cwd / "interfaces_orphan.nife"
+    interfaces_orphan.write_text(
+        "namespace InterfacesOrphan;\n"
+        "using InterfacesLib;\n"
+        "using InterfacesTypes;\n"
+        "impl InterfacesLib.Named for InterfacesTypes.C { i32 Score() => this.Z; }\n"
+        "public i32 Main() => 0;\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", interfaces_lib, interfaces_types,
+                  interfaces_orphan], cwd, env, status=1)
+    check(interfaces_orphan.name.encode() in result.stderr and b"error[E0227]" in result.stderr,
+          f"E0227: orphan impl in unrelated namespace was accepted: {result.stderr!r}")
+
+    interfaces_block_lib = cwd / "interfaces_block_lib.nife"
+    interfaces_block_client = cwd / "interfaces_block_client.nife"
+    interfaces_block_lib.write_text(
+        "namespace InterfacesBlock;\n"
+        "public interface BlockNamed { i32 Score(); }\n"
+        "public struct BlockS { public i32 X; private i32 Score() => this.X; }\n"
+        "impl BlockNamed for BlockS { i32 Score() => this.X; }\n", encoding="utf-8")
+    interfaces_block_client.write_text(
+        "namespace InterfacesBlockApp;\n"
+        "using InterfacesBlock;\n"
+        "public i32 Main() { BlockS s = BlockS(1); return s.Score(); }\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", interfaces_block_lib, interfaces_block_client],
+                 cwd, env, status=1)
+    check(interfaces_block_client.name.encode() in result.stderr and
+          b"error[E0404]" in result.stderr,
+          f"E0404: private inherent method fallback was accepted: {result.stderr!r}")
+
+    interfaces_path_lib = cwd / "interfaces_path_lib.nife"
+    interfaces_path_fn = cwd / "interfaces_path_fn.nife"
+    interfaces_path_client = cwd / "interfaces_path_client.nife"
+    interfaces_path_lib.write_text(
+        "namespace PathLib;\n"
+        "public interface PathNamed { i32 F(); }\n"
+        "public struct PathS { public i32 X; }\n"
+        "impl PathNamed for PathS { i32 F() => this.X; }\n", encoding="utf-8")
+    interfaces_path_fn.write_text(
+        "namespace PathLib.PathNamed;\n"
+        "using PathLib;\n"
+        "public i32 F(PathS s) => 99;\n", encoding="utf-8")
+    interfaces_path_client.write_text(
+        "namespace PathApp;\n"
+        "using PathLib;\n"
+        "public i32 Main() {\n"
+        "    PathS s = PathS(3);\n"
+        "    if (PathNamed.F(s) != 3) { return 1; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "interfaces_path_check" + suffix, interfaces_path_lib,
+         interfaces_path_fn, interfaces_path_client], cwd, env)
+
+    interfaces_shared_lib = cwd / ("libinterfaces.so" if target == "linux-x64"
+                                   else "interfaces.dll")
+    interfaces_shared_client = cwd / ("interfaces_shared" + suffix)
+    interfaces_shared_lib_source = cwd / "interfaces_shared_lib.nife"
+    interfaces_shared_client_source = cwd / "interfaces_shared_client.nife"
+    interfaces_shared_lib_source.write_text(
+        "namespace InterfacesShared;\n"
+        "public interface SharedScore { i32 Score(); }\n"
+        "public struct SharedS { public i32 X; }\n"
+        "impl SharedScore for SharedS { i32 Score() => this.X * 3; }\n"
+        "public i32 UseShared<T: SharedScore>(in T x) => x.Score();\n"
+        "export i32 InterfaceApi(i32 x) {\n"
+        "    SharedS s = SharedS(x);\n"
+        "    return UseShared(s);\n"
+        "}\n", encoding="utf-8")
+    interfaces_shared_client_source.write_text(
+        "namespace InterfacesSharedClient;\n"
+        "using std;\n"
+        'extern("libinterfaces.so", "interfaces.dll") i32 InterfaceApi(i32 x);\n'
+        "public i32 Main() {\n"
+        "    unsafe {\n"
+        "        if (InterfaceApi(10) != 30) { return 1; }\n"
+        "        if (InterfaceApi(0) != 0) { return 2; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "--shared", "-o", interfaces_shared_lib,
+         interfaces_shared_lib_source], cwd, env)
+    run([*compiler, "-o", interfaces_shared_client,
+         interfaces_shared_client_source], cwd, env)
+    interface_exported = shared_export_names(interfaces_shared_lib.read_bytes(), target)
+    check(interface_exported == {"InterfaceApi"},
+          f"{target}: expected only InterfaceApi interface export, got {sorted(interface_exported)}")
+
     enums_lib = cwd / "enums_lib.nife"
     enums_peer = cwd / "enums_peer.nife"
     enums_client = cwd / "enums_client.nife"
@@ -882,6 +1055,10 @@ def suite(nifec, target, cwd, env, runner):
         status=101)
     app("enum_methods_app", "bounds-write-method", stderr=b"buffer index out of bounds\n",
         status=101)
+    app("interfaces_app")
+    app("interfaces_multi")
+    app("interfaces_oos_ufcs")
+    app("interfaces_path_check")
     app("methods_multi")
     app("enums_multi")
     app("generics_app")
@@ -894,6 +1071,7 @@ def suite(nifec, target, cwd, env, runner):
     run([*runner, shared_client], cwd, shared_env)
     run([*runner, generic_shared_client], cwd, shared_env)
     run([*runner, enum_methods_shared_client], cwd, shared_env)
+    run([*runner, interfaces_shared_client], cwd, shared_env)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"

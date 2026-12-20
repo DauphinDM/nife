@@ -1,0 +1,7 @@
+// expect-error: E0601
+namespace Bad;
+using std;
+public interface I { void DropIt(in buffer b); }
+public struct S { public i32 x; }
+impl I for S { void DropIt(in buffer b) { drop b; } }
+public i32 Main() => 0;

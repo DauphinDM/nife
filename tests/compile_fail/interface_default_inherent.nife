@@ -1,0 +1,6 @@
+// expect-error: E0403
+namespace Bad;
+public interface I { i32 F() => this.G(); }
+public struct S { public i32 x; public i32 G() => x; }
+impl I for S {}
+public i32 Main() => 0;

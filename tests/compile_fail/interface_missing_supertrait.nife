@@ -1,0 +1,7 @@
+// expect-error: E0229
+namespace Bad;
+public interface Base { i32 B(); }
+public interface Sub : Base { i32 S(); }
+public struct S { public i32 x; }
+impl Sub for S { i32 S() => 1; }
+public i32 Main() => 0;

@@ -1,0 +1,6 @@
+// expect-error: E0360
+namespace Bad;
+public interface I { mut i32 M(); }
+public struct S { public i32 x; }
+impl I for S { mut i32 M() => this.x; }
+public i32 Main() { mut S s = S(1); return I.M(in s); }

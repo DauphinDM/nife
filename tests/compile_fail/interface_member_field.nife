@@ -1,0 +1,4 @@
+// expect-error: E0408
+namespace Bad;
+public interface I { i32 field; }
+public i32 Main() => 0;

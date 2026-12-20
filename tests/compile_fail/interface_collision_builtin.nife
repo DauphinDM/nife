@@ -1,0 +1,3 @@
+// expect-error: E0224
+namespace std.Console;
+public interface Write { i32 F(); }

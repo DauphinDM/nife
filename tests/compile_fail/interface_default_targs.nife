@@ -1,0 +1,6 @@
+// expect-error: E0502
+namespace Bad;
+public interface I { i32 F(); i32 M() => this.F::<i32>(); }
+public struct S { public i32 x; }
+impl I for S { i32 F() => this.x; }
+public i32 Main() { S s = S(1); return s.M(); }

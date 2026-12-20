@@ -1,0 +1,6 @@
+// expect-error: E0227
+namespace Bad;
+public interface I { i32 F(); }
+public interface J { i32 G(); }
+impl I for J { i32 F() => 0; }
+public i32 Main() => 0;

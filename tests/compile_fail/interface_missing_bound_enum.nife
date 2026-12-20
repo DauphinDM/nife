@@ -1,0 +1,7 @@
+// expect-error: E0230
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public i32 x; }
+public enum Wrap<T: I> { Empty, Full(T) }
+public i32 Read<T: I>(in Wrap<T> w) => match (w) { Wrap.Empty => 0, Wrap.Full(v) => v.F(), };
+public i32 Main() { Wrap<S> w = Wrap::<S>.Empty; return Read(in w); }

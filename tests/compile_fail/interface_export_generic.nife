@@ -1,0 +1,7 @@
+// expect-error: E0507
+namespace Bad;
+public interface I { i32 F(); }
+public struct Box<U> { public U v; }
+impl I for Box<i32> { i32 F() => this.v; }
+export i32 Use(Box<i32> b) => b.F();
+public i32 Main() => 0;

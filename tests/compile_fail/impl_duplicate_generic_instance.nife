@@ -1,0 +1,7 @@
+// expect-error: E0228
+namespace Bad;
+public interface I { i32 F(); }
+public struct Box<U> { public U v; }
+impl I for Box<i32> { i32 F() => 1; }
+impl I for Box<i32> { i32 F() => 2; }
+public i32 Main() => 0;

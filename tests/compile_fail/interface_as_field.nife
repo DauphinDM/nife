@@ -1,0 +1,5 @@
+// expect-error: E0234
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public I value; }
+public i32 Main() => 0;

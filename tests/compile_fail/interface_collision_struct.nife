@@ -1,0 +1,5 @@
+// expect-error: E0224
+namespace Bad;
+public struct I { public i32 x; }
+public interface I { i32 F(); }
+public i32 Main() => 0;

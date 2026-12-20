@@ -1,0 +1,6 @@
+// expect-error: E0363
+namespace Bad;
+public interface I { mut void Mix(in S o); }
+public struct S { public i32 x; }
+impl I for S { mut void Mix(in S o) { this.x = this.x + o.x; } }
+public i32 Main() { mut S p = S(1); p.Mix(in p); return p.x; }

@@ -1,0 +1,5 @@
+// expect-error: E0225
+namespace Bad;
+public struct S { public i32 x; }
+impl Missing for S { i32 F() => 1; }
+public i32 Main() => 0;

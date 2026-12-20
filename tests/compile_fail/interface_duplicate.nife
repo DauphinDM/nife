@@ -1,0 +1,5 @@
+// expect-error: E0224
+namespace Bad;
+public interface I { i32 F(); }
+public interface I { i32 G(); }
+public i32 Main() => 0;

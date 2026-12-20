@@ -1,0 +1,4 @@
+// expect-error: E0234
+namespace Bad;
+public interface Mapper<T> { T Map(T x); }
+public i32 Main() => 0;

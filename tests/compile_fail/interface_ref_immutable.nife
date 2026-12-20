@@ -1,0 +1,6 @@
+// expect-error: E0362
+namespace Bad;
+public interface I { void Set(ref S o); }
+public struct S { public i32 x; }
+impl I for S { void Set(ref S o) { o.x = 1; } }
+public i32 Main() { mut S p = S(1); S q = S(2); p.Set(ref q); return 0; }

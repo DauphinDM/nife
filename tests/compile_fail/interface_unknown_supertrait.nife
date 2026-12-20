@@ -1,0 +1,4 @@
+// expect-error: E0225
+namespace Bad;
+public interface I : Missing { i32 F(); }
+public i32 Main() => 0;

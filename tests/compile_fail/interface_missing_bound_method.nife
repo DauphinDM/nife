@@ -1,0 +1,6 @@
+// expect-error: E0230
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public i32 x; }
+public struct Box<T: I> { public T value; public i32 Get() => this.value.F(); }
+public i32 Main() { Box<S> b = Box::<S>(S(1)); return 0; }

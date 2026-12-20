@@ -1,0 +1,8 @@
+// expect-error: E0222
+namespace Bad;
+public interface I { i32 F(); }
+public struct S {
+    public i32 x;
+    impl I for S { i32 F() => 1; }
+}
+public i32 Main() => 0;

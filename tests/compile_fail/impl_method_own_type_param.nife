@@ -1,0 +1,6 @@
+// expect-error: E0508
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public i32 x; }
+impl I for S { i32 F<U>(U x) => 1; }
+public i32 Main() => 0;
