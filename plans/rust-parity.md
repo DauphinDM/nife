@@ -6,7 +6,7 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
 
 ## Current baseline
 
-- Nife 0.7.0 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, value structs M1 plus internal by-value M2a, fast startup/compile times, and strong microbenchmark results, but lacks classes/generics/traits/methods/pattern matching/closures/networking/GUI/package tooling.
+- Nife 0.7.0 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, value structs M1 plus M2a internal by-value and M2b numeric-only C ABI struct interop, fast startup/compile times, and strong microbenchmark results, but lacks classes/generics/traits/methods/pattern matching/closures/networking/GUI/package tooling.
 - Host has `rustc 1.99.1` / `cargo 1.99.1`; Nife benchmark suite lives in `tests/bench.py` with deterministic fixtures and artifact hashes.
 - Language roadmap is in [`language-completeness.md`](language-completeness.md); low-memory OS-WebView framework plan is in [`webframe.md`](webframe.md).
 - Head-to-head harness added in commit `93cebaa`: `tests/rust_parity.py` + 15 Rust std-only equivalents in `tests/bench/rust/`. Baseline against Nife pass66+67 (`/tmp/opencode/nife-rust-parity.json`, 11 runs after 2 warmups):
@@ -35,7 +35,7 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
 ### 3. Language capability milestones (from language-completeness)
 
 1. **Value structs M1**: declarations, C-like layout, positional construction, field read/write, value copy/nesting, `in`/`ref` params, mutations, diagnostics, Linux+Windows tests. Plan detail to be saved in `plans/structs-m1.md`.
-2. **M2 ABI**: M2a internal by-value struct params/returns, System V/Windows aggregate classification, staged calls/returns and hidden sret landed (`997d5d8`, `fa4b719`, `9239730`). M2b numeric-only C ABI exports/native interop pending per `plans/structs-m2.md` wave 2.
+2. **M2 ABI**: M2a internal by-value struct params/returns, System V/Windows aggregate classification, staged calls/returns and hidden sret landed (`997d5d8`, `fa4b719`, `9239730`). M2b numeric-only C ABI struct exports and native `extern` by-value/pointer interop landed (`5ad2b22`, `e72398b`, `2d5bd78`), verified Linux natively and under Wine; non-numeric C struct fields remain rejected and methods/`this` move to M3.
 3. **Methods/`impl`/`this` + enums/pattern matching**.
 4. **Generics/monomorphization, traits/interfaces, collections/iterators, error/option/result types, closures/delegates, RAII/destructors where ownership-safe**.
 5. **Classes**: deterministic ownership/reference counting, no tracing GC; integrate with buffer/struct drop rules.

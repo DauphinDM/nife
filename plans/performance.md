@@ -1568,9 +1568,16 @@ Continue with hotspot/compile-size scout findings (e.g., remaining loop/codegen/
 - Rejected/deferred: allocator zero-fill 64-byte unroll (grew `$Buffer.New` and regressed `jsonlit` +5.4–6.5% through layout); magic constant hoist deferred (callee-saved registers full); `rep movsb` skipped. Phase 2 SSE2 loop/buffer vectorization and phase 3 structural work remain.
 - Verification: full CTest 11/11 after pass70; integrated with structs M2a and review fixes, final full CTest 12/12 (760.29 s); `run_tests.py` 262 passed Linux + Windows/Wine; applications Linux + Wine. Integrated reviews found and fixes landed for a short-circuit condition `FlowState` leak and SysV/Windows classifier edge cases (`3d0409a`).
 
+## Structs M2b results (numeric-only C ABI struct interop)
+
+- `5ad2b22`: frontend numeric-only struct allowlist (`i32/u32/i64/u64/f32/f64` recursively, active-path cycle guard, path-qualified diagnostics) for exports (by-value params/returns; `E0391`/`E0393`; `E0392` retained for in/ref) and native `extern` (by-value and in/ref pointer params/returns; `E0385`), preserving internal M2a bool/str structs and all existing scalar/share diagnostics.
+- `e72398b`: `tests/struct_abi.py` + `tests/interop/{struct_abi.h,struct_abi_lib.c,struct_abi_host.c,struct_abi_exports.nife,struct_abi_calls.nife}` C host/library/Nife bidirectional ABI harness, CTest `struct_interop` (13 CTests total, Linux + Windows/Wine, skip 77), repurposed 4 M1 export/extern negatives to disallowed-field structs, and added export/extern allowlist compile-fail cases (55 `struct_*` negatives total). Codegen audit confirmed M2a aggregate call/return lowering already handles extern IAT/GOT and exported symbols with no emitter changes.
+- `2d5bd78`: review fixes: memoized valid struct IDs per allowlist walk (28-level DAG regression in `struct_abi_unit`), plus mutating 16-byte by-value C callees (`PairI64`/`NestedF32`) asserting Nife caller locals stay unchanged on Windows by-reference paths.
+- Verification: `struct_layout`/`struct_abi_unit`/`struct_interop` 3/3; `struct_interop` 15.4 s Linux+Wine; struct export/extern/conflict filters 38/34/16; full `run_tests.py` 300 passed; engine shared checks passed; full CTest 13/13 (777.00 s) before final `2d5bd78` memo/test fix, focused post-fix tests passed; final integrated full CTest after pass 71 will be recorded separately.
+
 ## Next targets (pass 71+)
 
-- Rust-gap phase 2: canonical SSE2 loop/buffer vectorization (i32 loops and byte-fill/sum paths) per `plans/rust-gap.md`, with exact wrap and bounds oracles.
+- Rust-gap phase 2: canonical SSE2 loop/buffer vectorization (i32 loops and byte-fill/sum paths) per `plans/rust-gap.md`, with exact wrap and bounds oracles (implementation in progress).
 - Rust-gap phase 3: structural register placement/callee-saved temp spill and optional closed-form pure loop reduction; keep sort/stats regression guards.
-- Structs M2b: numeric-only C ABI exports/extern interop per `plans/structs-m2.md` wave 2; then methods/enums/generics and remaining language-completeness milestones.
+- Structs M3: methods/`this` and C-like enums with exhaustive `match` per `plans/structs-m3.md`; then generics/interfaces/classes and remaining language-completeness milestones.
 - Other measured hotspots and compile/binary-size targets; verify each accepted batch with full tests, Linux/Wine parity, and `tests/rust_parity.py`.
