@@ -1,17 +1,23 @@
 #include "binary/elf_emitter.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+bool containsBytes(const std::vector<std::uint8_t>& bytes, std::string_view needle) {
+    return std::search(bytes.begin(), bytes.end(), needle.begin(), needle.end()) != bytes.end();
 }
 
 void reject(const nife::MachineModule& module) {
@@ -77,6 +83,8 @@ void testImports() {
     const auto strings = tags.at(5) - base;
     check(needed.size() == 2 && stringAt(strings + needed[0]) == "libc.so.6" &&
           stringAt(strings + needed[1]) == "libm.so.6", "incorrect DT_NEEDED list");
+    check(tags.count(29) == 1 && tags.count(15) == 0 &&
+          stringAt(strings + tags.at(29)) == "$ORIGIN", "expected DT_RUNPATH $ORIGIN only");
     check(tags.at(8) == 72 && tags.at(9) == 24 && tags.at(11) == 24, "incorrect table sizes");
     std::map<std::size_t, std::string> got;
     const auto relocs = tags.at(7) - base;
@@ -107,11 +115,31 @@ void testImports() {
     module.imports = {"liba.so!Value"};
 }
 
+void testRunPathIsolation() {
+    nife::MachineModule plain;
+    plain.text.resize(64, 0x90);
+    const auto staticElf = nife::emit_elf(plain);
+    check(staticElf == nife::emit_elf(plain), "static ELF nondeterministic");
+    check(staticElf.at(16) == 2 && staticElf.at(17) == 0, "static ELF must remain ET_EXEC");
+    check(staticElf.at(56) == 2 && staticElf.at(57) == 0, "static ELF must keep two program headers");
+    check(!containsBytes(staticElf, "$ORIGIN"), "static ELF must not gain a runpath");
+
+    nife::MachineModule shared;
+    shared.shared = true;
+    shared.text.resize(64, 0x90);
+    shared.exports = {{"Value", 0}};
+    const auto sharedElf = nife::emit_elf(shared);
+    check(sharedElf == nife::emit_elf(shared), "shared ELF nondeterministic");
+    check(sharedElf.at(16) == 3 && sharedElf.at(17) == 0, "shared ELF must remain ET_DYN");
+    check(!containsBytes(sharedElf, "$ORIGIN"), "shared ELF must not gain a runpath");
+}
+
 }
 
 int main() {
     try {
         testImports();
+        testRunPathIsolation();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

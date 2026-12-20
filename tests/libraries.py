@@ -42,6 +42,7 @@ def check_catalog():
     check(isinstance(catalog, list) and catalog, "catalog must be a nonempty array")
     graph = {}
     ids = set()
+    groups = {}
     for entry in catalog:
         check(isinstance(entry, dict), f"invalid catalog entry: {entry!r}")
         name = entry.get("name")
@@ -53,12 +54,19 @@ def check_catalog():
         for field in ("group", "description"):
             value = entry.get(field)
             check(isinstance(value, str) and value.strip(), f"{name}: missing {field}")
+        groups.setdefault(entry["group"], []).append(name)
         requires = entry.get("requires")
         check(isinstance(requires, list) and all(isinstance(dep, str) for dep in requires),
               f"{name}: invalid requires: {requires!r}")
         graph[name] = set(requires)
         check(len(graph[name]) == len(requires), f"{name}: duplicate dependency")
 
+    check(len(catalog) == 44, f"expected 44 catalog modules, got {len(catalog)}")
+    check(len(groups) == 8, f"expected 8 catalog groups, got {sorted(groups)}")
+    check(max(len(names) for names in groups.values()) <= 6,
+          f"catalog group exceeds 6 modules: {groups}")
+    check(len(groups.get("Graphics", [])) == 5,
+          f"expected 5 Graphics modules, got {groups.get('Graphics', [])}")
     files = {path.stem for path in LIB.glob("*.nife")}
     check(files == graph.keys(), f"catalog/source mismatch: {sorted(files ^ graph.keys())}")
     for name, requires in graph.items():
@@ -82,7 +90,7 @@ def check_groups(names):
             check(name in names, f"{group}: unknown library {name}")
             check(re.search(rf"\b{name}\.\w+\s*\(", source), f"{group}: no qualified call to {name}")
         covered.update(used)
-    missing = set(names) - covered - {"Graphics", "Window", "OpenGL", "Vulkan"}
+    missing = set(names) - covered - {"Graphics", "Window", "OpenGL", "Vulkan", "WebFrame"}
     check(not missing, f"libraries without group tests: {sorted(missing)}")
 
 

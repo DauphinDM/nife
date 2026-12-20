@@ -43,7 +43,8 @@ def exercise(compiler, root):
     listing([])
     run(*build, status=1, error="library 'Top' not found")
     run(*build, "--lib-dir", "missing", status=1, error="missing")
-    for option in ("--lib", "--lib-dir"):
+    run(*build, "--native-dir", "missing", status=1, error="not a native directory")
+    for option in ("--lib", "--lib-dir", "--native-dir"):
         run(*build, option, status=2, error=f"missing value after {option}")
     for invalid in ("../Top", "a/b", "a\\b", "Top.nife", "0Top", "a b", "return"):
         run(*build, "--lib", invalid, status=2, error="invalid library name")
@@ -87,10 +88,93 @@ def exercise(compiler, root):
     run(*build, *local, explicit, "--lib", "Top")
     run(*build, explicit)
 
+    native = root / "native tools"
+    native.mkdir()
+    linux_helper = native / "libhelper.so"
+    windows_helper = native / "helper.dll"
+    linux_bytes = b"\x7fELFnative-helper-test"
+    windows_bytes = b"MZnative-helper-test"
+    linux_helper.write_bytes(linux_bytes)
+    windows_helper.write_bytes(windows_bytes)
+    helper_probe = (
+        'namespace NativeProbe;\n'
+        'extern("libhelper.so", "helper.dll") i32 helper_ping();\n'
+        'public i32 Main() {\n'
+        '    mut i32 result = 0;\n'
+        '    unsafe { result = helper_ping(); }\n'
+        '    return result;\n'
+        '}\n'
+    )
+    probe_file = write(cwd, "native_probe", helper_probe)
+    native_out = root / "native out"
+    native_out.mkdir()
+    run("--target", "linux-x64", "--native-dir", native, "-o", native_out / "probe", probe_file)
+    if (native_out / "libhelper.so").read_bytes() != linux_bytes:
+        raise RuntimeError("--native-dir did not stage libhelper.so")
+    run("--target", "linux-x64", "--native-dir", native, "-o", native_out / "probe", probe_file)
+    run("--target", "windows-x64", "--native-dir", native, "-o", native_out / "probe.exe", probe_file)
+    if (native_out / "helper.dll").read_bytes() != windows_bytes:
+        raise RuntimeError("--native-dir did not stage helper.dll")
+
+    conflict = root / "native conflict"
+    conflict.mkdir()
+    (conflict / "libhelper.so").write_bytes(b"different helper bytes")
+    run("--target", "linux-x64", "--native-dir", native, "-o", conflict / "probe", probe_file,
+        status=1, error="differs from toolchain copy")
+    if (conflict / "libhelper.so").read_bytes() != b"different helper bytes":
+        raise RuntimeError("conflicting native destination was modified")
+    if (conflict / "probe").exists():
+        raise RuntimeError("compile wrote output despite native staging conflict")
+
+    if os.name != "nt":
+        outside = root / "outside-helper"
+        outside.write_bytes(b"outside")
+        symlink_dest = root / "native symlink"
+        symlink_dest.mkdir()
+        (symlink_dest / "libhelper.so").symlink_to(outside)
+        run("--target", "linux-x64", "--native-dir", native, "-o", symlink_dest / "probe", probe_file,
+            status=1, error="not a regular file")
+        if not (symlink_dest / "libhelper.so").is_symlink() or outside.read_bytes() != b"outside":
+            raise RuntimeError("symlink native destination was altered")
+        symlink_source = root / "native symlink source"
+        symlink_source.mkdir()
+        (symlink_source / "libhelper.so").symlink_to(linux_helper)
+        symlink_out = root / "native symlink out"
+        symlink_out.mkdir()
+        run("--target", "linux-x64", "--native-dir", symlink_source, "-o", symlink_out / "probe", probe_file)
+        if (symlink_out / "libhelper.so").exists():
+            raise RuntimeError("nifec followed a symlink native helper")
+        run("--list-libs", "--native-dir", native, status=2, error="--list-libs only accepts --lib-dir")
+
+    shared_source = write(
+        cwd, "native_shared",
+        'namespace NativeShared;\n'
+        'extern("libhelper.so", "helper.dll") i32 helper_ping();\n'
+        'public export i32 Value() {\n'
+        '    mut i32 result = 0;\n'
+        '    unsafe { result = helper_ping(); }\n'
+        '    return result;\n'
+        '}\n',
+    )
+    shared_out = root / "native shared out"
+    shared_out.mkdir()
+    run("--shared", "--target", "linux-x64", "--native-dir", native, "-o", shared_out / "plugin.so",
+        shared_source)
+    if not (shared_out / "plugin.so").is_file() or (shared_out / "libhelper.so").exists():
+        raise RuntimeError("--shared staged a native helper or skipped output")
+
     staged = root / "build" / compiler.name
     write(staged.parent / relative, "Stage", "namespace Stage;")
+    staged_native = staged.parent / "share" / "nife" / "native" / "linux-x64"
+    staged_native.mkdir(parents=True)
+    (staged_native / "libhelper.so").write_bytes(linux_bytes)
     shutil.copy2(compiler, staged)
     listing(["Stage"], exe=staged)
+    staged_out = root / "staged out"
+    staged_out.mkdir()
+    run("--target", "linux-x64", "-o", staged_out / "probe", probe_file, exe=staged)
+    if (staged_out / "libhelper.so").read_bytes() != linux_bytes:
+        raise RuntimeError("build-tree native helper discovery failed")
     shutil.rmtree(installed)
     write(prefix / version / relative, "Top", "namespace Top; public i32 Get() => 0;")
     marker = prefix / ".default"
@@ -122,9 +206,28 @@ def check_install(args, root):
             raise RuntimeError(f"{component or 'full install'}: expected {sorted(expected)}, got {names}")
         return compiler
 
+    windows_host = os.name == "nt"
+    target = "windows-x64" if windows_host else "linux-x64"
+    tool_name = "nifeweb-pack.exe" if windows_host else "nifeweb-pack"
+    helper_target = "windows-x64" if windows_host else "linux-x64"
+    helper_name = "nifeweb.dll" if windows_host else "libnifeweb.so"
+
+    def check_native_payload(prefix):
+        tool = prefix / "bin" / tool_name
+        helper = prefix / "share" / "nife" / "native" / helper_target / helper_name
+        if not tool.is_file() or tool.stat().st_size <= 1024:
+            raise RuntimeError(f"compiler component missing nifeweb-pack: {tool}")
+        if not helper.is_file() or helper.stat().st_size <= 1024:
+            raise RuntimeError(f"compiler component missing native helper: {helper}")
+        version = subprocess.check_output([tool, "--version"], text=True, timeout=15).strip()
+        if not version.startswith("nifeweb-pack "):
+            raise RuntimeError(f"unexpected installed nifeweb-pack --version: {version!r}")
+        return tool, helper
+
     selected = root / "selected"
     expected = set()
     compiler = install(selected, expected, "compiler")
+    check_native_payload(selected)
     for name in ("Ppm", "Json", "Vector"):
         expected.add(name)
         expected.update(dependencies[name])
@@ -140,9 +243,31 @@ def check_install(args, root):
     full = root / "full"
     files = list(sources.glob("*.nife"))
     install(full, [file.stem for file in files])
+    _, installed_helper = check_native_payload(full)
     for file in files:
         if (full / "share/nife/lib" / file.name).read_bytes() != file.read_bytes():
             raise RuntimeError(f"installed library differs from source: {file.name}")
+    native_source = root / "installed_native.nife"
+    native_source.write_text(
+        'namespace InstalledNative;\nusing std;\nusing WebFrame;\n'
+        'public i32 Main() {\n'
+        '    u64 host = WebFrame.Open("Installed", 320, 200, "missing.nwap");\n'
+        '    if (host != 0) { WebFrame.Close(host); }\n'
+        '    return 0;\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    installed_out = root / "installed out"
+    installed_out.mkdir()
+    output_name = "native-app.exe" if windows_host else "native-app"
+    subprocess.run(
+        [full / "bin" / args.nifec.name, "--target", target, "-o", installed_out / output_name,
+         native_source],
+        cwd=root, check=True, timeout=30,
+    )
+    staged_helper = installed_out / helper_name
+    if not staged_helper.is_file() or staged_helper.read_bytes() != installed_helper.read_bytes():
+        raise RuntimeError("installed compiler did not stage helper from installed native layout")
 
 
 def main():

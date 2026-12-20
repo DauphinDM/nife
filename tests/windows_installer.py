@@ -397,6 +397,26 @@ def verify_selection(root: Path, names: list[str], extras: tuple[str, ...] = (),
     return selected
 
 
+def verify_compiler_native_payload(version_dir: Path, latest: bool, version: str) -> None:
+    tool = version_dir / "bin" / "nifeweb-pack.exe"
+    helper = version_dir / "share" / "nife" / "native" / "windows-x64" / "nifeweb.dll"
+    if latest:
+        check_mz(tool, "latest nifeweb-pack.exe")
+        check_mz(helper, "latest nifeweb.dll")
+        check(tool.stat().st_size > 10_000,
+              f"latest nifeweb-pack.exe unexpectedly small: {tool.stat().st_size}")
+        check(helper.stat().st_size > 1_024,
+              f"latest nifeweb.dll unexpectedly small: {helper.stat().st_size}")
+        check(not (version_dir / "share" / "nife" / "native" / "windows-x64"
+                   / "WebView2Loader.dll").exists(),
+              f"{version} unexpectedly staged WebView2Loader.dll")
+    else:
+        check(not tool.exists(), f"{version} unexpectedly includes nifeweb-pack.exe")
+        check(not helper.exists(), f"{version} unexpectedly includes nifeweb.dll")
+        check(not (version_dir / "share" / "nife" / "native").exists(),
+              f"{version} unexpectedly includes native helpers")
+
+
 def verify_full(root: Path, version: str = "0.5.0") -> None:
     version_dir = root / version
     latest = version == LATEST_VERSION
@@ -432,6 +452,7 @@ def verify_full(root: Path, version: str = "0.5.0") -> None:
     check_mz(compiler, f"{version} compiler")
     check(compiler.stat().st_size > 1_000_000,
           f"{version} compiler unexpectedly small: {compiler.stat().st_size}")
+    verify_compiler_native_payload(version_dir, latest, version)
 
     if latest:
         examples = sorted(p.name for p in (REPO / "examples").glob("*.nife"))
@@ -696,6 +717,7 @@ def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: s
         check(f"Modified Nife {LATEST_VERSION}" in proc.stdout, proc.stdout)
         names = requested + required
         status(verify_selection(root, names), LATEST_VERSION)
+        verify_compiler_native_payload(version_dir, True, LATEST_VERSION)
     check(not (version_dir / "engine").exists(), "partial modification left engine files")
     for name in ("Base64", "Utf8"):
         (version_dir / "share" / "nife" / "lib" / f"{name}.nife").unlink()
@@ -709,6 +731,7 @@ def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: s
     status(verify_selection(root, list(LIBRARIES)), LATEST_VERSION)
     harness.cli_ok(installer, "--install", root_win, LATEST_VERSION, "compiler")
     status(verify_selection(root, []), LATEST_VERSION)
+    verify_compiler_native_payload(version_dir, True, LATEST_VERSION)
     harness.cli_ok(installer, "--uninstall", root_win, LATEST_VERSION)
     check(not version_dir.exists() and not default_copy.exists() and not read_default(root),
           "latest uninstall left version or default behind")

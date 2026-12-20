@@ -63,6 +63,90 @@ endif()
 target_compile_options(nife_core PRIVATE ${nife_warning_flags})
 target_compile_options(nifec PRIVATE ${nife_warning_flags})
 
+include(cmake/WebFrame.cmake)
+
+add_executable(nifeweb-pack
+    tools/webframe/main.cpp
+    tools/webframe/manifest.cpp
+    tools/webframe/scaffold.cpp
+)
+target_include_directories(nifeweb-pack PRIVATE
+    "${NIFE_WEBFRAME_SOURCE_DIR}"
+    tools/webframe
+)
+target_link_libraries(nifeweb-pack PRIVATE nifeweb_pack)
+target_compile_options(nifeweb-pack PRIVATE ${nife_warning_flags})
+target_compile_definitions(nifeweb-pack PRIVATE NIFEWEB_PACK_VERSION="${NIFE_VERSION}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    target_link_options(nifeweb-pack PRIVATE -static-libstdc++ -static-libgcc)
+endif()
+install(TARGETS nifeweb-pack RUNTIME DESTINATION bin COMPONENT compiler)
+install(TARGETS nifeweb
+    RUNTIME DESTINATION share/nife/native/${NIFE_WEBFRAME_TARGET} COMPONENT compiler
+    LIBRARY DESTINATION share/nife/native/${NIFE_WEBFRAME_TARGET} COMPONENT compiler
+)
+
+# Optional cross-target Windows unsupported helper stub for build-tree staging
+# tests and cross-compiled scaffolds on non-Windows hosts. Values:
+#   auto (default) build when MinGW-w64 is found, otherwise skip with status
+#   required/on    fail configure when MinGW-w64 is missing
+#   off            never build the cross stub
+if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(NIFE_WEBFRAME_WINDOWS_STUB "auto" CACHE STRING
+        "Build the cross-target Windows nifeweb.dll stub: auto, required/on, or off")
+    set(_nife_windows_stub_mode "${NIFE_WEBFRAME_WINDOWS_STUB}")
+    string(TOLOWER "${_nife_windows_stub_mode}" _nife_windows_stub_mode)
+    if(_nife_windows_stub_mode STREQUAL "required" OR _nife_windows_stub_mode STREQUAL "on" OR
+       _nife_windows_stub_mode STREQUAL "true" OR _nife_windows_stub_mode STREQUAL "1")
+        set(_nife_windows_stub_required ON)
+    elseif(_nife_windows_stub_mode STREQUAL "auto")
+        set(_nife_windows_stub_required OFF)
+    elseif(_nife_windows_stub_mode STREQUAL "off" OR _nife_windows_stub_mode STREQUAL "false" OR
+           _nife_windows_stub_mode STREQUAL "0")
+        set(_nife_windows_stub_required OFF)
+        set(_nife_windows_stub_disabled ON)
+    else()
+        message(FATAL_ERROR
+            "NIFE_WEBFRAME_WINDOWS_STUB must be auto, required/on, or off (got '${NIFE_WEBFRAME_WINDOWS_STUB}')")
+    endif()
+    if(NOT _nife_windows_stub_disabled)
+        find_program(NIFE_WEBFRAME_MINGW_CXX
+            NAMES x86_64-w64-mingw32-g++ x86_64-w64-mingw32-c++)
+        if(NIFE_WEBFRAME_MINGW_CXX)
+            set(_nife_windows_stub_dir
+                "${CMAKE_BINARY_DIR}/share/nife/native/windows-x64")
+            set(_nife_windows_stub_output
+                "${_nife_windows_stub_dir}/nifeweb.dll")
+            file(MAKE_DIRECTORY "${_nife_windows_stub_dir}")
+            add_custom_command(
+                OUTPUT "${_nife_windows_stub_output}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_nife_windows_stub_dir}"
+                COMMAND "${NIFE_WEBFRAME_MINGW_CXX}"
+                    -std=c++20 -O2 -shared
+                    -DNIFEWEB_BUILDING_LIBRARY=1
+                    -Wall -Wextra -Wpedantic
+                    -static-libstdc++ -static-libgcc
+                    -Wl,--exclude-all-symbols -Wl,-s
+                    -I "${NIFE_WEBFRAME_SOURCE_DIR}"
+                    "${NIFE_WEBFRAME_SOURCE_DIR}/windows/nifeweb_windows_stub.cpp"
+                    -o "${_nife_windows_stub_output}"
+                DEPENDS
+                    "${NIFE_WEBFRAME_SOURCE_DIR}/windows/nifeweb_windows_stub.cpp"
+                    "${NIFE_WEBFRAME_SOURCE_DIR}/nifeweb.h"
+                COMMENT "Building WebFrame Windows unsupported helper stub (MinGW)"
+                VERBATIM
+            )
+            add_custom_target(nifeweb_windows_stub ALL DEPENDS "${_nife_windows_stub_output}")
+            message(STATUS "WebFrame: staging cross-target Windows stub to share/nife/native/windows-x64/nifeweb.dll")
+        elseif(_nife_windows_stub_required)
+            message(FATAL_ERROR
+                "NIFE_WEBFRAME_WINDOWS_STUB=${NIFE_WEBFRAME_WINDOWS_STUB} but no x86_64-w64-mingw32-g++/c++ was found")
+        else()
+            message(STATUS "WebFrame: MinGW-w64 not found; skipping cross-target Windows nifeweb.dll stub")
+        endif()
+    endif()
+endif()
+
 function(nife_example name)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.nife")
     foreach(target IN ITEMS linux-x64 windows-x64)
@@ -162,10 +246,27 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME struct_interop
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/struct_abi.py --nifec $<TARGET_FILE:nifec>)
+        add_test(NAME webframe_pack
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                    --mode pack --nifec $<TARGET_FILE:nifec>
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
+        add_test(NAME webframe_abi
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                    --mode abi --nifec $<TARGET_FILE:nifec>
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
+        add_test(NAME webframe
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                    --mode runtime --nifec $<TARGET_FILE:nifec>
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(libraries window engine struct_interop PROPERTIES TIMEOUT 480 RESOURCE_LOCK wine)
         set_tests_properties(integration PROPERTIES TIMEOUT 600 RESOURCE_LOCK wine)
         set_tests_properties(applications PROPERTIES TIMEOUT 900 RESOURCE_LOCK wine)
         set_tests_properties(window engine struct_interop PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(webframe_pack webframe_abi PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
+        set_tests_properties(webframe PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)

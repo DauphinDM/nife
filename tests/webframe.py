@@ -1,0 +1,1492 @@
+#!/usr/bin/env python3
+"""Nife.WebFrame phase 1 oracles: pack tool, ABI/staging, Linux runtime, bench."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB_DIR = ROOT / "lib"
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+EXPORTS = (
+    "nifeweb_abi_version",
+    "nifeweb_host_create",
+    "nifeweb_host_load",
+    "nifeweb_host_wait",
+    "nifeweb_poll_event",
+    "nifeweb_last_error",
+    "nifeweb_metrics",
+    "nifeweb_host_destroy",
+)
+EXTRACTED_TOOLS = Path("/tmp/opencode/tgr-verify/x/usr/bin")
+EXTRACTED_LIBS = Path("/tmp/opencode/tgr-verify/x/usr/lib")
+MIME_IDS = {
+    "app.css": 2,
+    "app.js": 3,
+    "index.html": 1,
+}
+MIME_TYPES = {
+    1: "text/html; charset=utf-8",
+    2: "text/css; charset=utf-8",
+    3: "text/javascript; charset=utf-8",
+}
+_LOG_TO_STDERR = False
+
+
+class SkipCheck(Exception):
+    """Environment prerequisite is missing; runtime CTest exits 77."""
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr if _LOG_TO_STDERR else sys.stdout, flush=True)
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def sanitized_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+        env.pop(key, None)
+    return env
+
+
+def run_cmd(cmd, cwd, env=None, timeout=120, check_status=True, input_data=None):
+    argv = [str(item) for item in cmd]
+    result = subprocess.run(
+        argv, cwd=str(cwd), env=env, input=input_data, capture_output=True, timeout=timeout
+    )
+    if check_status and result.returncode != 0:
+        raise AssertionError(
+            f"command failed ({result.returncode}): {' '.join(argv)}\n"
+            f"stdout:\n{result.stdout.decode(errors='replace')}\n"
+            f"stderr:\n{result.stderr.decode(errors='replace')}"
+        )
+    return result
+
+
+def make_wine_env(work: Path) -> dict[str, str]:
+    env = sanitized_env()
+    env.update(
+        WINEPREFIX=str(work / "wineprefix"),
+        WINEDEBUG="-all",
+        WINEDLLOVERRIDES="mscoree,mshtml=",
+    )
+    return env
+
+
+def cleanup_wine(env: dict[str, str] | None) -> None:
+    if not env:
+        return
+    server = shutil.which("wineserver")
+    if server:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run([server, "-k"], env=env, capture_output=True, timeout=30)
+
+
+def find_pack_tool(args, build_dir: Path) -> Path:
+    suffix = ".exe" if os.name == "nt" else ""
+    candidates = []
+    if args.nifeweb_pack:
+        candidates.append(Path(args.nifeweb_pack))
+    else:
+        candidates.extend(
+            [
+                build_dir / f"nifeweb-pack{suffix}",
+                args.nifec.resolve().parent / f"nifeweb-pack{suffix}",
+            ]
+        )
+        found = shutil.which("nifeweb-pack")
+        if found:
+            candidates.append(Path(found))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    raise AssertionError(f"nifeweb-pack not found (tried {', '.join(str(c) for c in candidates)})")
+
+
+def contains_bytes(data: bytes, needle: bytes) -> bool:
+    return needle in data
+
+
+def elf_dynamic(path: Path) -> str:
+    readelf = shutil.which("readelf")
+    check(readelf is not None, "readelf is required for ELF checks")
+    proc = run_cmd([readelf, "-d", str(path)], path.parent, timeout=30, check_status=False)
+    return proc.stdout.decode(errors="replace")
+
+
+def elf_needed(path: Path) -> set[str]:
+    return set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", elf_dynamic(path)))
+
+
+def elf_runpaths(path: Path) -> list[str]:
+    return re.findall(r"\(RUNPATH\)\s+Library runpath: \[([^\]]+)\]", elf_dynamic(path))
+
+
+def elf_defined_exports(path: Path) -> set[str]:
+    nm = shutil.which("nm")
+    if nm:
+        proc = run_cmd([nm, "-D", "--defined-only", str(path)], path.parent, timeout=30, check_status=False)
+        names = set()
+        for line in proc.stdout.decode(errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                name = parts[-1].split("@")[0]
+                if name.startswith("nifeweb_"):
+                    names.add(name)
+        if names:
+            return names
+    readelf = shutil.which("readelf")
+    if readelf:
+        proc = run_cmd([readelf, "--dyn-syms", "--wide", str(path)], path.parent, timeout=30, check_status=False)
+        names = set()
+        for line in proc.stdout.decode(errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) >= 8 and "GLOBAL" in parts and "DEFAULT" in parts:
+                name = parts[-1].split("@")[0]
+                if name.startswith("nifeweb_"):
+                    names.add(name)
+        return names
+    return set()
+
+
+def pe_dump(path: Path) -> str | None:
+    for name in ("x86_64-w64-mingw32-objdump", "objdump"):
+        tool = shutil.which(name)
+        if not tool:
+            continue
+        proc = subprocess.run([tool, "-p", str(path)], capture_output=True, timeout=30)
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout.decode(errors="replace")
+    return None
+
+
+def pe_import_dlls(dump: str) -> set[str]:
+    return set(re.findall(r"DLL Name:\s*(\S+)", dump))
+
+
+def bundled_runtime_names() -> tuple[str, ...]:
+    return ("chromium", "chrome", "electron", "node_modules", "webview2loader", "libnode")
+
+
+def assert_no_bundled_runtime(path: Path) -> None:
+    paths = [path] if path.is_file() else list(path.rglob("*"))
+    for entry in paths:
+        name = entry.name.lower()
+        check(not any(pat in name for pat in bundled_runtime_names()),
+              f"bundled Chromium/Node/WebView2 artifact found: {entry}")
+        check(name not in ("node", "node.exe", "nodejs"), f"bundled Node artifact found: {entry}")
+
+
+def make_demo(pack_tool: Path, parent: Path) -> tuple[Path, Path]:
+    parent.mkdir(parents=True, exist_ok=True)
+    project = parent / "demo"
+    check(not project.exists(), f"demo project already exists: {project}")
+    run_cmd([pack_tool, "create", "demo", "--name", "Demo"], parent, timeout=30)
+    pack = parent / "demo.nwap"
+    run_cmd([pack_tool, "pack", "demo", "-o", str(pack)], parent, timeout=60)
+    return project, pack
+
+
+def compile_scaffold(nifec: Path, target: str, output: Path, project: Path, native_dir: Path,
+                     extra=()):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    return run_cmd(
+        [
+            nifec, "--target", target, "--lib-dir", str(LIB_DIR),
+            "--native-dir", str(native_dir), *extra, "-o", str(output),
+            str(project / "app.nife"),
+        ],
+        output.parent, timeout=60,
+    )
+
+
+EVENT_PROBE_SOURCE = r"""namespace EventProbe;
+using std;
+using WebFrame;
+
+private void PutHeader(ref buffer frame, i32 total, i32 kind, i32 flags, u32 low, u32 high) {
+    Buffer.Write32(ref frame, 0, total);
+    Buffer.Write32(ref frame, 4, (flags << 16) | kind);
+    Buffer.Write32(ref frame, 8, low as i32);
+    Buffer.Write32(ref frame, 12, high as i32);
+}
+
+public i32 Main() {
+    if (WebFrame.EventHeaderSize() != 16) { return 1; }
+    if (WebFrame.EventMaxSize() != 1024) { return 2; }
+    if (WebFrame.EventLoadFinished() != 2 || WebFrame.EventLoadFailed() != 3 ||
+        WebFrame.EventCloseRequested() != 4 || WebFrame.EventHostError() != 5 ||
+        WebFrame.EventLoadStarted() != 1) { return 3; }
+
+    mut buffer frame = Buffer.New(1024);
+    PutHeader(ref frame, 26, WebFrame.EventLoadFinished(), 0, 0x55667788, 0x11223344);
+    Buffer.WriteByte(ref frame, 16, 105);
+    Buffer.WriteByte(ref frame, 17, 110);
+    Buffer.WriteByte(ref frame, 18, 100);
+    Buffer.WriteByte(ref frame, 19, 101);
+    Buffer.WriteByte(ref frame, 20, 120);
+    Buffer.WriteByte(ref frame, 21, 46);
+    Buffer.WriteByte(ref frame, 22, 104);
+    Buffer.WriteByte(ref frame, 23, 116);
+    Buffer.WriteByte(ref frame, 24, 109);
+    Buffer.WriteByte(ref frame, 25, 108);
+    if (!WebFrame.EventValid(in frame)) { return 4; }
+    if (WebFrame.EventSize(in frame) != 26) { return 5; }
+    if (WebFrame.EventKind(in frame) != 2) { return 6; }
+    if (WebFrame.EventFlags(in frame) != 0) { return 7; }
+    u64 expected = (0x55667788 as u64) | ((0x11223344 as u64) << 32);
+    if (WebFrame.EventRequestId(in frame) != expected) { return 8; }
+    if (WebFrame.EventPayloadSize(in frame) != 10) { return 9; }
+    if (WebFrame.EventPayloadByte(in frame, 0) != 105 || WebFrame.EventPayloadByte(in frame, 8) != 109) { return 10; }
+    if (WebFrame.EventPayloadByte(in frame, -1) != -1 || WebFrame.EventPayloadByte(in frame, 10) != -1) { return 11; }
+
+    // Short buffer (< 16 bytes).
+    mut buffer shortBuf = Buffer.New(15);
+    Buffer.Write32(ref shortBuf, 0, 16);
+    Buffer.Write32(ref shortBuf, 4, 2);
+    Buffer.Write32(ref shortBuf, 8, 0);
+    if (WebFrame.EventValid(in shortBuf)) { return 12; }
+    if (WebFrame.EventSize(in shortBuf) != -1 || WebFrame.EventKind(in shortBuf) != -1) { return 13; }
+    if (WebFrame.EventFlags(in shortBuf) != -1 || WebFrame.EventPayloadSize(in shortBuf) != -1) { return 14; }
+    if (WebFrame.EventRequestId(in shortBuf) != 0 || WebFrame.EventPayloadByte(in shortBuf, 0) != -1) { return 15; }
+
+    // total_size too small (< 16).
+    PutHeader(ref frame, 15, 2, 0, 0, 0);
+    if (WebFrame.EventValid(in frame)) { return 16; }
+
+    // total_size too large (> 1024).
+    PutHeader(ref frame, 1025, 2, 0, 0, 0);
+    if (WebFrame.EventValid(in frame)) { return 17; }
+
+    // total_size larger than supplied buffer length.
+    PutHeader(ref frame, 1024, 2, 0, 0, 0);
+    mut buffer small = Buffer.New(32);
+    PutHeader(ref small, 33, 2, 0, 0, 0);
+    if (WebFrame.EventValid(in small)) { return 18; }
+
+    // flags must be zero.
+    PutHeader(ref frame, 26, 2, 1, 0, 0);
+    if (WebFrame.EventValid(in frame)) { return 19; }
+    if (WebFrame.EventFlags(in frame) != -1) { return 20; }
+
+    // Exact max frame (1024 bytes) is valid.
+    PutHeader(ref frame, 1024, WebFrame.EventCloseRequested(), 0, 0, 0);
+    if (!WebFrame.EventValid(in frame)) { return 21; }
+    if (WebFrame.EventSize(in frame) != 1024 || WebFrame.EventPayloadSize(in frame) != 1008) { return 22; }
+    if (WebFrame.EventPayloadByte(in frame, 1007) != 0 || WebFrame.EventPayloadByte(in frame, 1008) != -1) { return 23; }
+
+    // Negative and truncated sizes are invalid.
+    PutHeader(ref frame, -1, 2, 0, 0, 0);
+    if (WebFrame.EventValid(in frame)) { return 24; }
+    PutHeader(ref frame, 16, 2, 0, 0, 0);
+    if (!WebFrame.EventValid(in frame)) { return 25; }
+    if (WebFrame.EventPayloadSize(in frame) != 0) { return 26; }
+    return 0;
+}
+"""
+
+
+def pack_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
+                wine: str | None, wine_env: dict[str, str] | None) -> None:
+    log("== webframe pack/tool oracle ==")
+    oracle = work / "pack-oracle"
+    oracle.mkdir(parents=True)
+    version = run_cmd([pack_tool, "--version"], oracle, timeout=15).stdout.decode().strip()
+    check(version == f"nifeweb-pack {VERSION}", f"unexpected nifeweb-pack version: {version!r}")
+    log(f"nifeweb-pack version: {version}")
+
+    project = oracle / "demo"
+    run_cmd([pack_tool, "create", "demo", "--name", "Demo"], oracle, timeout=30)
+    for rel in ("webframe.json", "web/index.html", "web/app.css", "web/app.js", "app.nife", "README.md"):
+        check((project / rel).is_file(), f"create missing scaffold file: {rel}")
+    for rel in ("webframe.json", "web/index.html", "app.nife"):
+        check(b"{{" not in (project / rel).read_bytes(), f"unresolved scaffold placeholder in {rel}")
+    assert_no_bundled_runtime(project)
+    before_manifest = (project / "webframe.json").read_bytes()
+    proc = run_cmd([pack_tool, "create", "demo", "--name", "Demo"], oracle,
+                   check_status=False, timeout=30)
+    check(proc.returncode != 0 and (project / "webframe.json").read_bytes() == before_manifest,
+          "create overwrote an existing scaffold directory")
+
+    pack1 = oracle / "demo1.nwap"
+    pack2 = oracle / "oracle" / "demo2.nwap"
+    pack2.parent.mkdir()
+    run_cmd([pack_tool, "pack", "demo", "-o", str(pack1)], oracle, timeout=60)
+    run_cmd([pack_tool, "pack", "demo", "-o", str(pack2)], oracle, timeout=60)
+    bytes1 = pack1.read_bytes()
+    bytes2 = pack2.read_bytes()
+    check(bytes1 == bytes2, "nifeweb-pack output is not byte-deterministic")
+    sha1 = hashlib.sha256(bytes1).hexdigest()
+    check(not list(oracle.glob(".nifeweb-pack-tmp-*")), "pack left temporary files behind")
+    log(f"deterministic pack: {len(bytes1)} bytes sha256={sha1}")
+
+    inspect_proc = run_cmd([pack_tool, "inspect", str(pack1), "--json"], oracle, timeout=30)
+    inspect2 = run_cmd([pack_tool, "inspect", str(pack1), "--json"], oracle, timeout=30)
+    check(inspect_proc.stdout == inspect2.stdout, "inspect --json is not deterministic")
+    info = json.loads(inspect_proc.stdout)
+    check(info["format"] == "NWPK" and info["version"] == 1 and info["flags"] == 0,
+          "unexpected pack header metadata")
+    check(info["file_size"] == len(bytes1), "inspect file_size mismatch")
+    check(info["payload_offset"] % 16 == 0, "payload_offset is not 16-byte aligned")
+    check(info["entry_count"] == 3 and info["entry"] == "index.html",
+          f"unexpected pack entries/entry: {info['entry_count']} {info['entry']}")
+    paths = [entry["path"] for entry in info["entries"]]
+    check(paths == ["app.css", "app.js", "index.html"], f"entries not sorted: {paths}")
+    check("webframe.json" not in paths and b"webframe.json" not in bytes1,
+          "manifest was packed as an asset")
+    expected_offsets = []
+    for entry in info["entries"]:
+        path = entry["path"]
+        source = (project / "web" / path).read_bytes()
+        check(entry["data_offset"] % 16 == 0, f"{path}: unaligned data_offset")
+        check(entry["data_size"] == len(source), f"{path}: data_size mismatch")
+        check(entry["crc32"] == (zlib.crc32(source) & 0xFFFFFFFF), f"{path}: CRC mismatch")
+        check(entry["mime_id"] == MIME_IDS[path], f"{path}: unexpected MIME id")
+        check(entry["mime_type"] == MIME_TYPES[entry["mime_id"]], f"{path}: unexpected MIME type")
+        check(bytes1[entry["data_offset"]:entry["data_offset"] + entry["data_size"]] == source,
+              f"{path}: payload bytes differ from source")
+        expected_offsets.append(entry["data_offset"])
+    last = info["entries"][-1]
+    check(info["entries"][0]["data_offset"] == info["payload_offset"],
+          "first payload does not start at payload_offset")
+    check(last["data_offset"] + last["data_size"] == len(bytes1),
+          "pack has trailing bytes or truncated payload")
+    check(expected_offsets == sorted(expected_offsets), "payload order differs from directory order")
+    human1 = run_cmd([pack_tool, "inspect", str(pack1)], oracle, timeout=30)
+    human2 = run_cmd([pack_tool, "inspect", str(pack1)], oracle, timeout=30)
+    check(human1.stdout == human2.stdout and b"format: NWPK" in human1.stdout,
+          "human inspect output is unstable")
+
+    reject_root = oracle / "rejects"
+    reject_root.mkdir()
+
+    def variant(name, mutate):
+        dest = reject_root / name
+        shutil.copytree(project, dest)
+        mutate(dest)
+        return dest
+
+    def expect_reject(label, dest):
+        out = dest.parent / f"{dest.name}.nwap"
+        proc = run_cmd([pack_tool, "pack", str(dest), "-o", str(out)], reject_root,
+                       check_status=False, timeout=60)
+        check(proc.returncode != 0, f"{label}: malformed project was accepted")
+        check(not out.exists(), f"{label}: failed pack left an output file")
+        check(not list(reject_root.glob(".nifeweb-pack-tmp-*")), f"{label}: failed pack left temp file")
+        return proc.stderr.decode(errors="replace")
+
+    def mutate_manifest(dest, fn):
+        path = dest / "webframe.json"
+        fn(path)
+
+    def write_json(path, value):
+        path.write_text(json.dumps(value), encoding="utf-8")
+
+    def replace_manifest_raw(raw):
+        def apply(path):
+            path.write_bytes(raw)
+        return apply
+
+    base_manifest = json.loads((project / "webframe.json").read_text(encoding="utf-8"))
+    cases = [
+        ("unknown_key", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "extra": 1}))),
+        ("duplicate_key", lambda d: mutate_manifest(d, replace_manifest_raw(
+            b'{"name":"Demo","name":"Dup","entry":"index.html","width":1280,"height":720}'))),
+        ("missing_entry", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "entry": "missing.html"}))),
+        ("non_html_entry", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "entry": "app.js"}))),
+        ("zero_width", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "width": 0}))),
+        ("large_height", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "height": 16385}))),
+        ("wrong_type", lambda d: mutate_manifest(d, lambda p: write_json(p, {**base_manifest, "width": "1280"}))),
+        ("bom_manifest", lambda d: mutate_manifest(d, lambda p: p.write_bytes(b"\xef\xbb\xbf" + p.read_bytes()))),
+        ("non_utf8_name", lambda d: mutate_manifest(d, replace_manifest_raw(
+            b'{"name":"\xff","entry":"index.html","width":1280,"height":720}'))),
+        ("oversized_manifest", lambda d: mutate_manifest(d, lambda p: p.write_bytes(p.read_bytes() + b" " * 5000))),
+        ("unknown_extension", lambda d: (d / "web" / "notes.txt").write_text("x", encoding="utf-8")),
+        ("bad_png_magic", lambda d: (d / "web" / "bad.png").write_bytes(b"not a png")),
+        ("bad_jpeg_magic", lambda d: (d / "web" / "bad.jpg").write_bytes(b"\xff\xd8\x00")),
+        ("invalid_utf8_text", lambda d: (d / "web" / "bad.html").write_bytes(b"\xff\xfe")),
+        ("nul_text", lambda d: (d / "web" / "nul.js").write_bytes(b"var\x00x")),
+        ("manifest_as_asset", lambda d: (d / "web" / "webframe.json").write_text("{}", encoding="utf-8")),
+        ("bad_path_char", lambda d: (d / "web" / "colon:name.html").write_text("<p>x</p>", encoding="utf-8")),
+        ("file_too_large", lambda d: (lambda f: (f.truncate(64 * 1024 * 1024 + 1), f.close()))(
+            open(d / "web" / "huge.html", "wb"))),
+    ]
+
+    def long_path(dest):
+        nested = dest / "web"
+        for part in ("a" * 180, "b" * 180, "c" * 180):
+            nested = nested / part
+            nested.mkdir()
+        (nested / "page.html").write_text("<p>x</p>", encoding="utf-8")
+
+    cases.append(("path_too_long", long_path))
+
+    def entry_symlink(dest):
+        outside = dest.parent / f"{dest.name}-outside.html"
+        outside.write_text("<p>outside</p>", encoding="utf-8")
+        target = dest / "web" / "index.html"
+        target.unlink()
+        target.symlink_to(outside)
+
+    cases.append(("entry_symlink", entry_symlink))
+
+    def symlink_in_web(dest):
+        (dest / "web" / "evil.html").symlink_to(project / "web" / "index.html")
+
+    cases.append(("symlink_in_web", symlink_in_web))
+
+    def many_entries(dest):
+        folder = dest / "web" / "many"
+        folder.mkdir()
+        for index in range(4094):
+            (folder / f"f{index:04d}.css").write_text("a", encoding="utf-8")
+
+    cases.append(("entry_count_cap", many_entries))
+
+    for label, mutate in cases:
+        dest = variant(label, mutate)
+        expect_reject(label, dest)
+
+    proc = run_cmd([pack_tool, "pack", "demo", "-o", str(project / "web" / "out.nwap")], oracle,
+                   check_status=False, timeout=30)
+    check(proc.returncode != 0 and not (project / "web" / "out.nwap").exists(),
+          "pack accepted output inside web root")
+    manifest_before = (project / "webframe.json").read_bytes()
+    proc = run_cmd([pack_tool, "pack", "demo", "-o", str(project / "webframe.json")], oracle,
+                   check_status=False, timeout=30)
+    check(proc.returncode != 0 and (project / "webframe.json").read_bytes() == manifest_before,
+          "pack overwrote the input manifest")
+
+    inspect_rejects = oracle / "inspect-rejects"
+    inspect_rejects.mkdir()
+
+    def expect_inspect_reject(label, data):
+        path = inspect_rejects / f"{label}.nwap"
+        path.write_bytes(data)
+        proc = run_cmd([pack_tool, "inspect", str(path), "--json"], inspect_rejects,
+                       check_status=False, timeout=30)
+        check(proc.returncode != 0, f"inspect accepted malformed pack: {label}")
+
+    expect_inspect_reject("magic", b"X" + bytes1[1:])
+    expect_inspect_reject("truncated", bytes1[:-1])
+    expect_inspect_reject("trailing", bytes1 + b"\x00")
+    corrupt = bytearray(bytes1)
+    corrupt[info["payload_offset"]] ^= 0xFF
+    expect_inspect_reject("crc", bytes(corrupt))
+    proc = run_cmd([pack_tool, "inspect", str(inspect_rejects / "does-not-exist.nwap")],
+                   inspect_rejects, check_status=False, timeout=30)
+    check(proc.returncode != 0, "inspect accepted a missing pack")
+    log(f"pack rejection oracle: {len(cases)} project cases + 5 inspect cases passed")
+
+    # Pure-Nife event framing probe: compiles without helper import and runs on Linux/Wine.
+    probe_dir = oracle / "event-probe"
+    probe_dir.mkdir()
+    probe_source = probe_dir / "event_probe.nife"
+    probe_source.write_text(EVENT_PROBE_SOURCE, encoding="utf-8")
+    empty_native = oracle / "empty-native"
+    empty_native.mkdir()
+    linux_native = build_dir / "share" / "nife" / "native" / "linux-x64"
+    windows_native = build_dir / "share" / "nife" / "native" / "windows-x64"
+    linux_native_arg = linux_native if linux_native.is_dir() else empty_native
+    windows_native_arg = windows_native if windows_native.is_dir() else empty_native
+    probe_linux = probe_dir / "event_probe_linux"
+    probe_windows = probe_dir / "event_probe.exe"
+    run_cmd(
+        [nifec, "--target", "linux-x64", "--lib-dir", str(LIB_DIR),
+         "--native-dir", str(linux_native_arg), "-o", str(probe_linux), str(probe_source)],
+        probe_dir, timeout=60,
+    )
+    run_cmd(
+        [nifec, "--target", "windows-x64", "--lib-dir", str(LIB_DIR),
+         "--native-dir", str(windows_native_arg), "-o", str(probe_windows), str(probe_source)],
+        probe_dir, timeout=60,
+    )
+    check(not (probe_dir / "libnifeweb.so").exists() and not (probe_dir / "nifeweb.dll").exists(),
+          "pure event probe staged a helper despite not importing it")
+    linux_bytes = probe_linux.read_bytes()
+    check(not contains_bytes(linux_bytes, b"libnifeweb.so") and "nifeweb" not in elf_dynamic(probe_linux),
+          "pure event Linux probe imports libnifeweb.so")
+    windows_bytes = probe_windows.read_bytes()
+    check(not contains_bytes(windows_bytes, b"nifeweb.dll") and
+          not contains_bytes(windows_bytes, b"nifeweb_host_create"),
+          "pure event Windows probe imports nifeweb.dll")
+    run_cmd([probe_linux], probe_dir, timeout=30)
+    log("linux-x64: pure event framing probe passed (no helper import)")
+    if wine:
+        proc = run_cmd([wine, probe_windows], probe_dir, env=wine_env, timeout=60)
+        check(proc.returncode == 0, "Wine event framing probe failed")
+        log("windows-x64: pure event framing probe passed under Wine (no helper import)")
+    elif args.require_windows:
+        raise AssertionError("--require-windows requested but wine is unavailable")
+    else:
+        log("windows-x64: event framing probe run skipped (wine unavailable)")
+
+
+STUB_LOADER_SOURCE = r"""#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef int32_t (*abi_fn)(void);
+typedef uint64_t (*create_fn)(const char *, int32_t, int32_t, const char *);
+typedef int32_t (*load_fn)(uint64_t, const char *);
+typedef int32_t (*wait_fn)(uint64_t, int32_t);
+typedef int32_t (*poll_fn)(uint64_t, void *, int32_t);
+typedef int32_t (*last_fn)(uint64_t, char *, int32_t);
+typedef int32_t (*metrics_fn)(uint64_t, char *, int32_t);
+typedef void (*destroy_fn)(uint64_t);
+
+int main(void) {
+    HMODULE module = LoadLibraryA("nifeweb.dll");
+    if (!module) {
+        fprintf(stderr, "LoadLibraryA(nifeweb.dll) failed: %lu\n", (unsigned long)GetLastError());
+        return 1;
+    }
+    abi_fn abi = (abi_fn)GetProcAddress(module, "nifeweb_abi_version");
+    create_fn create = (create_fn)GetProcAddress(module, "nifeweb_host_create");
+    load_fn load = (load_fn)GetProcAddress(module, "nifeweb_host_load");
+    wait_fn wait = (wait_fn)GetProcAddress(module, "nifeweb_host_wait");
+    poll_fn poll = (poll_fn)GetProcAddress(module, "nifeweb_poll_event");
+    last_fn last = (last_fn)GetProcAddress(module, "nifeweb_last_error");
+    metrics_fn metrics = (metrics_fn)GetProcAddress(module, "nifeweb_metrics");
+    destroy_fn destroy = (destroy_fn)GetProcAddress(module, "nifeweb_host_destroy");
+    if (!abi || !create || !load || !wait || !poll || !last || !metrics || !destroy) {
+        fprintf(stderr, "missing nifeweb export\n");
+        return 2;
+    }
+    if (abi() != 1) return 3;
+    char err[512];
+    if (create("Stub", 320, 200, "missing.nwap") != 0) return 5;
+    int n = last(0, err, (int32_t)sizeof err);
+    if (n <= 0 || !strstr(err, "WebView2 SDK/runtime unavailable")) {
+        fprintf(stderr, "unexpected startup error: %d %s\n", n, err);
+        return 4;
+    }
+    if (load(0, "index.html") != -1) return 7;
+    if (load(12345, "index.html") != -2) return 8;
+    if (wait(0, 0) != -1 || wait(12345, 0) != -2) return 9;
+    char buf[1024];
+    if (poll(0, buf, (int32_t)sizeof buf) != -1 ||
+        poll(12345, buf, (int32_t)sizeof buf) != -2) return 10;
+    if (last(12345, err, (int32_t)sizeof err) != -1) return 11;
+    if (last(0, err, 0) != -5) return 12;
+    if (metrics(0, buf, (int32_t)sizeof buf) != -1 ||
+        metrics(12345, buf, (int32_t)sizeof buf) != -2) return 13;
+    destroy(0);
+    destroy(12345);
+    if (metrics(0, buf, (int32_t)sizeof buf) != -1) return 14;
+    printf("webframe-stub-loader: ok\n");
+    return 0;
+}
+"""
+
+
+def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
+               wine: str | None, wine_env: dict[str, str] | None) -> None:
+    log("== webframe ABI/staging oracle ==")
+    abi_root = work / "abi"
+    abi_root.mkdir()
+    linux_stage = build_dir / "share" / "nife" / "native" / "linux-x64"
+    windows_stage = build_dir / "share" / "nife" / "native" / "windows-x64"
+    linux_helper = linux_stage / "libnifeweb.so"
+    windows_helper = windows_stage / "nifeweb.dll"
+    check(linux_helper.is_file(), f"missing staged Linux helper: {linux_helper}")
+    assert_no_bundled_runtime(linux_stage)
+    built_helper = build_dir / "libnifeweb.so"
+    if built_helper.is_file():
+        check(linux_helper.read_bytes() == built_helper.read_bytes(),
+              "staged Linux helper differs from build output")
+
+    exports = elf_defined_exports(linux_helper)
+    check(exports == set(EXPORTS), f"Linux helper exports mismatch: {sorted(exports)}")
+    log(f"linux-x64: 8 nifeweb exports verified via nm/readelf: {', '.join(EXPORTS)}")
+
+    lib = ctypes.CDLL(str(linux_helper))
+    lib.nifeweb_abi_version.restype = ctypes.c_int32
+    lib.nifeweb_host_create.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p]
+    lib.nifeweb_host_create.restype = ctypes.c_uint64
+    lib.nifeweb_host_load.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+    lib.nifeweb_host_load.restype = ctypes.c_int32
+    lib.nifeweb_host_wait.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+    lib.nifeweb_host_wait.restype = ctypes.c_int32
+    lib.nifeweb_poll_event.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+    lib.nifeweb_poll_event.restype = ctypes.c_int32
+    lib.nifeweb_last_error.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+    lib.nifeweb_last_error.restype = ctypes.c_int32
+    lib.nifeweb_metrics.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+    lib.nifeweb_metrics.restype = ctypes.c_int32
+    lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
+    lib.nifeweb_host_destroy.restype = None
+    check(lib.nifeweb_abi_version() == 1, "Linux helper ABI version is not 1")
+    error_buf = ctypes.create_string_buffer(512)
+    check(lib.nifeweb_host_create(b"X", 0, 100, b"none.nwap") == 0,
+          "invalid width unexpectedly created a host")
+    err_len = lib.nifeweb_last_error(0, error_buf, 512)
+    check(err_len > 0 and error_buf.value, "invalid create did not set last_error")
+    missing_pack = abi_root / "does-not-exist.nwap"
+    check(lib.nifeweb_host_create(b"X", 320, 200, str(missing_pack).encode()) == 0,
+          "missing pack unexpectedly created a host")
+    err_len = lib.nifeweb_last_error(0, error_buf, 512)
+    check(err_len > 0 and error_buf.value, "missing pack did not set last_error")
+    small_buf = ctypes.create_string_buffer(64)
+    check(lib.nifeweb_host_load(0, b"index.html") == -1, "host_load(0) must return -1")
+    check(lib.nifeweb_host_wait(0, 10) == -1, "host_wait(0) must return -1")
+    check(lib.nifeweb_poll_event(0, ctypes.cast(small_buf, ctypes.c_void_p), 64) == -1,
+          "poll_event(0) must return -1")
+    check(lib.nifeweb_metrics(0, small_buf, 64) == -1, "metrics(0) must return -1")
+    lib.nifeweb_host_destroy(0)
+    lib.nifeweb_host_destroy(123456789)
+    log("linux-x64: ctypes ABI version/error/invalid-handle checks passed")
+
+    project, pack = make_demo(pack_tool, abi_root / "demo-work")
+    linux_app_dir = abi_root / "linux-app"
+    linux_app = linux_app_dir / "app"
+    compile_scaffold(nifec, "linux-x64", linux_app, project, linux_stage)
+    check(linux_app.is_file(), "Linux scaffold was not compiled")
+    staged = linux_app_dir / "libnifeweb.so"
+    check(staged.is_file() and staged.read_bytes() == linux_helper.read_bytes(),
+          "Linux scaffold did not stage libnifeweb.so from --native-dir")
+    check(sorted(p.name for p in linux_app_dir.iterdir()) == ["app", "libnifeweb.so"],
+          f"unexpected files in Linux app output: {sorted(p.name for p in linux_app_dir.iterdir())}")
+    assert_no_bundled_runtime(linux_app_dir)
+    check(elf_runpaths(linux_app) == ["$ORIGIN"], f"unexpected RUNPATH: {elf_runpaths(linux_app)}")
+    check("libnifeweb.so" in elf_needed(linux_app), "Linux app lacks DT_NEEDED libnifeweb.so")
+    log("linux-x64: scaffold staged libnifeweb.so and ELF RUNPATH is [$ORIGIN]")
+
+    # Missing and conflicting native helper staging behavior.
+    empty_native = abi_root / "empty-native"
+    empty_native.mkdir()
+    no_helper_dir = abi_root / "no-helper"
+    compile_scaffold(nifec, "linux-x64", no_helper_dir / "app", project, empty_native)
+    check((no_helper_dir / "app").is_file() and not (no_helper_dir / "libnifeweb.so").exists(),
+          "missing toolchain helper should not stage anything")
+    proc = run_cmd(
+        [nifec, "--target", "linux-x64", "--lib-dir", str(LIB_DIR), "--native-dir",
+         str(abi_root / "missing-native"), "-o", str(abi_root / "bad" / "app"), str(project / "app.nife")],
+        abi_root, check_status=False, timeout=30,
+    )
+    check(proc.returncode == 1 and b"not a native directory" in proc.stderr,
+          f"--native-dir missing directory error mismatch: {proc.stderr!r}")
+
+    identical_dir = abi_root / "identical-existing"
+    identical_dir.mkdir()
+    shutil.copyfile(linux_helper, identical_dir / "libnifeweb.so")
+    compile_scaffold(nifec, "linux-x64", identical_dir / "app", project, linux_stage)
+    check((identical_dir / "libnifeweb.so").read_bytes() == linux_helper.read_bytes(),
+          "identical existing helper was changed")
+
+    conflict_dir = abi_root / "conflict"
+    conflict_dir.mkdir()
+    (conflict_dir / "libnifeweb.so").write_bytes(b"different helper bytes")
+    proc = run_cmd(
+        [nifec, "--target", "linux-x64", "--lib-dir", str(LIB_DIR), "--native-dir",
+         str(linux_stage), "-o", str(conflict_dir / "app"), str(project / "app.nife")],
+        abi_root, check_status=False, timeout=30,
+    )
+    check(proc.returncode == 1 and b"differs from toolchain copy" in proc.stderr,
+          f"conflicting helper error mismatch: {proc.stderr!r}")
+    check((conflict_dir / "libnifeweb.so").read_bytes() == b"different helper bytes" and
+          not (conflict_dir / "app").exists(),
+          "conflicting helper destination was modified or output written")
+
+    outside_helper = abi_root / "outside-helper"
+    outside_helper.write_bytes(b"outside")
+    symlink_dir = abi_root / "symlink-dest"
+    symlink_dir.mkdir()
+    (symlink_dir / "libnifeweb.so").symlink_to(outside_helper)
+    proc = run_cmd(
+        [nifec, "--target", "linux-x64", "--lib-dir", str(LIB_DIR), "--native-dir",
+         str(linux_stage), "-o", str(symlink_dir / "app"), str(project / "app.nife")],
+        abi_root, check_status=False, timeout=30,
+    )
+    check(proc.returncode == 1 and b"not a regular file" in proc.stderr,
+          f"symlink helper destination error mismatch: {proc.stderr!r}")
+    check((symlink_dir / "libnifeweb.so").is_symlink() and outside_helper.read_bytes() == b"outside",
+          "symlink helper destination was altered")
+
+    symlink_source = abi_root / "symlink-source"
+    symlink_source.mkdir()
+    (symlink_source / "libnifeweb.so").symlink_to(linux_helper)
+    symlink_source_out = abi_root / "symlink-source-out"
+    compile_scaffold(nifec, "linux-x64", symlink_source_out / "app", project, symlink_source)
+    check(not (symlink_source_out / "libnifeweb.so").exists(),
+          "symlink toolchain helper source was followed and staged")
+
+    shared_source = abi_root / "shared_probe.nife"
+    shared_source.write_text(
+        'namespace SharedProbe;\nusing std;\nusing WebFrame;\n'
+        'public export i32 Probe() {\n'
+        '    u64 host = WebFrame.Open("Shared", 320, 200, "missing.nwap");\n'
+        '    if (host != 0) { WebFrame.Close(host); }\n'
+        '    return 1;\n'
+        '}\n', encoding="utf-8")
+    shared_dir = abi_root / "shared-out"
+    shared_dir.mkdir()
+    run_cmd(
+        [nifec, "--shared", "--target", "linux-x64", "--lib-dir", str(LIB_DIR),
+         "--native-dir", str(linux_stage), "-o", str(shared_dir / "probe.so"), str(shared_source)],
+        abi_root, timeout=30,
+    )
+    check((shared_dir / "probe.so").is_file() and not (shared_dir / "libnifeweb.so").exists(),
+          "--shared unexpectedly staged a native helper")
+    log("linux-x64: staging missing/identical/conflict/symlink/shared cases passed")
+
+    if not windows_helper.is_file():
+        if args.require_windows:
+            raise AssertionError("--require-windows requested but staged nifeweb.dll was not built")
+        log("webframe: skip Windows ABI/staging checks (no staged windows-x64/nifeweb.dll)")
+        return
+    helper_bytes = windows_helper.read_bytes()
+    check(helper_bytes[:2] == b"MZ" and len(helper_bytes) > 1024,
+          "Windows stub is not a PE executable")
+    assert_no_bundled_runtime(windows_stage)
+    dump = pe_dump(windows_helper)
+    if dump is not None:
+        pe_exports = set(re.findall(r"\b(nifeweb_[A-Za-z0-9_]+)\b", dump))
+        check(pe_exports == set(EXPORTS),
+              f"Windows stub PE exports mismatch: {sorted(pe_exports)}")
+        check(not any("webview2" in dll.lower() for dll in pe_import_dlls(dump)),
+              "Windows stub imports WebView2Loader")
+        log(f"windows-x64: PE exports verified via objdump: {', '.join(EXPORTS)}")
+    else:
+        log("windows-x64: objdump unavailable; PE export check deferred to Wine loader")
+
+    windows_app_dir = abi_root / "windows-app"
+    windows_app = windows_app_dir / "app.exe"
+    compile_scaffold(nifec, "windows-x64", windows_app, project, windows_stage)
+    check(windows_app.is_file(), "Windows scaffold was not compiled")
+    staged_windows = windows_app_dir / "nifeweb.dll"
+    check(staged_windows.is_file() and staged_windows.read_bytes() == helper_bytes,
+          "Windows scaffold did not stage nifeweb.dll from --native-dir")
+    check(sorted(p.name for p in windows_app_dir.iterdir()) == ["app.exe", "nifeweb.dll"],
+          f"unexpected files in Windows app output: {sorted(p.name for p in windows_app_dir.iterdir())}")
+    assert_no_bundled_runtime(windows_app_dir)
+    app_dump = pe_dump(windows_app)
+    if app_dump is not None:
+        check("nifeweb.dll" in pe_import_dlls(app_dump), "Windows scaffold does not import nifeweb.dll")
+        for symbol in ("nifeweb_abi_version", "nifeweb_host_create", "nifeweb_host_load",
+                       "nifeweb_host_wait", "nifeweb_poll_event", "nifeweb_host_destroy"):
+            check(symbol in app_dump, f"Windows scaffold missing import symbol {symbol}")
+    else:
+        app_bytes = windows_app.read_bytes()
+        check(contains_bytes(app_bytes, b"nifeweb.dll") and
+              contains_bytes(app_bytes, b"nifeweb_host_create"),
+              "Windows scaffold PE import table missing nifeweb.dll")
+    log("windows-x64: scaffold staged nifeweb.dll and imports nifeweb_* symbols")
+
+    mingw_gcc = shutil.which("x86_64-w64-mingw32-gcc")
+    if not mingw_gcc:
+        if args.require_windows:
+            raise AssertionError("--require-windows requested but x86_64-w64-mingw32-gcc is unavailable")
+        log("webframe: skip Windows Wine loader check (x86_64-w64-mingw32-gcc unavailable)")
+        return
+    if not wine:
+        if args.require_windows:
+            raise AssertionError("--require-windows requested but wine is unavailable")
+        log("webframe: skip Windows Wine loader check (wine unavailable)")
+        return
+    loader_source = abi_root / "stub_loader.c"
+    loader_source.write_text(STUB_LOADER_SOURCE, encoding="utf-8")
+    loader = windows_app_dir / "loader.exe"
+    run_cmd([mingw_gcc, "-O2", "-Wall", "-Wextra", "-o", str(loader), str(loader_source)],
+            abi_root, timeout=60)
+    proc = run_cmd([wine, "loader.exe"], windows_app_dir, env=wine_env, timeout=120)
+    check(b"webframe-stub-loader: ok" in proc.stdout, "Wine stub loader did not report success")
+    log("windows-x64: Win32 loader verified all 8 exports and unsupported returns under Wine")
+
+    proc = run_cmd([wine, "app.exe", str(pack), "--test"], windows_app_dir, env=wine_env,
+                   check_status=False, timeout=120)
+    check(proc.returncode == 4 and b"app: failed to open window or pack" in proc.stderr,
+          f"Windows stub scaffold expected clean exit 4: rc={proc.returncode} "
+          f"stdout={proc.stdout!r} stderr={proc.stderr!r}")
+    log("windows-x64: scaffold exits 4 cleanly with staged unsupported stub under Wine")
+
+
+RUNTIME_PROBE_SOURCE = r"""import ctypes
+import json
+import os
+import struct
+import sys
+import time
+
+helper_path, pack_path = sys.argv[1], sys.argv[2]
+initial_path = sys.argv[3] if len(sys.argv) > 3 else "index.html"
+expected_path = sys.argv[4] if len(sys.argv) > 4 else initial_path
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+try:
+    lib = ctypes.CDLL(helper_path)
+except OSError as exc:
+    fail(f"cannot load helper: {exc}")
+
+lib.nifeweb_abi_version.restype = ctypes.c_int32
+lib.nifeweb_host_create.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p]
+lib.nifeweb_host_create.restype = ctypes.c_uint64
+lib.nifeweb_host_load.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+lib.nifeweb_host_load.restype = ctypes.c_int32
+lib.nifeweb_host_wait.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+lib.nifeweb_host_wait.restype = ctypes.c_int32
+lib.nifeweb_poll_event.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+lib.nifeweb_poll_event.restype = ctypes.c_int32
+lib.nifeweb_last_error.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+lib.nifeweb_last_error.restype = ctypes.c_int32
+lib.nifeweb_metrics.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+lib.nifeweb_metrics.restype = ctypes.c_int32
+lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
+lib.nifeweb_host_destroy.restype = None
+
+abi = lib.nifeweb_abi_version()
+if abi != 1:
+    fail(f"ABI version mismatch: {abi}")
+
+
+def last_error(handle):
+    buf = ctypes.create_string_buffer(1024)
+    length = lib.nifeweb_last_error(handle, buf, 1024)
+    if length < 0:
+        return f"<error {length}>"
+    return buf.value.decode("utf-8", errors="replace")
+
+
+host = lib.nifeweb_host_create(b"WebFrame Probe", 320, 200, pack_path.encode())
+if host == 0:
+    fail("host_create failed: " + last_error(0))
+
+rejects = {}
+for asset, expected in (
+    ("../webframe.json", -4),
+    ("webframe.json", -4),
+    ("/index.html", -4),
+    ("", -4),
+    ("missing.html", -3),
+):
+    result = lib.nifeweb_host_load(host, asset.encode())
+    rejects[asset] = int(result)
+    if result != expected:
+        fail(f"host_load rejected {asset!r} with {result}, expected {expected}: {last_error(host)}")
+
+if lib.nifeweb_host_load(host, initial_path.encode()) != 0:
+    fail("host_load(" + initial_path + ") failed: " + last_error(host))
+
+events = []
+loaded_paths = []
+finished = None
+deadline = time.monotonic() + 20.0
+while time.monotonic() < deadline and finished is None:
+    waited = lib.nifeweb_host_wait(host, 200)
+    if waited < 0:
+        fail(f"host_wait failed: {waited}")
+    if waited == 0:
+        continue
+    while True:
+        event_buf = ctypes.create_string_buffer(1024)
+        written = lib.nifeweb_poll_event(
+            host, ctypes.cast(event_buf, ctypes.c_void_p), 1024
+        )
+        if written == 0:
+            break
+        if written < 0:
+            fail(f"poll_event failed: {written}")
+        raw = event_buf.raw[:written]
+        if len(raw) < 16:
+            fail("short event frame")
+        total, kind, flags, request_id = struct.unpack_from("<IHHQ", raw, 0)
+        if total != written or flags != 0:
+            fail(f"invalid event frame total={total} written={written} flags={flags}")
+        payload = raw[16:total]
+        events.append({
+            "kind": int(kind),
+            "total": int(total),
+            "flags": int(flags),
+            "request_id": int(request_id),
+            "payload": payload.decode("utf-8", errors="replace"),
+        })
+        if kind == 2:
+            path_text = payload.decode("utf-8", errors="replace")
+            loaded_paths.append(path_text)
+            if path_text == expected_path:
+                finished = path_text
+                break
+            if path_text == "fail.html":
+                fail("CSS/JS regression probe navigated to fail.html")
+            continue
+        if kind == 3:
+            fail("LOAD_FAILED event: " + payload.decode("utf-8", errors="replace"))
+        if kind == 5:
+            fail("HOST_ERROR event: " + payload.decode("utf-8", errors="replace"))
+
+if finished != expected_path:
+    fail(f"timeout waiting for LOAD_FINISHED {expected_path} (last={events!r})")
+
+metrics_buf = ctypes.create_string_buffer(8192)
+metrics_len = lib.nifeweb_metrics(host, metrics_buf, 8192)
+if metrics_len < 0:
+    fail(f"metrics failed: {metrics_len}")
+metrics = json.loads(metrics_buf.value.decode("utf-8"))
+
+
+def process_tree(root_pid):
+    pids = {root_pid}
+    changed = True
+    while changed:
+        changed = False
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            break
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid in pids:
+                continue
+            try:
+                stat = open(f"/proc/{pid}/stat").read()
+            except OSError:
+                continue
+            close = stat.rfind(")")
+            if close < 0:
+                continue
+            fields = stat[close + 2:].split()
+            if len(fields) > 1 and int(fields[1]) in pids:
+                pids.add(pid)
+                changed = True
+    return pids
+
+
+pids = process_tree(os.getpid())
+inodes = set()
+for pid in pids:
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        continue
+    for fd in fds:
+        try:
+            target = os.readlink(f"/proc/{pid}/fd/{fd}")
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            inodes.add(target[8:-1])
+
+listening_tcp = []
+for path, proto in (("/proc/net/tcp", "tcp"), ("/proc/net/tcp6", "tcp6")):
+    try:
+        lines = open(path).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 9 and fields[3] == "0A" and fields[9] in inodes:
+            listening_tcp.append({"proto": proto, "local": fields[1], "inode": fields[9]})
+
+lib.nifeweb_host_destroy(host)
+lib.nifeweb_host_destroy(host)
+result = {
+    "ok": True,
+    "abi_version": int(abi),
+    "load_finished": True,
+    "initial_path": initial_path,
+    "expected_path": expected_path,
+    "finished_path": finished,
+    "loaded_paths": loaded_paths,
+    "events": events,
+    "rejects": rejects,
+    "metrics": metrics,
+    "listening_tcp": listening_tcp,
+    "process_count": len(pids),
+}
+print("WEBFRAME_PROBE_JSON:" + json.dumps(result, sort_keys=True))
+"""
+
+
+def runtime_probe(helper: Path, pack: Path, cwd: Path, env: dict[str, str], work: Path,
+                  initial_path: str = "index.html",
+                  expected_path: str = "index.html") -> dict:
+    script = work / "runtime_probe.py"
+    if not script.exists():
+        script.write_text(RUNTIME_PROBE_SOURCE, encoding="utf-8")
+    proc = run_cmd(
+        [sys.executable, str(script), str(helper), str(pack), initial_path, expected_path],
+        cwd, env=env, check_status=False, timeout=90,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"runtime helper probe failed ({proc.returncode})\n"
+            f"stdout:\n{proc.stdout.decode(errors='replace')}\n"
+            f"stderr:\n{proc.stderr.decode(errors='replace')}"
+        )
+    for line in proc.stdout.decode(errors="replace").splitlines():
+        if line.startswith("WEBFRAME_PROBE_JSON:"):
+            return json.loads(line[len("WEBFRAME_PROBE_JSON:"):])
+    raise AssertionError(f"runtime helper probe printed no JSON: {proc.stdout!r}")
+
+
+def find_executable(env_name: str, names: tuple[str, ...], fallback: Path) -> Path | None:
+    override = os.environ.get(env_name)
+    if override and Path(override).is_file():
+        return Path(override)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        return fallback
+    return None
+
+
+def find_display_tools() -> tuple[Path | None, Path | None]:
+    xvfb = find_executable("NIFE_XVFB", ("Xvfb",), EXTRACTED_TOOLS / "Xvfb")
+    xauth = find_executable("NIFE_XAUTH", ("xauth",), EXTRACTED_TOOLS / "xauth")
+    return xvfb, xauth
+
+
+def runtime_prerequisites(build_dir: Path) -> tuple[Path, Path, Path]:
+    if platform.system() != "Linux":
+        raise SkipCheck(f"Linux WebFrame runtime requires Linux (host is {platform.system()})")
+    helper = build_dir / "share" / "nife" / "native" / "linux-x64" / "libnifeweb.so"
+    if not helper.is_file():
+        raise SkipCheck(f"staged Linux helper is missing: {helper}")
+    needed = elf_needed(helper)
+    if "libwebkit2gtk-4.1.so.0" not in needed or "libgtk-3.so.0" not in needed:
+        raise SkipCheck("staged libnifeweb.so is the unsupported stub (no WebKitGTK 4.1/GTK 3 backend)")
+    try:
+        ctypes.CDLL(str(helper))
+    except OSError as exc:
+        raise SkipCheck(f"WebKitGTK/GTK runtime unavailable: {exc}") from exc
+    xvfb, xauth = find_display_tools()
+    if not xvfb or not xauth:
+        raise SkipCheck(f"isolated display tools unavailable (Xvfb={xvfb}, xauth={xauth})")
+    return helper, xvfb, xauth
+
+
+class PrivateXvfb:
+    def __init__(self, xvfb: Path, xauth: Path, root: Path):
+        self.xvfb = xvfb
+        self.xauth = xauth
+        self.root = root
+        self.proc: subprocess.Popen | None = None
+        self.display: int | None = None
+        self.env: dict[str, str] | None = None
+        self.log_path = root / "xvfb.log"
+        self.auth_path = root / "xauth"
+
+    def __enter__(self) -> dict[str, str]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        for _ in range(100):
+            candidate = secrets.randbelow(800) + 100
+            if (not Path(f"/tmp/.X11-unix/X{candidate}").exists() and
+                    not Path(f"/tmp/.X{candidate}-lock").exists()):
+                self.display = candidate
+                break
+        if self.display is None:
+            raise SkipCheck("could not reserve a private X display number")
+        cookie = secrets.token_hex(16)
+        xauth_env = sanitized_env()
+        created = subprocess.run(
+            [str(self.xauth), "-f", str(self.auth_path), "add", f":{self.display}", ".", cookie],
+            env=xauth_env, capture_output=True, timeout=15,
+        )
+        if created.returncode != 0 or not self.auth_path.exists():
+            raise SkipCheck(f"xauth failed: {created.stderr.decode(errors='replace').strip()}")
+        runtime_dir = self.root / "run"
+        runtime_dir.mkdir(mode=0o700, exist_ok=True)
+        xvfb_env = sanitized_env()
+        lib_paths = [str(EXTRACTED_LIBS)] if EXTRACTED_LIBS.is_dir() else []
+        if xvfb_env.get("LD_LIBRARY_PATH"):
+            lib_paths.append(xvfb_env["LD_LIBRARY_PATH"])
+        if lib_paths:
+            xvfb_env["LD_LIBRARY_PATH"] = os.pathsep.join(lib_paths)
+        xvfb_env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+        log_file = open(self.log_path, "wb")
+        try:
+            self.proc = subprocess.Popen(
+                [str(self.xvfb), f":{self.display}", "-screen", "0", "1280x800x24",
+                 "-nolisten", "tcp", "-auth", str(self.auth_path)],
+                cwd=str(self.root), env=xvfb_env, stdout=log_file, stderr=subprocess.STDOUT,
+            )
+        finally:
+            log_file.close()
+        socket_path = Path(f"/tmp/.X11-unix/X{self.display}")
+        deadline = time.monotonic() + 10.0
+        ready = False
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                break
+            if socket_path.exists():
+                ready = True
+                break
+            time.sleep(0.05)
+        if not ready:
+            self._stop()
+            detail = self.log_path.read_text(encoding="utf-8", errors="replace")[-500:]
+            raise SkipCheck(f"Xvfb failed to start on :{self.display}: {detail.strip()}")
+        self.env = sanitized_env()
+        self.env.update({
+            "DISPLAY": f":{self.display}",
+            "XAUTHORITY": str(self.auth_path),
+            "XDG_RUNTIME_DIR": str(runtime_dir),
+        })
+        return self.env
+
+    def _stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.proc.wait(timeout=5)
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._stop()
+
+
+def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.html",
+                           expected_entries: int = 3, min_asset_requests: int = 1) -> None:
+    check(info.get("ok") is True, f"runtime probe failed: {info}")
+    check(info.get("abi_version") == 1, "runtime helper ABI version mismatch")
+    check(info.get("load_finished") is True and info.get("finished_path") == expected_path,
+          f"runtime probe missing LOAD_FINISHED {expected_path}: {info}")
+    kinds = [event["kind"] for event in info["events"]]
+    check(1 in kinds and 2 in kinds, f"expected LOAD_STARTED and LOAD_FINISHED events: {kinds}")
+    finished_paths = [e["payload"] for e in info["events"] if e["kind"] == 2]
+    check(expected_path in finished_paths, f"missing expected LOAD_FINISHED payload: {finished_paths}")
+    for event in info["events"]:
+        check(event["flags"] == 0 and event["request_id"] == 0,
+              f"unexpected event flags/request_id: {event}")
+        check(event["total"] == 16 + len(event["payload"]),
+              f"event total_size mismatch: {event}")
+    expected_rejects = {
+        "../webframe.json": -4,
+        "webframe.json": -4,
+        "/index.html": -4,
+        "": -4,
+        "missing.html": -3,
+    }
+    check(info["rejects"] == expected_rejects, f"unexpected reject results: {info['rejects']}")
+    metrics = info["metrics"]
+    check(metrics.get("abi_version") == 1, "helper metrics ABI version mismatch")
+    check(metrics.get("pack_entries") == expected_entries and
+          metrics.get("pack_bytes") == pack.stat().st_size,
+          f"helper metrics pack counts mismatch: {metrics}")
+    check(metrics.get("asset_copies") == 0, f"helper copied asset bytes: {metrics}")
+    check(metrics.get("events_dropped") == 0, f"helper dropped events: {metrics}")
+    check(metrics.get("asset_requests", 0) >= min_asset_requests and
+          metrics.get("asset_bytes", 0) > 0,
+          f"helper did not serve expected assets: {metrics}")
+    check(info["listening_tcp"] == [], f"helper process tree opened a listening TCP socket: {info['listening_tcp']}")
+
+
+def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path) -> None:
+    log("== webframe Linux runtime smoke ==")
+    helper, xvfb, xauth = runtime_prerequisites(build_dir)
+    runtime_root = work / "runtime"
+    runtime_root.mkdir()
+    project, pack = make_demo(pack_tool, runtime_root / "demo-work")
+    linux_stage = build_dir / "share" / "nife" / "native" / "linux-x64"
+    app_dir = runtime_root / "app"
+    app = app_dir / "app"
+    compile_scaffold(nifec, "linux-x64", app, project, linux_stage)
+    check(app.is_file() and (app_dir / "libnifeweb.so").is_file(),
+          "runtime scaffold or staged helper missing")
+    with PrivateXvfb(xvfb, xauth, runtime_root / "x11") as env:
+        proc = run_cmd([str(app), str(pack), "--test"], app_dir, env=env,
+                       check_status=False, timeout=60)
+        if proc.returncode != 0:
+            raise AssertionError(
+                f"Linux scaffold --test exited {proc.returncode}\n"
+                f"stdout:\n{proc.stdout.decode(errors='replace')}\n"
+                f"stderr:\n{proc.stderr.decode(errors='replace')}"
+            )
+        log("linux-x64: scaffold --test exit 0 (LOAD_FINISHED)")
+        missing_pack = runtime_root / "missing.nwap"
+        proc = run_cmd([str(app), str(missing_pack), "--test"], app_dir, env=env,
+                       check_status=False, timeout=60)
+        check(proc.returncode == 4 and b"failed to open window or pack" in proc.stderr,
+              f"scaffold missing pack expected exit 4: rc={proc.returncode} stderr={proc.stderr!r}")
+        log("linux-x64: scaffold missing pack exits 4 (open failed)")
+        info = runtime_probe(helper, pack, app_dir, env, runtime_root)
+        validate_runtime_probe(info, pack)
+        metrics = info["metrics"]
+        log(
+            "linux-x64: helper LOAD_FINISHED event verified; "
+            f"rejects clean; asset_requests={metrics.get('asset_requests')} "
+            f"asset_bytes={metrics.get('asset_bytes')} asset_copies={metrics.get('asset_copies')}; "
+            "no listening TCP socket in process tree"
+        )
+
+        # Content-Type regression: with X-Content-Type-Options: nosniff, CSS and JS
+        # must actually be applied. JS checks computed style and navigates to a
+        # local pack entry only when the stylesheet and script both took effect.
+        style_root = runtime_root / "style-probe"
+        style_root.mkdir()
+        style_project = style_root / "style-demo"
+        run_cmd([pack_tool, "create", "style-demo", "--name", "Style Probe"], style_root, timeout=30)
+        (style_project / "web" / "index.html").write_text(
+            '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            '<link rel="stylesheet" href="app.css"></head>'
+            '<body><div id="style-probe">x</div><script src="app.js"></script></body></html>\n',
+            encoding="utf-8")
+        (style_project / "web" / "app.css").write_text(
+            "#style-probe { color: rgb(1, 2, 3); text-transform: uppercase; }\n",
+            encoding="utf-8")
+        (style_project / "web" / "app.js").write_text(
+            '"use strict";\n'
+            'const probe = document.getElementById("style-probe");\n'
+            'const style = probe ? window.getComputedStyle(probe) : null;\n'
+            'const cssApplied = style !== null && style.color === "rgb(1, 2, 3)" && '
+            'style.textTransform === "uppercase";\n'
+            'window.location.replace(cssApplied ? "ok.html" : "fail.html");\n',
+            encoding="utf-8")
+        (style_project / "web" / "ok.html").write_text(
+            '<!DOCTYPE html><html lang="en"><body><h1 id="ok">ok</h1></body></html>\n',
+            encoding="utf-8")
+        (style_project / "web" / "fail.html").write_text(
+            '<!DOCTYPE html><html lang="en"><body><h1 id="fail">fail</h1></body></html>\n',
+            encoding="utf-8")
+        style_pack = style_root / "style.nwap"
+        run_cmd([pack_tool, "pack", "style-demo", "-o", str(style_pack)], style_root, timeout=30)
+        style_info = runtime_probe(helper, style_pack, app_dir, env, runtime_root,
+                                   "index.html", "ok.html")
+        validate_runtime_probe(style_info, style_pack, expected_path="ok.html",
+                               expected_entries=5, min_asset_requests=4)
+        log("linux-x64: CSS/JS applied regression passed (computed style checked, navigated to ok.html)")
+
+
+def tool_version(args) -> str:
+    try:
+        proc = subprocess.run([str(a) for a in args], capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unavailable"
+    text = (proc.stdout or proc.stderr).decode(errors="replace").strip()
+    return text.splitlines()[0] if text else "unavailable"
+
+
+def bench_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
+                 wine: str | None, wine_env: dict[str, str] | None) -> dict:
+    log("== webframe benchmark ==")
+    bench_root = work / "bench"
+    bench_root.mkdir()
+    project, pack = make_demo(pack_tool, bench_root / "demo-work")
+    pack_bytes = pack.read_bytes()
+    hello_source = bench_root / "hello.nife"
+    hello_source.write_text("namespace BenchHello;\npublic i32 Main() { return 0; }\n", encoding="utf-8")
+    hello = bench_root / "hello"
+    run_cmd([nifec, "--target", "linux-x64", "-o", str(hello), str(hello_source)],
+            bench_root, timeout=60)
+    linux_stage = build_dir / "share" / "nife" / "native" / "linux-x64"
+    windows_stage = build_dir / "share" / "nife" / "native" / "windows-x64"
+    linux_helper = linux_stage / "libnifeweb.so"
+    windows_helper = windows_stage / "nifeweb.dll"
+    empty_native = bench_root / "empty-native"
+    empty_native.mkdir()
+    native_arg = linux_stage if linux_stage.is_dir() else empty_native
+    app_dir = bench_root / "app"
+    app = app_dir / "app"
+    compile_scaffold(nifec, "linux-x64", app, project, native_arg)
+
+    result = {
+        "schema": "nife-webframe-bench-v1",
+        "generated_by": "tests/webframe.py --bench",
+        "environment": {
+            "platform": platform.platform(),
+            "kernel": platform.release(),
+            "machine": platform.machine(),
+            "nifec": tool_version([nifec, "--version"]),
+            "nifeweb_pack": tool_version([pack_tool, "--version"]),
+            "webkit2gtk": tool_version(["pkg-config", "--modversion", "webkit2gtk-4.1"]),
+            "gtk3": tool_version(["pkg-config", "--modversion", "gtk+-3.0"]),
+            "wine": tool_version([wine, "--version"]) if wine else "unavailable",
+            "xvfb": str(find_display_tools()[0]) if find_display_tools()[0] else "unavailable",
+        },
+        "status": {"pack": "pass", "tauri_baseline": "not measured here"},
+        "sizes": {
+            "host_exe_bytes": app.stat().st_size if app.is_file() else None,
+            "hello_exe_bytes": hello.stat().st_size if hello.is_file() else None,
+            "helper_linux_bytes": linux_helper.stat().st_size if linux_helper.is_file() else None,
+            "stub_windows_bytes": windows_helper.stat().st_size if windows_helper.is_file() else None,
+            "pack_bytes": len(pack_bytes),
+            "pack_sha256": hashlib.sha256(pack_bytes).hexdigest(),
+        },
+        "startup": {
+            "status": "unverified",
+            "reason": "",
+            "runs": 0,
+            "median_ms": None,
+            "min_ms": None,
+            "max_ms": None,
+            "values_ms": [],
+        },
+        "helper_metrics": None,
+        "helper_metrics_status": "unverified",
+        "helper_metrics_reason": "",
+        "comparisons": {
+            "tauri": "not measured here",
+            "electron": "not measured here",
+            "rust": "not measured here",
+            "csharp": "not measured here",
+        },
+        "notes": [
+            "No Tauri/Rust/C# baseline was built or measured on this host; no comparison claim is made.",
+            "Startup measured as spawn-to-exit of scaffold --test under an isolated private Xvfb display.",
+        ],
+    }
+    try:
+        helper, xvfb, xauth = runtime_prerequisites(build_dir)
+        with PrivateXvfb(xvfb, xauth, bench_root / "x11") as env:
+            values = []
+            for _ in range(11):
+                started = time.perf_counter()
+                proc = run_cmd([str(app), str(pack), "--test"], app_dir, env=env,
+                               check_status=False, timeout=60)
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                if proc.returncode != 0:
+                    raise AssertionError(
+                        f"benchmark scaffold --test exited {proc.returncode}: {proc.stderr!r}"
+                    )
+                values.append(elapsed_ms)
+            result["startup"] = {
+                "status": "verified",
+                "reason": "",
+                "runs": len(values),
+                "median_ms": round(statistics.median(values), 3),
+                "min_ms": round(min(values), 3),
+                "max_ms": round(max(values), 3),
+                "values_ms": [round(value, 3) for value in values],
+            }
+            info = runtime_probe(helper, pack, app_dir, env, bench_root)
+            validate_runtime_probe(info, pack)
+            result["helper_metrics"] = info["metrics"]
+            result["helper_metrics_status"] = "verified"
+            result["helper_metrics_reason"] = ""
+            result["status"]["linux_runtime"] = "pass"
+    except SkipCheck as exc:
+        reason = str(exc)
+        result["startup"]["reason"] = reason
+        result["helper_metrics_reason"] = reason
+        result["status"]["linux_runtime"] = "unverified"
+        log(f"webframe: bench runtime unverified ({reason})")
+    result["status"]["windows_stub"] = (
+        "present" if windows_helper.is_file() else "unverified"
+    )
+    result["status"]["windows_runtime"] = "not implemented (phase 1 unsupported stub; no WebView2)"
+    return result
+
+
+def parse_modes(parser, args) -> list[str]:
+    if args.mode:
+        modes = []
+        for token in re.split(r"[,+]", args.mode):
+            token = token.strip().lower()
+            if not token:
+                continue
+            if token == "all":
+                modes.extend(["pack", "abi", "runtime"])
+            elif token in ("pack", "abi", "runtime", "bench"):
+                modes.append(token)
+            else:
+                parser.error(f"unknown mode: {token}")
+        if not modes:
+            parser.error("--mode must name pack, abi, runtime, all, or bench")
+    elif args.bench:
+        modes = ["bench"]
+    elif args.require_pack:
+        modes = ["pack", "abi"]
+    else:
+        modes = ["pack", "abi", "runtime"]
+    if args.bench and "bench" not in modes:
+        modes.append("bench")
+    deduped = []
+    for mode in modes:
+        if mode not in deduped:
+            deduped.append(mode)
+    return deduped
+
+
+def main() -> int:
+    global _LOG_TO_STDERR
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nifec", type=Path, default=Path("build") / "nifec")
+    parser.add_argument("--nifeweb-pack", type=Path)
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--mode", help="pack, abi, runtime, bench, all (comma-separated allowed)")
+    parser.add_argument("--require-pack", action="store_true",
+                        help="run deterministic pack+ABI checks when --mode is omitted")
+    parser.add_argument("--require-windows", action="store_true",
+                        help="fail instead of skipping Windows checks when prerequisites are missing")
+    parser.add_argument("--require-runtime", action="store_true",
+                        help="fail instead of exiting 77 when runtime prerequisites are missing")
+    parser.add_argument("--bench", action="store_true",
+                        help="emit benchmark metrics JSON to stdout")
+    args = parser.parse_args()
+    _LOG_TO_STDERR = args.bench
+    nifec = args.nifec.resolve()
+    if not nifec.is_file():
+        parser.error(f"nifec not found: {nifec}")
+    build_dir = (args.build_dir or nifec.parent).resolve()
+    pack_tool = find_pack_tool(args, build_dir)
+    modes = parse_modes(parser, args)
+    wine = shutil.which("wine")
+    bench_result = None
+    with tempfile.TemporaryDirectory(prefix="nife-webframe-") as directory:
+        work = Path(directory).resolve()
+        wine_env = make_wine_env(work) if wine else None
+        try:
+            for mode in modes:
+                if mode == "pack":
+                    pack_oracle(args, pack_tool, nifec, build_dir, work, wine, wine_env)
+                elif mode == "abi":
+                    abi_oracle(args, pack_tool, nifec, build_dir, work, wine, wine_env)
+                elif mode == "runtime":
+                    runtime_oracle(args, pack_tool, nifec, build_dir, work)
+                elif mode == "bench":
+                    bench_result = bench_oracle(args, pack_tool, nifec, build_dir, work, wine, wine_env)
+        except SkipCheck as exc:
+            log(f"webframe: SKIP: {exc}")
+            if args.require_runtime:
+                return 1
+            return 77
+        finally:
+            cleanup_wine(wine_env)
+    if bench_result is not None:
+        print(json.dumps(bench_result, indent=2, sort_keys=True))
+    else:
+        log("webframe: PASS (" + ", ".join(modes) + ")")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (AssertionError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"webframe: FAIL: {exc}", file=sys.stderr)
+        raise SystemExit(1)

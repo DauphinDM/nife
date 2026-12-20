@@ -1,7 +1,10 @@
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "binary/pe_emitter.h"
 
@@ -9,6 +12,21 @@ namespace {
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+bool containsText(const std::vector<std::uint8_t>& bytes, std::string_view text) {
+    if (text.empty() || bytes.size() < text.size()) return false;
+    for (std::size_t i = 0; i + text.size() <= bytes.size(); ++i) {
+        bool match = true;
+        for (std::size_t j = 0; j < text.size(); ++j) {
+            if (bytes[i + j] != static_cast<std::uint8_t>(text[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
 }
 
 void expectRejected(const nife::MachineModule& module) {
@@ -87,4 +105,18 @@ int main() {
         module.imports = {key};
         expectRejected(module);
     }
+
+    nife::MachineModule web;
+    web.text.resize(0x1001);
+    web.imports = {"ExitProcess", "nifeweb.dll!nifeweb_abi_version",
+                   "nifeweb.dll!nifeweb_host_create"};
+    web.iatFixups = {{0, "ExitProcess"},
+                     {4, "nifeweb.dll!nifeweb_abi_version"},
+                     {8, "nifeweb.dll!nifeweb_host_create"}};
+    const auto webframePe = nife::emit_pe(web);
+    check(webframePe == nife::emit_pe(web), "WebFrame PE nondeterministic");
+    check(containsText(webframePe, "nifeweb.dll") &&
+              containsText(webframePe, "nifeweb_abi_version") &&
+              containsText(webframePe, "nifeweb_host_create"),
+          "WebFrame PE import table missing nifeweb.dll symbols");
 }
