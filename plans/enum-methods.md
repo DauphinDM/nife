@@ -1,5 +1,7 @@
 # Enum Methods (GitHub Issue #5)
 
+Status: implemented and verified on `dev/enum-methods` (WP1 `c2d8d25`, WP2 `91dd11c`, WP3 audit no changes, WP4 `ddf5537`, WP5 `95d0226`, review fixes `5bd9eac`); full CTest passed 24/24 at `95d0226`, and post-fix focused 8 units plus `enum_method` 97/0 (`--require-windows`) pass; ready for merge into `development`.
+
 ## Goal
 
 Add instance methods to scalar enums, payload enums, and generic enum templates while preserving existing struct methods, enum layout/ABI, match guards, ownership, and generics behavior.
