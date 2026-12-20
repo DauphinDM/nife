@@ -1,0 +1,11 @@
+// expect-error: E0360
+namespace Bad;
+public struct P { public i32 X; }
+private i32 TakeValue(P p) => p.X;
+private i32 TakeRef(in P p) => p.X;
+public i32 Main() {
+    mut P p = P(1);
+    i32 a = TakeValue(in p);
+    i32 b = TakeRef(p);
+    return a + b;
+}

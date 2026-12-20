@@ -1,0 +1,161 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Point { public i32 X; public i32 Y; }
+public struct PairI32 { public i32 A; public i32 B; }
+public struct PairI64 { public i64 A; public i64 B; }
+public struct PairF64 { public f64 A; public f64 B; }
+public struct PairF64I64 { public f64 F; public i64 I; }
+public struct Stamp { public i32 Value; public u64 Ptr; public str Label; }
+public struct Payload { public i32 Value; public Point Pos; public str Label; public u64 Ptr; }
+
+private i32 ReadAt(in buffer data, i32 index) => Buffer.ReadByte(in data, index);
+
+private Stamp FillAndDrop(i32 value, str label) {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = value & 255;
+    i32 first = temp[0];
+    u64 ptr = Buffer.Pointer(in temp);
+    return Stamp(first, ptr, label);
+}
+
+private Stamp NestedDrop(i32 value) {
+    mut buffer outer = Buffer.New(96);
+    outer[0] = value & 255;
+    u64 outerPtr = Buffer.Pointer(in outer);
+    mut u64 innerPtr = 0;
+    {
+        mut buffer inner = Buffer.New(32);
+        inner[0] = (value + 1) & 255;
+        innerPtr = Buffer.Pointer(in inner);
+        if (Buffer.ReadByte(in inner, 0) != ((value + 1) & 255)) {
+            return Stamp(-1, 0, "bad");
+        }
+    }
+    mut buffer reused = Buffer.New(32);
+    if (Buffer.Pointer(in reused) != innerPtr || reused[0] != 0) {
+        return Stamp(-2, 0, "bad-inner");
+    }
+    reused[0] = 9;
+    if (outer[0] != (value & 255) || Buffer.ReadByte(in outer, 0) != (value & 255)) {
+        return Stamp(-3, 0, "bad-outer");
+    }
+    return Stamp(Buffer.ReadByte(in outer, 0), outerPtr, "nested");
+}
+
+private i32 UseBuffer(in buffer data, Point p) =>
+    Buffer.ReadByte(in data, p.X) + Buffer.ReadByte(in data, p.Y);
+
+private i32 MixBufferStruct(in buffer data, Point p, i32 offset) =>
+    Buffer.ReadByte(in data, p.X + offset) + p.Y;
+
+private i32 CalleeOwnsBuffer(Point p, i32 seed) {
+    mut buffer inside = Buffer.New(64);
+    inside[0] = seed & 255;
+    Point rotated = Point(p.Y, p.X);
+    return Buffer.ReadByte(in inside, 0) + rotated.X + p.X;
+}
+
+private Payload BuildPayload(in buffer data, i32 seed) {
+    mut buffer local = Buffer.New(64);
+    local[0] = Buffer.ReadByte(in data, 0);
+    u64 ptr = Buffer.Pointer(in local);
+    i32 seen = local[0];
+    return Payload(seed + seen, Point(seen, seed), "payload", ptr);
+}
+
+private Stamp EchoStamp(Stamp s) => s;
+
+private PairI32 DropPairI32(i32 value) {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = value & 255;
+    i32 seen = temp[0];
+    return PairI32(seen, value);
+}
+
+private PairI64 DropPairI64(i64 value) {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = 7;
+    i32 seen = temp[0];
+    return PairI64(value, value + (seen as i64));
+}
+
+private PairF64 DropPairF64(f64 value) {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = 3;
+    i32 seen = temp[0];
+    return PairF64(value, value + (seen as f64));
+}
+
+private PairF64I64 DropPairMixed(f64 f, i64 i) {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = 9;
+    i32 seen = temp[0];
+    return PairF64I64(f + (seen as f64), i + (seen as i64));
+}
+
+public i32 Main() {
+    Stamp stamp = FillAndDrop(77, "owned-label");
+    if (stamp.Value != 77 || Str.Length(stamp.Label) != 11 ||
+        Str.ByteAt(stamp.Label, 0) != 111) { return 1; }
+    mut buffer probe = Buffer.New(64);
+    if (Buffer.Pointer(in probe) != stamp.Ptr) { return 2; }
+    if (probe[0] != 0 || Buffer.Length(in probe) != 64) { return 3; }
+    probe[0] = 55;
+
+    Stamp nested = NestedDrop(123);
+    if (nested.Value != 123 || nested.Ptr == 0 || nested.Label != "nested") { return 4; }
+    mut buffer probe2 = Buffer.New(96);
+    if (Buffer.Pointer(in probe2) != nested.Ptr || probe2[0] != 0) { return 5; }
+    probe2[0] = 66;
+
+    mut buffer kept = Buffer.New(128);
+    kept[0] = 11;
+    kept[5] = 22;
+    kept[127] = 33;
+    u64 keptPtr = Buffer.Pointer(in kept);
+    i32 length = Buffer.Length(in kept);
+    if (length != 128 || kept[0] != 11 || kept[5] != 22 || kept[127] != 33) { return 6; }
+    if (UseBuffer(in kept, Point(0, 5)) != 33) { return 7; }
+    if (MixBufferStruct(in kept, Point(3, 2), 2) != 24) { return 8; }
+    if (CalleeOwnsBuffer(Point(4, 5), 200) != 209) { return 9; }
+    if (Buffer.Pointer(in kept) != keptPtr || Buffer.Length(in kept) != 128 ||
+        kept[0] != 11 || kept[5] != 22 || kept[127] != 33) { return 10; }
+
+    Payload payload = BuildPayload(in kept, 30);
+    if (payload.Value != 41 || payload.Pos.X != 11 || payload.Pos.Y != 30 ||
+        payload.Label != "payload" || Str.Length(payload.Label) != 7) { return 11; }
+    if (Buffer.Pointer(in kept) != keptPtr || kept[0] != 11 || kept[127] != 33) { return 12; }
+    mut buffer payloadProbe = Buffer.New(64);
+    if (Buffer.Pointer(in payloadProbe) != payload.Ptr || payloadProbe[0] != 0) { return 13; }
+    payloadProbe[0] = 88;
+
+    if (payload.Label[0] != 112 || payload.Label[5] != 97) { return 14; }
+    mut i32 round = 0;
+    while (round < 20) {
+        {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = round & 255;
+        }
+        Stamp loopStamp = Stamp(round, 0, "loop-label");
+        Stamp echo = EchoStamp(loopStamp);
+        if (echo.Value != round || echo.Label != "loop-label" ||
+            Str.Length(echo.Label) != 10 || echo.Label[1] != 111) { return 15; }
+        round += 1;
+    }
+
+    PairI32 droppedSmall = DropPairI32(44);
+    if (droppedSmall.A != 44 || droppedSmall.B != 44) { return 17; }
+    PairI64 droppedGpr = DropPairI64(100);
+    if (droppedGpr.A != 100 || droppedGpr.B != 107) { return 18; }
+    PairF64 droppedSse = DropPairF64(2.5);
+    if (droppedSse.A != 2.5 || droppedSse.B != 5.5) { return 19; }
+    PairF64I64 droppedMixed = DropPairMixed(1.5, 200);
+    if (droppedMixed.F != 10.5 || droppedMixed.I != 209) { return 20; }
+    if (Buffer.Pointer(in kept) != keptPtr || Buffer.Length(in kept) != 128 ||
+        Buffer.ReadByte(in kept, 0) != 11 || Buffer.ReadByte(in kept, 127) != 33 ||
+        probe[0] != 55 || probe2[0] != 66 || payloadProbe[0] != 88) { return 16; }
+
+    return 42;
+}

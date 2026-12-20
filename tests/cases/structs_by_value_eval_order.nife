@@ -1,0 +1,86 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Point { public i32 X; public i32 Y; }
+public struct PairPoints { public Point A; public Point B; public i32 Tag; }
+
+private i32 Tick(ref i32 counter, i32 delta) {
+    counter += delta;
+    return counter;
+}
+
+private i32 MutatePoint(ref Point p, i32 addX, i32 addY) {
+    p.X = p.X + addX;
+    p.Y = p.Y + addY;
+    return p.Y;
+}
+
+private Point MakePoint(ref i32 counter, i32 base) =>
+    Point(Tick(ref counter, base), Tick(ref counter, base + 1));
+
+private PairPoints MakeNested(ref i32 counter, i32 base) =>
+    PairPoints(MakePoint(ref counter, base), MakePoint(ref counter, base + 10),
+               Tick(ref counter, base + 100));
+
+private i32 MixedArgs(i32 first, Point p, i32 second, Point q, i32 last) {
+    if (first != 1) { return 10; }
+    if (p.X != 3 || p.Y != 6) { return 11; }
+    if (second != 106) { return 12; }
+    if (q.X != 1106 || q.Y != 3106) { return 13; }
+    if (last != 13106) { return 14; }
+    return 0;
+}
+
+private i32 TakeFrozen(Point frozen, i32 marker) =>
+    frozen.X * 1000 + frozen.Y * 100 + marker;
+
+private i32 TakePair(Point first, i32 mid, Point second) {
+    if (first.X != 1 || first.Y != 2) { return 1; }
+    if (mid != 9) { return 2; }
+    if (second.X != 8 || second.Y != 9) { return 3; }
+    return 0;
+}
+
+public i32 Main() {
+    mut i32 counter = 0;
+    Point constructed = Point(Tick(ref counter, 1), Tick(ref counter, 2));
+    if (counter != 3 || constructed.X != 1 || constructed.Y != 3) { return 1; }
+
+    counter = 0;
+    PairPoints nested = MakeNested(ref counter, 10);
+    if (counter != 172) { return 2; }
+    if (nested.A.X != 10 || nested.A.Y != 21 || nested.B.X != 41 || nested.B.Y != 62 ||
+        nested.Tag != 172) { return 3; }
+
+    counter = 0;
+    i32 mixed = MixedArgs(Tick(ref counter, 1), MakePoint(ref counter, 2),
+                          Tick(ref counter, 100),
+                          Point(Tick(ref counter, 1000), Tick(ref counter, 2000)),
+                          Tick(ref counter, 10000));
+    if (mixed != 0 || counter != 13106) { return 4; }
+
+    mut Point live = Point(7, 8);
+    i32 frozen = TakeFrozen(live, MutatePoint(ref live, 5, 9));
+    if (frozen != 7817 || live.X != 12 || live.Y != 17) { return 5; }
+
+    mut Point twice = Point(1, 2);
+    i32 pairResult = TakePair(twice, MutatePoint(ref twice, 7, 7), twice);
+    if (pairResult != 0 || twice.X != 8 || twice.Y != 9) { return 6; }
+
+    counter = 0;
+    mut Point assignTarget = Point(0, 0);
+    i32 assigned = TakeFrozen(assignTarget = Point(4, 5), Tick(ref counter, 1));
+    if (assigned != 4501 || counter != 1 || assignTarget.X != 4 || assignTarget.Y != 5) {
+        return 7;
+    }
+
+    counter = 0;
+    PairPoints built = PairPoints(MakePoint(ref counter, 5), MakePoint(ref counter, 50),
+                                  Tick(ref counter, 500));
+    if (counter != 612) { return 8; }
+    if (built.A.X != 5 || built.A.Y != 11 || built.B.X != 61 || built.B.Y != 112 ||
+        built.Tag != 612) { return 9; }
+
+    return 42;
+}

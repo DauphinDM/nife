@@ -1,0 +1,64 @@
+// expect-exit: 42
+namespace Tests;
+
+public struct Counter { public i32 Value; public i32 Depth; }
+public struct Pair { public i64 A; public i64 B; }
+public struct Rec { public i64 A; public i64 B; public i64 C; }
+
+private Counter CountDown(Counter c, i32 steps) {
+    if (steps == 0) { return c; }
+    return CountDown(Counter(c.Value + 1, c.Depth + 1), steps - 1);
+}
+
+private Counter NestedCount(Counter c, i32 steps) {
+    if (steps == 0) { return c; }
+    Counter inner = CountDown(Counter(c.Value, c.Depth), 2);
+    return NestedCount(Counter(inner.Value + 2, c.Depth + 1), steps - 1);
+}
+
+private Pair PairEven(Pair p, i32 n) {
+    if (n == 0) { return p; }
+    return PairOdd(Pair(p.A + 1, p.B), n - 1);
+}
+
+private Pair PairOdd(Pair p, i32 n) {
+    if (n == 0) { return p; }
+    return PairEven(Pair(p.A, p.B + 1), n - 1);
+}
+
+private Rec BounceRec(Rec r, i32 depth) {
+    if (depth == 0) { return r; }
+    Rec next = Rec(r.A + 1, r.B - 2, r.C + 3);
+    return BounceRec(next, depth - 1);
+}
+
+private Rec EvenRec(Rec r, i32 n) {
+    if (n == 0) { return r; }
+    return OddRec(Rec(r.A + 1, r.B, r.C), n - 1);
+}
+
+private Rec OddRec(Rec r, i32 n) {
+    if (n == 0) { return r; }
+    return EvenRec(Rec(r.A, r.B + 2, r.C + 3), n - 1);
+}
+
+public i32 Main() {
+    Counter start = Counter(10, 100);
+    Counter counted = CountDown(start, 24);
+    if (counted.Value != 34 || counted.Depth != 124) { return 1; }
+    if (start.Value != 10 || start.Depth != 100) { return 2; }
+
+    Counter nested = NestedCount(Counter(5, 0), 18);
+    if (nested.Value != 77 || nested.Depth != 18) { return 3; }
+
+    Pair paired = PairEven(Pair(1000, 2000), 20);
+    if (paired.A != 1010 || paired.B != 2010) { return 4; }
+
+    Rec bounced = BounceRec(Rec(100, 200, 300), 20);
+    if (bounced.A != 120 || bounced.B != 160 || bounced.C != 360) { return 5; }
+
+    Rec mutual = EvenRec(Rec(1000, 2000, 3000), 21);
+    if (mutual.A != 1011 || mutual.B != 2020 || mutual.C != 3030) { return 6; }
+
+    return 42;
+}

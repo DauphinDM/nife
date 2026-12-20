@@ -1,0 +1,110 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct Point { public i32 X; public i32 Y; }
+public struct Rect { public Point Min; public Point Max; public i64 Tag; }
+public struct Card { public i32 Id; public str Label; public Point Pos; }
+public struct TextPair { public str A; public str B; }
+
+private Point MakePoint(i32 x, i32 y) => Point(x, y);
+private Point SwapPoint(Point p) => Point(p.Y, p.X);
+private Point BlockPoint(Point p) {
+    Point result = Point(p.Y + 1, p.X + 2);
+    return result;
+}
+private Point MaybeSwap(Point p, bool flip) {
+    if (flip) { return Point(p.Y, p.X); }
+    return p;
+}
+private i32 SumPoint(Point p) => p.X + p.Y;
+private Point AddPoints(Point a, Point b) => Point(a.X + b.X, a.Y + b.Y);
+private Point PairSumPoint(Point a, Point b) => Point(a.X + b.X, a.Y + b.Y);
+
+private Rect MakeRect(i32 x, i32 y) => Rect(Point(x, y), Point(x + 10, y + 20), 77);
+private Point MinOf(Rect r) => r.Min;
+private i64 SumRect(Rect r) => (r.Min.X as i64) + (r.Min.Y as i64) + (r.Max.X as i64) +
+                               (r.Max.Y as i64) + r.Tag;
+
+private Card EchoCard(Card c) => c;
+private i32 CardLabelLength(Card c) => Str.Length(c.Label);
+private TextPair MakeText(str a, str b) => TextPair(a, b);
+private TextPair SwapText(TextPair t) => TextPair(t.B, t.A);
+
+public i32 Main() {
+    Point source = Point(3, 4);
+    Point madePoint = MakePoint(3, 4);
+    if (madePoint.X != 3 || madePoint.Y != 4) { return 1; }
+    if (SumPoint(source) != 7) { return 2; }
+    Point swapped = SwapPoint(source);
+    if (swapped.X != 4 || swapped.Y != 3 || source.X != 3 || source.Y != 4) { return 3; }
+    Point block = BlockPoint(source);
+    if (block.X != 5 || block.Y != 5 || source.X != 3 || source.Y != 4) { return 4; }
+    Point flipped = MaybeSwap(source, true);
+    Point plain = MaybeSwap(source, false);
+    if (flipped.X != 4 || flipped.Y != 3 || plain.X != 3 || plain.Y != 4) { return 5; }
+
+    mut Point copy = source;
+    copy.X = 9;
+    copy.Y = 10;
+    if (copy.X != 9 || copy.Y != 10 || source.X != 3 || source.Y != 4) { return 6; }
+    Point summedSame = PairSumPoint(source, source);
+    if (summedSame.X != 6 || summedSame.Y != 8) { return 7; }
+    Point added = AddPoints(source, copy);
+    if (added.X != 12 || added.Y != 14 || source.X != 3 || source.Y != 4) { return 8; }
+
+    mut Point target = Point(0, 0);
+    Point assigned = target = Point(5, 6);
+    if (assigned.X != 5 || assigned.Y != 6 || target.X != 5 || target.Y != 6) { return 9; }
+    target = target;
+    if (target.X != 5 || target.Y != 6) { return 10; }
+
+    Rect rect = MakeRect(1, 2);
+    if (rect.Min.X != 1 || rect.Min.Y != 2 || rect.Max.X != 11 || rect.Max.Y != 22 ||
+        rect.Tag != 77) { return 11; }
+    if (SumRect(rect) != 113) { return 12; }
+    Point minCopy = MinOf(rect);
+    if (minCopy.X != 1 || minCopy.Y != 2) { return 13; }
+    if (SumPoint(rect.Min) != 3) { return 26; }
+    mut Rect mutableRect = rect;
+    mutableRect.Min.X = 42;
+    mutableRect.Max = Point(7, 8);
+    mutableRect = Rect(Point(9, 10), Point(11, 12), 5);
+    if (mutableRect.Min.X != 9 || mutableRect.Min.Y != 10 ||
+        mutableRect.Max.X != 11 || mutableRect.Max.Y != 12 || mutableRect.Tag != 5) { return 14; }
+    if (rect.Min.X != 1 || rect.Max.X != 11 || rect.Tag != 77) { return 15; }
+    mutableRect = mutableRect;
+    if (mutableRect.Min.X != 9 || mutableRect.Tag != 5) { return 16; }
+
+    Card card = Card(7, "alpha", Point(4, 5));
+    if (card.Id != 7 || card.Label != "alpha" || Str.Length(card.Label) != 5 ||
+        Str.ByteAt(card.Label, 0) != 97 || Str.ByteAt(card.Label, 4) != 97 ||
+        card.Pos.X != 4 || card.Pos.Y != 5) { return 17; }
+    if (CardLabelLength(card) != 5) { return 18; }
+    Card cardCopy = EchoCard(card);
+    if (cardCopy.Label != "alpha" || cardCopy.Pos.Y != 5 || cardCopy.Id != 7) { return 19; }
+    mut Card changing = Card(8, "first", Point(6, 7));
+    Card frozen = changing;
+    changing.Label = "second";
+    changing.Pos.X = 60;
+    if (frozen.Label != "first" || frozen.Pos.X != 6 || changing.Label != "second" ||
+        changing.Pos.X != 60) { return 20; }
+    str alias = frozen.Label;
+    if (alias != "first" || Str.Length(alias) != 5 || Str.ByteAt(alias, 2) != 114) { return 21; }
+    Card returned = EchoCard(changing);
+    changing.Label = "third";
+    if (returned.Label != "second" || changing.Label != "third" || returned.Id != 8) { return 22; }
+
+    mut str mutableLabel = "shared";
+    TextPair pair = TextPair(mutableLabel, mutableLabel);
+    TextPair pairCopy = pair;
+    mutableLabel = "changed";
+    if (pair.A != "shared" || pair.B != "shared" || pairCopy.A != "shared" ||
+        pairCopy.B != "shared" || mutableLabel != "changed") { return 23; }
+    TextPair made = MakeText("left", "right");
+    TextPair swappedText = SwapText(made);
+    if (swappedText.A != "right" || swappedText.B != "left" || made.A != "left") { return 24; }
+    if (Str.Length(made.A) != 4 || made.B[0] != 114) { return 25; }
+
+    return 42;
+}

@@ -1,5 +1,0 @@
-// expect-error: E0345
-namespace Bad;
-public struct P { public i32 X; }
-private i32 Read(P p) => p.X;
-public i32 Main() { return Read(P(1)); }

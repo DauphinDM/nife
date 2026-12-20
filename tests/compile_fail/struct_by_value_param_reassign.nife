@@ -1,5 +1,8 @@
-// expect-error: E0346
+// expect-error: E0320
 namespace Bad;
 public struct P { public i32 X; }
-private P Make() { return P(1); }
+private P Replace(P p) {
+    p = P(2);
+    return p;
+}
 public i32 Main() { return 0; }

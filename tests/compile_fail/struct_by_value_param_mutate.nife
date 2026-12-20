@@ -1,0 +1,7 @@
+// expect-error: E0320
+namespace Bad;
+public struct P { public i32 X; }
+private void Change(P p) {
+    p.X = 2;
+}
+public i32 Main() { return 0; }

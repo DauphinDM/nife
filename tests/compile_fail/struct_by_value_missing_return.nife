@@ -1,0 +1,7 @@
+// expect-error: E0340
+namespace Bad;
+public struct P { public i32 X; }
+private P Maybe(bool flag) {
+    if (flag) { return P(1); }
+}
+public i32 Main() { return 0; }

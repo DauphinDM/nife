@@ -1,0 +1,6 @@
+// expect-error: E0362
+namespace Bad;
+public struct P { public i32 X; }
+private void Bump(ref P p) { p.X = p.X + 1; }
+private void Forward(P p) { Bump(ref p); }
+public i32 Main() { return 0; }

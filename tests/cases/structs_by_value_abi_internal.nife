@@ -1,0 +1,630 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct B1 { public bool A; }
+public struct B2 { public bool A; public bool B; }
+public struct B3 { public bool A; public bool B; public bool C; }
+public struct B4 { public bool A; public bool B; public bool C; public bool D; }
+public struct B5 { public bool A; public bool B; public bool C; public bool D; public bool E; }
+public struct B6 { public bool A; public bool B; public bool C; public bool D; public bool E; public bool F; }
+public struct B7 {
+    public bool A; public bool B; public bool C; public bool D;
+    public bool E; public bool F; public bool G;
+}
+public struct B8 {
+    public bool A; public bool B; public bool C; public bool D;
+    public bool E; public bool F; public bool G; public bool H;
+}
+
+public struct I32Box { public i32 V; }
+public struct U32Box { public u32 V; }
+public struct F32Box { public f32 V; }
+public struct I64Box { public i64 V; }
+public struct U64Box { public u64 V; }
+public struct F64Box { public f64 V; }
+public struct StrBox { public str V; }
+public struct PairI32 { public i32 A; public i32 B; }
+public struct PairF32 { public f32 A; public f32 B; }
+public struct PairF32I32 { public f32 F; public i32 I; }
+public struct PairI32F32 { public i32 I; public f32 F; }
+public struct Pad8 { public bool B; public i32 I; }
+public struct Pad8Float { public f32 F; public bool B; }
+public struct Pad12 { public bool B; public i32 I; public bool C; }
+
+public struct PairI64 { public i64 A; public i64 B; }
+public struct PairF64 { public f64 A; public f64 B; }
+public struct QuadF32 { public f32 A; public f32 B; public f32 C; public f32 D; }
+public struct PairF64I64 { public f64 F; public i64 I; }
+public struct PairI64F64 { public i64 I; public f64 F; }
+public struct BoolF64 { public bool B; public f64 F; }
+public struct F64Bool { public f64 F; public bool B; }
+public struct NestedF32Pair { public PairF32 Lo; public PairF32 Hi; }
+public struct NestedI32Pair { public PairI32 Lo; public PairI32 Hi; }
+public struct StrMix { public str Text; public i32 N; }
+
+public struct Bool17 { public B8 Low; public B8 Mid; public bool High; }
+public struct Mem24 { public PairI64 P; public i64 T; }
+public struct PadMem24 { public bool B; public i64 X; public bool C; }
+public struct Mem32 { public PairI64 A; public PairI64 B; }
+
+public struct Leaf { public i32 A; public i32 B; }
+public struct Sprig { public Leaf X; public Leaf Y; }
+public struct Branch { public Sprig L; public Sprig R; public i64 Tag; }
+public struct Deep { public Branch B; public bool Flag; public Sprig S; }
+
+public struct I64Triple { public i64 A; public i64 B; public i64 C; }
+
+public struct Block64 {
+    public i64 A0; public i64 A1; public i64 A2; public i64 A3;
+    public i64 A4; public i64 A5; public i64 A6; public i64 A7;
+}
+public struct Block512 {
+    public Block64 B0; public Block64 B1; public Block64 B2; public Block64 B3;
+    public Block64 B4; public Block64 B5; public Block64 B6; public Block64 B7;
+}
+public struct BigBlock {
+    public Block512 P0; public Block512 P1; public Block512 P2;
+    public Block512 P3; public Block512 P4; public Block512 P5;
+    public Block512 P6; public Block512 P7; public Block512 P8;
+}
+
+private B1 EchoB1(B1 v) => v;
+private B2 EchoB2(B2 v) => v;
+private B3 EchoB3(B3 v) => v;
+private B4 EchoB4(B4 v) => v;
+private B5 EchoB5(B5 v) => v;
+private B6 EchoB6(B6 v) => v;
+private B7 EchoB7(B7 v) => v;
+private B8 EchoB8(B8 v) => v;
+
+private I32Box EchoI32(I32Box v) => v;
+private U32Box EchoU32(U32Box v) => v;
+private F32Box EchoF32(F32Box v) => v;
+private I64Box EchoI64(I64Box v) => v;
+private U64Box EchoU64(U64Box v) => v;
+private F64Box EchoF64(F64Box v) => v;
+private StrBox EchoStr(StrBox v) => v;
+private PairI32 EchoPairI32(PairI32 v) => v;
+private PairF32 EchoPairF32(PairF32 v) => v;
+private PairF32I32 EchoPairF32I32(PairF32I32 v) => v;
+private PairI32F32 EchoPairI32F32(PairI32F32 v) => v;
+private Pad8 EchoPad8(Pad8 v) => v;
+private Pad8Float EchoPad8Float(Pad8Float v) => v;
+private Pad12 EchoPad12(Pad12 v) => v;
+
+private PairI64 EchoPairI64(PairI64 v) => v;
+private PairF64 EchoPairF64(PairF64 v) => v;
+private QuadF32 EchoQuadF32(QuadF32 v) => v;
+private PairF64I64 EchoPairF64I64(PairF64I64 v) => v;
+private PairI64F64 EchoPairI64F64(PairI64F64 v) => v;
+private BoolF64 EchoBoolF64(BoolF64 v) => v;
+private F64Bool EchoF64Bool(F64Bool v) => v;
+private NestedF32Pair EchoNestedF32Pair(NestedF32Pair v) => v;
+private NestedI32Pair EchoNestedI32Pair(NestedI32Pair v) => v;
+private StrMix EchoStrMix(StrMix v) => v;
+
+private Bool17 EchoBool17(Bool17 v) => v;
+private Mem24 EchoMem24(Mem24 v) => v;
+private PadMem24 EchoPadMem24(PadMem24 v) => v;
+private Mem32 EchoMem32(Mem32 v) => v;
+
+private Leaf MakeLeaf(i32 a) => Leaf(a, a + 1);
+private Sprig MakeSprig(i32 a) => Sprig(MakeLeaf(a), MakeLeaf(a + 2));
+private Branch MakeBranch(i32 a, i64 tag) => Branch(MakeSprig(a), MakeSprig(a + 10), tag);
+private Deep MakeDeep(i32 a) => Deep(MakeBranch(a, 9000000000), true, MakeSprig(a + 20));
+private Deep EchoDeep(Deep v) => v;
+private i32 SumLeaf(Leaf l) => l.A + l.B;
+private PairI64 PairOf(Mem24 m) => m.P;
+
+private i64 SumTriple(in I64Triple v) => v.A + v.B + v.C;
+private i32 PairSumValue(PairI32 q) => q.A + q.B;
+private i32 CopyFromIn(in PairI32 p, PairI32 q) => p.A + p.B + q.A + q.B;
+private i32 ForwardIn(in PairI32 p) => PairSumValue(p);
+private i32 ForwardRef(ref PairI32 p) => PairSumValue(p);
+private PairI32 CopyInReturn(in PairI32 p) => p;
+private i32 OddStack(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, Bool17 odd, i32 tail) {
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5 || f != 6) { return 1; }
+    if (!odd.Low.A || odd.Low.B || odd.Low.C || !odd.Low.D ||
+        !odd.Low.E || odd.Low.F || !odd.Low.G || odd.Low.H) { return 2; }
+    if (odd.Mid.A || !odd.Mid.B || !odd.Mid.C || odd.Mid.D ||
+        !odd.Mid.E || !odd.Mid.F || odd.Mid.G || !odd.Mid.H) { return 3; }
+    if (!odd.High) { return 4; }
+    if (tail != 0x7ABCDEF) { return 5; }
+    return 0;
+}
+private i32 Pad12Stack(i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, Pad12 p, i32 tail) {
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5 || f != 6) { return 1; }
+    if (!p.B || p.I != 0x11223344 || p.C) { return 2; }
+    if (tail != 55) { return 3; }
+    return 0;
+}
+private void RotateTriple(ref I64Triple v) {
+    i64 t = v.A;
+    v.A = v.B;
+    v.B = v.C;
+    v.C = t;
+}
+private void ReplaceTriple(ref I64Triple v, in I64Triple src) { v = src; }
+private i64 ReadPair(in PairI64 p) => p.A + p.B;
+private i64 ModeMix(I64Triple byVal, ref i64 counter, in I64Triple ro) {
+    counter += byVal.A + byVal.B + byVal.C;
+    return byVal.A + ro.C + counter;
+}
+
+private Mem24 SretShiftResult(i32 tag, PairI64 p, f64 f, i32 tail) {
+    return Mem24(PairI64(p.A + (tag as i64), p.B + (tail as i64)), f as i64);
+}
+private Mem24 SretManyResult(i32 a, i32 b, i32 c, i32 d, i32 e, PairI64 p, f64 f, i32 tail) {
+    i32 total = a + b + c + d + e;
+    i64 adjusted = p.B + (tail as i64) + (f as i64);
+    return Mem24(PairI64(p.A + (total as i64), adjusted), (total + tail) as i64);
+}
+private i32 SretManyCheck(i32 a, i32 b, i32 c, i32 d, i32 e, PairI64 p, f64 f, i32 tail) {
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5) { return 1; }
+    if (p.A != 0x1112131415161718 || p.B != -2222) { return 2; }
+    if (f != 6.25 || tail != 777) { return 3; }
+    return 0;
+}
+
+private i32 GprRollback(i32 a, i32 b, i32 c, i32 d, i32 e, PairI64 p, i32 tail) {
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5) { return 1; }
+    if (p.A != 0x0102030405060708 || p.B != -2) { return 2; }
+    if (tail != 0x7ABCDEF) { return 3; }
+    return 0;
+}
+
+private i32 XmmRollback(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, PairF64 p,
+                        f64 tail) {
+    if (a != 1.5 || b != 2.5 || c != 3.5 || d != 4.5) { return 1; }
+    if (e != 5.5 || f != 6.5 || g != 7.5) { return 2; }
+    if (p.A != 16.25 || p.B != -32.5) { return 3; }
+    if (tail != 64.75) { return 4; }
+    return 0;
+}
+
+private i32 GprFailMixed(i32 a0, i32 a1, i32 a2, i32 a3, i32 a4, i32 a5,
+                         PairI64F64 m, f64 tail) {
+    if (a0 != 1 || a1 != 2 || a2 != 3 || a3 != 4 || a4 != 5 || a5 != 6) { return 1; }
+    if (m.I != 0x1122334455667788 || m.F != -7.25) { return 2; }
+    if (tail != 9.5) { return 3; }
+    return 0;
+}
+
+private i32 XmmFailMixed(f64 x0, f64 x1, f64 x2, f64 x3, f64 x4, f64 x5, f64 x6, f64 x7,
+                         PairI64F64 m, i32 tail) {
+    if (x0 != 1.5 || x1 != 2.5 || x2 != 3.5 || x3 != 4.5) { return 1; }
+    if (x4 != 5.5 || x5 != 6.5 || x6 != 7.5 || x7 != 8.5) { return 2; }
+    if (m.I != 0x1020304050607080 || m.F != 9.75) { return 3; }
+    if (tail != 12345) { return 4; }
+    return 0;
+}
+
+private i32 DirectStack(i32 a, i32 b, i32 c, i32 d, i32 e, B1 one, F32Box half,
+                       PairI32 pair, B2 flags, i32 tail) {
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5) { return 1; }
+    if (!one.A) { return 2; }
+    if (half.V != -1.5) { return 3; }
+    if (pair.A != 0x11223344 || pair.B != -123456789) { return 4; }
+    if (!flags.A || flags.B) { return 5; }
+    if (tail != 0x7ABCDEF) { return 6; }
+    return 0;
+}
+
+private i32 SumPairValue(PairI64 p) =>
+    (p.A == 0x0102030405060708 && p.B == -9) ? 0 : 1;
+
+private i32 MixPairValues(PairI64 a, Pad12 b, i32 tail) {
+    if (a.A != 0x0102030405060708 || a.B != -9) { return 1; }
+    if (!b.B || b.I != 0x11223344 || b.C) { return 2; }
+    if (tail != 55) { return 3; }
+    return 0;
+}
+
+private Mem24 SretWithDirect(i32 tag, F32Box small, B3 flags, i32 tail) {
+    mut i64 second = small.V as i64;
+    if (flags.A) { second += 100; }
+    if (flags.B) { second += 10; }
+    if (flags.C) { second += 1; }
+    return Mem24(PairI64((tag as i64) * 1000 + (tail as i64), second),
+                 (tag as i64) + (tail as i64));
+}
+
+private Block64 Make64(i64 base) =>
+    Block64(base, base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7);
+
+private Block512 Make512(i64 base) =>
+    Block512(Make64(base), Make64(base + 8), Make64(base + 16), Make64(base + 24),
+             Make64(base + 32), Make64(base + 40), Make64(base + 48), Make64(base + 56));
+
+private BigBlock MakeBigBlock(i64 base) =>
+    BigBlock(Make512(base), Make512(base + 64), Make512(base + 128),
+             Make512(base + 192), Make512(base + 256), Make512(base + 320),
+             Make512(base + 384), Make512(base + 448), Make512(base + 512));
+
+private BigBlock BigShift(i32 tag, BigBlock b, f64 f, i32 tail) {
+    mut BigBlock out = b;
+    out.P0.B0.A0 = (tag as i64) * 1000 + (f as i64);
+    out.P4.B4.A4 = tail as i64;
+    out.P8.B7.A7 = out.P8.B7.A7 + 1;
+    if (tag != 1234 || tail != -77 || f != 2.5) {
+        out.P0.B0.A1 = -999;
+    }
+    return out;
+}
+
+private i32 CheckBoolSizes() {
+    B1 r1 = EchoB1(B1(true));
+    if (!r1.A) { return 1; }
+    B1 r1f = EchoB1(B1(false));
+    if (r1f.A) { return 2; }
+
+    B2 r2 = EchoB2(B2(true, false));
+    if (!r2.A || r2.B) { return 3; }
+    B2 r2b = EchoB2(B2(false, true));
+    if (r2b.A || !r2b.B) { return 4; }
+
+    mut B3 source3 = B3(true, false, true);
+    B3 r3 = EchoB3(source3);
+    source3.A = false;
+    source3.B = true;
+    source3.C = false;
+    if (!r3.A || r3.B || !r3.C) { return 5; }
+    if (source3.A || !source3.B || source3.C) { return 6; }
+    B3 r3b = EchoB3(B3(false, true, false));
+    if (r3b.A || !r3b.B || r3b.C) { return 7; }
+
+    B4 r4 = EchoB4(B4(true, true, false, true));
+    if (!r4.A || !r4.B || r4.C || !r4.D) { return 8; }
+    B4 r4b = EchoB4(B4(false, true, true, false));
+    if (r4b.A || !r4b.B || !r4b.C || r4b.D) { return 9; }
+
+    mut B5 source5 = B5(true, false, true, true, false);
+    B5 r5 = EchoB5(source5);
+    source5.E = true;
+    if (!r5.A || r5.B || !r5.C || !r5.D || r5.E) { return 10; }
+    if (!source5.E) { return 11; }
+    B5 r5b = EchoB5(B5(false, true, false, true, true));
+    if (r5b.A || !r5b.B || r5b.C || !r5b.D || !r5b.E) { return 12; }
+
+    B6 r6 = EchoB6(B6(false, true, true, false, true, true));
+    if (r6.A || !r6.B || !r6.C || r6.D || !r6.E || !r6.F) { return 13; }
+    B6 r6b = EchoB6(B6(true, false, false, true, false, false));
+    if (!r6b.A || r6b.B || r6b.C || !r6b.D || r6b.E || r6b.F) { return 14; }
+
+    B7 r7 = EchoB7(B7(true, false, true, false, true, false, true));
+    if (!r7.A || r7.B || !r7.C || r7.D || !r7.E || r7.F || !r7.G) { return 15; }
+    B7 r7b = EchoB7(B7(false, true, false, true, false, true, false));
+    if (r7b.A || !r7b.B || r7b.C || !r7b.D || r7b.E || !r7b.F || r7b.G) { return 16; }
+
+    mut B8 source8 = B8(true, false, false, true, true, false, true, false);
+    B8 r8 = EchoB8(source8);
+    source8.A = false;
+    source8.H = true;
+    if (!r8.A || r8.B || r8.C || !r8.D || !r8.E || r8.F || !r8.G || r8.H) { return 17; }
+    if (source8.A || !source8.H) { return 18; }
+    B8 r8b = EchoB8(B8(false, true, true, false, false, true, false, true));
+    if (r8b.A || !r8b.B || !r8b.C || r8b.D || r8b.E || !r8b.F || r8b.G || !r8b.H) {
+        return 19;
+    }
+    return 0;
+}
+
+private i32 CheckSmallValues() {
+    I32Box i32Box = EchoI32(I32Box(-123456789));
+    if (i32Box.V != -123456789) { return 1; }
+    I32Box i32hex = EchoI32(I32Box(0x11223344));
+    if (i32hex.V != 0x11223344) { return 2; }
+
+    U32Box u32Box = EchoU32(U32Box(0x89ABCDEF));
+    if (u32Box.V != 0x89ABCDEF) { return 3; }
+    U32Box u32box2 = EchoU32(U32Box(0xFFFFFFFF));
+    if (u32box2.V != 0xFFFFFFFF) { return 4; }
+
+    F32Box f32Box = EchoF32(F32Box(-3.25));
+    if (f32Box.V != -3.25) { return 5; }
+    F32Box f32bits = EchoF32(F32Box(F32.FromBits(0x8F123456)));
+    if (F32.Bits(f32bits.V) != 0x8F123456) { return 6; }
+
+    I64Box i64Box = EchoI64(I64Box(0x1122334455667788));
+    if (i64Box.V != 0x1122334455667788) { return 7; }
+    I64Box i64neg = EchoI64(I64Box(-123456789012345));
+    if (i64neg.V != -123456789012345) { return 8; }
+
+    U64Box u64Box = EchoU64(U64Box(0xFEDCBA9876543210));
+    if (u64Box.V != 0xFEDCBA9876543210) { return 9; }
+
+    F64Box f64Box = EchoF64(F64Box(2.25));
+    if (f64Box.V != 2.25) { return 10; }
+    F64Box f64bits = EchoF64(F64Box(F64.FromBits(0x8877665544332211)));
+    if (F64.Bits(f64bits.V) != 0x8877665544332211) { return 11; }
+
+    mut StrBox strSource = StrBox("alpha");
+    StrBox strCopy = EchoStr(strSource);
+    strSource.V = "omega";
+    if (strCopy.V != "alpha" || Str.Length(strCopy.V) != 5 ||
+        Str.ByteAt(strCopy.V, 4) != 97) { return 12; }
+    if (strSource.V != "omega" || Str.Length(strSource.V) != 5) { return 13; }
+    StrBox strReturned = EchoStr(StrBox("hello"));
+    if (strReturned.V != "hello" || strReturned.V[1] != 101) { return 14; }
+    return 0;
+}
+
+private i32 CheckPairsAndPads() {
+    PairI32 pairI32 = EchoPairI32(PairI32(0x11223344, -123456789));
+    if (pairI32.A != 0x11223344 || pairI32.B != -123456789) { return 1; }
+    PairI32 pairI32b = EchoPairI32(PairI32(-1, 0x7F6E5D4C));
+    if (pairI32b.A != -1 || pairI32b.B != 0x7F6E5D4C) { return 2; }
+
+    PairF32 pairF32 = EchoPairF32(PairF32(1.5, -3.25));
+    if (pairF32.A != 1.5 || pairF32.B != -3.25) { return 3; }
+    PairF32 pairF32bits = EchoPairF32(PairF32(F32.FromBits(0x11223344),
+                                              F32.FromBits(0x88776655)));
+    if (F32.Bits(pairF32bits.A) != 0x11223344 || F32.Bits(pairF32bits.B) != 0x88776655) {
+        return 4;
+    }
+
+    PairF32I32 mixed = EchoPairF32I32(PairF32I32(F32.FromBits(0x3FC00000), -987654321));
+    if (F32.Bits(mixed.F) != 0x3FC00000 || mixed.I != -987654321) { return 5; }
+    PairF32I32 mixedBits = EchoPairF32I32(PairF32I32(F32.FromBits(0x89ABCDEF), 0x11223344));
+    if (F32.Bits(mixedBits.F) != 0x89ABCDEF || mixedBits.I != 0x11223344) { return 6; }
+
+    PairI32F32 reversed = EchoPairI32F32(PairI32F32(-123456789, F32.FromBits(0x7F123456)));
+    if (reversed.I != -123456789 || F32.Bits(reversed.F) != 0x7F123456) { return 7; }
+
+    Pad8 pad8 = EchoPad8(Pad8(true, 0x12345678));
+    if (!pad8.B || pad8.I != 0x12345678) { return 8; }
+    Pad8 pad8b = EchoPad8(Pad8(false, -7));
+    if (pad8b.B || pad8b.I != -7) { return 9; }
+
+    Pad8Float pad8f = EchoPad8Float(Pad8Float(3.5, true));
+    if (pad8f.F != 3.5 || !pad8f.B) { return 10; }
+    Pad8Float pad8fb = EchoPad8Float(Pad8Float(-1.25, false));
+    if (pad8fb.F != -1.25 || pad8fb.B) { return 11; }
+
+    Pad12 pad12 = EchoPad12(Pad12(true, 0x11223344, false));
+    if (!pad12.B || pad12.I != 0x11223344 || pad12.C) { return 12; }
+    mut Pad12 sourcePad = Pad12(false, -555555, true);
+    Pad12 padCopy = EchoPad12(sourcePad);
+    sourcePad.C = false;
+    sourcePad.I = 1;
+    if (padCopy.B || padCopy.I != -555555 || !padCopy.C) { return 13; }
+    if (sourcePad.C || sourcePad.I != 1) { return 14; }
+    return 0;
+}
+
+private i32 CheckSixteenByte() {
+    PairI64 pairI64 = EchoPairI64(PairI64(0x0102030405060708, -123456789012345));
+    if (pairI64.A != 0x0102030405060708 || pairI64.B != -123456789012345) { return 1; }
+    PairI64 pairI64b = EchoPairI64(PairI64(0x7F6E5D4C3B2A1908, 0x1122334455667788));
+    if (pairI64b.A != 0x7F6E5D4C3B2A1908 || pairI64b.B != 0x1122334455667788) { return 2; }
+    PairI64 nestedEcho = EchoPairI64(EchoPairI64(PairI64(0x1122334455667788, -42)));
+    if (nestedEcho.A != 0x1122334455667788 || nestedEcho.B != -42) { return 17; }
+
+    PairF64 pairF64 = EchoPairF64(PairF64(1.5, -2.25));
+    if (pairF64.A != 1.5 || pairF64.B != -2.25) { return 3; }
+    PairF64 pairF64bits = EchoPairF64(PairF64(F64.FromBits(0x1122334455667788),
+                                              F64.FromBits(0x8877665544332211)));
+    if (F64.Bits(pairF64bits.A) != 0x1122334455667788 ||
+        F64.Bits(pairF64bits.B) != 0x8877665544332211) { return 4; }
+
+    QuadF32 quad = EchoQuadF32(QuadF32(F32.FromBits(0x11223344), F32.FromBits(0x55667788),
+                                       F32.FromBits(0x99AABBCC), F32.FromBits(0xDDEEFF01)));
+    if (F32.Bits(quad.A) != 0x11223344 || F32.Bits(quad.B) != 0x55667788 ||
+        F32.Bits(quad.C) != 0x99AABBCC || F32.Bits(quad.D) != 0xDDEEFF01) { return 5; }
+    QuadF32 quad2 = EchoQuadF32(QuadF32(-1.5, 2.5, -3.5, 4.5));
+    if (quad2.A != -1.5 || quad2.B != 2.5 || quad2.C != -3.5 || quad2.D != 4.5) { return 6; }
+
+    PairF64I64 fThenI = EchoPairF64I64(
+        PairF64I64(F64.FromBits(0x1122334455667788), 0x7F6E5D4C3B2A1908));
+    if (F64.Bits(fThenI.F) != 0x1122334455667788 || fThenI.I != 0x7F6E5D4C3B2A1908) {
+        return 7;
+    }
+    PairI64F64 iThenF = EchoPairI64F64(
+        PairI64F64(-123456789012345, F64.FromBits(0x8877665544332211)));
+    if (iThenF.I != -123456789012345 || F64.Bits(iThenF.F) != 0x8877665544332211) {
+        return 8;
+    }
+
+    BoolF64 boolF64 = EchoBoolF64(BoolF64(true, F64.FromBits(0x1122334455667788)));
+    if (!boolF64.B || F64.Bits(boolF64.F) != 0x1122334455667788) { return 9; }
+    BoolF64 boolF64b = EchoBoolF64(BoolF64(false, 2.25));
+    if (boolF64b.B || boolF64b.F != 2.25) { return 10; }
+
+    F64Bool f64Bool = EchoF64Bool(F64Bool(F64.FromBits(0x8877665544332211), true));
+    if (F64.Bits(f64Bool.F) != 0x8877665544332211 || !f64Bool.B) { return 11; }
+    F64Bool f64Boolb = EchoF64Bool(F64Bool(-4.5, false));
+    if (f64Boolb.F != -4.5 || f64Boolb.B) { return 12; }
+
+    NestedF32Pair nestedF = EchoNestedF32Pair(
+        NestedF32Pair(PairF32(F32.FromBits(0x11223344), F32.FromBits(0x55667788)),
+                      PairF32(F32.FromBits(0x99AABBCC), F32.FromBits(0xDDEEFF01))));
+    if (F32.Bits(nestedF.Lo.A) != 0x11223344 || F32.Bits(nestedF.Lo.B) != 0x55667788 ||
+        F32.Bits(nestedF.Hi.A) != 0x99AABBCC || F32.Bits(nestedF.Hi.B) != 0xDDEEFF01) {
+        return 13;
+    }
+
+    NestedI32Pair nestedI = EchoNestedI32Pair(
+        NestedI32Pair(PairI32(0x11223344, -123456789), PairI32(0x7F6E5D4C, -987654321)));
+    if (nestedI.Lo.A != 0x11223344 || nestedI.Lo.B != -123456789 ||
+        nestedI.Hi.A != 0x7F6E5D4C || nestedI.Hi.B != -987654321) { return 14; }
+
+    mut StrMix strMix = StrMix("sixteen", 42);
+    StrMix strMixCopy = EchoStrMix(strMix);
+    strMix.Text = "changed";
+    if (strMixCopy.Text != "sixteen" || strMixCopy.N != 42) { return 15; }
+    if (strMix.Text != "changed" || strMix.N != 42) { return 16; }
+    return 0;
+}
+
+private i32 CheckMemoryAggregates() {
+    B8 low = B8(true, false, false, true, true, false, true, false);
+    B8 mid = B8(false, true, true, false, true, true, false, true);
+    mut Bool17 source17 = Bool17(low, mid, true);
+    Bool17 copy17 = EchoBool17(source17);
+    source17.Low.A = false;
+    source17.Mid.B = false;
+    source17.High = false;
+    if (!copy17.Low.A || copy17.Low.B || copy17.Low.C || !copy17.Low.D ||
+        !copy17.Low.E || copy17.Low.F || !copy17.Low.G || copy17.Low.H) { return 1; }
+    if (copy17.Mid.A || !copy17.Mid.B || !copy17.Mid.C || copy17.Mid.D ||
+        !copy17.Mid.E || !copy17.Mid.F || copy17.Mid.G || !copy17.Mid.H) { return 2; }
+    if (!copy17.High) { return 3; }
+    if (source17.Low.A || source17.Mid.B || source17.High) { return 4; }
+
+    Mem24 mem24 = EchoMem24(Mem24(PairI64(0x0102030405060708, -123456789012345),
+                                  0x1122334455667788));
+    if (mem24.P.A != 0x0102030405060708 || mem24.P.B != -123456789012345 ||
+        mem24.T != 0x1122334455667788) { return 5; }
+
+    mut PadMem24 padSource = PadMem24(true, 0x7F6E5D4C3B2A1908, false);
+    PadMem24 padCopy = EchoPadMem24(padSource);
+    padSource.X = -1;
+    padSource.B = false;
+    if (!padCopy.B || padCopy.X != 0x7F6E5D4C3B2A1908 || padCopy.C) { return 6; }
+    if (padSource.X != -1 || padSource.B) { return 7; }
+
+    Mem32 mem32 = EchoMem32(
+        Mem32(PairI64(0x1122334455667788, -123456789012345),
+              PairI64(0x7F6E5D4C3B2A1908, 0x0102030405060708)));
+    if (mem32.A.A != 0x1122334455667788 || mem32.A.B != -123456789012345 ||
+        mem32.B.A != 0x7F6E5D4C3B2A1908 || mem32.B.B != 0x0102030405060708) { return 8; }
+
+    if (OddStack(1, 2, 3, 4, 5, 6, copy17, 0x7ABCDEF) != 0) { return 9; }
+    if (Pad12Stack(1, 2, 3, 4, 5, 6, Pad12(true, 0x11223344, false), 55) != 0) {
+        return 10;
+    }
+    Mem24 directMem = EchoMem24(SretShiftResult(17, PairI64(0x0102030405060708, -9), 3.5, 42));
+    if (directMem.P.A != 0x0102030405060708 + 17 || directMem.P.B != 33 ||
+        directMem.T != 3) { return 11; }
+    PairI64 pairFromMem = PairOf(mem24);
+    if (pairFromMem.A != 0x0102030405060708 || pairFromMem.B != -123456789012345) {
+        return 12;
+    }
+    return 0;
+}
+
+private i32 CheckDeepNested() {
+    Deep deep = MakeDeep(100);
+    if (deep.B.L.X.A != 100 || deep.B.L.X.B != 101 ||
+        deep.B.L.Y.A != 102 || deep.B.L.Y.B != 103) { return 1; }
+    if (deep.B.R.X.A != 110 || deep.B.R.X.B != 111 ||
+        deep.B.R.Y.A != 112 || deep.B.R.Y.B != 113) { return 2; }
+    if (deep.B.Tag != 9000000000 || !deep.Flag) { return 3; }
+    if (deep.S.X.A != 120 || deep.S.X.B != 121 ||
+        deep.S.Y.A != 122 || deep.S.Y.B != 123) { return 4; }
+    Deep echoed = EchoDeep(deep);
+    if (echoed.B.Tag != 9000000000 || !echoed.Flag || echoed.S.Y.B != 123) { return 5; }
+    mut Deep mutableDeep = echoed;
+    mutableDeep.B.R.Y.B = 777;
+    mutableDeep.S.X.A = 888;
+    mutableDeep.Flag = false;
+    Deep frozen = EchoDeep(mutableDeep);
+    mutableDeep.B.R.Y.B = 999;
+    mutableDeep.S.X.A = 111;
+    if (frozen.B.R.Y.B != 777 || frozen.S.X.A != 888 || frozen.Flag) { return 6; }
+    if (mutableDeep.B.R.Y.B != 999 || mutableDeep.S.X.A != 111) { return 7; }
+    if (echoed.B.R.Y.B != 113 || echoed.S.X.A != 120) { return 8; }
+    Deep direct = EchoDeep(MakeDeep(100));
+    if (direct.B.Tag != 9000000000 || !direct.Flag || direct.S.Y.B != 123) { return 9; }
+    if (SumLeaf(deep.B.R.Y) != 225) { return 10; }
+    return 0;
+}
+
+private i32 CheckSretAndExhaustion() {
+    Mem24 shifted = SretShiftResult(17, PairI64(0x0102030405060708, -9), 3.5, 42);
+    if (shifted.P.A != 0x0102030405060708 + 17 || shifted.P.B != 33 ||
+        shifted.T != 3) { return 1; }
+
+    if (SretManyCheck(1, 2, 3, 4, 5, PairI64(0x1112131415161718, -2222), 6.25, 777) != 0) {
+        return 2;
+    }
+    Mem24 many = SretManyResult(1, 2, 3, 4, 5, PairI64(0x1112131415161718, -2222), 6.25, 777);
+    if (many.P.A != 0x1112131415161718 + 15 || many.P.B != -1439 || many.T != 792) {
+        return 3;
+    }
+
+    if (GprRollback(1, 2, 3, 4, 5, PairI64(0x0102030405060708, -2), 0x7ABCDEF) != 0) {
+        return 4;
+    }
+    if (XmmRollback(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, PairF64(16.25, -32.5), 64.75) != 0) {
+        return 5;
+    }
+    if (GprFailMixed(1, 2, 3, 4, 5, 6, PairI64F64(0x1122334455667788, -7.25), 9.5) != 0) {
+        return 6;
+    }
+    if (XmmFailMixed(1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5,
+                     PairI64F64(0x1020304050607080, 9.75), 12345) != 0) { return 7; }
+
+    if (DirectStack(1, 2, 3, 4, 5, B1(true), F32Box(-1.5),
+                    PairI32(0x11223344, -123456789), B2(true, false), 0x7ABCDEF) != 0) {
+        return 8;
+    }
+    if (SumPairValue(PairI64(0x0102030405060708, -9)) != 0) { return 9; }
+    if (MixPairValues(PairI64(0x0102030405060708, -9), Pad12(true, 0x11223344, false), 55) != 0) {
+        return 10;
+    }
+    Mem24 sretDirect = SretWithDirect(17, F32Box(2.75), B3(true, false, true), 42);
+    if (sretDirect.P.A != 17042 || sretDirect.P.B != 103 || sretDirect.T != 59) {
+        return 11;
+    }
+    return 0;
+}
+
+private i32 CheckModes() {
+    mut I64Triple v = I64Triple(1000000000, 2000000000, 3000000000);
+    if (SumTriple(in v) != 6000000000) { return 1; }
+    RotateTriple(ref v);
+    if (v.A != 2000000000 || v.B != 3000000000 || v.C != 1000000000) { return 2; }
+    I64Triple src = I64Triple(7, 8, 9);
+    ReplaceTriple(ref v, in src);
+    if (v.A != 7 || v.B != 8 || v.C != 9 || src.A != 7) { return 3; }
+    PairI64 pair = PairI64(0x0102030405060708, -9);
+    if (ReadPair(in pair) != 0x0102030405060708 - 9) { return 4; }
+    mut i64 counter = 10;
+    i64 mixed = ModeMix(I64Triple(1, 2, 3), ref counter, in v);
+    if (counter != 16 || mixed != 1 + 9 + 16) { return 5; }
+    mut I64Triple copy = v;
+    copy.B = 80;
+    if (v.B != 8) { return 6; }
+    mut PairI32 small = PairI32(0x11223344, -123456789);
+    i32 expectedSmall = 0x11223344 - 123456789;
+    if (CopyFromIn(in small, small) != expectedSmall * 2) { return 7; }
+    if (ForwardIn(in small) != expectedSmall) { return 8; }
+    if (ForwardRef(ref small) != expectedSmall) { return 9; }
+    PairI32 copyIn = CopyInReturn(in small);
+    if (copyIn.A != 0x11223344 || copyIn.B != -123456789) { return 10; }
+    if (small.A != 0x11223344 || small.B != -123456789) { return 11; }
+    return 0;
+}
+
+private i32 CheckLargeBlock() {
+    BigBlock original = MakeBigBlock(1000);
+    if (original.P0.B0.A0 != 1000) { return 1; }
+    if (original.P4.B4.A4 != 1292) { return 2; }
+    if (original.P8.B7.A7 != 1575) { return 3; }
+    BigBlock shifted = BigShift(1234, original, 2.5, -77);
+    if (shifted.P0.B0.A0 != 1234002) { return 4; }
+    if (shifted.P0.B0.A1 != 1001) { return 5; }
+    if (shifted.P4.B4.A4 != -77) { return 6; }
+    if (shifted.P3.B5.A6 != 1238) { return 7; }
+    if (shifted.P8.B7.A6 != 1574) { return 8; }
+    if (shifted.P8.B7.A7 != 1576) { return 9; }
+    if (original.P0.B0.A0 != 1000) { return 10; }
+    if (original.P4.B4.A4 != 1292) { return 11; }
+    if (original.P8.B7.A7 != 1575) { return 12; }
+    return 0;
+}
+
+public i32 Main() {
+    if (CheckBoolSizes() != 0) { return 100 + CheckBoolSizes(); }
+    if (CheckSmallValues() != 0) { return 200 + CheckSmallValues(); }
+    if (CheckPairsAndPads() != 0) { return 300 + CheckPairsAndPads(); }
+    if (CheckSixteenByte() != 0) { return 400 + CheckSixteenByte(); }
+    if (CheckMemoryAggregates() != 0) { return 500 + CheckMemoryAggregates(); }
+    if (CheckDeepNested() != 0) { return 600 + CheckDeepNested(); }
+    if (CheckSretAndExhaustion() != 0) { return 700 + CheckSretAndExhaustion(); }
+    if (CheckModes() != 0) { return 800 + CheckModes(); }
+    if (CheckLargeBlock() != 0) { return 900 + CheckLargeBlock(); }
+    return 42;
+}

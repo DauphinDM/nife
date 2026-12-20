@@ -1,0 +1,138 @@
+using std;
+
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Pos; public i32 Value; public str Label; }
+public struct Probe { public i32 Value; public u64 Ptr; public str Label; }
+
+private Point MakePoint(i32 x, i32 y) => Point(x, y);
+private Holder MakeHolder(i32 x, i32 y, str label) =>
+    Holder(MakePoint(x, y), x + y, label);
+private Holder EchoHolder(Holder h) => h;
+
+private i32 UseStructBuffer(in buffer data, Point p) =>
+    Buffer.ReadByte(in data, p.X) + p.Y;
+
+private Holder ReadHolder(in buffer data, i32 x) {
+    i32 byte = Buffer.ReadByte(in data, x);
+    return Holder(MakePoint(byte, x), byte * 2, "read");
+}
+
+private Probe LocalBufferReturn() {
+    mut buffer temp = Buffer.New(64);
+    temp[0] = 9;
+    u64 ptr = Buffer.Pointer(in temp);
+    i32 value = temp[0];
+    return Probe(value, ptr, "local");
+}
+
+private i32 BoundsInParam(Point p, in buffer data, i32 index) {
+    i32 value = Buffer.ReadByte(in data, index);
+    return p.X + p.Y + value;
+}
+
+private Holder BoundsReturn(in buffer data, i32 index) {
+    mut buffer local = Buffer.New(32);
+    local[0] = 7;
+    i32 byte = Buffer.ReadByte(in data, index);
+    return Holder(MakePoint(byte, local[0]), byte + local[0], "holder");
+}
+
+private i32 BoundsLoop() {
+    mut buffer four = Buffer.New(4);
+    mut i32 i = 0;
+    while (i < 4) {
+        i32 value = Buffer.ReadByte(in four, i);
+        Holder h = Holder(MakePoint(i, value), value, "loop");
+        Holder copy = EchoHolder(h);
+        if (copy.Value != 0 || copy.Label != "loop") { return 70; }
+        i += 1;
+    }
+    return Buffer.ReadByte(in four, i);
+}
+
+private i32 RunNormal() {
+    mut buffer kept = Buffer.New(128);
+    kept[0] = 11;
+    kept[5] = 22;
+    kept[127] = 33;
+    u64 keptPtr = Buffer.Pointer(in kept);
+    i32 keptLength = Buffer.Length(in kept);
+    if (keptLength != 128 || kept[0] != 11 || kept[5] != 22 || kept[127] != 33) { return 1; }
+    if (UseStructBuffer(in kept, Point(5, 33)) != 55) { return 2; }
+
+    mut Holder made = MakeHolder(4, 5, "made");
+    if (made.Pos.X != 4 || made.Pos.Y != 5 || made.Value != 9) { return 3; }
+    Holder madeCopy = EchoHolder(made);
+    made.Pos.X = 40;
+    made.Value = 99;
+    made.Label = "changed";
+    if (madeCopy.Pos.X != 4 || madeCopy.Value != 9 || madeCopy.Label != "made") { return 4; }
+    if (Str.Length(madeCopy.Label) != 4 || madeCopy.Label[0] != 109) { return 5; }
+
+    Holder read = ReadHolder(in kept, 5);
+    if (read.Pos.X != 22 || read.Pos.Y != 5 || read.Value != 44 ||
+        read.Label != "read") { return 6; }
+    if (Buffer.Pointer(in kept) != keptPtr || Buffer.Length(in kept) != 128 ||
+        kept[0] != 11 || kept[5] != 22 || kept[127] != 33) { return 7; }
+
+    Probe returned = LocalBufferReturn();
+    if (returned.Value != 9 || returned.Ptr == 0 || returned.Label != "local") { return 8; }
+    mut buffer probe = Buffer.New(64);
+    if (Buffer.Pointer(in probe) != returned.Ptr || probe[0] != 0) { return 9; }
+    probe[0] = 55;
+    if (returned.Label != "local" || Str.Length(returned.Label) != 5 ||
+        returned.Label[2] != 99) { return 10; }
+
+    mut u64 scopedPtr = 0;
+    {
+        mut buffer scoped = Buffer.New(48);
+        scopedPtr = Buffer.Pointer(in scoped);
+        scoped[0] = 5;
+        if (Buffer.ReadByte(in scoped, 0) != 5) { return 11; }
+    }
+    mut buffer reuse = Buffer.New(48);
+    if (Buffer.Pointer(in reuse) != scopedPtr || reuse[0] != 0) { return 12; }
+    reuse[0] = 66;
+
+    mut i32 round = 0;
+    while (round < 12) {
+        Holder h = MakeHolder(round, round + 1, "loop-label");
+        Holder copy = EchoHolder(h);
+        if (copy.Pos.X != round || copy.Pos.Y != round + 1 ||
+            copy.Value != round * 2 + 1 || copy.Label != "loop-label" ||
+            Str.Length(copy.Label) != 10) { return 13; }
+        {
+            mut buffer temp = Buffer.New(64);
+            temp[0] = round & 255;
+        }
+        round += 1;
+    }
+
+    if (Buffer.Pointer(in kept) != keptPtr || Buffer.Length(in kept) != 128 ||
+        Buffer.ReadByte(in kept, 0) != 11 || Buffer.ReadByte(in kept, 5) != 22 ||
+        Buffer.ReadByte(in kept, 127) != 33) { return 14; }
+    if (probe[0] != 55 || reuse[0] != 66 || returned.Label != "local") { return 15; }
+    return 0;
+}
+
+public i32 Main() {
+    str op = Args.Count() > 0 ? Args.Get(0) : "normal";
+    if (op == "bounds-param") {
+        mut buffer small = Buffer.New(4);
+        small[0] = 1;
+        mut i32 index = 9;
+        i32 value = BoundsInParam(Point(2, 3), in small, index);
+        return value == 999 ? 20 : 21;
+    }
+    if (op == "bounds-return") {
+        mut buffer small = Buffer.New(4);
+        small[0] = 1;
+        mut i32 index = 4;
+        Holder h = BoundsReturn(in small, index);
+        return h.Value == 999 ? 30 : 31;
+    }
+    if (op == "bounds-loop") {
+        return BoundsLoop();
+    }
+    return RunNormal();
+}

@@ -194,6 +194,7 @@ def suite(nifec, target, cwd, env, runner):
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife"],
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
+        "struct_values_app": [APPS / "struct_values_app.nife"],
         "bounds": [APPS / "bounds.nife"],
         "args_r15": [APPS / "args_r15.nife"],
         "landscape": [EXAMPLES / "landscape.nife", GRAPHICS],
@@ -220,6 +221,9 @@ def suite(nifec, target, cwd, env, runner):
     app("graphics", stderr=None if runner else b"")
     app("ownership")
     app("structs_multi")
+    app("struct_values_app")
+    for op in ("bounds-param", "bounds-return", "bounds-loop"):
+        app("struct_values_app", op, stderr=b"buffer index out of bounds\n", status=101)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)
     app("console", stdout=b"-2147483648\n-9223372036854775808\n4294967295\n18446744073709551615\n"
