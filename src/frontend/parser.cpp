@@ -50,6 +50,88 @@ bool isAssignOp(TokenKind k) {
            k == TokenKind::StarEq || k == TokenKind::SlashEq || k == TokenKind::PercentEq;
 }
 
+struct TypeLookaheadState {
+    const std::vector<Token>& tokens;
+    std::size_t pos;
+    bool pendingGt;
+
+    TokenKind kind() const {
+        if (pendingGt) return TokenKind::Gt;
+        if (pos >= tokens.size()) return TokenKind::End;
+        return tokens[pos].kind;
+    }
+
+    bool at(TokenKind expected) const { return kind() == expected; }
+
+    void advance() {
+        if (pendingGt) {
+            pendingGt = false;
+            ++pos;
+            return;
+        }
+        if (pos < tokens.size()) ++pos;
+    }
+
+    bool atClosingGt() const {
+        return at(TokenKind::Gt) || at(TokenKind::GtGt);
+    }
+
+    bool consumeClosingGt() {
+        if (pendingGt) {
+            pendingGt = false;
+            ++pos;
+            return true;
+        }
+        if (at(TokenKind::Gt)) {
+            ++pos;
+            return true;
+        }
+        if (at(TokenKind::GtGt)) {
+            pendingGt = true;
+            return true;
+        }
+        return false;
+    }
+};
+
+bool scanTypeLookahead(TypeLookaheadState& scan);
+
+bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
+    if (!scan.at(TokenKind::Lt)) return false;
+    scan.advance();
+    if (scan.atClosingGt()) return scan.consumeClosingGt();
+    for (;;) {
+        if (!scanTypeLookahead(scan)) return false;
+        if (scan.at(TokenKind::Comma)) {
+            scan.advance();
+            if (scan.atClosingGt() || scan.at(TokenKind::End)) return false;
+            continue;
+        }
+        break;
+    }
+    return scan.consumeClosingGt();
+}
+
+bool scanTypeLookahead(TypeLookaheadState& scan) {
+    if (!scan.at(TokenKind::Identifier)) return false;
+    scan.advance();
+    while (scan.at(TokenKind::Dot)) {
+        scan.advance();
+        if (!scan.at(TokenKind::Identifier)) return false;
+        scan.advance();
+    }
+    if (scan.at(TokenKind::Lt)) {
+        if (!scanTypeArgumentListLookahead(scan)) return false;
+    }
+    return true;
+}
+
+bool looksLikeEnumMethod(const std::vector<Token>& tokens, std::size_t start) {
+    TypeLookaheadState scan{tokens, start, false};
+    if (!scanTypeLookahead(scan)) return false;
+    return scan.at(TokenKind::Identifier);
+}
+
 }
 
 Parser::Parser(std::vector<Token> tokens, Diagnostics& diagnostics)
@@ -350,7 +432,8 @@ void Parser::skipUnsupportedItem() {
     }
 }
 
-std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
+std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
+                                           std::vector<std::unique_ptr<Function>>& functions) {
     auto def = std::make_unique<EnumDef>();
     def->isPublic = isPublic;
     def->loc = expect(TokenKind::Enum, "'enum'").loc;
@@ -362,6 +445,102 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
     expect(TokenKind::LBrace, "'{' after enum name");
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
+        bool memberPublic = false;
+        bool isMut = false;
+        Token mutTok;
+        for (;;) {
+            if (match(TokenKind::Public)) {
+                memberPublic = true;
+                continue;
+            }
+            if (match(TokenKind::Private)) {
+                memberPublic = false;
+                continue;
+            }
+            if (at(TokenKind::Mut)) {
+                const Token tok = advance();
+                if (isMut) {
+                    errorAt(tok, "E0408", "duplicate 'mut' modifier on enum member");
+                }
+                isMut = true;
+                mutTok = tok;
+                continue;
+            }
+            if (at(TokenKind::Export) || at(TokenKind::Extern) ||
+                at(TokenKind::Static) || at(TokenKind::Unsafe)) {
+                const Token tok = advance();
+                errorAt(tok, "E0408", "'" + tok.text + "' is not a valid enum member modifier");
+                if (tok.kind == TokenKind::Extern && at(TokenKind::LParen)) {
+                    int depth = 0;
+                    while (!atEnd()) {
+                        if (at(TokenKind::LParen)) {
+                            ++depth;
+                            advance();
+                        } else if (at(TokenKind::RParen)) {
+                            advance();
+                            if (--depth == 0) break;
+                        } else {
+                            advance();
+                        }
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if (looksLikeEnumMethod(tokens_, pos_)) {
+            const SourceLoc memberLoc = peek().loc;
+            Type memberType = parseType();
+            const Token fn = expect(TokenKind::Identifier, "method name");
+            const std::string memberName = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
+            if (!at(TokenKind::LParen) && !at(TokenKind::Lt)) {
+                errorAt(fn, "E0408",
+                        "enum member '" + memberName +
+                            "' cannot declare fields; expected a method parameter list");
+                while (!atEnd() && !at(TokenKind::Semicolon) && !at(TokenKind::Comma) &&
+                       !at(TokenKind::RBrace)) {
+                    advance();
+                }
+                if (at(TokenKind::Semicolon) || at(TokenKind::Comma)) advance();
+                if (pos_ == before) advance();
+                continue;
+            }
+            std::vector<TypeParam> ownTypeParams;
+            if (at(TokenKind::Lt)) parseTypeParameterList(ownTypeParams);
+            auto method = std::make_unique<Function>();
+            method->isMethod = true;
+            method->ownerIsEnum = true;
+            method->isPublic = memberPublic;
+            method->mutatesReceiver = isMut;
+            method->ownerName = def->name;
+            method->loc = memberLoc;
+            method->name = memberName;
+            method->returnType = std::move(memberType);
+            method->typeParams = std::move(ownTypeParams);
+            applyTypeParams(method->returnType, method->typeParams);
+            Param receiver;
+            Type ownerType = Type::payloadEnumType(-1, def->name);
+            if (def->isGeneric()) {
+                for (const auto& typeParam : def->typeParams) {
+                    ownerType.typeArgs.push_back(Type::typeParam(typeParam.name));
+                }
+            }
+            receiver.type = std::move(ownerType);
+            receiver.mode = isMut ? Mode::Ref : Mode::In;
+            receiver.name = "this";
+            receiver.loc = fn.loc;
+            method->params.push_back(std::move(receiver));
+            const std::size_t methodScopeSize = activeTypeParams_.size();
+            pushTypeParamScope(method->typeParams);
+            parseParameterList(*method);
+            parseFunctionBody(*method);
+            popTypeParamScope(methodScopeSize);
+            match(TokenKind::Semicolon);
+            if (def->isGeneric()) def->methods.push_back(std::move(method));
+            else functions.push_back(std::move(method));
+            if (pos_ == before) advance();
+            continue;
+        }
         if (!at(TokenKind::Identifier)) {
             errorAt(peek(), "E0202", "expected enum variant name");
             while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::RBrace)) advance();
@@ -370,6 +549,9 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
                 continue;
             }
             break;
+        }
+        if (isMut) {
+            errorAt(mutTok, "E0408", "'mut' is only valid on methods");
         }
         const Token vtok = advance();
         EnumVariant variant;
@@ -1424,7 +1606,7 @@ Program Parser::parse() {
             continue;
         }
         if (at(TokenKind::Enum)) {
-            auto def = parseEnum(isPublic);
+            auto def = parseEnum(isPublic, program.functions);
             if (def->isGeneric()) program.enumTemplates.push_back(std::move(def));
             else program.enums.push_back(std::move(def));
             if (pos_ == before) advance();
@@ -1466,9 +1648,15 @@ Program Parser::parse() {
             method->ownerTemplateIndex = static_cast<int>(i);
         }
     }
-    for (auto& def : program.enumTemplates) {
+    for (std::size_t i = 0; i < program.enumTemplates.size(); ++i) {
+        auto& def = program.enumTemplates[i];
         def->namespaceName = program.namespaceName;
         def->usings = program.usings;
+        for (auto& method : def->methods) {
+            method->namespaceName = program.namespaceName;
+            method->usings = program.usings;
+            method->ownerTemplateIndex = static_cast<int>(i);
+        }
     }
     for (auto& fn : program.functionTemplates) {
         fn->namespaceName = program.namespaceName;

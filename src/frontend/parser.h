@@ -39,7 +39,8 @@ private:
     std::string parseLibrary();
     std::unique_ptr<StructDef> parseStruct(bool isPublic,
                                            std::vector<std::unique_ptr<Function>>& functions);
-    std::unique_ptr<EnumDef> parseEnum(bool isPublic);
+    std::unique_ptr<EnumDef> parseEnum(bool isPublic,
+                                       std::vector<std::unique_ptr<Function>>& functions);
     std::unique_ptr<Function> parseFunction(bool isPublic);
     void parseParameterList(Function& fn);
     void parseFunctionBody(Function& fn);

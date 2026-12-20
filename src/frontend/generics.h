@@ -20,6 +20,8 @@ std::string genericFunctionLinkName(const Function& tmpl, const std::vector<Type
                                     const Program& program);
 std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vector<Type>& args,
                                   const std::string& methodName, const Program& program);
+std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& args,
+                                      const std::string& methodName, const Program& program);
 std::string genericTemplateDisplayName(const std::string& name,
                                        const std::vector<TypeParam>& params);
 std::string genericInstanceDisplayName(const std::string& name, const std::vector<Type>& args);

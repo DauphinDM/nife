@@ -284,6 +284,7 @@ struct EnumDef {
     std::uint32_t payloadAlign = 1;
     std::uint32_t payloadSize = 0;
     std::vector<TypeParam> typeParams;
+    std::vector<std::unique_ptr<Function>> methods;
     int templateOrigin = -1;
     std::vector<Type> typeArgs;
     bool isGeneric() const { return !typeParams.empty(); }
@@ -299,6 +300,7 @@ struct Function {
     bool isUnsafe = false;
     bool isExport = false;
     bool isMethod = false;
+    bool ownerIsEnum = false;
     bool mutatesReceiver = false;
     std::string ownerName;
     int ownerId = -1;

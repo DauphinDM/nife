@@ -200,6 +200,13 @@ std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vec
            encodeTypeArgsMangle(args, program) + "$" + methodName;
 }
 
+std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& args,
+                                      const std::string& methodName, const Program& program) {
+    const std::string owner = qualifyName(ownerTemplate.namespaceName, ownerTemplate.name);
+    return owner + "$g" + std::to_string(args.size()) + "$" +
+           encodeTypeArgsMangle(args, program) + "$" + methodName;
+}
+
 std::string genericTemplateDisplayName(const std::string& name,
                                        const std::vector<TypeParam>& params) {
     std::string out = name + "<";
@@ -283,6 +290,7 @@ std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     out->payloadAlign = 1;
     out->payloadSize = 0;
     out->typeParams.clear();
+    out->methods.clear();
     out->templateOrigin = templateOrigin;
     out->typeArgs = concreteArgs;
     return out;
@@ -302,6 +310,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     out->isUnsafe = tmpl.isUnsafe;
     out->isExport = false;
     out->isMethod = tmpl.isMethod;
+    out->ownerIsEnum = tmpl.ownerIsEnum;
     out->mutatesReceiver = tmpl.mutatesReceiver;
     out->ownerName = tmpl.ownerName;
     out->ownerId = ownerId;

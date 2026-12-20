@@ -468,7 +468,13 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
             }
             program.structTemplates.push_back(std::move(def));
         }
-        for (auto& def : file.enumTemplates) program.enumTemplates.push_back(std::move(def));
+        const int enumTemplateBase = static_cast<int>(program.enumTemplates.size());
+        for (auto& def : file.enumTemplates) {
+            for (auto& method : def->methods) {
+                if (method->ownerTemplateIndex >= 0) method->ownerTemplateIndex += enumTemplateBase;
+            }
+            program.enumTemplates.push_back(std::move(def));
+        }
         for (auto& fn : file.functionTemplates) program.functionTemplates.push_back(std::move(fn));
     }
     diags.print(std::cerr, path);
