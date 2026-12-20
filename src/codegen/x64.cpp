@@ -368,6 +368,13 @@ void Assembler::movLoad8(Reg dst, Reg base, std::int32_t disp) {
     modrmMem(regNum(dst), base, disp);
 }
 
+void Assembler::movLoad16(Reg dst, Reg base, std::int32_t disp) {
+    rex(false, (regNum(dst) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x0F);
+    u8(0xB7);
+    modrmMem(regNum(dst), base, disp);
+}
+
 void Assembler::movLoadIndexed8(Reg dst, Reg base, std::int32_t disp, Reg index) {
     movLoad8Indexed(dst, base, index, disp);
 }
@@ -419,6 +426,13 @@ void Assembler::movStore8(Reg src, Reg base, std::int32_t disp) {
     else rex(false, (s & 8) != 0, false, (regNum(base) & 8) != 0);
     u8(0x88);
     modrmMem(s, base, disp);
+}
+
+void Assembler::movStore16(Reg src, Reg base, std::int32_t disp) {
+    u8(0x66);
+    rex(false, (regNum(src) & 8) != 0, false, (regNum(base) & 8) != 0);
+    u8(0x89);
+    modrmMem(regNum(src), base, disp);
 }
 
 void Assembler::cmpAlMem(Reg base, std::int32_t disp) {

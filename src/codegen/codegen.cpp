@@ -1,5 +1,6 @@
 #include "codegen/codegen.h"
 
+#include "codegen/abi.h"
 #include "codegen/float.h"
 #include "codegen/runtime.h"
 
@@ -26,6 +27,12 @@ public:
 
     x64::Assembler emit() {
         allocateLoopSlots();
+        if (needsHiddenSret(fn_.returnType)) {
+            // Codegen-only slot outside fn.localCount: survives owner drops and
+            // epilogue register reloads and is not eligible for register allocation.
+            sretSlot_ = nextSlot_++;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+        }
         if (!registers_.empty()) epilogue_ = asm_.newLabel();
         for (const auto& [slot, reg] : registers_) storeSlot(reg, slot);
         emitParamSetup();
@@ -65,10 +72,23 @@ private:
         std::size_t ownerCount = 0;
     };
 
+    enum class ArgKind {
+        Scalar,
+        SysVRegAggregate,
+        SysVStackAggregate,
+        WindowsDirectAggregate,
+        WindowsByRefAggregate,
+    };
+
     struct ArgLocation {
         Type type;
-        unsigned reg;
+        ArgKind kind = ArgKind::Scalar;
+        unsigned reg = 0;
         int stackOffset = -1;
+        unsigned chunkCount = 0;
+        abi::SysVClass chunkClass[2] = {abi::SysVClass::NoClass, abi::SysVClass::NoClass};
+        unsigned chunkReg[2] = {0, 0};
+        int byRefOffset = -1;
     };
 
     struct ArgLayout {
@@ -77,17 +97,77 @@ private:
         unsigned gpr = 0;
         unsigned xmm = 0;
 
+        ArgLayout(Target t, int initialOutgoing, bool hiddenSret = false)
+            : target(t), outgoing(initialOutgoing) {
+            if (hiddenSret) gpr = 1;
+        }
+
         ArgLocation next(Type type, Mode mode) {
             if (mode != Mode::Value) type = Type::U64;
             const bool win = target == Target::WindowsX64;
             const bool fp = isFloat(type);
             const unsigned reg = !win && fp ? xmm++ : gpr++;
             const unsigned limit = win ? 4 : (fp ? 8 : 6);
-            if (reg < limit) return {type, reg};
+            ArgLocation loc;
+            loc.type = type;
+            if (reg < limit) {
+                loc.reg = reg;
+                return loc;
+            }
             outgoing += 8;
-            return {type, 0, outgoing - 8};
+            loc.stackOffset = outgoing - 8;
+            return loc;
+        }
+
+        ArgLocation nextAggregate(const Type& type, const Program& program) {
+            ArgLocation loc;
+            loc.type = type;
+            if (target == Target::WindowsX64) {
+                const auto win = abi::classifyWindowsAggregate(type, program);
+                loc.kind = win.direct ? ArgKind::WindowsDirectAggregate
+                                      : ArgKind::WindowsByRefAggregate;
+                const unsigned slot = gpr++;
+                if (slot < abi::kWindowsPositionalSlotCount) {
+                    loc.reg = slot;
+                } else {
+                    outgoing += 8;
+                    loc.stackOffset = outgoing - 8;
+                }
+                return loc;
+            }
+            const auto sysv = abi::classifySysVAggregate(type, program);
+            // Check before consuming: a register-class aggregate that does not
+            // fit goes wholly on the stack and leaves both register counters untouched.
+            if (abi::sysVCanFitInRegisters(sysv, abi::SysVRegisterState{gpr, xmm})) {
+                loc.kind = ArgKind::SysVRegAggregate;
+                loc.chunkCount = static_cast<unsigned>(sysv.chunks.size());
+                for (std::size_t j = 0; j < sysv.chunks.size() && j < 2; ++j) {
+                    loc.chunkClass[j] = sysv.chunks[j];
+                    if (sysv.chunks[j] == abi::SysVClass::Integer) {
+                        loc.chunkReg[j] = gpr++;
+                    } else if (sysv.chunks[j] == abi::SysVClass::Sse) {
+                        loc.chunkReg[j] = xmm++;
+                    }
+                }
+                return loc;
+            }
+            loc.kind = ArgKind::SysVStackAggregate;
+            const std::uint32_t rounded = abi::roundUpTo8(sysv.size);
+            outgoing += static_cast<int>(rounded);
+            loc.stackOffset = outgoing - static_cast<int>(rounded);
+            return loc;
         }
     };
+
+    bool needsHiddenSret(const Type& type) const {
+        if (!type.isAggregate()) return false;
+        if (target_ == Target::WindowsX64) {
+            return !abi::windowsDirectAggregateSize(sizeOf(type));
+        }
+        return abi::classifySysVAggregate(type, program_).memory;
+    }
+
+    static std::uint32_t roundUpSize8(std::uint32_t size) { return (size + 7u) & ~7u; }
 
     int shadowSpace() const { return target_ == Target::WindowsX64 ? 32 : 0; }
 
@@ -163,10 +243,58 @@ private:
             asm_.movStore(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset), false);
             offset += 4;
         }
+        if (size - offset >= 2) {
+            asm_.movLoad16(x64::Reg::RAX, src, static_cast<std::int32_t>(offset));
+            asm_.movStore16(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset));
+            offset += 2;
+        }
         while (offset < size) {
             asm_.movLoad8(x64::Reg::RAX, src, static_cast<std::int32_t>(offset));
             asm_.movStore8(x64::Reg::RAX, dst, static_cast<std::int32_t>(offset));
             ++offset;
+        }
+    }
+
+    // Exact-width load/store helpers for 1..8-byte aggregate chunks. Reads and
+    // writes never cross past the declared object size/page bounds.
+    void emitLoadExact(x64::Reg dst, x64::Reg base, std::int32_t disp, std::uint32_t bytes,
+                       x64::Reg scratch) {
+        if (bytes == 0) return;
+        if (bytes >= 8) {
+            asm_.movLoad(dst, base, disp, true);
+        } else if (bytes == 4) {
+            asm_.movLoad(dst, base, disp, false);
+        } else if (bytes == 2) {
+            asm_.movLoad16(dst, base, disp);
+        } else if (bytes == 1) {
+            asm_.movLoad8(dst, base, disp);
+        } else {
+            asm_.movLoad8(dst, base, disp + static_cast<std::int32_t>(bytes - 1));
+            for (int i = static_cast<int>(bytes) - 2; i >= 0; --i) {
+                asm_.shiftImm(x64::ShiftOp::Shl, dst, 8, true);
+                asm_.movLoad8(scratch, base, disp + i);
+                asm_.orRr(dst, scratch, true);
+            }
+        }
+    }
+
+    void emitStoreExact(x64::Reg src, x64::Reg base, std::int32_t disp, std::uint32_t bytes,
+                        x64::Reg scratch) {
+        if (bytes == 0) return;
+        if (bytes >= 8) {
+            asm_.movStore(src, base, disp, true);
+        } else if (bytes == 4) {
+            asm_.movStore(src, base, disp, false);
+        } else if (bytes == 2) {
+            asm_.movStore16(src, base, disp);
+        } else if (bytes == 1) {
+            asm_.movStore8(src, base, disp);
+        } else {
+            asm_.movRr(scratch, src, true);
+            for (std::uint32_t i = 0; i < bytes; ++i) {
+                asm_.movStore8(scratch, base, disp + static_cast<std::int32_t>(i));
+                if (i + 1 < bytes) asm_.shiftImm(x64::ShiftOp::Shr, scratch, 8, true);
+            }
         }
     }
 
@@ -180,6 +308,10 @@ private:
         if (size - offset >= 4) {
             asm_.movStore(x64::Reg::RAX, base, static_cast<std::int32_t>(offset), false);
             offset += 4;
+        }
+        if (size - offset >= 2) {
+            asm_.movStore16(x64::Reg::RAX, base, static_cast<std::int32_t>(offset));
+            offset += 2;
         }
         while (offset < size) {
             asm_.movStore8(x64::Reg::RAX, base, static_cast<std::int32_t>(offset));
@@ -236,6 +368,10 @@ private:
                 break;
             case Expr::Kind::Construct:
                 emitConstruct(e);
+                break;
+            case Expr::Kind::Call:
+                if (!e.type.isAggregate()) throw std::logic_error("call is not a struct value");
+                emitAggregateCall(e);
                 break;
             case Expr::Kind::Assign: {
                 if (!e.a || !e.b) throw std::logic_error("incomplete struct assignment");
@@ -1307,10 +1443,68 @@ private:
         return slot;
     }
 
+    void emitAggregateParamSetup(const Param& p, const ArgLocation& loc) {
+        const std::uint32_t size = sizeOf(p.type);
+        const std::int32_t baseDisp = structBaseDisp(p.slot, p.type);
+        switch (loc.kind) {
+            case ArgKind::SysVRegAggregate:
+                for (unsigned j = 0; j < loc.chunkCount && j < 2; ++j) {
+                    if (loc.chunkClass[j] == abi::SysVClass::NoClass) continue;
+                    const std::uint32_t bytes =
+                        std::min<std::uint32_t>(8u, size - static_cast<std::uint32_t>(8u * j));
+                    const std::int32_t disp = baseDisp + static_cast<std::int32_t>(8 * j);
+                    if (loc.chunkClass[j] == abi::SysVClass::Integer) {
+                        const x64::Reg src = argReg(target_, loc.chunkReg[j]);
+                        emitStoreExact(src, x64::Reg::RBP, disp, bytes, x64::Reg::R10);
+                    } else if (loc.chunkClass[j] == abi::SysVClass::Sse) {
+                        fromXmm(asm_, x64::Reg::RAX, loc.chunkReg[j], Type::F64);
+                        emitStoreExact(x64::Reg::RAX, x64::Reg::RBP, disp, bytes, x64::Reg::R10);
+                    }
+                }
+                break;
+            case ArgKind::SysVStackAggregate:
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, baseDisp);
+                asm_.lea(x64::Reg::R11, x64::Reg::RBP, 16 + loc.stackOffset);
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                break;
+            case ArgKind::WindowsDirectAggregate:
+                if (loc.stackOffset >= 0) {
+                    asm_.lea(x64::Reg::R10, x64::Reg::RBP, baseDisp);
+                    asm_.lea(x64::Reg::R11, x64::Reg::RBP, 16 + loc.stackOffset);
+                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                } else {
+                    emitStoreExact(argReg(target_, loc.reg), x64::Reg::RBP, baseDisp, size,
+                                   x64::Reg::R10);
+                }
+                break;
+            case ArgKind::WindowsByRefAggregate:
+                if (loc.stackOffset >= 0) {
+                    asm_.movLoad(x64::Reg::R11, x64::Reg::RBP, 16 + loc.stackOffset, true);
+                } else {
+                    asm_.movRr(x64::Reg::R11, argReg(target_, loc.reg), true);
+                }
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, baseDisp);
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                break;
+            case ArgKind::Scalar:
+                break;
+        }
+    }
+
     void emitParamSetup() {
-        ArgLayout layout{target_, shadowSpace()};
+        ArgLayout layout(target_, shadowSpace(), sretSlot_ >= 0);
+        if (sretSlot_ >= 0) {
+            asm_.movRr(x64::Reg::RAX, argReg(target_, 0), true);
+            storeSlot(x64::Reg::RAX, sretSlot_);
+        }
         for (const auto& p : fn_.params) {
-            const auto loc = layout.next(p.type, p.mode);
+            const bool byValueAggregate = p.mode == Mode::Value && p.type.isAggregate();
+            const auto loc = byValueAggregate ? layout.nextAggregate(p.type, program_)
+                                              : layout.next(p.type, p.mode);
+            if (byValueAggregate) {
+                emitAggregateParamSetup(p, loc);
+                continue;
+            }
             if (loc.stackOffset >= 0) {
                 asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, 16 + loc.stackOffset, is64Bit(loc.type));
             } else if (isFloat(loc.type)) {
@@ -1434,6 +1628,238 @@ private:
             asm_.movRr(argReg(target_, loc.reg), x64::Reg::RAX, is64Bit(loc.type));
         } else {
             loadSlot(argReg(target_, loc.reg), slot, loc.type);
+        }
+    }
+
+    bool needsAggregateCall(const Expr& e) const {
+        if (e.type.isAggregate()) return true;
+        for (const auto& arg : e.args) {
+            if (arg && arg->mode == Mode::Value && arg->type.isAggregate()) return true;
+        }
+        return false;
+    }
+
+    void emitCallInstruction(const Expr& e) {
+        if (!e.builtin.empty()) {
+            asm_.callSymbol(e.builtin);
+            return;
+        }
+        const auto& fn = *program_.functions.at(static_cast<std::size_t>(e.symbol));
+        if (fn.isExternal()) {
+            const auto& library = target_ == Target::LinuxX64 ? fn.linuxLibrary : fn.windowsLibrary;
+            asm_.callIat(library + '!' + fn.name);
+        } else {
+            asm_.callSymbol(fn.linkName());
+        }
+    }
+
+    void placeAggregateArg(const ArgLocation& loc, int stagedSlot, const Type& type) {
+        const std::uint32_t size = sizeOf(type);
+        const std::int32_t stagedDisp = structBaseDisp(stagedSlot, type);
+        switch (loc.kind) {
+            case ArgKind::SysVRegAggregate:
+                for (unsigned j = 0; j < loc.chunkCount && j < 2; ++j) {
+                    if (loc.chunkClass[j] == abi::SysVClass::NoClass) continue;
+                    const std::uint32_t bytes =
+                        std::min<std::uint32_t>(8u, size - static_cast<std::uint32_t>(8u * j));
+                    const std::int32_t disp = stagedDisp + static_cast<std::int32_t>(8 * j);
+                    if (loc.chunkClass[j] == abi::SysVClass::Integer) {
+                        emitLoadExact(argReg(target_, loc.chunkReg[j]), x64::Reg::RBP, disp,
+                                      bytes, x64::Reg::R11);
+                    } else if (loc.chunkClass[j] == abi::SysVClass::Sse) {
+                        emitLoadExact(x64::Reg::R10, x64::Reg::RBP, disp, bytes,
+                                      x64::Reg::R11);
+                        toXmm(asm_, loc.chunkReg[j], x64::Reg::R10, Type::F64);
+                    }
+                }
+                break;
+            case ArgKind::SysVStackAggregate:
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
+                asm_.lea(x64::Reg::R11, x64::Reg::RSP, loc.stackOffset);
+                emitCopyBytes(x64::Reg::R11, x64::Reg::R10, size);
+                break;
+            case ArgKind::WindowsDirectAggregate:
+                emitLoadExact(x64::Reg::RAX, x64::Reg::RBP, stagedDisp, size, x64::Reg::R11);
+                if (loc.stackOffset >= 0) {
+                    emitStoreExact(x64::Reg::RAX, x64::Reg::RSP, loc.stackOffset, size,
+                                   x64::Reg::R11);
+                } else {
+                    asm_.movRr(argReg(target_, loc.reg), x64::Reg::RAX, true);
+                }
+                break;
+            case ArgKind::WindowsByRefAggregate:
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
+                asm_.lea(x64::Reg::R11, x64::Reg::RSP, loc.byRefOffset);
+                emitCopyBytes(x64::Reg::R11, x64::Reg::R10, size);
+                if (loc.stackOffset >= 0) {
+                    asm_.lea(x64::Reg::RAX, x64::Reg::RSP, loc.byRefOffset);
+                    asm_.movStore(x64::Reg::RAX, x64::Reg::RSP, loc.stackOffset, true);
+                } else {
+                    asm_.lea(argReg(target_, loc.reg), x64::Reg::RSP, loc.byRefOffset);
+                }
+                break;
+            case ArgKind::Scalar:
+                break;
+        }
+    }
+
+    void emitCaptureAggregateResult(const Type& retType, int resultSlot) {
+        const std::uint32_t size = sizeOf(retType);
+        const std::int32_t baseDisp = structBaseDisp(resultSlot, retType);
+        if (needsHiddenSret(retType)) return;
+        if (target_ == Target::WindowsX64) {
+            emitStoreExact(x64::Reg::RAX, x64::Reg::RBP, baseDisp, size, x64::Reg::R10);
+            return;
+        }
+        const auto cls = abi::classifySysVAggregate(retType, program_);
+        unsigned integerIndex = 0;
+        unsigned sseIndex = 0;
+        for (std::size_t j = 0; j < cls.chunks.size(); ++j) {
+            const std::uint32_t bytes =
+                std::min<std::uint32_t>(8u, size - static_cast<std::uint32_t>(8u * j));
+            const std::int32_t disp = baseDisp + static_cast<std::int32_t>(8 * j);
+            if (cls.chunks[j] == abi::SysVClass::Integer) {
+                const x64::Reg src = integerIndex++ == 0 ? x64::Reg::RAX : x64::Reg::RDX;
+                emitStoreExact(src, x64::Reg::RBP, disp, bytes, x64::Reg::R10);
+            } else if (cls.chunks[j] == abi::SysVClass::Sse) {
+                const unsigned xmmReg = sseIndex++ == 0 ? 0u : 1u;
+                fromXmm(asm_, x64::Reg::R10, xmmReg, Type::F64);
+                emitStoreExact(x64::Reg::R10, x64::Reg::RBP, disp, bytes, x64::Reg::R11);
+            }
+        }
+    }
+
+    void placeAggregateReturn(const Type& retType, int tempSlot) {
+        const std::uint32_t size = sizeOf(retType);
+        const std::int32_t baseDisp = structBaseDisp(tempSlot, retType);
+        if (needsHiddenSret(retType)) {
+            loadSlot(x64::Reg::R11, sretSlot_, Type::U64);
+            asm_.lea(x64::Reg::R10, x64::Reg::RBP, baseDisp);
+            if (size != 0) emitCopyBytes(x64::Reg::R11, x64::Reg::R10, size);
+            asm_.movRr(x64::Reg::RAX, x64::Reg::R11, true);
+            return;
+        }
+        if (target_ == Target::WindowsX64) {
+            emitLoadExact(x64::Reg::RAX, x64::Reg::RBP, baseDisp, size, x64::Reg::R11);
+            return;
+        }
+        const auto cls = abi::classifySysVAggregate(retType, program_);
+        unsigned integerIndex = 0;
+        unsigned sseIndex = 0;
+        for (std::size_t j = 0; j < cls.chunks.size(); ++j) {
+            const std::uint32_t bytes =
+                std::min<std::uint32_t>(8u, size - static_cast<std::uint32_t>(8u * j));
+            const std::int32_t disp = baseDisp + static_cast<std::int32_t>(8 * j);
+            if (cls.chunks[j] == abi::SysVClass::Integer) {
+                const x64::Reg dst = integerIndex++ == 0 ? x64::Reg::RAX : x64::Reg::RDX;
+                emitLoadExact(dst, x64::Reg::RBP, disp, bytes, x64::Reg::R11);
+            } else if (cls.chunks[j] == abi::SysVClass::Sse) {
+                const unsigned xmmReg = sseIndex++ == 0 ? 0u : 1u;
+                emitLoadExact(x64::Reg::R10, x64::Reg::RBP, disp, bytes, x64::Reg::R11);
+                toXmm(asm_, xmmReg, x64::Reg::R10, Type::F64);
+            }
+        }
+    }
+
+    void emitAggregateCall(Expr& e) {
+        const int base = nextSlot_;
+        const Type retType = e.type;
+        const bool returnsAggregate = retType.isAggregate();
+        const std::uint32_t retSize = returnsAggregate ? sizeOf(retType) : 0;
+        const bool hiddenSret = returnsAggregate && needsHiddenSret(retType);
+
+        ArgLayout layout(target_, shadowSpace(), hiddenSret);
+        std::vector<ArgLocation> locations;
+        locations.reserve(e.args.size());
+        for (const auto& arg : e.args) {
+            if (arg->mode == Mode::Value && arg->type.isAggregate()) {
+                locations.push_back(layout.nextAggregate(arg->type, program_));
+            } else {
+                locations.push_back(layout.next(arg->type, arg->mode));
+            }
+        }
+        int outgoing = layout.outgoing;
+        if (target_ == Target::WindowsX64) {
+            // Windows by-reference caller copies live after all outgoing
+            // positional stack slots and are created only after argument evaluation.
+            for (auto& loc : locations) {
+                if (loc.kind == ArgKind::WindowsByRefAggregate) {
+                    loc.byRefOffset = outgoing;
+                    outgoing += static_cast<int>(roundUpSize8(sizeOf(loc.type)));
+                }
+            }
+        }
+        maxOutgoing_ = std::max(maxOutgoing_, outgoing);
+
+        int resultSlot = -1;
+        int resultSlots = 0;
+        if (returnsAggregate) {
+            resultSlots = std::max(1, static_cast<int>((retSize + 7u) / 8u));
+            resultSlot = nextSlot_;
+            nextSlot_ += resultSlots;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+        }
+
+        struct StagedArg {
+            int slot = -1;
+        };
+        std::vector<StagedArg> staged(e.args.size());
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            const Expr& arg = *e.args[i];
+            int slots = 1;
+            if (arg.mode == Mode::Value && arg.type.isAggregate()) {
+                slots = std::max(1, static_cast<int>((sizeOf(arg.type) + 7u) / 8u));
+            }
+            staged[i] = {nextSlot_};
+            nextSlot_ += slots;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+        }
+        const int argBlockEnd = nextSlot_;
+
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            Expr& arg = *e.args[i];
+            nextSlot_ = argBlockEnd;
+            if (arg.mode == Mode::Value && arg.type.isAggregate()) {
+                emitStructValue(arg);
+                asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP,
+                         structBaseDisp(staged[i].slot, arg.type));
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(arg.type));
+            } else {
+                if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
+                    emitLvalueAddress(arg, x64::Reg::RAX);
+                } else {
+                    genExpr(arg);
+                }
+                storeSlot(x64::Reg::RAX, staged[i].slot);
+            }
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+        }
+        nextSlot_ = argBlockEnd;
+
+        if (hiddenSret) {
+            asm_.lea(argReg(target_, 0), x64::Reg::RBP, structBaseDisp(resultSlot, retType));
+        }
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            if (e.args[i]->mode == Mode::Value && e.args[i]->type.isAggregate()) {
+                placeAggregateArg(locations[i], staged[i].slot, e.args[i]->type);
+            } else {
+                placeArg(locations[i], staged[i].slot, false);
+            }
+        }
+        emitCallInstruction(e);
+
+        if (returnsAggregate) {
+            emitCaptureAggregateResult(retType, resultSlot);
+            nextSlot_ = resultSlot + resultSlots;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(resultSlot, retType));
+        } else {
+            if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
+            nextSlot_ = base;
+        }
+        if (e.builtin != "$Buffer.New" && e.builtin != "$Buffer.NewUninitialized") {
+            invalidateForCall();
         }
     }
 
@@ -2933,7 +3359,11 @@ private:
                     fromXmm(asm_, x64::Reg::RAX, 0, Type::F64);
                     break;
                 }
-                ArgLayout layout{target_, shadowSpace()};
+                if (needsAggregateCall(e)) {
+                    emitAggregateCall(e);
+                    break;
+                }
+                ArgLayout layout(target_, shadowSpace());
                 std::vector<ArgLocation> locations;
                 locations.reserve(e.args.size());
                 for (const auto& arg : e.args) locations.push_back(layout.next(arg->type, arg->mode));
@@ -2972,17 +3402,7 @@ private:
                         placeArg(locations[i], slot, i + 1 == e.args.size());
                     }
                 }
-                if (!e.builtin.empty()) {
-                    asm_.callSymbol(e.builtin);
-                } else {
-                    const auto& fn = *program_.functions.at(static_cast<std::size_t>(e.symbol));
-                    if (fn.isExternal()) {
-                        const auto& library = target_ == Target::LinuxX64 ? fn.linuxLibrary : fn.windowsLibrary;
-                        asm_.callIat(library + '!' + fn.name);
-                    } else {
-                        asm_.callSymbol(fn.linkName());
-                    }
-                }
+                emitCallInstruction(e);
                 if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
                 if (e.builtin != "$Buffer.New" && e.builtin != "$Buffer.NewUninitialized") {
                     invalidateForCall();
@@ -3152,7 +3572,33 @@ private:
             case Stmt::Kind::ExprStmt:
                 if (!emitRegisterUpdate(*s.expr)) genExpr(*s.expr);
                 break;
-            case Stmt::Kind::Return:
+            case Stmt::Kind::Return: {
+                if (fn_.returnType.isAggregate()) {
+                    int tempSlot = -1;
+                    if (s.expr) {
+                        // Stage into frame slots before owner drops; drop calls can
+                        // clobber caller-saved registers and ABI return state.
+                        const int savedNext = nextSlot_;
+                        emitStructValue(*s.expr);
+                        const int slots = std::max(
+                            1, static_cast<int>((sizeOf(fn_.returnType) + 7u) / 8u));
+                        tempSlot = nextSlot_;
+                        nextSlot_ += slots;
+                        maxSlots_ = std::max(maxSlots_, nextSlot_);
+                        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                        asm_.lea(x64::Reg::R10, x64::Reg::RBP,
+                                 structBaseDisp(tempSlot, fn_.returnType));
+                        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(fn_.returnType));
+                        nextSlot_ = savedNext;
+                    }
+                    clearChecks();
+                    if (!owners_.empty()) dropOwners(0);
+                    if (s.expr) placeAggregateReturn(fn_.returnType, tempSlot);
+                    if (registers_.empty()) leaveFrame(asm_);
+                    else asm_.jmpLabel(epilogue_);
+                    clearChecks();
+                    break;
+                }
                 if (s.expr) genExpr(*s.expr);
                 clearChecks();
                 if (!owners_.empty()) {
@@ -3165,6 +3611,7 @@ private:
                 else asm_.jmpLabel(epilogue_);
                 clearChecks();
                 break;
+            }
             case Stmt::Kind::If: {
                 clearChecks();
                 if (s.elseBranch) {
@@ -3358,6 +3805,7 @@ private:
     Target target_;
     x64::Assembler asm_;
     int nextSlot_ = fn_.localCount;
+    int sretSlot_ = -1;
     const Expr* inlineCall_ = nullptr;
     int inlineBase_ = -1;
     int maxSlots_;

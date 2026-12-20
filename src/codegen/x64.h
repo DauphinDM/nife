@@ -57,12 +57,14 @@ public:
     void movLoad(Reg dst, Reg base, std::int32_t disp, bool is64);
     void movStore(Reg src, Reg base, std::int32_t disp, bool is64);
     void movLoad8(Reg dst, Reg base, std::int32_t disp);
+    void movLoad16(Reg dst, Reg base, std::int32_t disp);
     void movLoadIndexed8(Reg dst, Reg base, std::int32_t disp, Reg index);
     void movLoadIndexed(Reg dst, Reg base, Reg index, std::int32_t disp, bool is64);
     void movStoreIndexed(Reg src, Reg base, Reg index, std::int32_t disp, bool is64);
     void movLoad8Indexed(Reg dst, Reg base, Reg index, std::int32_t disp);
     void movStore8Indexed(Reg src, Reg base, Reg index, std::int32_t disp);
     void movStore8(Reg src, Reg base, std::int32_t disp);
+    void movStore16(Reg src, Reg base, std::int32_t disp);
     void cmpAlMem(Reg base, std::int32_t disp);
     void cmpClMem(Reg base, std::int32_t disp);
     void cmpRrMem(Reg lhs, Reg base, std::int32_t disp, bool is64);
