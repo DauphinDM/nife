@@ -70,3 +70,25 @@ Provide two distinct GitHub release channels:
 - All existing local checks remain unaffected; docs describe both channels.
 - `main` contains the workflow definition for schedule; `development` remains
   the integration branch and is fast-forwardable from `main`.
+
+## Review follow-up
+
+Integrated review found:
+
+- `gh release edit/create --target` is ineffective or rejected with the
+  workflow token when the target's workflow files differ from the default
+  branch. Rely on the pushed rolling tag and `--verify-tag`, not `--target`.
+- Do not delete all previous assets before replacements upload. Upload with
+  `--clobber`, prune only stale names afterwards, edit metadata, and move the
+  rolling tag last. On first-release creation failure, remove the just-pushed
+  tag. Capture `gh release view` output through a checked command rather than
+  process substitution so failures cannot masquerade as an empty asset list.
+- Use workflow-level read permissions; grant `contents: write` only to the
+  `publish` job and disable persisted credentials on build/test checkouts.
+- Stable compare links and `nife-git` package versioning must ignore the
+  rolling `nightly` tag (`git describe --match 'v*'`).
+- Documentation must verify tag commit and prerelease metadata, not
+  `targetCommitish`.
+
+`release.yml` and `packaging/aur/nife-git/PKGBUILD` are limited to those
+tag-match fixes; no stable release behavior otherwise changes.
