@@ -1036,7 +1036,27 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         if ((cached->second.state == InstanceState::Complete ||
              cached->second.state == InstanceState::InProgress) &&
             cached->second.structId >= 0) {
-            return cached->second.structId;
+            const int id = cached->second.structId;
+            if (!deferGenericLayout_ && activeStructTemplates_.empty() &&
+                static_cast<std::size_t>(id) < program_.structs.size()) {
+                ensureLayoutStates();
+                if (structLayoutState_[static_cast<std::size_t>(id)] == 0) {
+                    const std::string saved = instantiationContext_;
+                    instantiationContext_ =
+                        saved.empty() ? display : saved + " -> " + display;
+                    const bool ok = computeStructLayout(
+                        *program_.structs[static_cast<std::size_t>(id)]);
+                    instantiationContext_ = saved;
+                    if (!ok) {
+                        const auto it = structInstances_.find(cacheKey);
+                        if (it != structInstances_.end()) {
+                            it->second.state = InstanceState::Failed;
+                        }
+                        return -1;
+                    }
+                }
+            }
+            return id;
         }
         if (cached->second.state == InstanceState::InProgress) {
             reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
@@ -1089,6 +1109,10 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
     if (!fieldsOk) {
         const auto it = structInstances_.find(cacheKey);
         if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
+        ensureLayoutStates();
+        if (id >= 0 && static_cast<std::size_t>(id) < structLayoutState_.size()) {
+            structLayoutState_[static_cast<std::size_t>(id)] = 3;
+        }
         activeStructTemplates_.erase(templateIndex);
         return -1;
     }
@@ -1101,11 +1125,34 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
     }
     activeStructTemplates_.erase(templateIndex);
     if (!deferGenericLayout_ && activeStructTemplates_.empty()) {
-        const std::string saved = instantiationContext_;
-        instantiationContext_ = saved.empty() ? display : saved + " -> " + display;
-        const bool ok = computeStructLayout(*program_.structs[static_cast<std::size_t>(id)]);
-        instantiationContext_ = saved;
-        if (!ok) {
+        bool focusOk = true;
+        for (std::size_t index = 0; index < program_.structs.size(); ++index) {
+            ensureLayoutStates();
+            StructDef& candidate = *program_.structs[index];
+            if (candidate.templateOrigin < 0 || candidate.id < 0 ||
+                static_cast<std::size_t>(candidate.id) >= structLayoutState_.size() ||
+                structLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
+                continue;
+            }
+            const std::string saved = instantiationContext_;
+            if (candidate.templateOrigin <
+                    static_cast<int>(program_.structTemplates.size())) {
+                const StructDef& candidateTmpl =
+                    *program_.structTemplates[static_cast<std::size_t>(candidate.templateOrigin)];
+                const std::string candidateDisplay =
+                    genericInstanceDisplayName(candidateTmpl.name, candidate.typeArgs);
+                instantiationContext_ =
+                    saved.empty() ? candidateDisplay : saved + " -> " + candidateDisplay;
+            } else {
+                instantiationContext_ = saved;
+            }
+            const bool ok = computeStructLayout(candidate);
+            instantiationContext_ = saved;
+            if (!ok && candidate.id == id) {
+                focusOk = false;
+            }
+        }
+        if (!focusOk) {
             const auto it = structInstances_.find(cacheKey);
             if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
             return -1;
