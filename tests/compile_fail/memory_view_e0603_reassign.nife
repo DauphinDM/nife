@@ -1,0 +1,8 @@
+// expect-error: E0603
+using std;
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    b = Buffer.New(16);
+    i32 n = Buffer.Length(v);
+}

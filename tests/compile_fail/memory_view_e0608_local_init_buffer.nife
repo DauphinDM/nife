@@ -1,0 +1,7 @@
+// expect-error: E0608
+using std;
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    buffer c = v;
+}

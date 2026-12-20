@@ -1,0 +1,6 @@
+// expect-error: E0362
+using std;
+public void Main() {
+    buffer b = Buffer.New(8);
+    ref buffer v = b;
+}

@@ -1,0 +1,9 @@
+// expect-error: E0608
+using std;
+public struct Point { public i32 X; public i32 Y; }
+private T ConsumeGeneric<T>(T x) => x;
+public void Main() {
+    Point p = Point(1, 2);
+    in Point pv = p;
+    Point q = ConsumeGeneric(pv);
+}

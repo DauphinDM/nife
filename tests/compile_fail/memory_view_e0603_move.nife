@@ -1,0 +1,9 @@
+// expect-error: E0603
+using std;
+private void Consume(buffer data) {}
+public void Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    Consume(b);
+    i32 n = Buffer.Length(v);
+}

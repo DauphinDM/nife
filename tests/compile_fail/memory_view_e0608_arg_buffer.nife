@@ -1,0 +1,8 @@
+// expect-error: E0608
+using std;
+private void Consume(buffer data) {}
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    Consume(v);
+}

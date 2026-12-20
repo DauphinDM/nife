@@ -1,0 +1,120 @@
+// expect-exit: 0
+using std;
+
+private buffer MakeBytes(i32 size, i32 seed) {
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = (i * 3 + seed) & 255;
+        i += 1;
+    }
+    return data;
+}
+
+private i32 SumUntil(in buffer source, i32 limit) {
+    in buffer view = source;
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < limit) {
+        sum = sum + Buffer.ReadByte(in view, i);
+        i += 1;
+        if (sum >= 6) {
+            return sum + i;
+        }
+    }
+    return sum;
+}
+
+private i32 EarlyLocal() {
+    mut buffer data = MakeBytes(8, 1);
+    in buffer view = data;
+    mut i32 i = 0;
+    while (i < 8) {
+        i32 value = Buffer.ReadByte(in view, i);
+        if (value == 7) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+public i32 Main() {
+    // View declared inside the loop, used each iteration, owner dropped after.
+    mut buffer scoped = MakeBytes(16, 1);
+    mut i32 sumInside = 0;
+    mut i32 i = 0;
+    while (i < 6) {
+        in buffer loopView = scoped;
+        sumInside = sumInside + Buffer.ReadByte(in loopView, i);
+        i += 1;
+    }
+    if (sumInside != 51) { return 1; }
+    drop scoped;
+
+    // View used across iterations, owner dropped after the loop.
+    mut buffer crossed = MakeBytes(16, 2);
+    in buffer acrossView = crossed;
+    mut i32 sumAcross = 0;
+    mut i32 j = 0;
+    while (j < 6) {
+        sumAcross = sumAcross + Buffer.ReadByte(in acrossView, j);
+        j += 1;
+    }
+    if (sumAcross != 57) { return 2; }
+    drop crossed;
+
+    // Break path with a live view.
+    mut buffer broken = MakeBytes(16, 1);
+    in buffer breakView = broken;
+    mut i32 k = 0;
+    mut i32 sumBreak = 0;
+    while (k < 16) {
+        sumBreak = sumBreak + Buffer.ReadByte(in breakView, k);
+        if (k == 4) { break; }
+        k += 1;
+    }
+    if (sumBreak != 35 || k != 4) { return 3; }
+    drop broken;
+
+    // Continue path with a view declared inside the loop.
+    mut buffer continued = MakeBytes(16, 1);
+    mut i32 m = 0;
+    mut i32 sumContinue = 0;
+    while (m < 10) {
+        in buffer contView = continued;
+        m += 1;
+        if ((m & 1) == 0) {
+            continue;
+        }
+        sumContinue = sumContinue + Buffer.ReadByte(in contView, m - 1);
+        if (m >= 7) { break; }
+    }
+    if (m != 7 || sumContinue != 40) { return 4; }
+    drop continued;
+
+    // Owner mutation after the view's last use in each iteration.
+    mut buffer evolving = MakeBytes(16, 1);
+    evolving[0] = 0;
+    mut i32 round = 0;
+    while (round < 4) {
+        in buffer evolveView = evolving;
+        i32 before = Buffer.ReadByte(in evolveView, 0);
+        if (before != round) { return 5; }
+        evolving[0] = round + 1;
+        round += 1;
+    }
+    if (Buffer.ReadByte(in evolving, 0) != 4) { return 6; }
+    drop evolving;
+
+    // Return from inside a loop while a view is live.
+    mut buffer returned = MakeBytes(16, 1);
+    i32 result = SumUntil(in returned, 6);
+    if (result != 15) { return 7; }
+    drop returned;
+
+    // Return path drops a local owner after the view's last use.
+    if (EarlyLocal() != 2) { return 8; }
+
+    return 0;
+}

@@ -1,0 +1,9 @@
+// expect-error: E0611
+using std;
+private void Bad(mut buffer b) {
+    in mut buffer a = b;
+    ref mut buffer c = b;
+    mut in buffer d = b;
+    mut ref buffer e = b;
+}
+public void Main() {}

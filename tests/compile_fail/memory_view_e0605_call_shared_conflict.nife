@@ -1,0 +1,9 @@
+// expect-error: E0605
+using std;
+private i32 Peek(in buffer data) => Buffer.Length(in data);
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer v = b;
+    i32 n = Peek(in b);
+    return n + Buffer.Length(v);
+}

@@ -1,0 +1,6 @@
+// expect-error: E0609
+using std;
+public void Main() {
+    str name = "hi";
+    in str sv = name;
+}

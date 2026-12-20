@@ -1,0 +1,9 @@
+// expect-error: E0600
+using std;
+private void Bad(mut buffer b, bool p) {
+    in buffer v = b;
+    if (p) { drop b; }
+    drop b;
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}

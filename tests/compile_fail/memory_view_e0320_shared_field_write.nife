@@ -1,0 +1,8 @@
+// expect-error: E0320
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    pv.X = 3;
+}

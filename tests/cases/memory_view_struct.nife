@@ -1,0 +1,154 @@
+// expect-exit: 0
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => this.X + this.Y;
+    public i32 Weighted() => this.X * 10 + this.Y;
+    public mut void Shift(i32 dx, i32 dy) {
+        this.X = this.X + dx;
+        this.Y = this.Y + dy;
+    }
+    public mut void AddPoint(Point other) {
+        this.X = this.X + other.X;
+        this.Y = this.Y + other.Y;
+    }
+    public i32 ThisSum() {
+        in Point pv = this;
+        return pv.X + pv.Y;
+    }
+    public mut i32 ThisShift(i32 d) {
+        ref Point pm = this;
+        pm.X = pm.X + d;
+        pm.Y = pm.Y + d;
+        return pm.X + pm.Y;
+    }
+}
+
+public struct Holder {
+    public Point Inner;
+    public i32 Tag;
+    public i32 Total() => this.Inner.X + this.Inner.Y + this.Tag;
+    public i32 InnerSum() {
+        in Holder hv = this;
+        return hv.Inner.X + hv.Inner.Y + hv.Tag;
+    }
+    public mut void BumpTag(i32 d) { this.Tag = this.Tag + d; }
+    public mut void ShiftInner(i32 d) {
+        ref Holder rh = this;
+        rh.Inner.X = rh.Inner.X + d;
+        rh.Inner.Y = rh.Inner.Y + d;
+    }
+}
+
+public enum Maybe {
+    Some(Point),
+    None
+}
+
+private i32 ReadPoint(in Point p) {
+    in Point pv = p;
+    return pv.X * 10 + pv.Y;
+}
+private i32 ReadOwnedPoint(Point p) {
+    in Point pv = p;
+    return pv.X * 10 + pv.Y;
+}
+private i32 MutateOwnedPoint(mut Point p) {
+    ref Point pm = p;
+    pm.Shift(1, 2);
+    return pm.X * 10 + pm.Y;
+}
+private i32 MutateRefPoint(ref Point p) {
+    ref Point pm = p;
+    pm.Shift(1, 2);
+    return pm.X * 10 + pm.Y;
+}
+private i32 ReadGeneric<T>(in T value) {
+    in T pv = value;
+    return pv.X * 10 + pv.Y;
+}
+private i32 BumpGeneric<T>(ref T value) {
+    ref T pv = value;
+    pv.X = pv.X + 1;
+    return pv.X * 10 + pv.Y;
+}
+
+public i32 Main() {
+    mut Point p = Point(3, 4);
+    in Point pv = p;
+    if (pv.X != 3 || pv.Y != 4) { return 1; }
+    if (pv.Sum() != 7 || pv.Weighted() != 34) { return 2; }
+    if (pv.ThisSum() != 7) { return 3; }
+    i32 seenX = pv.X;
+    Point copy = Point(pv.X, pv.Y);
+    if (copy.X != 3 || copy.Y != 4) { return 4; }
+
+    p.Shift(1, 1);
+    if (p.X != 4 || p.Y != 5 || seenX != 3) { return 5; }
+    if (copy.X != 3 || copy.Y != 4) { return 6; }
+
+    ref Point pm = p;
+    pm.X = 10;
+    pm.Y = 20;
+    pm.Shift(1, 2);
+    if (pm.X != 11 || pm.Y != 22) { return 7; }
+    pm.AddPoint(Point(2, 3));
+    if (pm.X != 13 || pm.Y != 25) { return 8; }
+    if (pm.ThisShift(1) != 40) { return 9; }
+    if (p.X != 14 || p.Y != 26) { return 10; }
+
+    mut Holder h = Holder(Point(5, 6), 7);
+    in Holder hv = h;
+    if (hv.Inner.X != 5 || hv.Inner.Y != 6 || hv.Tag != 7) { return 11; }
+    Point innerCopy = hv.Inner;
+    i32 tagCopy = hv.Tag;
+    if (hv.Total() != 18 || hv.InnerSum() != 18) { return 12; }
+    if (innerCopy.X != 5 || innerCopy.Y != 6 || tagCopy != 7) { return 13; }
+
+    ref Holder rh = h;
+    rh.Tag = 20;
+    rh.Inner.X = 8;
+    rh.Inner.Y = 9;
+    if (rh.Total() != 37) { return 14; }
+    rh.BumpTag(5);
+    rh.ShiftInner(1);
+    if (rh.Inner.X != 9 || rh.Inner.Y != 10 || rh.Tag != 25) { return 15; }
+    if (h.Inner.X != 9 || h.Inner.Y != 10 || h.Tag != 25) { return 16; }
+    h = Holder(Point(1, 2), 3);
+    if (h.Total() != 6 || h.Inner.Y != 2) { return 17; }
+
+    Point local = Point(6, 7);
+    if (ReadPoint(in local) != 67) { return 18; }
+    if (ReadOwnedPoint(local) != 67) { return 19; }
+    mut Point mutablePoint = Point(2, 3);
+    if (MutateOwnedPoint(mutablePoint) != 35) { return 20; }
+    if (mutablePoint.X != 2 || mutablePoint.Y != 3) { return 21; }
+    if (MutateRefPoint(ref mutablePoint) != 35) { return 22; }
+    if (mutablePoint.X != 3 || mutablePoint.Y != 5) { return 23; }
+
+    mut i32 bound = 0;
+    match (Maybe.Some(local)) {
+        Maybe.Some(v) => {
+            in Point bv = v;
+            bound = bv.X + bv.Y;
+        }
+        Maybe.None => { bound = -1; }
+    }
+    if (bound != 13) { return 24; }
+
+    if (ReadGeneric(local) != 67) { return 25; }
+    if (ReadGeneric::<Point>(local) != 67) { return 26; }
+    mut Point genericPoint = Point(8, 9);
+    if (BumpGeneric(ref genericPoint) != 99) { return 27; }
+    if (genericPoint.X != 9 || genericPoint.Y != 9) { return 28; }
+
+    mut Point counted = Point(1, 2);
+    in Point counterView = counted;
+    i32 countedSum = counterView.Sum();
+    counted = Point(5, 6);
+    if (countedSum != 3 || counted.Sum() != 11) { return 29; }
+
+    return 0;
+}

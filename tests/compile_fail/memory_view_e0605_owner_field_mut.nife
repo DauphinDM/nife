@@ -1,0 +1,9 @@
+// expect-error: E0605
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    p.X = 3;
+    return pv.X;
+}

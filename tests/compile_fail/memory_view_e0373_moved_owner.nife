@@ -1,0 +1,7 @@
+// expect-error: E0373
+using std;
+public void Main() {
+    buffer b = Buffer.New(8);
+    drop b;
+    in buffer v = b;
+}

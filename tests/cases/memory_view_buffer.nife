@@ -1,0 +1,78 @@
+// expect-exit: 0
+using std;
+
+private i32 ReadLength(in buffer data) => Buffer.Length(in data);
+private i32 ReadFirst(in buffer data) => Buffer.ReadByte(in data, 0);
+private i32 PairLengths(in buffer first, in buffer second) =>
+    Buffer.Length(in first) + Buffer.Length(in second);
+private void WriteByteAt(ref buffer data, i32 index, i32 value) {
+    Buffer.WriteByte(ref data, index, value);
+}
+
+public i32 Main() {
+    mut buffer owner = Buffer.New(32);
+    owner[0] = 10;
+    owner[1] = 20;
+    Buffer.Write32(ref owner, 4, 305419896);
+    mut buffer peer = Buffer.New(8);
+    peer[0] = 99;
+
+    in buffer shared = owner;
+    in buffer same = owner;
+    u64 ownerPtr = Buffer.Pointer(in owner);
+    if (Buffer.Pointer(in shared) != ownerPtr) { return 1; }
+    if (Buffer.Pointer(in same) != ownerPtr) { return 2; }
+    if (ReadLength(in shared) != 32 || ReadFirst(in same) != 10) { return 3; }
+    if (ReadFirst(shared) != 10) { return 4; }
+    if (PairLengths(in shared, in same) != 64) { return 5; }
+    if (Buffer.ReadByte(in shared, 1) != 20) { return 6; }
+    if (Buffer.Read32(in shared, 4) != 305419896) { return 7; }
+    if (shared[1] != 20 || same[0] != 10) { return 8; }
+    if (shared[0] != 10) { return 9; }
+
+    if (owner[0] != 10 || owner[1] != 20) { return 10; }
+    if (Buffer.Pointer(in peer) == ownerPtr || peer[0] != 99) { return 11; }
+
+    ref buffer rw = owner;
+    if (Buffer.Pointer(in rw) != ownerPtr) { return 12; }
+    Buffer.WriteByte(ref rw, 2, 33);
+    WriteByteAt(ref rw, 3, 44);
+    Buffer.Write32(ref rw, 8, 2005440938);
+    rw[31] = 55;
+    if (rw[2] != 33 || rw[3] != 44) { return 13; }
+    if (Buffer.Read32(in rw, 8) != 2005440938 || Buffer.ReadByte(in rw, 31) != 55) {
+        return 14;
+    }
+    if (owner[2] != 33 || owner[3] != 44 || Buffer.ReadByte(in owner, 31) != 55) {
+        return 15;
+    }
+
+    mut u64 blockPtr = 0;
+    {
+        mut buffer scoped = Buffer.New(48);
+        blockPtr = Buffer.Pointer(in scoped);
+        scoped[0] = 77;
+        {
+            in buffer scopedView = scoped;
+            in buffer scopedCopy = scoped;
+            if (Buffer.Pointer(in scopedView) != blockPtr ||
+                Buffer.Pointer(in scopedCopy) != blockPtr) {
+                return 16;
+            }
+            if (scopedView[0] != 77 || Buffer.Length(in scopedCopy) != 48) {
+                return 17;
+            }
+        }
+        if (scoped[0] != 77) { return 18; }
+        drop scoped;
+        mut buffer replacement = Buffer.New(48);
+        if (Buffer.Pointer(in replacement) != blockPtr) { return 19; }
+        if (replacement[0] != 0) { return 20; }
+        drop replacement;
+    }
+
+    Buffer.Write32(ref owner, 12, 1122867);
+    drop owner;
+    drop peer;
+    return 0;
+}

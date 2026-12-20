@@ -1,0 +1,8 @@
+// expect-error: E0604
+using std;
+private buffer Escape() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    return v;
+}
+public void Main() {}

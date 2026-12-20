@@ -1,0 +1,9 @@
+// expect-error: E0607
+using std;
+public enum Side { Left, Right }
+public struct Point { public i32 X; public i32 Y; }
+public void Main() {
+    Side s = Side.Left;
+    Point p = Point(1, 2);
+    in Point pv = match (s) { Side.Left => p, else => p };
+}

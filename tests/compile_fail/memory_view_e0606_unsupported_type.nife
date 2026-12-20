@@ -1,0 +1,6 @@
+// expect-error: E0606
+using std;
+public void Main() {
+    i32 x = 1;
+    in i32 v = x;
+}

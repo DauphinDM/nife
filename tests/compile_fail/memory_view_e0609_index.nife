@@ -1,0 +1,6 @@
+// expect-error: E0609
+using std;
+public void Main() {
+    buffer data = Buffer.New(8);
+    in buffer view = data[0];
+}

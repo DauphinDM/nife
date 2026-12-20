@@ -1,0 +1,128 @@
+// expect-exit: 0
+using std;
+
+public enum Side {
+    Left,
+    Right,
+    Other
+}
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => this.X + this.Y;
+}
+
+public enum Maybe {
+    Some(Point),
+    None
+}
+
+private i32 ChooseView(in buffer source, bool take, i32 bonus) {
+    in buffer view = source;
+    if (take) {
+        i32 first = Buffer.ReadByte(in view, 0);
+        return first + bonus;
+    }
+    return Buffer.ReadByte(in view, 1) + bonus;
+}
+
+private i32 BranchJoinView(in buffer source, bool take) {
+    in buffer view = source;
+    mut i32 value = 0;
+    if (take) {
+        value = Buffer.ReadByte(in view, 0);
+    } else {
+        value = Buffer.ReadByte(in view, 1);
+    }
+    return value;
+}
+
+public i32 Main() {
+    mut buffer b = Buffer.New(16);
+    b[0] = 11;
+    b[1] = 22;
+    in buffer v = b;
+    mut i32 acc = 0;
+    if (acc == 0) {
+        acc = Buffer.ReadByte(in v, 0);
+    } else {
+        acc = Buffer.ReadByte(in v, 1);
+    }
+    b = Buffer.New(32);
+    b[0] = 11;
+    b[1] = 22;
+    if (acc != 11 || Buffer.Length(in b) != 32) { return 1; }
+
+    mut Point p = Point(1, 2);
+    mut bool take = true;
+    if (take) {
+        in Point pv = p;
+        acc = pv.X;
+        p.X = 5;
+    } else {
+        ref Point pm = p;
+        pm.Y = 6;
+        acc = acc + pm.Y;
+        p.Y = 7;
+    }
+    if (acc != 1 || p.X != 5 || p.Y != 2) { return 2; }
+
+    mut Point joined = Point(2, 3);
+    in Point joinedView = joined;
+    mut i32 result = 0;
+    if (joinedView.X == 2) {
+        result = joinedView.Y;
+    } else {
+        result = joinedView.X;
+    }
+    joined = Point(8, 9);
+    if (result != 3 || joined.Sum() != 17) { return 3; }
+
+    mut Point matched = Point(4, 5);
+    Side side = Side.Left;
+    mut i32 chosen = 0;
+    match (side) {
+        Side.Left => {
+            in Point mv = matched;
+            chosen = mv.X + mv.Y;
+        }
+        Side.Right => {
+            ref Point mr = matched;
+            mr.X = 20;
+            chosen = mr.X;
+        }
+        else => {
+            in Point ev = matched;
+            chosen = ev.Y;
+        }
+    }
+    if (chosen != 9 || matched.X != 4 || matched.Y != 5) { return 4; }
+    matched.X = 10;
+    if (matched.X != 10) { return 5; }
+
+    mut i32 bound = 0;
+    match (Maybe.Some(matched)) {
+        Maybe.Some(binding) => {
+            in Point bv = binding;
+            bound = bv.X + bv.Y;
+        }
+        Maybe.None => { bound = -1; }
+    }
+    if (bound != 15) { return 6; }
+
+    in Point exprView = matched;
+    i32 picked = match (side) {
+        Side.Left => exprView.X,
+        Side.Right => exprView.Y,
+        else => 0
+    };
+    matched.Y = 15;
+    if (picked != 10 || matched.Y != 15) { return 7; }
+
+    if (ChooseView(in b, true, 5) != 16) { return 8; }
+    if (ChooseView(in b, false, 5) != 27) { return 9; }
+    if (BranchJoinView(in b, true) != 11 || BranchJoinView(in b, false) != 22) { return 10; }
+    drop b;
+    return 0;
+}

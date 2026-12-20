@@ -1,0 +1,9 @@
+// expect-error: E0373
+using std;
+private void Bad(mut buffer b) {
+    in buffer v = b;
+    drop b;
+    drop b;
+    i32 n = Buffer.Length(v);
+}
+public void Main() {}

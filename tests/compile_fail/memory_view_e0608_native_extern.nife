@@ -1,0 +1,9 @@
+// expect-error: E0608
+using std;
+extern("libc.so.6", "msvcrt.dll") void Native(in buffer b);
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    unsafe { Native(v); }
+    return 0;
+}

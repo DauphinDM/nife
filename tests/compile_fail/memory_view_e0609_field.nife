@@ -1,0 +1,9 @@
+// expect-error: E0609
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Inner; }
+public void Main() {
+    Point p = Point(1, 2);
+    Holder h = Holder(p);
+    in Point pv = h.Inner;
+}

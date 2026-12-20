@@ -380,6 +380,7 @@ def suite(nifec, target, cwd, env, runner):
         "str_compare": [APPS / "str_compare.nife"],
         "files": [APPS / "files.nife"],
         "ownership": [APPS / "ownership.nife", APPS / "helpers.nife", BYTES],
+        "memory_views": [APPS / "memory_views.nife"],
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
@@ -670,6 +671,9 @@ def suite(nifec, target, cwd, env, runner):
     app("ownership")
     for op in ("bounds-reassign", "bounds-drop", "bounds-alias", "bounds-loop"):
         app("ownership", op, stderr=b"buffer index out of bounds\n", status=101)
+    app("memory_views")
+    for op in ("bounds-view-read", "bounds-view-write"):
+        app("memory_views", op, stderr=b"buffer index out of bounds\n", status=101)
     app("structs_multi")
     app("struct_values_app")
     for op in ("bounds-param", "bounds-return", "bounds-loop"):

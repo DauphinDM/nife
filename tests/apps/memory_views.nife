@@ -1,0 +1,227 @@
+using std;
+
+public struct Counter {
+    public i32 Steps;
+    public i32 Total;
+    public mut void Add(i32 value) {
+        this.Steps = this.Steps + 1;
+        this.Total = this.Total + value;
+    }
+    public i32 Average() => this.Steps == 0 ? 0 : this.Total / this.Steps;
+    public i32 ThroughThis() {
+        in Counter cv = this;
+        return cv.Steps + cv.Total;
+    }
+    public mut void AddThroughThis(i32 value) {
+        ref Counter cm = this;
+        cm.Steps = cm.Steps + 1;
+        cm.Total = cm.Total + value;
+    }
+}
+
+public struct Summary {
+    public Counter Counter;
+    public i32 Tag;
+    public i32 Score() => this.Counter.Total + this.Tag;
+    public mut void Adjust(i32 delta) {
+        ref Summary sm = this;
+        sm.Tag = sm.Tag + delta;
+        sm.Counter.Steps = sm.Counter.Steps + 1;
+    }
+}
+
+private buffer MakePattern(i32 size) {
+    mut buffer data = Buffer.New(size);
+    mut i32 i = 0;
+    while (i < size) {
+        data[i] = (i * 5 + 3) & 255;
+        i += 1;
+    }
+    return data;
+}
+
+private i32 Scan(in buffer source) {
+    in buffer view = source;
+    i32 length = Buffer.Length(in view);
+    if (length == 0 || (length % 4) != 0) { return -1; }
+    mut i32 checksum = 0;
+    mut i32 offset = 0;
+    while (offset < length) {
+        i32 word = Buffer.Read32(in view, offset);
+        checksum = checksum * 31 + word;
+        offset += 4;
+    }
+    return checksum;
+}
+
+private void StampWord(ref buffer data, i32 offset, i32 value) {
+    Buffer.Write32(ref data, offset, value);
+}
+
+private i32 SumUntil(in buffer source, i32 limit) {
+    in buffer view = source;
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < limit) {
+        sum = sum + Buffer.ReadByte(in view, i);
+        i += 1;
+        if (sum >= 60) {
+            return sum + i;
+        }
+    }
+    return sum;
+}
+
+private i32 BoundsViewRead() {
+    mut buffer data = Buffer.New(8);
+    data[0] = 1;
+    in buffer view = data;
+    return view[8];
+}
+
+private i32 BoundsViewWrite() {
+    mut buffer data = Buffer.New(8);
+    ref buffer view = data;
+    view[8] = 7;
+    return 0;
+}
+
+private i32 RunNormal() {
+    mut buffer work = Buffer.New(64);
+    mut i32 i = 0;
+    while (i < 16) {
+        Buffer.Write32(ref work, i * 4, (i + 1) * 1000 + i);
+        i += 1;
+    }
+
+    in buffer readView = work;
+    in buffer aliasView = work;
+    u64 workPtr = Buffer.Pointer(in work);
+    if (Buffer.Pointer(in readView) != workPtr) { return 1; }
+    if (Buffer.Pointer(in aliasView) != workPtr) { return 2; }
+    if (Buffer.Read32(in readView, 0) != 1000 || Buffer.Read32(in aliasView, 4) != 2001) {
+        return 3;
+    }
+    if (readView[0] != 232 || aliasView[4] != 209) { return 4; }
+
+    ref buffer writeView = work;
+    StampWord(ref writeView, 8, 7777);
+    Buffer.Write32(ref writeView, 12, 8888);
+    if (Buffer.Read32(in writeView, 8) != 7777) { return 5; }
+    if (Buffer.Read32(in writeView, 12) != 8888) { return 6; }
+    if (Buffer.ReadByte(in writeView, 0) != 232) { return 7; }
+    if (Buffer.Read32(in work, 8) != 7777 || Buffer.Read32(in work, 12) != 8888) { return 8; }
+    i32 scan = Scan(in work);
+    if (scan != 1318963094) { return 9; }
+
+    mut Counter counter = Counter(0, 0);
+    in Counter cin = counter;
+    if (cin.Steps != 0 || cin.Total != 0 || cin.Average() != 0) { return 10; }
+    i32 startSteps = cin.Steps;
+    ref Counter cm = counter;
+    cm.Add(5);
+    cm.Add(7);
+    if (cm.Steps != 2 || cm.Total != 12 || cm.Average() != 6) { return 11; }
+    cm.AddThroughThis(8);
+    if (cm.Steps != 3 || cm.Total != 20) { return 12; }
+    if (cm.ThroughThis() != 23) { return 13; }
+    if (counter.Steps != 3 || counter.Total != 20 || startSteps != 0) { return 14; }
+
+    mut Summary summary = Summary(Counter(1, 10), 5);
+    in Summary sin = summary;
+    if (sin.Counter.Steps != 1 || sin.Counter.Total != 10 || sin.Tag != 5) { return 15; }
+    if (sin.Counter.Average() != 10 || sin.Score() != 15) { return 16; }
+    Counter copiedCounter = sin.Counter;
+    i32 copiedTag = sin.Tag;
+    if (copiedCounter.Steps != 1 || copiedCounter.Total != 10 || copiedTag != 5) { return 17; }
+    ref Summary sm = summary;
+    sm.Adjust(2);
+    if (sm.Tag != 7 || sm.Counter.Steps != 2 || sm.Counter.Total != 10 || sm.Score() != 17) {
+        return 18;
+    }
+    if (summary.Tag != 7 || summary.Counter.Steps != 2 || summary.Counter.Total != 10) { return 19; }
+
+    mut buffer pattern = MakePattern(32);
+    in buffer patternView = pattern;
+    mut i32 scanByte = 0;
+    mut i32 j = 0;
+    while (j < 32) {
+        scanByte = scanByte + Buffer.ReadByte(in patternView, j);
+        j += 1;
+    }
+    if (scanByte != 2576) { return 20; }
+    drop pattern;
+
+    mut buffer rotated = MakePattern(16);
+    mut i32 loopSum = 0;
+    mut i32 k = 0;
+    while (k < 8) {
+        in buffer loopView = rotated;
+        loopSum = loopSum + Buffer.ReadByte(in loopView, k);
+        if ((k & 1) == 1) {
+            rotated[k] = 0;
+        }
+        k += 1;
+    }
+    if (loopSum != 164) { return 21; }
+    if (Buffer.ReadByte(in rotated, 0) != 3 || Buffer.ReadByte(in rotated, 1) != 0 ||
+        Buffer.ReadByte(in rotated, 2) != 13 || Buffer.ReadByte(in rotated, 7) != 0) {
+        return 22;
+    }
+    drop rotated;
+
+    mut buffer temp = Buffer.New(24);
+    in buffer tempView = temp;
+    i32 oldLen = Buffer.Length(in tempView);
+    if (oldLen != 24) { return 23; }
+    temp = Buffer.New(oldLen / 2);
+    if (Buffer.Length(in temp) != 12) { return 24; }
+    drop temp;
+
+    mut buffer declareOnly = Buffer.New(8);
+    in buffer declareView = declareOnly;
+    drop declareOnly;
+
+    mut u64 scopedPtr = 0;
+    {
+        mut buffer scoped = Buffer.New(48);
+        scopedPtr = Buffer.Pointer(in scoped);
+        scoped[0] = 9;
+        in buffer sv = scoped;
+        if (sv[0] != 9 || Buffer.Length(in sv) != 48) { return 25; }
+    }
+    mut buffer reused = Buffer.New(48);
+    if (Buffer.Pointer(in reused) != scopedPtr) { return 26; }
+    if (reused[0] != 0) { return 27; }
+    drop reused;
+
+    mut Counter late = Counter(1, 2);
+    in Counter lateView = late;
+    i32 lateTotal = lateView.Total;
+    late = Counter(3, 4);
+    if (lateTotal != 2 || late.Total != 4 || late.Steps != 3) { return 28; }
+
+    mut buffer rhs = Buffer.New(16);
+    in buffer rhsView = rhs;
+    rhs = Buffer.New(Buffer.Length(in rhsView) + 8);
+    if (Buffer.Length(in rhs) != 24) { return 29; }
+    drop rhs;
+
+    mut buffer early = MakePattern(16);
+    i32 until = SumUntil(in early, 8);
+    if (until != 70) { return 30; }
+    drop early;
+
+    drop work;
+    return 0;
+}
+
+public i32 Main() {
+    if (Args.Count() > 0) {
+        str op = Args.Get(0);
+        if (op == "bounds-view-read") { return BoundsViewRead(); }
+        if (op == "bounds-view-write") { return BoundsViewWrite(); }
+        if (op != "normal") { return 2; }
+    }
+    return RunNormal();
+}

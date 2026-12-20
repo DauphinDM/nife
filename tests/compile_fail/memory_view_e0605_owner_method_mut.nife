@@ -1,0 +1,13 @@
+// expect-error: E0605
+using std;
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public mut void Add(i32 d) { this.X = this.X + d; }
+}
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    p.Add(3);
+    return pv.X;
+}

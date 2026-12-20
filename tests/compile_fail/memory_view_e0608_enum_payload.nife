@@ -1,0 +1,9 @@
+// expect-error: E0608
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public enum Maybe { Some(Point), None }
+public void Main() {
+    Point p = Point(1, 2);
+    in Point pv = p;
+    Maybe m = Maybe.Some(pv);
+}

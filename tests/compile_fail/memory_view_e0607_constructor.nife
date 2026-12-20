@@ -1,0 +1,6 @@
+// expect-error: E0607
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public void Main() {
+    in Point pv = Point(1, 2);
+}

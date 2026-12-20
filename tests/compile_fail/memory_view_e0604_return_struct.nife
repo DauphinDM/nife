@@ -1,0 +1,9 @@
+// expect-error: E0604
+using std;
+public struct Point { public i32 X; public i32 Y; }
+private Point Escape() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    return pv;
+}
+public void Main() {}

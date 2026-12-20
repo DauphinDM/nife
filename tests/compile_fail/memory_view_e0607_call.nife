@@ -1,0 +1,5 @@
+// expect-error: E0607
+using std;
+public void Main() {
+    in buffer v = Buffer.New(8);
+}

@@ -1,0 +1,9 @@
+// expect-error: E0373
+using std;
+public i32 Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    drop b;
+    i32 n = Buffer.Length(v);
+    return n;
+}

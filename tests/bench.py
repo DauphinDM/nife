@@ -39,6 +39,7 @@ FIXTURES = [
     ("mem_frame_arena", BENCH / "mem_frame_arena.nife", [], "647204608"),
     ("mem_moves", BENCH / "mem_moves.nife", [], "1481662592"),
     ("mem_view_copy", BENCH / "mem_view_copy.nife", [], "4266347456"),
+    ("mem_view_parse", BENCH / "mem_view_parse.nife", [], "4266347456"),
     ("mem_slice_copy", BENCH / "mem_slice_copy.nife", [], "483917824"),
     ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),
     ("ppm", BENCH / "ppm.nife", [], "25720138"),

@@ -1,0 +1,115 @@
+// expect-exit: 0
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => this.X + this.Y;
+}
+
+private void Consume(buffer data) {}
+private i32 ReadLength(in buffer data) => Buffer.Length(in data);
+
+public i32 Main() {
+    // A view with no later use has a loan only at its declaration.
+    mut buffer dropped = Buffer.New(8);
+    in buffer droppedView = dropped;
+    drop dropped;
+    dropped = Buffer.New(12);
+    if (Buffer.Length(in dropped) != 12) { return 1; }
+    drop dropped;
+
+    buffer moved = Buffer.New(8);
+    in buffer movedView = moved;
+    Consume(moved);
+    mut buffer afterMove = Buffer.New(8);
+    if (Buffer.Length(in afterMove) != 8) { return 2; }
+    drop afterMove;
+
+    mut Point structDecl = Point(1, 2);
+    in Point structDeclView = structDecl;
+    structDecl = Point(3, 4);
+    if (structDecl.Sum() != 7) { return 3; }
+
+    // A declaration-only shared view does not block a later ref view.
+    mut Point later = Point(2, 3);
+    in Point done = later;
+    ref Point active = later;
+    active.X = 5;
+    if (active.X != 5 || later.X != 5) { return 4; }
+
+    // Last use ends the loan before owner reuse.
+    mut buffer reuse = Buffer.New(16);
+    reuse[0] = 6;
+    in buffer reuseView = reuse;
+    i32 reuseLen = Buffer.Length(in reuseView);
+    i32 reuseFirst = reuseView[0];
+    if (reuseLen != 16 || reuseFirst != 6) { return 5; }
+    drop reuse;
+    reuse = Buffer.New(24);
+    if (Buffer.Length(in reuse) != 24 || Buffer.ReadByte(in reuse, 0) != 0) { return 6; }
+    drop reuse;
+
+    // Ref buffer view last use before owner mutation.
+    mut buffer refOwner = Buffer.New(8);
+    ref buffer refView = refOwner;
+    Buffer.Write32(ref refView, 0, 1234);
+    i32 refRead = Buffer.Read32(in refView, 0);
+    if (refRead != 1234) { return 7; }
+    refOwner[0] = 9;
+    if (refOwner[0] != 9) { return 8; }
+    drop refOwner;
+
+    // RHS view use is evaluated before the old owner reassignment/drop.
+    mut buffer rhs = Buffer.New(8);
+    in buffer rhsView = rhs;
+    rhs = Buffer.New(Buffer.Length(in rhsView) + 4);
+    if (Buffer.Length(in rhs) != 12) { return 9; }
+    drop rhs;
+
+    mut Point structRhs = Point(1, 2);
+    in Point structRhsView = structRhs;
+    structRhs = Point(structRhsView.X + 5, structRhsView.Y + 6);
+    if (structRhs.X != 6 || structRhs.Y != 8) { return 10; }
+
+    mut buffer refRhs = Buffer.New(4);
+    ref buffer refRhsView = refRhs;
+    refRhs = Buffer.New(Buffer.Length(in refRhsView) + 4);
+    if (Buffer.Length(in refRhs) != 8) { return 11; }
+    drop refRhs;
+
+    // Ref struct view last use before owner reuse.
+    mut Point refStruct = Point(1, 2);
+    ref Point refStructView = refStruct;
+    refStructView.X = 10;
+    i32 refStructSum = refStructView.X + refStructView.Y;
+    if (refStructSum != 12) { return 12; }
+    refStruct.X = 20;
+    refStruct = Point(5, 6);
+    if (refStruct.X != 5 || refStruct.Y != 6) { return 13; }
+
+    // Scope-exit owner drop after view last use.
+    mut u64 scopedPtr = 0;
+    {
+        mut buffer scoped = Buffer.New(48);
+        scopedPtr = Buffer.Pointer(in scoped);
+        scoped[0] = 77;
+        in buffer scopedView = scoped;
+        if (scopedView[0] != 77) { return 14; }
+        i32 scopedLen = Buffer.Length(in scopedView);
+        if (scopedLen != 48) { return 15; }
+    }
+    mut buffer reused = Buffer.New(48);
+    if (Buffer.Pointer(in reused) != scopedPtr || reused[0] != 0) { return 16; }
+    drop reused;
+
+    mut buffer tail = Buffer.New(4);
+    in buffer tailView = tail;
+    i32 tailLen = ReadLength(in tailView);
+    if (tailLen != 4) { return 17; }
+    tail = Buffer.New(tailLen + 4);
+    if (Buffer.Length(in tail) != 8) { return 18; }
+    drop tail;
+
+    return 0;
+}

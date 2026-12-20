@@ -1,0 +1,10 @@
+// expect-error: E0604
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Inner; }
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    mut Holder h = Holder(Point(3, 4));
+    h.Inner = pv;
+}

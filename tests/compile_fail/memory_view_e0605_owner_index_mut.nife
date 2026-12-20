@@ -1,0 +1,8 @@
+// expect-error: E0605
+using std;
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    b[0] = 1;
+    return Buffer.Length(v);
+}

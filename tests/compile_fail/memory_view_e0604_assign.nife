@@ -1,0 +1,9 @@
+// expect-error: E0604
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public void Main() {
+    mut Point p = Point(1, 2);
+    mut Point q = Point(3, 4);
+    in Point pv = p;
+    q = pv;
+}

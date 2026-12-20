@@ -1,0 +1,7 @@
+// expect-error: E0609
+using std;
+public struct Box<T> { public T Value; }
+public void Main() {
+    Box<i32> bx = Box::<i32>(1);
+    in Box<i32> bv = bx;
+}
