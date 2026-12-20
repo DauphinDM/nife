@@ -1,0 +1,7 @@
+// expect-error: E0406
+namespace Bad;
+public interface I { i32 Get(); }
+public struct S { public i32 x; }
+impl I for S { i32 Get() => this.x; }
+private S Make() => S(1);
+public i32 Main() => Make().Get();

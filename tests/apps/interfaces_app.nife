@@ -1,0 +1,103 @@
+using std;
+
+public interface EventPoller {
+    i32 Pending(in buffer queue, i32 cursor);
+    i32 KindAt(in buffer queue, i32 cursor);
+    i32 ValueAt(in buffer queue, i32 cursor);
+    i32 PollSum(in buffer queue, i32 cursor) {
+        mut i32 i = cursor;
+        mut i32 total = 0;
+        while (this.Pending(queue, i) > 0) {
+            total = total + this.ValueAt(queue, i);
+            i = i + 2;
+        }
+        return total;
+    }
+}
+
+public struct QueueSource {
+    public i32 scale;
+}
+
+impl EventPoller for QueueSource {
+    i32 Pending(in buffer queue, i32 cursor) => Buffer.Length(queue) - cursor;
+    i32 KindAt(in buffer queue, i32 cursor) => Buffer.ReadByte(queue, cursor);
+    i32 ValueAt(in buffer queue, i32 cursor) => Buffer.ReadByte(queue, cursor + 1) * this.scale;
+}
+
+public interface EventHandler {
+    mut void Handle(i32 kind, i32 value);
+    i32 Total();
+    i32 Summary() => this.Total() * 2 + 1;
+}
+
+public struct Tally {
+    public i32 sum;
+    public i32 seen;
+}
+
+impl EventHandler for Tally {
+    mut void Handle(i32 kind, i32 value) {
+        if (kind == 1) {
+            this.sum = this.sum + value;
+        } else if (kind == 2) {
+            this.sum = this.sum - value;
+        }
+        this.seen = this.seen + 1;
+    }
+    i32 Total() => this.sum * 10 + this.seen;
+}
+
+public i32 Dispatch<T: EventHandler, P: EventPoller>(ref T handler, in P poller, in buffer queue) {
+    mut i32 cursor = 0;
+    while (poller.Pending(queue, cursor) > 0) {
+        i32 kind = poller.KindAt(queue, cursor);
+        i32 value = poller.ValueAt(queue, cursor);
+        if (kind != 0) {
+            handler.Handle(kind, value);
+        }
+        cursor = cursor + 2;
+    }
+    return handler.Summary();
+}
+
+public interface I {
+    i32 M();
+    i32 Call() => I.M(this);
+}
+
+private struct Hidden {
+    public i32 I;
+}
+
+impl I for Hidden {
+    i32 M() => this.I;
+}
+
+public i32 Main() {
+    mut buffer queue = Buffer.New(8);
+    queue[0] = 1;
+    queue[1] = 7;
+    queue[2] = 2;
+    queue[3] = 3;
+    queue[4] = 1;
+    queue[5] = 5;
+    queue[6] = 0;
+    queue[7] = 9;
+    QueueSource source = QueueSource(2);
+    if (source.Pending(in queue, 0) != 8) { return 1; }
+    if (source.PollSum(in queue, 0) != 48) { return 2; }
+    mut Tally normal = Tally(0, 0);
+    if (Dispatch(ref normal, in source, in queue) != 367) { return 3; }
+    if (normal.sum != 18 || normal.seen != 3) { return 4; }
+    if (source.KindAt(in queue, 2) != 2 || source.ValueAt(in queue, 2) != 6) { return 5; }
+    mut Tally direct = Tally(10, 1);
+    direct.Handle(1, 4);
+    if (direct.Total() != 142 || direct.Summary() != 285) { return 6; }
+    mut Tally viaUfcs = Tally(0, 0);
+    EventHandler.Handle(viaUfcs, 1, 9);
+    if (viaUfcs.Total() != 91 || EventHandler.Summary(viaUfcs) != 183) { return 7; }
+    Hidden hidden = Hidden(7);
+    if (hidden.Call() != 7) { return 8; }
+    return 0;
+}

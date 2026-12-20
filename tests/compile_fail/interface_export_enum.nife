@@ -1,0 +1,7 @@
+// expect-error: E0391
+namespace Bad;
+public interface I { i32 F(); }
+public enum Color { Red, Blue }
+impl I for Color { i32 F() => match (this) { Color.Red => 0, Color.Blue => 1, }; }
+export Color GetColor() => Color.Red;
+public i32 Main() => 0;

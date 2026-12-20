@@ -132,6 +132,21 @@ bool looksLikeEnumMethod(const std::vector<Token>& tokens, std::size_t start) {
     return scan.at(TokenKind::Identifier);
 }
 
+enum class MemberShape { Invalid, FieldLike, Method };
+
+MemberShape scanMemberShape(const std::vector<Token>& tokens, std::size_t start) {
+    TypeLookaheadState scan{tokens, start, false};
+    if (!scanTypeLookahead(scan)) return MemberShape::Invalid;
+    if (!scan.at(TokenKind::Identifier)) return MemberShape::Invalid;
+    scan.advance();
+    if (scan.at(TokenKind::LParen) || scan.at(TokenKind::Lt)) return MemberShape::Method;
+    return MemberShape::FieldLike;
+}
+
+std::string rawTypeName(const Type& type) {
+    return type.name.empty() ? typeName(type) : type.name;
+}
+
 }
 
 Parser::Parser(std::vector<Token> tokens, Diagnostics& diagnostics)
@@ -320,6 +335,33 @@ void Parser::parseTypeParameterList(std::vector<TypeParam>& typeParams) {
             TypeParam param;
             param.name = tok.text;
             param.loc = tok.loc;
+            if (match(TokenKind::Colon)) {
+                for (;;) {
+                    if (!at(TokenKind::Identifier)) {
+                        errorHere("E0501", "expected interface name in type parameter bounds");
+                        while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Gt) &&
+                               !at(TokenKind::GtGt) && !at(TokenKind::Plus) &&
+                               !at(TokenKind::LBrace) && !at(TokenKind::LParen) &&
+                               !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+                               !at(TokenKind::RParen)) {
+                            advance();
+                        }
+                        if (match(TokenKind::Plus)) continue;
+                        break;
+                    }
+                    const SourceLoc boundLoc = peek().loc;
+                    Type boundType = parseType();
+                    if (boundType != Type::Error) {
+                        TypeBound bound;
+                        bound.rawName = rawTypeName(boundType);
+                        bound.loc = boundLoc;
+                        bound.type = std::move(boundType);
+                        param.bounds.push_back(std::move(bound));
+                    }
+                    if (match(TokenKind::Plus)) continue;
+                    break;
+                }
+            }
             typeParams.push_back(std::move(param));
         }
         if (match(TokenKind::Comma)) {
@@ -402,33 +444,71 @@ std::string Parser::parseLibrary() {
     return tok.text;
 }
 
-void Parser::skipUnsupportedItem() {
-    const Token tok = peek();
-    errorAt(tok, "E0210", "'" + tok.text + "' items are not supported in this compiler slice");
-    if (!atEnd()) advance();
-    int depth = 0;
+void Parser::recoverMalformedDeclaration() {
     while (!atEnd()) {
-        if (depth == 0 && (at(TokenKind::Public) || at(TokenKind::Private) || at(TokenKind::Namespace) ||
-                           at(TokenKind::Using) || at(TokenKind::Enum) ||
-                           at(TokenKind::Interface) || at(TokenKind::Impl))) {
-            break;
-        }
         if (at(TokenKind::LBrace)) {
-            ++depth;
-            advance();
-            continue;
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LBrace)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RBrace)) {
+                    advance();
+                    if (--depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+            match(TokenKind::Semicolon);
+            return;
         }
-        if (at(TokenKind::RBrace)) {
+        if (at(TokenKind::Semicolon)) {
             advance();
-            if (depth > 0) --depth;
-            if (depth == 0) break;
-            continue;
+            return;
         }
-        if (depth == 0 && at(TokenKind::Semicolon)) {
-            advance();
+        if (at(TokenKind::Public) || at(TokenKind::Private) || at(TokenKind::Export) ||
+            at(TokenKind::Static) || at(TokenKind::Unsafe) || at(TokenKind::Extern) ||
+            at(TokenKind::Namespace) || at(TokenKind::Using) || at(TokenKind::Struct) ||
+            at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
+            return;
+        }
+        if (at(TokenKind::Identifier) &&
+            (peek(1).kind == TokenKind::Identifier || peek(1).kind == TokenKind::Lt)) {
+            return;
+        }
+        advance();
+    }
+}
+
+void Parser::skipNestedDeclaration() {
+    const Token kw = advance();
+    errorAt(kw, "E0222", "'" + kw.text + "' declarations must be top-level");
+    while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon) &&
+           !at(TokenKind::RBrace)) {
+        if (at(TokenKind::Public) || at(TokenKind::Private) || at(TokenKind::Export) ||
+            at(TokenKind::Static) || at(TokenKind::Unsafe) || at(TokenKind::Extern) ||
+            at(TokenKind::Namespace) || at(TokenKind::Using) || at(TokenKind::Struct) ||
+            at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
             break;
         }
         advance();
+    }
+    if (at(TokenKind::LBrace)) {
+        int depth = 0;
+        while (!atEnd()) {
+            if (at(TokenKind::LBrace)) {
+                ++depth;
+                advance();
+            } else if (at(TokenKind::RBrace)) {
+                advance();
+                if (--depth == 0) break;
+            } else {
+                advance();
+            }
+        }
+        match(TokenKind::Semicolon);
+    } else {
+        match(TokenKind::Semicolon);
     }
 }
 
@@ -445,6 +525,12 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
     expect(TokenKind::LBrace, "'{' after enum name");
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
+        if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+            at(TokenKind::Interface) || at(TokenKind::Impl)) {
+            skipNestedDeclaration();
+            if (pos_ == before) advance();
+            continue;
+        }
         bool memberPublic = false;
         bool hasVisibility = false;
         Token visibilityTok;
@@ -490,6 +576,12 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
                 continue;
             }
             break;
+        }
+        if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+            at(TokenKind::Interface) || at(TokenKind::Impl)) {
+            skipNestedDeclaration();
+            if (pos_ == before) advance();
+            continue;
         }
         const bool memberIsMethod = looksLikeEnumMethod(tokens_, pos_);
         if (hasVisibility && !memberIsMethod) {
@@ -670,6 +762,12 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
         if (match(TokenKind::Semicolon)) continue;
+        if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+            at(TokenKind::Interface) || at(TokenKind::Impl)) {
+            skipNestedDeclaration();
+            if (pos_ == before) advance();
+            continue;
+        }
         bool memberPublic = false;
         bool isMut = false;
         Token mutTok;
@@ -712,6 +810,12 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
                 continue;
             }
             break;
+        }
+        if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+            at(TokenKind::Interface) || at(TokenKind::Impl)) {
+            skipNestedDeclaration();
+            if (pos_ == before) advance();
+            continue;
         }
         const SourceLoc memberLoc = peek().loc;
         Type memberType = parseType();
@@ -769,6 +873,343 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
     popTypeParamScope(scopeSize);
     match(TokenKind::Semicolon);
     return def;
+}
+
+std::unique_ptr<InterfaceDef> Parser::parseInterface(bool isPublic) {
+    auto def = std::make_unique<InterfaceDef>();
+    def->isPublic = isPublic;
+    def->loc = expect(TokenKind::Interface, "'interface'").loc;
+    const Token nameTok = expect(TokenKind::Identifier, "interface name");
+    def->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    if (at(TokenKind::Lt)) parseTypeParameterList(def->typeParams);
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(def->typeParams);
+    if (match(TokenKind::Colon)) {
+        if (at(TokenKind::LBrace) || atEnd()) {
+            errorHere("E0200", "expected supertrait name after ':'");
+        } else {
+            for (;;) {
+                if (!at(TokenKind::Identifier)) {
+                    errorHere("E0200", "expected supertrait name");
+                    while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::LBrace) &&
+                           !at(TokenKind::RBrace) && !at(TokenKind::Semicolon) &&
+                           !at(TokenKind::LParen)) {
+                        advance();
+                    }
+                } else {
+                    const SourceLoc traitLoc = peek().loc;
+                    Type traitType = parseType();
+                    if (traitType != Type::Error) {
+                        TypeBound bound;
+                        bound.rawName = rawTypeName(traitType);
+                        bound.loc = traitLoc;
+                        bound.type = std::move(traitType);
+                        def->supertraits.push_back(std::move(bound));
+                    }
+                }
+                if (match(TokenKind::Comma)) {
+                    if (at(TokenKind::LBrace) || atEnd()) {
+                        errorHere("E0200", "expected supertrait name after ','");
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    if (!match(TokenKind::LBrace)) {
+        errorHere("E0223", "expected '{' after interface header");
+        recoverMalformedDeclaration();
+        popTypeParamScope(scopeSize);
+        return def;
+    }
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        parseInterfaceMember(*def);
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after interface body");
+    popTypeParamScope(scopeSize);
+    match(TokenKind::Semicolon);
+    return def;
+}
+
+void Parser::parseInterfaceMember(InterfaceDef& def) {
+    const std::size_t before = pos_;
+    if (match(TokenKind::Semicolon)) return;
+    if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+        at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        skipNestedDeclaration();
+        return;
+    }
+    bool memberPublic = false;
+    bool isMut = false;
+    for (;;) {
+        if (match(TokenKind::Public)) {
+            memberPublic = true;
+            continue;
+        }
+        if (at(TokenKind::Private)) {
+            const Token tok = advance();
+            errorAt(tok, "E0408", "'private' is not a valid interface member modifier");
+            continue;
+        }
+        if (at(TokenKind::Mut)) {
+            const Token tok = advance();
+            if (isMut) {
+                errorAt(tok, "E0408", "duplicate 'mut' modifier on interface member");
+            }
+            isMut = true;
+            continue;
+        }
+        if (at(TokenKind::Export) || at(TokenKind::Extern) ||
+            at(TokenKind::Static) || at(TokenKind::Unsafe)) {
+            const Token tok = advance();
+            errorAt(tok, "E0408", "'" + tok.text + "' is not a valid interface member modifier");
+            if (tok.kind == TokenKind::Extern && at(TokenKind::LParen)) {
+                int depth = 0;
+                while (!atEnd()) {
+                    if (at(TokenKind::LParen)) {
+                        ++depth;
+                        advance();
+                    } else if (at(TokenKind::RParen)) {
+                        advance();
+                        if (--depth == 0) break;
+                    } else {
+                        advance();
+                    }
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+        at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        skipNestedDeclaration();
+        return;
+    }
+    const MemberShape shape = scanMemberShape(tokens_, pos_);
+    if (shape == MemberShape::FieldLike) {
+        parseType();
+        const Token fn = expect(TokenKind::Identifier, "member name");
+        errorAt(fn, "E0408",
+                "interface member '" + (fn.kind == TokenKind::Identifier ? fn.text : std::string("<error>")) +
+                    "' must be a method, not a field");
+        match(TokenKind::Semicolon);
+        return;
+    }
+    if (shape == MemberShape::Invalid) {
+        errorHere("E0408", "expected interface method declaration");
+        while (!atEnd() && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+               scanMemberShape(tokens_, pos_) != MemberShape::Method) {
+            advance();
+        }
+        match(TokenKind::Semicolon);
+        return;
+    }
+    const SourceLoc memberLoc = peek().loc;
+    Type memberType = parseType();
+    const Token fn = expect(TokenKind::Identifier, "method name");
+    const std::string memberName = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
+    std::vector<TypeParam> ownTypeParams;
+    if (at(TokenKind::Lt)) parseTypeParameterList(ownTypeParams);
+    auto method = std::make_unique<Function>();
+    method->isMethod = true;
+    method->isPublic = memberPublic;
+    method->mutatesReceiver = isMut;
+    method->ownerName = def.name;
+    method->interfaceName = def.name;
+    method->loc = memberLoc;
+    method->name = memberName;
+    method->returnType = std::move(memberType);
+    method->typeParams = std::move(ownTypeParams);
+    applyTypeParams(method->returnType, method->typeParams);
+    Param receiver;
+    receiver.type = Type::typeParam("Self");
+    receiver.mode = isMut ? Mode::Ref : Mode::In;
+    receiver.name = "this";
+    receiver.loc = fn.loc;
+    method->params.push_back(std::move(receiver));
+    const std::size_t methodScopeSize = activeTypeParams_.size();
+    pushTypeParamScope(method->typeParams);
+    parseParameterList(*method);
+    if (match(TokenKind::Semicolon)) {
+        method->methodKind = MethodKind::InterfaceRequired;
+    } else if (at(TokenKind::Arrow) || at(TokenKind::LBrace)) {
+        parseFunctionBody(*method);
+        match(TokenKind::Semicolon);
+        method->methodKind = MethodKind::InterfaceDefault;
+    } else {
+        errorHere("E0408",
+                  "interface method '" + memberName + "' must end with ';' or declare a body");
+        method->methodKind = MethodKind::InterfaceRequired;
+    }
+    popTypeParamScope(methodScopeSize);
+    def.methods.push_back(std::move(method));
+    if (pos_ == before) advance();
+}
+
+std::unique_ptr<ImplDef> Parser::parseImpl() {
+    auto def = std::make_unique<ImplDef>();
+    def->loc = expect(TokenKind::Impl, "'impl'").loc;
+    if (at(TokenKind::Lt)) parseTypeParameterList(def->typeParams);
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(def->typeParams);
+    def->interfaceLoc = peek().loc;
+    if (!at(TokenKind::Identifier)) {
+        errorHere("E0223", "expected interface name in impl declaration");
+        recoverMalformedDeclaration();
+        popTypeParamScope(scopeSize);
+        return def;
+    }
+    def->interfaceType = parseType();
+    def->interfaceName = rawTypeName(def->interfaceType);
+    if (!(at(TokenKind::Identifier) && peek().text == "for")) {
+        errorHere("E0223", "expected 'for' in impl declaration");
+        recoverMalformedDeclaration();
+        popTypeParamScope(scopeSize);
+        return def;
+    }
+    advance();
+    def->targetLoc = peek().loc;
+    if (!at(TokenKind::Identifier)) {
+        errorHere("E0223", "expected target type after 'for'");
+        recoverMalformedDeclaration();
+        popTypeParamScope(scopeSize);
+        return def;
+    }
+    def->targetType = parseType();
+    def->targetName = rawTypeName(def->targetType);
+    if (!match(TokenKind::LBrace)) {
+        errorHere("E0223", "expected '{' after impl header");
+        recoverMalformedDeclaration();
+        popTypeParamScope(scopeSize);
+        return def;
+    }
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        parseImplMember(*def);
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after impl body");
+    popTypeParamScope(scopeSize);
+    match(TokenKind::Semicolon);
+    return def;
+}
+
+void Parser::parseImplMember(ImplDef& def) {
+    const std::size_t before = pos_;
+    if (match(TokenKind::Semicolon)) return;
+    if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+        at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        skipNestedDeclaration();
+        return;
+    }
+    bool memberPublic = false;
+    bool isMut = false;
+    for (;;) {
+        if (match(TokenKind::Public)) {
+            memberPublic = true;
+            continue;
+        }
+        if (at(TokenKind::Private)) {
+            const Token tok = advance();
+            errorAt(tok, "E0408", "'private' is not a valid impl member modifier");
+            continue;
+        }
+        if (at(TokenKind::Mut)) {
+            const Token tok = advance();
+            if (isMut) {
+                errorAt(tok, "E0408", "duplicate 'mut' modifier on impl member");
+            }
+            isMut = true;
+            continue;
+        }
+        if (at(TokenKind::Export) || at(TokenKind::Extern) ||
+            at(TokenKind::Static) || at(TokenKind::Unsafe)) {
+            const Token tok = advance();
+            errorAt(tok, "E0408", "'" + tok.text + "' is not a valid impl member modifier");
+            if (tok.kind == TokenKind::Extern && at(TokenKind::LParen)) {
+                int depth = 0;
+                while (!atEnd()) {
+                    if (at(TokenKind::LParen)) {
+                        ++depth;
+                        advance();
+                    } else if (at(TokenKind::RParen)) {
+                        advance();
+                        if (--depth == 0) break;
+                    } else {
+                        advance();
+                    }
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    if (at(TokenKind::Struct) || at(TokenKind::Enum) ||
+        at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        skipNestedDeclaration();
+        return;
+    }
+    const MemberShape shape = scanMemberShape(tokens_, pos_);
+    if (shape == MemberShape::FieldLike) {
+        parseType();
+        const Token fn = expect(TokenKind::Identifier, "member name");
+        errorAt(fn, "E0408",
+                "impl member '" + (fn.kind == TokenKind::Identifier ? fn.text : std::string("<error>")) +
+                    "' must be a method, not a field");
+        match(TokenKind::Semicolon);
+        return;
+    }
+    if (shape == MemberShape::Invalid) {
+        errorHere("E0408", "expected impl method declaration");
+        while (!atEnd() && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+               scanMemberShape(tokens_, pos_) != MemberShape::Method) {
+            advance();
+        }
+        match(TokenKind::Semicolon);
+        return;
+    }
+    const SourceLoc memberLoc = peek().loc;
+    Type memberType = parseType();
+    const Token fn = expect(TokenKind::Identifier, "method name");
+    const std::string memberName = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
+    std::vector<TypeParam> ownTypeParams;
+    if (at(TokenKind::Lt)) parseTypeParameterList(ownTypeParams);
+    auto method = std::make_unique<Function>();
+    method->isMethod = true;
+    method->isPublic = memberPublic;
+    method->mutatesReceiver = isMut;
+    method->ownerName = def.targetName;
+    method->interfaceName = def.interfaceName;
+    method->loc = memberLoc;
+    method->name = memberName;
+    method->returnType = std::move(memberType);
+    method->typeParams = std::move(ownTypeParams);
+    applyTypeParams(method->returnType, method->typeParams);
+    Param receiver;
+    receiver.type = def.targetType;
+    receiver.mode = isMut ? Mode::Ref : Mode::In;
+    receiver.name = "this";
+    receiver.loc = fn.loc;
+    method->params.push_back(std::move(receiver));
+    const std::size_t methodScopeSize = activeTypeParams_.size();
+    pushTypeParamScope(method->typeParams);
+    parseParameterList(*method);
+    if (at(TokenKind::Arrow) || at(TokenKind::LBrace)) {
+        parseFunctionBody(*method);
+        match(TokenKind::Semicolon);
+    } else {
+        errorHere("E0223", "impl method '" + memberName + "' must have a body");
+        match(TokenKind::Semicolon);
+    }
+    method->methodKind = MethodKind::InterfaceImpl;
+    popTypeParamScope(methodScopeSize);
+    def.methods.push_back(std::move(method));
+    if (pos_ == before) advance();
 }
 
 void Parser::parseParameterList(Function& fn) {
@@ -1157,53 +1598,11 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     if (at(TokenKind::Match)) {
         return parseMatch();
     }
-    if (at(TokenKind::Interface) || at(TokenKind::Impl)) {
-        skipUnsupportedItem();
-        return makeStmt(Stmt::Kind::Block, peek().loc);
-    }
-    if (at(TokenKind::Enum)) {
-        const Token kw = advance();
-        errorAt(kw, "E0210", "enum declarations must be top-level");
-        while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon)) advance();
-        if (at(TokenKind::LBrace)) {
-            int depth = 0;
-            while (!atEnd()) {
-                if (at(TokenKind::LBrace)) {
-                    ++depth;
-                    advance();
-                } else if (at(TokenKind::RBrace)) {
-                    --depth;
-                    advance();
-                    if (depth == 0) break;
-                } else {
-                    advance();
-                }
-            }
-        }
-        match(TokenKind::Semicolon);
-        return makeStmt(Stmt::Kind::Block, kw.loc);
-    }
-    if (at(TokenKind::Struct)) {
-        const Token kw = advance();
-        errorAt(kw, "E0210", "struct declarations must be top-level");
-        while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon)) advance();
-        if (at(TokenKind::LBrace)) {
-            int depth = 0;
-            while (!atEnd()) {
-                if (at(TokenKind::LBrace)) {
-                    ++depth;
-                    advance();
-                } else if (at(TokenKind::RBrace)) {
-                    --depth;
-                    advance();
-                    if (depth == 0) break;
-                } else {
-                    advance();
-                }
-            }
-        }
-        match(TokenKind::Semicolon);
-        return makeStmt(Stmt::Kind::Block, kw.loc);
+    if (at(TokenKind::Enum) || at(TokenKind::Struct) ||
+        at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        const SourceLoc loc = peek().loc;
+        skipNestedDeclaration();
+        return makeStmt(Stmt::Kind::Block, loc);
     }
     if (at(TokenKind::Identifier)) {
         if (peek().text == "drop" && peek(1).kind == TokenKind::Identifier &&
@@ -1597,20 +1996,75 @@ Program Parser::parse() {
 
         bool isPublic = false;
         bool isExport = false;
+        std::vector<Token> modifiers;
         for (;;) {
-            if (match(TokenKind::Public)) {
-                isPublic = true;
-            } else if (match(TokenKind::Private)) {
-                isPublic = false;
-            } else if (match(TokenKind::Export)) {
-                isExport = true;
-            } else if (!match(TokenKind::Static)) {
-                break;
+            if (at(TokenKind::Public) || at(TokenKind::Private) ||
+                at(TokenKind::Export) || at(TokenKind::Static)) {
+                const Token tok = advance();
+                modifiers.push_back(tok);
+                if (tok.kind == TokenKind::Public) isPublic = true;
+                else if (tok.kind == TokenKind::Private) isPublic = false;
+                else if (tok.kind == TokenKind::Export) isExport = true;
+                continue;
             }
+            break;
+        }
+        std::vector<Token> rejectedModifiers;
+        std::size_t probe = pos_;
+        while (probe < tokens_.size()) {
+            if (tokens_[probe].kind == TokenKind::Unsafe) {
+                rejectedModifiers.push_back(tokens_[probe]);
+                ++probe;
+                continue;
+            }
+            if (tokens_[probe].kind == TokenKind::Extern) {
+                rejectedModifiers.push_back(tokens_[probe]);
+                ++probe;
+                if (probe < tokens_.size() && tokens_[probe].kind == TokenKind::LParen) {
+                    int depth = 0;
+                    while (probe < tokens_.size()) {
+                        if (tokens_[probe].kind == TokenKind::LParen) {
+                            ++depth;
+                            ++probe;
+                        } else if (tokens_[probe].kind == TokenKind::RParen) {
+                            ++probe;
+                            if (--depth == 0) break;
+                        } else {
+                            ++probe;
+                        }
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if (probe < tokens_.size() &&
+            (tokens_[probe].kind == TokenKind::Interface ||
+             tokens_[probe].kind == TokenKind::Impl)) {
+            for (const Token& tok : rejectedModifiers) {
+                errorAt(tok, "E0223",
+                        "'" + tok.text + "' is not valid on an interface or impl declaration");
+            }
+            while (pos_ < probe) advance();
         }
 
-        if (at(TokenKind::Interface) || at(TokenKind::Impl)) {
-            skipUnsupportedItem();
+        if (at(TokenKind::Interface)) {
+            for (const Token& tok : modifiers) {
+                if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
+                    errorAt(tok, "E0223",
+                            "'" + tok.text + "' is not valid on an interface declaration");
+                }
+            }
+            program.interfaces.push_back(parseInterface(isPublic));
+            if (pos_ == before) advance();
+            continue;
+        }
+        if (at(TokenKind::Impl)) {
+            for (const Token& tok : modifiers) {
+                errorAt(tok, "E0223", "'" + tok.text + "' is not valid on an impl declaration");
+            }
+            program.impls.push_back(parseImpl());
+            if (pos_ == before) advance();
             continue;
         }
         if (at(TokenKind::Enum)) {
@@ -1645,6 +2099,25 @@ Program Parser::parse() {
     for (auto& fn : program.functions) {
         fn->namespaceName = program.namespaceName;
         fn->usings = program.usings;
+    }
+    for (auto& def : program.interfaces) {
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
+        def->resolvedName = program.namespaceName.empty() ? def->name
+                                                          : program.namespaceName + "." + def->name;
+        for (auto& method : def->methods) {
+            method->namespaceName = program.namespaceName;
+            method->usings = program.usings;
+            method->resolvedInterfaceName = def->resolvedName;
+        }
+    }
+    for (auto& def : program.impls) {
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
+        for (auto& method : def->methods) {
+            method->namespaceName = program.namespaceName;
+            method->usings = program.usings;
+        }
     }
     for (std::size_t i = 0; i < program.structTemplates.size(); ++i) {
         auto& def = program.structTemplates[i];

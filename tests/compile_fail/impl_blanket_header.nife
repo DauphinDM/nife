@@ -1,0 +1,6 @@
+// expect-error: E0234
+namespace Bad;
+public interface Named { i32 Score(); }
+public struct Box<U> { public U value; }
+impl<U: Named> Named for Box<U> { i32 Score() => this.value.Score(); }
+public i32 Main() => 0;

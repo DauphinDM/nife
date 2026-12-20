@@ -1,0 +1,4 @@
+// expect-error: E0223
+namespace Bad;
+export interface I { i32 F(); }
+public i32 Main() => 0;

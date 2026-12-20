@@ -1,0 +1,292 @@
+// expect-exit: 0
+namespace InterfacesGenerics;
+using std;
+
+public interface Named {
+    i32 Score();
+}
+
+public interface Ranked : Named {
+    i32 Rank();
+    i32 Weighted() => this.Rank() * 10 + this.Score();
+}
+
+public interface Strong : Named {
+    i32 Extra();
+}
+
+public interface Left {
+    i32 Pick();
+}
+
+public interface Right {
+    i32 Pick();
+}
+
+public interface Marker {
+}
+
+public struct Player {
+    public i32 score;
+}
+
+impl Named for Player {
+    i32 Score() => this.score;
+}
+
+impl Ranked for Player {
+    i32 Rank() => this.score / 10;
+}
+
+public struct StrongPlayer {
+    public i32 score;
+}
+
+impl Named for StrongPlayer {
+    i32 Score() => this.score + 1;
+}
+
+impl Strong for StrongPlayer {
+    i32 Extra() => this.score * 2;
+}
+
+public struct Tricky {
+    public i32 x;
+    public i32 Score() => this.x + 1000;
+}
+
+public interface Other {
+    i32 Score();
+}
+
+impl Named for Tricky {
+    i32 Score() => this.x + 1;
+}
+
+impl Other for Tricky {
+    i32 Score() => this.x + 50;
+}
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => this.Value;
+    public mut void Set(T v) { this.Value = v; }
+}
+
+impl Named for Box<i32> {
+    i32 Score() => this.Value + 5;
+}
+
+public enum Option<T> {
+    None, Some(T),
+}
+
+impl Named for Option<i32> {
+    i32 Score() => match (this) { Option.Some(v) => v, Option.None => -5, };
+}
+
+public struct Holder<T: Named> {
+    public T Value;
+    public i32 Read() => this.Value.Score();
+}
+
+public enum Wrapper<T: Named> {
+    Empty, Full(T),
+}
+
+public struct Marked {
+    public i32 x;
+}
+
+impl Marker for Marked {
+}
+
+public struct LeftPair {
+    public i32 x;
+}
+
+impl Left for LeftPair {
+    i32 Pick() => this.x + 10;
+}
+
+impl Right for LeftPair {
+    i32 Pick() => this.x + 100;
+}
+
+public struct Leaf {
+    public i32 v;
+}
+
+public struct Outer {
+    public Leaf leaf;
+}
+
+impl Named for Leaf {
+    i32 Score() => this.v;
+}
+
+impl Named for Outer {
+    i32 Score() => this.leaf.v + 20;
+}
+
+impl Named for Box<Outer> {
+    i32 Score() => this.Value.Score() + 200;
+}
+
+public i32 Describe<T: Named>(in T value) => value.Score();
+
+public i32 WeightedScore<T: Ranked>(in T value) => value.Weighted();
+
+public T Echo<T: Named>(in T value) => value;
+
+public i32 StrongUse<T: Strong>(in T value) => value.Extra() + value.Score();
+
+public i32 Strengthen<T: Named>(in T value) => StrongUse::<T>(value);
+
+public i32 PickLeft<T: Left + Right>(in T value) => Left.Pick(value);
+
+public i32 PickRight<T: Left + Right>(in T value) => Right.Pick(value);
+
+public i32 PickPair<A: Left, B: Right>(in A a, in B b) => a.Pick() * 100 + b.Pick();
+
+public i32 AcceptMarker<T: Marker>(in T value) => 42;
+
+public i32 ReadHolder<T: Named>(in Holder<T> holder) => holder.Value.Score();
+
+public i32 ReadWrapper<T: Named>(in Wrapper<T> wrapper) => match (wrapper) {
+    Wrapper.Empty => 0,
+    Wrapper.Full(v) => v.Score(),
+};
+
+public i32 UseBox(in Box<i32> b) => b.Score();
+
+public i32 UseOption(in Option<i32> o) => o.Score();
+
+public i32 UseNested(in Box<Outer> box) => box.Score();
+
+public interface NestedBase {
+    i32 BaseVal();
+}
+
+public interface NestedSub : NestedBase {
+    i32 SubVal();
+}
+
+public struct NestedInner<U: NestedBase> {
+    public U V;
+}
+
+public struct NestedOuter<T: NestedSub> {
+    public NestedInner<T> I;
+    public i32 Run() => this.I.V.SubVal();
+}
+
+impl NestedBase for Player {
+    i32 BaseVal() => this.score;
+}
+
+impl NestedSub for Player {
+    i32 SubVal() => this.score + 5;
+}
+
+public i32 UseNestedOuter<T: NestedSub>(in NestedOuter<T> o) => o.I.V.SubVal();
+
+public enum LooseWrap<T> {
+    Empty, Full(T),
+}
+
+public enum Status {
+    Ok, Bad,
+}
+
+public interface DefaultStatus {
+    Status GetStatus();
+    i32 DefaultCode() => match (this.GetStatus()) {
+        Status.Ok => 7,
+        Status.Bad => 9,
+    };
+}
+
+public struct DefaultStatusTarget {
+    public i32 x;
+}
+
+impl DefaultStatus for DefaultStatusTarget {
+    Status GetStatus() => Status.Ok;
+}
+
+public i32 ReadLooseBox<T: Named>(in T t) {
+    Box<T> b = Box::<T>(t);
+    return b.Value.Score();
+}
+
+public i32 ReadLooseWrap<T: Named>(in LooseWrap<T> w) => match (w) {
+    LooseWrap.Empty => 0,
+    LooseWrap.Full(v) => v.Score(),
+};
+
+public i32 ConcreteLooseWrap(in LooseWrap<Tricky> w) => match (w) {
+    LooseWrap.Empty => 0,
+    LooseWrap.Full(v) => v.Score(),
+};
+
+public i32 Main() {
+    Player p = Player(43);
+    if (Describe::<Player>(p) != 43) { return 1; }
+    if (Describe(p) != 43) { return 2; }
+    if (WeightedScore(p) != 83) { return 3; }
+    Player ep = Echo(p);
+    if (ep.score != 43) { return 4; }
+
+    StrongPlayer sp = StrongPlayer(5);
+    if (Describe(sp) != 6 || StrongUse(sp) != 16) { return 5; }
+    if (Strengthen(sp) != 16) { return 6; }
+
+    Tricky tricky = Tricky(7);
+    if (tricky.Score() != 1007) { return 7; }
+    if (Describe(tricky) != 8) { return 8; }
+    if (Other.Score(tricky) != 57) { return 9; }
+
+    Holder<Tricky> ht = Holder::<Tricky>(tricky);
+    if (ht.Read() != 8) { return 10; }
+    if (ReadHolder::<Tricky>(in ht) != 8) { return 11; }
+    Holder<Player> hp = Holder(p);
+    if (hp.Read() != 43 || ReadHolder(hp) != 43) { return 12; }
+
+    Wrapper<Tricky> wt = Wrapper::<Tricky>.Full(tricky);
+    if (ReadWrapper::<Tricky>(in wt) != 8) { return 13; }
+    Wrapper<Tricky> we = Wrapper::<Tricky>.Empty;
+    if (ReadWrapper::<Tricky>(in we) != 0) { return 14; }
+
+    LeftPair lp = LeftPair(3);
+    if (PickLeft(lp) != 13 || PickRight(lp) != 103) { return 15; }
+    if (PickPair(lp, lp) != 1403) { return 16; }
+
+    Marked m = Marked(1);
+    if (AcceptMarker(m) != 42) { return 17; }
+
+    Box<i32> b = Box::<i32>(4);
+    if (b.Score() != 9 || UseBox(in b) != 9) { return 18; }
+    Option<i32> o = Option::<i32>.Some(11);
+    if (o.Score() != 11 || UseOption(in o) != 11) { return 19; }
+    Option<i32> none = Option::<i32>.None;
+    if (none.Score() != -5) { return 20; }
+
+    Leaf leaf = Leaf(2);
+    Outer outer = Outer(leaf);
+    Box<Outer> nested = Box::<Outer>(outer);
+    if (nested.Score() != 222 || UseNested(in nested) != 222) { return 21; }
+
+    if (ReadLooseBox::<Tricky>(tricky) != 8) { return 22; }
+    Box<Tricky> concreteBox = Box::<Tricky>(tricky);
+    if (concreteBox.Value.Score() != 1007) { return 23; }
+    LooseWrap<Tricky> lw = LooseWrap::<Tricky>.Full(tricky);
+    if (ReadLooseWrap::<Tricky>(in lw) != 8) { return 24; }
+    if (ConcreteLooseWrap(in lw) != 1007) { return 25; }
+    NestedInner<Player> ni = NestedInner::<Player>(p);
+    NestedOuter<Player> no = NestedOuter::<Player>(ni);
+    if (no.Run() != 48 || UseNestedOuter::<Player>(in no) != 48) { return 26; }
+    DefaultStatusTarget dst = DefaultStatusTarget(1);
+    if (dst.DefaultCode() != 7) { return 27; }
+    return 0;
+}

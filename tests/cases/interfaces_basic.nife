@@ -1,0 +1,213 @@
+// expect-exit: 0
+namespace InterfacesBasic;
+using std;
+
+public interface Named {
+    str Name();
+    i32 Score();
+    bool IsPositive() => this.Score() > 0;
+}
+
+public interface Ranked : Named {
+    i32 Rank();
+    i32 Weighted() => this.Rank() * 2 + this.Score();
+}
+
+public interface Counter {
+    i32 Get();
+    mut void Add(i32 d);
+    mut i32 Bump() {
+        this.Add(2);
+        return this.Get();
+    }
+}
+
+public interface Left {
+    i32 Value();
+}
+
+public interface Right {
+    i32 Value();
+}
+
+public interface Calc {
+    i32 Base();
+    i32 Fact(i32 n) => n <= 1 ? 1 : n * this.Fact(n - 1);
+    i32 PlusBase() => this.Base() + 1;
+}
+
+public interface Tweak {
+    i32 Seed();
+    i32 Boost() => this.Seed() + 10;
+}
+
+public interface Valued {
+    i32 Get();
+}
+
+public interface BufOps {
+    i32 Len(in buffer b);
+    i32 Twice(in buffer b) => this.Len(b) + this.Len(b);
+    void Eat(buffer b);
+}
+
+public struct Player {
+    public str name;
+    public i32 score;
+}
+
+impl Named for Player {
+    str Name() => this.name;
+    i32 Score() => this.score;
+}
+
+impl Ranked for Player {
+    i32 Rank() => this.score / 10;
+}
+
+public struct Cell {
+    public i32 v;
+    public i32 Get() => this.v + 100;
+}
+
+impl Counter for Cell {
+    i32 Get() => this.v;
+    mut void Add(i32 d) { this.v = this.v + d; }
+}
+
+public struct Inner {
+    public i32 v;
+}
+
+impl Counter for Inner {
+    i32 Get() => this.v;
+    mut void Add(i32 d) { this.v = this.v + d; }
+}
+
+public struct Outer {
+    public Inner inner;
+    public i32 v;
+}
+
+impl Counter for Outer {
+    i32 Get() => this.inner.v + this.v;
+    mut void Add(i32 d) {
+        this.inner.Add(d);
+        this.v = this.v + d;
+    }
+}
+
+public struct Pair {
+    public i32 x;
+}
+
+impl Left for Pair {
+    i32 Value() => this.x + 1;
+}
+
+impl Right for Pair {
+    i32 Value() => this.x + 10;
+}
+
+public struct CounterCell {
+    public i32 base;
+}
+
+impl Calc for CounterCell {
+    i32 Base() => this.base;
+}
+
+public struct Over {
+    public i32 base;
+    public i32 Base() => this.base + 100;
+}
+
+impl Calc for Over {
+    i32 Base() => this.base;
+}
+
+public struct Implicit {
+    public i32 x;
+}
+
+impl Valued for Implicit {
+    i32 Get() => x;
+}
+
+public struct ImplTweak {
+    public i32 v;
+}
+
+impl Tweak for ImplTweak {
+    i32 Seed() => this.v;
+}
+
+public struct OverTweak {
+    public i32 v;
+    public i32 Boost() => this.v * 100;
+}
+
+impl Tweak for OverTweak {
+    i32 Seed() => this.v;
+    i32 Boost() => this.v + 1;
+}
+
+public struct Sink {
+    public i32 bias;
+}
+
+impl BufOps for Sink {
+    i32 Len(in buffer b) => Buffer.Length(b) + this.bias;
+    void Eat(buffer b) { drop b; }
+}
+
+public i32 Main() {
+    Player p = Player("ada", 24);
+    if (p.Name() != "ada") { return 1; }
+    if (p.Score() != 24) { return 2; }
+    if (!p.IsPositive()) { return 3; }
+    if (p.Rank() != 2) { return 4; }
+    if (p.Weighted() != 28) { return 5; }
+    if (Named.Score(p) != 24 || Ranked.Rank(p) != 2) { return 6; }
+
+    mut Cell c = Cell(3);
+    if (c.Get() != 103) { return 7; }
+    if (Counter.Get(c) != 3 || c.Bump() != 5) { return 8; }
+    if (c.Get() != 105 || Counter.Get(c) != 5 || Counter.Bump(c) != 7) { return 9; }
+    if (Counter.Get(c) != 7 || c.Get() != 107) { return 10; }
+
+    mut Outer o = Outer(Inner(1), 10);
+    if (o.Get() != 11) { return 11; }
+    o.Add(3);
+    if (o.inner.v != 4 || o.v != 13 || o.Get() != 17) { return 12; }
+
+    Pair pair = Pair(5);
+    if (Left.Value(pair) != 6 || Right.Value(pair) != 15) { return 13; }
+    if (Left.Value(pair) + Right.Value(pair) != 21) { return 14; }
+
+    CounterCell cc = CounterCell(3);
+    if (cc.Fact(4) != 24 || cc.PlusBase() != 4 || cc.Base() != 3) { return 15; }
+
+    Over over = Over(3);
+    if (over.Base() != 103) { return 16; }
+    if (Calc.Base(over) != 3) { return 17; }
+    if (over.PlusBase() != 4) { return 18; }
+
+    Implicit imp = Implicit(9);
+    if (imp.Get() != 9 || Valued.Get(imp) != 9) { return 19; }
+
+    ImplTweak it = ImplTweak(4);
+    if (it.Boost() != 14) { return 20; }
+    OverTweak ot = OverTweak(4);
+    if (ot.Boost() != 400) { return 21; }
+    if (Tweak.Boost(ot) != 5) { return 22; }
+
+    mut buffer b = Buffer.New(3);
+    Sink sink = Sink(2);
+    if (sink.Twice(in b) != 10) { return 23; }
+    buffer owned = Buffer.New(1);
+    sink.Eat(owned);
+    if (sink.Len(in b) != 5) { return 24; }
+
+    return 0;
+}

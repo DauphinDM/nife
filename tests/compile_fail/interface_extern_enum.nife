@@ -1,0 +1,7 @@
+// expect-error: E0385
+namespace Bad;
+public interface I { i32 F(); }
+public enum Color { Red, Blue }
+impl I for Color { i32 F() => 0; }
+extern("x.so", "x.dll") void Native(Color c);
+public i32 Main() => 0;

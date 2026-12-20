@@ -1,0 +1,4 @@
+// expect-error: E0402
+namespace Bad;
+public interface I { i32 F(); i32 F(); }
+public i32 Main() => 0;

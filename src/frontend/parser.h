@@ -41,6 +41,10 @@ private:
                                            std::vector<std::unique_ptr<Function>>& functions);
     std::unique_ptr<EnumDef> parseEnum(bool isPublic,
                                        std::vector<std::unique_ptr<Function>>& functions);
+    std::unique_ptr<InterfaceDef> parseInterface(bool isPublic);
+    std::unique_ptr<ImplDef> parseImpl();
+    void parseInterfaceMember(InterfaceDef& def);
+    void parseImplMember(ImplDef& def);
     std::unique_ptr<Function> parseFunction(bool isPublic);
     void parseParameterList(Function& fn);
     void parseFunctionBody(Function& fn);
@@ -61,7 +65,8 @@ private:
     std::unique_ptr<Expr> parsePrimary();
     std::unique_ptr<Expr> parseCall(std::string name, SourceLoc loc);
     void parseArguments(Expr& e);
-    void skipUnsupportedItem();
+    void skipNestedDeclaration();
+    void recoverMalformedDeclaration();
 
     std::vector<Token> tokens_;
     std::size_t pos_ = 0;

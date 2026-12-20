@@ -1,0 +1,6 @@
+// expect-error: E0407
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public i32 x; }
+impl I for S { i32 F() { this.x = 2; return this.x; } }
+public i32 Main() => 0;

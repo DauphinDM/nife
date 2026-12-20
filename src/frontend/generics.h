@@ -22,6 +22,8 @@ std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vec
                                   const std::string& methodName, const Program& program);
 std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& args,
                                       const std::string& methodName, const Program& program);
+std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
+                                  const std::string& methodName, const Program& program);
 std::string genericTemplateDisplayName(const std::string& name,
                                        const std::vector<TypeParam>& params);
 std::string genericInstanceDisplayName(const std::string& name, const std::vector<Type>& args);
@@ -33,7 +35,7 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
 std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     const Function& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
-    int ownerId);
+    int ownerId, const std::vector<TypeParam>* ownerTypeParams = nullptr);
 std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     const EnumDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs);

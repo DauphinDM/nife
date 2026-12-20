@@ -1,0 +1,6 @@
+// expect-error: E0405
+namespace Bad;
+public interface I { mut void Set(i32 v); }
+public struct S { public i32 x; }
+impl I for S { mut void Set(i32 v) { this.x = v; } }
+public i32 Main() { S s = S(1); s.Set(2); return 0; }

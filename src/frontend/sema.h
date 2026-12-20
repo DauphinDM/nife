@@ -26,6 +26,7 @@ private:
         Mode mode = Mode::Value;
         LocalKind kind = LocalKind::Value;
         int ownerSlot = -1;
+        BoundProvenance provenance;
     };
 
     struct PlaceInfo {
@@ -121,8 +122,98 @@ private:
         std::string instanceKey;
     };
 
+    struct InterfaceInfo {
+        bool registered = false;
+        bool resolved = false;
+        bool invalid = false;
+        bool cyclic = false;
+        std::vector<int> supertraits;
+        std::vector<int> closure;
+        std::vector<int> methodOrder;
+        std::unordered_map<std::string, int> methods;
+        std::unordered_set<std::string> invalidMethods;
+    };
+
+    struct ImplInfo {
+        bool registered = false;
+        bool valid = false;
+        int interfaceId = -1;
+        Type self = Type::Error;
+        std::string selfMangle;
+        std::string canonicalKey;
+        bool ownerIsEnum = false;
+        int ownerId = -1;
+        std::string ownerName;
+        std::string ownerNamespace;
+        std::unordered_map<std::string, int> methods;
+    };
+
+    struct InterfaceLookup {
+        enum class Status { NotFound, Found, Ambiguous, Private };
+        Status status = Status::NotFound;
+        int interfaceId = -1;
+        std::string qualifiedName;
+    };
+
+    struct PendingBoundObligation {
+        SourceLoc loc;
+        std::string display;
+        std::string templateDisplay;
+        const std::vector<TypeParam>* params = nullptr;
+        std::vector<Type> args;
+        int functionIndex = -1;
+    };
+
     void reportError(SourceLoc loc, std::string code, std::string message);
     Type concreteStructType(int structId) const;
+
+    // Interface, supertrait, bound, impl, and concrete dispatch helpers.
+    InterfaceLookup lookupInterface(const std::string& name, const std::string& namespaceName,
+                                    const std::vector<std::string>& usings) const;
+    bool isNonInterfaceSymbol(const std::string& name, const std::string& namespaceName,
+                              const std::vector<std::string>& usings) const;
+    bool isKnownNamespaceName(const std::string& name) const;
+    std::string interfaceQualifiedName(int interfaceId) const;
+    void registerInterfaces();
+    void resolveInterfaces();
+    void computeInterfaceClosures();
+    bool resolveInterfaceConstraint(TypeBound& bound, const std::string& namespaceName,
+                                    const std::vector<std::string>& usings,
+                                    const std::string& context);
+    void resolveTemplateBounds();
+    bool resolveBoundsForParams(std::vector<TypeParam>& params, const std::string& namespaceName,
+                                const std::vector<std::string>& usings,
+                                const std::string& declName);
+    std::string implCanonicalKey(int interfaceId, const Type& self) const;
+    const ImplInfo* findImpl(int interfaceId, const Type& self) const;
+    bool isNominalType(const Type& type) const;
+    bool isInterfaceAccessible(const InterfaceDef& def, const std::string& namespaceName) const;
+    bool isInterfaceInScope(const InterfaceDef& def, const Function& caller) const;
+    bool isTargetTypeAccessible(const Type& type, const std::string& namespaceName) const;
+    bool exprRootedAtThis(const Expr* expr) const;
+    void registerImpls();
+    bool resolveImplTarget(ImplDef& def, ImplInfo& info, Type& resolvedTarget);
+    void checkImplContracts();
+    void appendImplFunctions(ImplDef& def, ImplInfo& info, const InterfaceDef& iface,
+                             const InterfaceInfo& interfaceInfo);
+    Type failMethodCall(Expr& e);
+    Type resolveMethodTarget(Expr& e, int methodIndex, const std::string& ownerKind,
+                             const std::string& ownerName, const std::string& ownerNamespace);
+    Type dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& handled);
+    Type dispatchDefaultSelfCall(Expr& e, bool& handled);
+    Type dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
+                                    const std::vector<int>& closureInterfaces,
+                                    bool defaultSelf, bool& handled);
+    std::vector<int> expandBoundClosure(const BoundProvenance& provenance) const;
+    void recordBoundObligation(const std::vector<TypeParam>& params,
+                                const std::vector<Type>& args, SourceLoc loc,
+                                const std::string& templateDisplay,
+                                const std::string& display, int functionIndex);
+    bool checkBoundObligation(const PendingBoundObligation& obligation);
+    void resolvePendingBoundObligations();
+    Type checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
+                                     const InterfaceInfo& info);
+    Type checkMethodCall(Expr& e);
     bool isValidTypeArgument(const Type& type) const;
     bool validateTypeParams(const std::vector<TypeParam>& params, const std::string& declName);
     bool validateEnumDeclaration(EnumDef& def);
@@ -171,7 +262,6 @@ private:
     Type checkExpr(Expr& expr, Type expected);
     CallLookup lookupCall(const std::string& name, const Function& caller) const;
     Type checkCall(Expr& expr);
-    Type checkMethodCall(Expr& expr);
     Type checkConstruct(Expr& expr);
     EnumLookup lookupEnumName(const std::string& name, const std::string& namespaceName,
                               const std::vector<std::string>& usings) const;
@@ -223,6 +313,10 @@ private:
     const Function* currentFunction_ = nullptr;
     std::unordered_map<std::string, int> structs_;
     std::unordered_map<std::string, int> enums_;
+    std::unordered_map<std::string, int> interfaces_;
+    std::unordered_map<std::string, int> implByKey_;
+    std::vector<InterfaceInfo> interfaceInfos_;
+    std::vector<ImplInfo> implInfos_;
     std::unordered_map<std::string, int> functions_;
     std::unordered_map<std::string, int> methods_;
     std::unordered_map<std::string, int> enumMethods_;
@@ -245,6 +339,10 @@ private:
     std::unordered_map<int, std::string> activeEnumTemplates_;
     std::vector<GenericIdentity> currentChain_;
     std::vector<PendingFunctionCheck> pendingChecks_;
+    std::vector<PendingBoundObligation> pendingBoundObligations_;
+    std::unordered_set<int> boundFailedFunctions_;
+    bool boundsReady_ = false;
+    bool reportedBoundFailure_ = false;
     bool deferGenericLayout_ = false;
     std::string instantiationContext_;
     std::vector<int> structLayoutState_;
@@ -259,6 +357,7 @@ private:
     int unsafeDepth_ = 0;
     int mainIndex_ = -1;
     bool shared_ = false;
+    bool allowSyntheticThisValue_ = false;
 };
 
 } // namespace nife

@@ -1,0 +1,5 @@
+// expect-error: E0226
+namespace Bad;
+public struct S { public i32 x; }
+public interface I : S { i32 F(); }
+public i32 Main() => 0;

@@ -1,0 +1,8 @@
+// expect-error: E0393
+namespace Bad;
+using std;
+public interface I { i32 F(); }
+public struct S { public str name; }
+impl I for S { i32 F() => Str.Length(this.name); }
+export i32 Use(S s) => s.F();
+public i32 Main() => 0;

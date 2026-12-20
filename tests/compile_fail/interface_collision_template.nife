@@ -1,0 +1,5 @@
+// expect-error: E0224
+namespace Bad;
+public struct Box<U> { public U v; }
+public interface Box { i32 F(); }
+public i32 Main() => 0;

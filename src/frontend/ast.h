@@ -135,11 +135,23 @@ inline std::string typeName(const Type& t) {
 struct Expr;
 struct MatchExprArm;
 
+// Sema-only provenance for values whose static type originated from a bounded
+// generic type parameter (including the synthetic Self bound). This is carried
+// through template cloning and never affects layout, codegen, or type equality.
+struct BoundProvenance {
+    bool hasOrigin = false;
+    std::vector<int> interfaces;
+    // Origins of nested generic type arguments, aligned with the value's static
+    // type arguments so unbounded wrappers can forward outer bound origins.
+    std::vector<BoundProvenance> typeArgs;
+};
+
 struct PatternBinding {
     std::string name;
     SourceLoc loc;
     Type type = Type::Error;
     int slot = -1;
+    BoundProvenance provenance;
 };
 
 struct Pattern {
@@ -179,6 +191,8 @@ struct Expr {
     int enumId = -1;
     int variant = -1;
     std::int32_t discriminant = 0;
+    int interfaceId = -1;
+    BoundProvenance provenance;
     std::vector<MatchExprArm> matchArms;
     bool exhaustive = false;
 };
@@ -209,6 +223,7 @@ struct Stmt {
     bool unsafeBlock = false;
     bool exhaustive = false;
     Type declaredType = Type::Error;
+    BoundProvenance provenance;
     std::string name;
     int localSlot = -1;
     std::unique_ptr<Expr> expr;
@@ -225,6 +240,7 @@ struct Param {
     SourceLoc loc;
     int slot = -1;
     bool isMut = false;
+    BoundProvenance provenance;
 };
 
 struct StructField {
@@ -233,11 +249,21 @@ struct StructField {
     bool isPublic = false;
     SourceLoc loc;
     std::uint32_t offset = 0;
+    BoundProvenance provenance;
+};
+
+struct TypeBound {
+    Type type = Type::Error;
+    SourceLoc loc;
+    std::string rawName;
+    std::string resolvedName;
+    int interfaceId = -1;
 };
 
 struct TypeParam {
     std::string name;
     SourceLoc loc;
+    std::vector<TypeBound> bounds;
 };
 
 struct Function;
@@ -266,6 +292,7 @@ struct EnumVariant {
     SourceLoc loc;
     std::vector<Type> payloadTypes;
     std::vector<std::uint32_t> payloadOffsets;
+    std::vector<BoundProvenance> payloadProvenance;
     bool hasPayloadList = false;
 };
 
@@ -290,6 +317,14 @@ struct EnumDef {
     bool isGeneric() const { return !typeParams.empty(); }
 };
 
+enum class MethodKind {
+    Inherent,
+    InterfaceRequired,
+    InterfaceDefault,
+    InterfaceImpl,
+    SynthesizedDefault
+};
+
 struct Function {
     std::string name;
     std::string namespaceName;
@@ -302,6 +337,12 @@ struct Function {
     bool isMethod = false;
     bool ownerIsEnum = false;
     bool mutatesReceiver = false;
+    MethodKind methodKind = MethodKind::Inherent;
+    std::string interfaceName;
+    std::string resolvedInterfaceName;
+    std::string implKey;
+    int interfaceId = -1;
+    int implId = -1;
     std::string ownerName;
     int ownerId = -1;
     int ownerTemplateIndex = -1;
@@ -317,6 +358,16 @@ struct Function {
 
     bool isExternal() const { return !linuxLibrary.empty(); }
     bool isGeneric() const { return !typeParams.empty(); }
+    bool isInterfaceMethod() const {
+        return methodKind == MethodKind::InterfaceRequired ||
+               methodKind == MethodKind::InterfaceDefault ||
+               methodKind == MethodKind::InterfaceImpl ||
+               methodKind == MethodKind::SynthesizedDefault;
+    }
+    bool isDefaultMethod() const {
+        return methodKind == MethodKind::InterfaceDefault ||
+               methodKind == MethodKind::SynthesizedDefault;
+    }
     bool hasExplicitLinkName() const { return !explicitLinkName.empty(); }
     void setLinkName(std::string linkName) {
         explicitLinkName = std::move(linkName);
@@ -326,8 +377,14 @@ struct Function {
         if (!explicitLinkName.empty()) return explicitLinkName;
         if (linkedName_.empty()) {
             if (isMethod) {
-                const std::string owner = namespaceName.empty() ? ownerName : namespaceName + "." + ownerName;
-                linkedName_ = owner + "$" + name;
+                if (isInterfaceMethod()) {
+                    const std::string iface =
+                        resolvedInterfaceName.empty() ? interfaceName : resolvedInterfaceName;
+                    linkedName_ = "$tr$" + iface + "$" + name;
+                } else {
+                    const std::string owner = namespaceName.empty() ? ownerName : namespaceName + "." + ownerName;
+                    linkedName_ = owner + "$" + name;
+                }
             } else {
                 linkedName_ = namespaceName.empty() ? name : namespaceName + "." + name;
             }
@@ -340,12 +397,48 @@ private:
 public:
 };
 
+struct InterfaceDef {
+    std::string name;
+    std::string resolvedName;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    bool isPublic = false;
+    SourceLoc loc;
+    std::vector<TypeParam> typeParams;
+    std::vector<TypeBound> supertraits;
+    std::vector<std::unique_ptr<Function>> methods;
+    int id = -1;
+    bool isGeneric() const { return !typeParams.empty(); }
+};
+
+struct ImplDef {
+    std::string interfaceName;
+    std::string resolvedInterfaceName;
+    Type interfaceType = Type::Error;
+    SourceLoc interfaceLoc;
+    std::string targetName;
+    std::string resolvedTargetName;
+    Type targetType = Type::Error;
+    Type resolvedTargetType = Type::Error;
+    SourceLoc targetLoc;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    SourceLoc loc;
+    std::vector<TypeParam> typeParams;
+    std::vector<std::unique_ptr<Function>> methods;
+    int interfaceId = -1;
+    int id = -1;
+    bool isGeneric() const { return !typeParams.empty(); }
+};
+
 struct Program {
     std::string namespaceName;
     std::vector<std::string> usings;
     std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;
+    std::vector<std::unique_ptr<InterfaceDef>> interfaces;
+    std::vector<std::unique_ptr<ImplDef>> impls;
     std::vector<std::unique_ptr<StructDef>> structTemplates;
     std::vector<std::unique_ptr<EnumDef>> enumTemplates;
     std::vector<std::unique_ptr<Function>> functionTemplates;
