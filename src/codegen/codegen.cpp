@@ -404,43 +404,71 @@ private:
         }
     }
 
-    static void countLoopUses(const Expr& e, bool inLoop, std::vector<int>& uses) {
-        if (e.kind == Expr::Kind::Var) {
-            auto& count = uses[e.symbol];
+    static void countLoopUses(const Expr& e, bool inLoop, std::vector<int>& uses,
+                              bool countAll) {
+        if (e.kind == Expr::Kind::Var && e.symbol >= 0 &&
+            static_cast<std::size_t>(e.symbol) < uses.size()) {
+            auto& count = uses[static_cast<std::size_t>(e.symbol)];
             if (e.type.isAggregate() || (e.type != Type::Buffer && (e.indirect || e.mode != Mode::Value))) count = -1;
-            else if (inLoop && count >= 0) ++count;
+            else if ((countAll || inLoop) && count >= 0) ++count;
         }
-        if (e.a) countLoopUses(*e.a, inLoop, uses);
-        if (e.b) countLoopUses(*e.b, inLoop, uses);
-        if (e.c) countLoopUses(*e.c, inLoop, uses);
-        for (const auto& arg : e.args) countLoopUses(*arg, inLoop, uses);
+        if (e.a) countLoopUses(*e.a, inLoop, uses, countAll);
+        if (e.b) countLoopUses(*e.b, inLoop, uses, countAll);
+        if (e.c) countLoopUses(*e.c, inLoop, uses, countAll);
+        for (const auto& arg : e.args) {
+            if (arg) countLoopUses(*arg, inLoop, uses, countAll);
+        }
     }
 
-    static void countLoopUses(const Stmt& s, bool inLoop, std::vector<int>& uses) {
+    static void countLoopUses(const Stmt& s, bool inLoop, std::vector<int>& uses,
+                              bool countAll) {
         inLoop = inLoop || s.kind == Stmt::Kind::While;
-        if (s.expr) countLoopUses(*s.expr, inLoop, uses);
-        if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses);
-        if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses);
+        if (s.expr) countLoopUses(*s.expr, inLoop, uses, countAll);
+        if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses, countAll);
+        if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses, countAll);
         for (const auto& child : s.stmts) {
-            if (child) countLoopUses(*child, inLoop, uses);
+            if (child) countLoopUses(*child, inLoop, uses, countAll);
         }
         for (const auto& arm : s.arms) {
             for (const auto& pattern : arm.patterns) {
-                if (pattern) countLoopUses(*pattern, inLoop, uses);
+                if (pattern) countLoopUses(*pattern, inLoop, uses, countAll);
             }
-            if (arm.body) countLoopUses(*arm.body, inLoop, uses);
+            if (arm.body) countLoopUses(*arm.body, inLoop, uses, countAll);
         }
     }
 
     void allocateLoopSlots() {
-        if (!fn_.localCount) return;
-        std::vector<int> uses(fn_.localCount);
-        countLoopUses(*fn_.body, false, uses);
-        for (auto reg : {x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14, x64::Reg::R15}) {
-            const auto hottest = std::max_element(uses.begin(), uses.end());
-            if (*hottest <= 0) break;
-            registers_.emplace_back(static_cast<int>(hottest - uses.begin()), reg);
-            *hottest = 0;
+        const std::array<x64::Reg, 5> pool = {
+            x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14, x64::Reg::R15};
+        if (fn_.localCount) {
+            std::vector<int> uses(fn_.localCount);
+            countLoopUses(*fn_.body, false, uses, false);
+            for (auto reg : pool) {
+                const auto hottest = std::max_element(uses.begin(), uses.end());
+                if (*hottest <= 0) break;
+                registers_.emplace_back(static_cast<int>(hottest - uses.begin()), reg);
+                *hottest = 0;
+            }
+            // Fill remaining callee-saved registers with direct non-loop uses;
+            // two uses amortize the prologue/epilogue save pair.
+            std::vector<int> nonLoopUses(fn_.localCount);
+            countLoopUses(*fn_.body, false, nonLoopUses, true);
+            for (const auto& entry : registers_) nonLoopUses[static_cast<std::size_t>(entry.first)] = 0;
+            for (auto reg : pool) {
+                bool taken = false;
+                for (const auto& entry : registers_) {
+                    if (entry.second == reg) {
+                        taken = true;
+                        break;
+                    }
+                }
+                if (taken) continue;
+                const auto hottest = std::max_element(nonLoopUses.begin(), nonLoopUses.end());
+                if (*hottest < 2) break;
+                const int slot = static_cast<int>(hottest - nonLoopUses.begin());
+                registers_.emplace_back(slot, reg);
+                nonLoopUses[static_cast<std::size_t>(slot)] = 0;
+            }
         }
     }
 
@@ -1533,6 +1561,15 @@ private:
                 emitAggregateParamSetup(p, loc);
                 continue;
             }
+            const Type slotType = p.mode == Mode::Value ? p.type : Type::U64;
+            if (const auto reg = slotRegister(p.slot); reg && !isFloat(loc.type)) {
+                if (loc.stackOffset >= 0) {
+                    asm_.movLoad(*reg, x64::Reg::RBP, 16 + loc.stackOffset, is64Bit(loc.type));
+                } else {
+                    asm_.movRr(*reg, argReg(target_, loc.reg), is64Bit(loc.type));
+                }
+                continue;
+            }
             if (loc.stackOffset >= 0) {
                 asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, 16 + loc.stackOffset, is64Bit(loc.type));
             } else if (isFloat(loc.type)) {
@@ -1540,7 +1577,7 @@ private:
             } else {
                 asm_.movRr(x64::Reg::RAX, argReg(target_, loc.reg), is64Bit(loc.type));
             }
-            storeSlotTyped(x64::Reg::RAX, p.slot, p.mode == Mode::Value ? p.type : Type::U64);
+            storeSlotTyped(x64::Reg::RAX, p.slot, slotType);
         }
     }
 
@@ -3181,9 +3218,20 @@ private:
                     emittedImmediate = true;
                 } else if (isInteger(operandType) && isImmediateBinary(e.op) &&
                            immediate32Value(*e.b, operandType, bits, !mayMutateState(*e.a))) {
-                    genExpr(*e.a);
-                    emitBinaryImmediate(e.op, operandType, bits);
-                    emittedImmediate = true;
+                    const auto lhsReg = integerRegister(*e.a);
+                    if (lhsReg && (e.op == TokenKind::Plus || e.op == TokenKind::Minus)) {
+                        const auto imm = static_cast<std::int32_t>(bits);
+                        const bool negate = e.op == TokenKind::Minus;
+                        if (!negate || imm != std::numeric_limits<std::int32_t>::min()) {
+                            asm_.lea(x64::Reg::RAX, *lhsReg, negate ? -imm : imm);
+                            emittedImmediate = true;
+                        }
+                    }
+                    if (!emittedImmediate) {
+                        genExpr(*e.a);
+                        emitBinaryImmediate(e.op, operandType, bits);
+                        emittedImmediate = true;
+                    }
                 } else if (isLeaf(*e.b)) {
                     genExpr(*e.a);
                     emitLeaf(x64::Reg::RCX, *e.b);
