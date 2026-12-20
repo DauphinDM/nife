@@ -1,0 +1,1084 @@
+// expect-exit: 0
+namespace Tests;
+
+public i32 Main() {
+    mut str a = "";
+    mut str b = "";
+
+    // Length edge equalities and local mismatches
+    // equal length 0
+    a = "";
+    b = "";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 1; }
+    // equal length 1
+    a = "A";
+    b = "A";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 2; }
+    // length 1 mismatch at byte 0
+    a = "A";
+    b = "a";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 3; }
+    // equal length 15
+    a = "ABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNO";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 4; }
+    // length 15 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNO";
+    b = "aBCDEFGHIJKLMNO";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 5; }
+    // length 15 mismatch at byte 7
+    a = "ABCDEFGHIJKLMNO";
+    b = "ABCDEFGhIJKLMNO";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 6; }
+    // length 15 mismatch at byte 14
+    a = "ABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNo";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 7; }
+    // equal length 16
+    a = "ABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOP";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 8; }
+    // length 16 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOP";
+    b = "aBCDEFGHIJKLMNOP";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 9; }
+    // length 16 mismatch at byte 8
+    a = "ABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHiJKLMNOP";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 10; }
+    // length 16 mismatch at byte 15
+    a = "ABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOp";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 11; }
+    // equal length 17
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPQ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 12; }
+    // length 17 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "aBCDEFGHIJKLMNOPQ";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 13; }
+    // length 17 mismatch at byte 8
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHiJKLMNOPQ";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 14; }
+    // length 17 mismatch at byte 16
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPq";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 15; }
+    // equal length 31
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 16; }
+    // length 31 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 17; }
+    // length 31 mismatch at byte 15
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOpQRSTUVWXYZABCDE";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 18; }
+    // length 31 mismatch at byte 30
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDe";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 19; }
+    // equal length 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 20; }
+    // length 32 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 21; }
+    // length 32 mismatch at byte 16
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPqRSTUVWXYZABCDEF";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 22; }
+    // length 32 mismatch at byte 31
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEf";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 23; }
+    // equal length 33
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 24; }
+    // length 33 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 25; }
+    // length 33 mismatch at byte 16
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPqRSTUVWXYZABCDEFG";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 26; }
+    // length 33 mismatch at byte 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFg";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 27; }
+    // equal length 47
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 28; }
+    // length 47 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 29; }
+    // length 47 mismatch at byte 23
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWxYZABCDEFGHIJKLMNOPQRSTU";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 30; }
+    // length 47 mismatch at byte 46
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTu";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 31; }
+    // equal length 48
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 32; }
+    // length 48 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 33; }
+    // length 48 mismatch at byte 24
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXyZABCDEFGHIJKLMNOPQRSTUV";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 34; }
+    // length 48 mismatch at byte 47
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUv";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 35; }
+    // equal length 49
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 36; }
+    // length 49 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 37; }
+    // length 49 mismatch at byte 24
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXyZABCDEFGHIJKLMNOPQRSTUVW";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 38; }
+    // length 49 mismatch at byte 48
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVw";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 39; }
+    // equal length 63
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 40; }
+    // length 63 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 41; }
+    // length 63 mismatch at byte 31
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEfGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 42; }
+    // length 63 mismatch at byte 62
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJk";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 43; }
+    // equal length 64
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 44; }
+    // length 64 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 45; }
+    // length 64 mismatch at byte 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFgHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 46; }
+    // length 64 mismatch at byte 63
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKl";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 47; }
+    // equal length 65
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 48; }
+    // length 65 mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 49; }
+    // length 65 mismatch at byte 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFgHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 50; }
+    // length 65 mismatch at byte 64
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLm";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 51; }
+
+    // Every mismatch position across the 32-byte blocks and final tail byte
+    // 65-byte mismatch at byte 0
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "aBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 52; }
+    // 65-byte mismatch at byte 1
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "AbCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 53; }
+    // 65-byte mismatch at byte 2
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABcDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 54; }
+    // 65-byte mismatch at byte 3
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCdEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 55; }
+    // 65-byte mismatch at byte 4
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDeFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 56; }
+    // 65-byte mismatch at byte 5
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEfGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 57; }
+    // 65-byte mismatch at byte 6
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFgHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 58; }
+    // 65-byte mismatch at byte 7
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGhIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 59; }
+    // 65-byte mismatch at byte 8
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHiJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 60; }
+    // 65-byte mismatch at byte 9
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIjKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 61; }
+    // 65-byte mismatch at byte 10
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJkLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 62; }
+    // 65-byte mismatch at byte 11
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKlMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 63; }
+    // 65-byte mismatch at byte 12
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLmNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 64; }
+    // 65-byte mismatch at byte 13
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMnOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 65; }
+    // 65-byte mismatch at byte 14
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNoPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 66; }
+    // 65-byte mismatch at byte 15
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOpQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 67; }
+    // 65-byte mismatch at byte 16
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPqRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 68; }
+    // 65-byte mismatch at byte 17
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQrSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 69; }
+    // 65-byte mismatch at byte 18
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRsTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 70; }
+    // 65-byte mismatch at byte 19
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRStUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 71; }
+    // 65-byte mismatch at byte 20
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTuVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 72; }
+    // 65-byte mismatch at byte 21
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUvWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 73; }
+    // 65-byte mismatch at byte 22
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVwXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 74; }
+    // 65-byte mismatch at byte 23
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWxYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 75; }
+    // 65-byte mismatch at byte 24
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXyZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 76; }
+    // 65-byte mismatch at byte 25
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYzABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 77; }
+    // 65-byte mismatch at byte 26
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZaBCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 78; }
+    // 65-byte mismatch at byte 27
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZAbCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 79; }
+    // 65-byte mismatch at byte 28
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABcDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 80; }
+    // 65-byte mismatch at byte 29
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCdEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 81; }
+    // 65-byte mismatch at byte 30
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDeFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 82; }
+    // 65-byte mismatch at byte 31
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEfGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 83; }
+    // 65-byte mismatch at byte 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFgHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 84; }
+    // 65-byte mismatch at byte 33
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGhIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 85; }
+    // 65-byte mismatch at byte 34
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHiJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 86; }
+    // 65-byte mismatch at byte 35
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIjKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 87; }
+    // 65-byte mismatch at byte 36
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJkLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 88; }
+    // 65-byte mismatch at byte 37
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKlMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 89; }
+    // 65-byte mismatch at byte 38
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLmNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 90; }
+    // 65-byte mismatch at byte 39
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMnOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 91; }
+    // 65-byte mismatch at byte 40
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNoPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 92; }
+    // 65-byte mismatch at byte 41
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOpQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 93; }
+    // 65-byte mismatch at byte 42
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPqRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 94; }
+    // 65-byte mismatch at byte 43
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQrSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 95; }
+    // 65-byte mismatch at byte 44
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRsTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 96; }
+    // 65-byte mismatch at byte 45
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRStUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 97; }
+    // 65-byte mismatch at byte 46
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTuVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 98; }
+    // 65-byte mismatch at byte 47
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUvWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 99; }
+    // 65-byte mismatch at byte 48
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVwXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 100; }
+    // 65-byte mismatch at byte 49
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWxYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 101; }
+    // 65-byte mismatch at byte 50
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXyZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 102; }
+    // 65-byte mismatch at byte 51
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYzABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 103; }
+    // 65-byte mismatch at byte 52
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZaBCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 104; }
+    // 65-byte mismatch at byte 53
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAbCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 105; }
+    // 65-byte mismatch at byte 54
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABcDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 106; }
+    // 65-byte mismatch at byte 55
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCdEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 107; }
+    // 65-byte mismatch at byte 56
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDeFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 108; }
+    // 65-byte mismatch at byte 57
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEfGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 109; }
+    // 65-byte mismatch at byte 58
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFgHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 110; }
+    // 65-byte mismatch at byte 59
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGhIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 111; }
+    // 65-byte mismatch at byte 60
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHiJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 112; }
+    // 65-byte mismatch at byte 61
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIjKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 113; }
+    // 65-byte mismatch at byte 62
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJkLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 114; }
+    // 65-byte mismatch at byte 63
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKlM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 115; }
+    // 65-byte mismatch at byte 64
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLm";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 116; }
+
+    // NUL/end differences and equal prefixes at every byte position
+    // equal prefix length 0
+    a = "";
+    b = "";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 117; }
+    // prefix length 0 vs 65-byte string
+    a = "";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 118; }
+    // equal prefix length 1
+    a = "A";
+    b = "A";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 119; }
+    // prefix length 1 vs 65-byte string
+    a = "A";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 120; }
+    // equal prefix length 2
+    a = "AB";
+    b = "AB";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 121; }
+    // prefix length 2 vs 65-byte string
+    a = "AB";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 122; }
+    // equal prefix length 3
+    a = "ABC";
+    b = "ABC";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 123; }
+    // prefix length 3 vs 65-byte string
+    a = "ABC";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 124; }
+    // equal prefix length 4
+    a = "ABCD";
+    b = "ABCD";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 125; }
+    // prefix length 4 vs 65-byte string
+    a = "ABCD";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 126; }
+    // equal prefix length 5
+    a = "ABCDE";
+    b = "ABCDE";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 127; }
+    // prefix length 5 vs 65-byte string
+    a = "ABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 128; }
+    // equal prefix length 6
+    a = "ABCDEF";
+    b = "ABCDEF";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 129; }
+    // prefix length 6 vs 65-byte string
+    a = "ABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 130; }
+    // equal prefix length 7
+    a = "ABCDEFG";
+    b = "ABCDEFG";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 131; }
+    // prefix length 7 vs 65-byte string
+    a = "ABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 132; }
+    // equal prefix length 8
+    a = "ABCDEFGH";
+    b = "ABCDEFGH";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 133; }
+    // prefix length 8 vs 65-byte string
+    a = "ABCDEFGH";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 134; }
+    // equal prefix length 9
+    a = "ABCDEFGHI";
+    b = "ABCDEFGHI";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 135; }
+    // prefix length 9 vs 65-byte string
+    a = "ABCDEFGHI";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 136; }
+    // equal prefix length 10
+    a = "ABCDEFGHIJ";
+    b = "ABCDEFGHIJ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 137; }
+    // prefix length 10 vs 65-byte string
+    a = "ABCDEFGHIJ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 138; }
+    // equal prefix length 11
+    a = "ABCDEFGHIJK";
+    b = "ABCDEFGHIJK";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 139; }
+    // prefix length 11 vs 65-byte string
+    a = "ABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 140; }
+    // equal prefix length 12
+    a = "ABCDEFGHIJKL";
+    b = "ABCDEFGHIJKL";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 141; }
+    // prefix length 12 vs 65-byte string
+    a = "ABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 142; }
+    // equal prefix length 13
+    a = "ABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLM";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 143; }
+    // prefix length 13 vs 65-byte string
+    a = "ABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 144; }
+    // equal prefix length 14
+    a = "ABCDEFGHIJKLMN";
+    b = "ABCDEFGHIJKLMN";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 145; }
+    // prefix length 14 vs 65-byte string
+    a = "ABCDEFGHIJKLMN";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 146; }
+    // equal prefix length 15
+    a = "ABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNO";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 147; }
+    // prefix length 15 vs 65-byte string
+    a = "ABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 148; }
+    // equal prefix length 16
+    a = "ABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOP";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 149; }
+    // prefix length 16 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 150; }
+    // equal prefix length 17
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPQ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 151; }
+    // prefix length 17 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 152; }
+    // equal prefix length 18
+    a = "ABCDEFGHIJKLMNOPQR";
+    b = "ABCDEFGHIJKLMNOPQR";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 153; }
+    // prefix length 18 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQR";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 154; }
+    // equal prefix length 19
+    a = "ABCDEFGHIJKLMNOPQRS";
+    b = "ABCDEFGHIJKLMNOPQRS";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 155; }
+    // prefix length 19 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRS";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 156; }
+    // equal prefix length 20
+    a = "ABCDEFGHIJKLMNOPQRST";
+    b = "ABCDEFGHIJKLMNOPQRST";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 157; }
+    // prefix length 20 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRST";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 158; }
+    // equal prefix length 21
+    a = "ABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTU";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 159; }
+    // prefix length 21 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 160; }
+    // equal prefix length 22
+    a = "ABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUV";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 161; }
+    // prefix length 22 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 162; }
+    // equal prefix length 23
+    a = "ABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVW";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 163; }
+    // prefix length 23 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 164; }
+    // equal prefix length 24
+    a = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 165; }
+    // prefix length 24 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 166; }
+    // equal prefix length 25
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXY";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXY";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 167; }
+    // prefix length 25 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXY";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 168; }
+    // equal prefix length 26
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 169; }
+    // prefix length 26 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 170; }
+    // equal prefix length 27
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 171; }
+    // prefix length 27 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 172; }
+    // equal prefix length 28
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 173; }
+    // prefix length 28 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 174; }
+    // equal prefix length 29
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 175; }
+    // prefix length 29 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 176; }
+    // equal prefix length 30
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 177; }
+    // prefix length 30 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 178; }
+    // equal prefix length 31
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 179; }
+    // prefix length 31 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 180; }
+    // equal prefix length 32
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 181; }
+    // prefix length 32 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 182; }
+    // equal prefix length 33
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 183; }
+    // prefix length 33 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 184; }
+    // equal prefix length 34
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 185; }
+    // prefix length 34 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 186; }
+    // equal prefix length 35
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 187; }
+    // prefix length 35 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 188; }
+    // equal prefix length 36
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 189; }
+    // prefix length 36 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 190; }
+    // equal prefix length 37
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 191; }
+    // prefix length 37 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 192; }
+    // equal prefix length 38
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 193; }
+    // prefix length 38 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 194; }
+    // equal prefix length 39
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 195; }
+    // prefix length 39 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 196; }
+    // equal prefix length 40
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 197; }
+    // prefix length 40 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 198; }
+    // equal prefix length 41
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNO";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 199; }
+    // prefix length 41 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNO";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 200; }
+    // equal prefix length 42
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOP";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 201; }
+    // prefix length 42 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOP";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 202; }
+    // equal prefix length 43
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 203; }
+    // prefix length 43 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 204; }
+    // equal prefix length 44
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQR";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQR";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 205; }
+    // prefix length 44 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQR";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 206; }
+    // equal prefix length 45
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRS";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRS";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 207; }
+    // prefix length 45 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRS";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 208; }
+    // equal prefix length 46
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRST";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRST";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 209; }
+    // prefix length 46 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRST";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 210; }
+    // equal prefix length 47
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 211; }
+    // prefix length 47 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTU";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 212; }
+    // equal prefix length 48
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 213; }
+    // prefix length 48 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUV";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 214; }
+    // equal prefix length 49
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 215; }
+    // prefix length 49 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 216; }
+    // equal prefix length 50
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWX";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWX";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 217; }
+    // prefix length 50 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWX";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 218; }
+    // equal prefix length 51
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXY";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXY";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 219; }
+    // prefix length 51 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXY";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 220; }
+    // equal prefix length 52
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 221; }
+    // prefix length 52 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 222; }
+    // equal prefix length 53
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 223; }
+    // prefix length 53 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZA";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 224; }
+    // equal prefix length 54
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 225; }
+    // prefix length 54 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 226; }
+    // equal prefix length 55
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 227; }
+    // prefix length 55 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABC";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 228; }
+    // equal prefix length 56
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 229; }
+    // prefix length 56 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCD";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 230; }
+    // equal prefix length 57
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 231; }
+    // prefix length 57 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDE";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 232; }
+    // equal prefix length 58
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 233; }
+    // prefix length 58 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 234; }
+    // equal prefix length 59
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 235; }
+    // prefix length 59 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 236; }
+    // equal prefix length 60
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 237; }
+    // prefix length 60 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGH";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 238; }
+    // equal prefix length 61
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 239; }
+    // prefix length 61 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHI";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 240; }
+    // equal prefix length 62
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 241; }
+    // prefix length 62 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 242; }
+    // equal prefix length 63
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 243; }
+    // prefix length 63 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJK";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 244; }
+    // equal prefix length 64
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 245; }
+    // prefix length 64 vs 65-byte string
+    a = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKL";
+    b = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLM";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 246; }
+
+    // High-bit and UTF-8 bytes around block boundaries
+    // short UTF-8 equal
+    a = "雪😀é";
+    b = "雪😀é";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 247; }
+    // UTF-8 final byte mismatch
+    a = "雪😀é";
+    b = "雪😀è";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 248; }
+    // UTF-8 inner emoji mismatch
+    a = "雪😀é";
+    b = "雪😁é";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 249; }
+    // UTF-8 prefix difference
+    a = "雪😀é";
+    b = "雪😀";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 250; }
+    // UTF-8 16-byte equal
+    a = "éééééééé";
+    b = "éééééééé";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 1; }
+    // UTF-8 16-byte last byte mismatch
+    a = "éééééééé";
+    b = "éééééééè";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 2; }
+    // UTF-8 16-byte first byte mismatch
+    a = "éééééééé";
+    b = "Āééééééé";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 3; }
+    // UTF-8 32-byte equal
+    a = "éééééééééééééééé";
+    b = "éééééééééééééééé";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 4; }
+    // UTF-8 32-byte last byte mismatch
+    a = "éééééééééééééééé";
+    b = "éééééééééééééééè";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 5; }
+    // UTF-8 32-byte first byte mismatch
+    a = "éééééééééééééééé";
+    b = "Āééééééééééééééé";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 6; }
+    // UTF-8 33-byte equal
+    a = "ééééééééééééééééa";
+    b = "ééééééééééééééééa";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 7; }
+    // UTF-8 33-byte tail mismatch
+    a = "ééééééééééééééééa";
+    b = "ééééééééééééééééb";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 8; }
+    // UTF-8 33-byte inner mismatch
+    a = "ééééééééééééééééa";
+    b = "éééééééééééééééèa";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 9; }
+    // UTF-8 33-byte length mismatch
+    a = "ééééééééééééééééa";
+    b = "éééééééééééééééé";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 10; }
+    // UTF-8 65-byte equal
+    a = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪é";
+    b = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪é";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 11; }
+    // UTF-8 65-byte final mismatch
+    a = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪é";
+    b = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪è";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 12; }
+    // UTF-8 65-byte block mismatch
+    a = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪é";
+    b = "雪雪雪雪雪雪雪雪雪雪雷雪雪雪雪雪雪雪雪雪雪é";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 13; }
+    // UTF-8 65-byte length mismatch
+    a = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪é";
+    b = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 14; }
+    // UTF-8 32-byte high-bit equal
+    a = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ";
+    b = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ";
+    if (!(a == b) || !(b == a) || a != b || b != a) { return 15; }
+    // UTF-8 32-byte high-bit mismatch
+    a = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ";
+    b = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿþ";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 16; }
+    // UTF-8 33-byte high-bit mismatch
+    a = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx";
+    b = "ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿy";
+    if (a == b || b == a || !(a != b) || !(b != a)) { return 17; }
+    return 0;
+}

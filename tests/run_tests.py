@@ -54,11 +54,11 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
     if comp.returncode != 0:
         return 0, f"guard page test: compile failed: {comp.stderr[:500]}"
     data = exe.read_bytes()
-    signature = bytes.fromhex("660fefd289f825ff0f00003df00f0000")
+    signature = bytes.fromhex("660fefd289f825ff0f00003de00f0000")
     start = data.find(signature)
     if start < 0:
         return 0, "guard page test: emitted Str.Equal helper signature not found"
-    end_marker = bytes.fromhex("0f94c00fb6c0c3")
+    end_marker = bytes.fromhex("b801000000c3")
     end = data.find(end_marker, start)
     if end < 0:
         return 0, "guard page test: emitted Str.Equal helper terminator not found"
@@ -98,7 +98,9 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
         def put(base, offset, raw):
             ctypes.memmove(base + offset, raw, len(raw))
 
-        for offset in range(4080, page):
+        # Offsets 4064..4095 cover the 32-byte page-safe limit, the 16-byte
+        # fallback window 4065..4080, and the final byte fallback.
+        for offset in range(4064, page):
             length = page - offset - 1
             raw = bytes(65 + (i % 26) for i in range(length)) + b"\0"
             put(a, offset, raw)
@@ -127,6 +129,52 @@ def check_str_equal_page_guard(nifec: Path, temp_root: Path):
         if equal(a + 4000, b + 4000) != 0:
             return 0, "guard page test: multi-block mismatch failed"
         put(b, 4000, raw)
+        base65 = bytes(65 + (i % 26) for i in range(65)) + b"\0"
+        put(a, 4000, base65)
+        put(b, 4000, base65)
+        if equal(a + 4000, b + 4000) != 1:
+            return 0, "guard page test: 65-byte equal strings failed"
+        for pos in range(65):
+            diff = bytearray(base65)
+            diff[pos] ^= 0x20
+            put(b, 4000, bytes(diff))
+            if equal(a + 4000, b + 4000) != 0:
+                return 0, f"guard page test: mismatch at byte {pos} was not detected"
+            put(b, 4000, base65)
+        for pos in range(65):
+            prefix = base65[:pos] + b"\0"
+            put(a, 4000, prefix + b"X" * (65 - pos))
+            put(b, 4000, prefix + b"Y" * (65 - pos))
+            if equal(a + 4000, b + 4000) != 1:
+                return 0, f"guard page test: equal prefix length {pos} failed"
+            put(b, 4000, base65)
+            if equal(a + 4000, b + 4000) != 0 or equal(b + 4000, a + 4000) != 0:
+                return 0, f"guard page test: prefix length {pos} vs longer string failed"
+        # A short NUL-terminated prefix with differing tail bytes across the
+        # final 32-byte page-safe block at offset 4064.
+        put(a, 4064, b"abc\0X" + b"A" * 27)
+        put(b, 4064, b"abc\0Y" + b"B" * 27)
+        if equal(a + 4064, b + 4064) != 1:
+            return 0, "guard page test: tail bytes after NUL affected blocking equality"
+        put(a, 4064, b"abc\0" + b"A" * 28)
+        put(b, 4064, b"abcX\0" + b"B" * 27)
+        if equal(a + 4064, b + 4064) != 0 or equal(b + 4064, a + 4064) != 0:
+            return 0, "guard page test: NUL vs non-NUL mismatch at block boundary failed"
+        for off_a, off_b in ((4000, 4065), (4065, 4000), (4000, 4080), (4080, 4000),
+                             (4000, 4081), (4081, 4000), (4000, 4090), (4090, 4000)):
+            length = min(31, page - max(off_a, off_b) - 1)
+            raw = bytes(65 + (i % 26) for i in range(length)) + b"\0"
+            put(a, off_a, raw)
+            put(b, off_b, raw)
+            if equal(a + off_a, b + off_b) != 1 or equal(b + off_b, a + off_a) != 1:
+                return 0, f"guard page test: equal strings failed at mixed offsets {off_a}/{off_b}"
+            if length > 0:
+                diff = bytearray(raw)
+                diff[length - 1] ^= 0x20
+                put(b, off_b, bytes(diff))
+                if equal(a + off_a, b + off_b) != 0 or equal(b + off_b, a + off_a) != 0:
+                    return 0, f"guard page test: mismatched strings failed at mixed offsets {off_a}/{off_b}"
+                put(b, off_b, raw)
         raw = bytes(65 + (i % 26) for i in range(15)) + b"\0"
         put(a, 4065, raw)
         put(b, 4065, raw)
