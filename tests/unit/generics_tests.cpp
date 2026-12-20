@@ -2552,6 +2552,12 @@ public i32 Main() {
     return 0;
 }
 )");
+    expectCode("namespace-carried type arguments on bare generic enum variant",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = B::<i32>.Option.None; return 0; }",
+               "E0502");
+    expectCode("namespace-carried type arguments on qualified generic enum variant call",
+               "namespace B; public enum Option<T> { None, Some(T) } public i32 Main() { Option<i32> o = B::<i32>.Option.Some(41); return 0; }",
+               "E0502");
 }
 
 } // namespace
