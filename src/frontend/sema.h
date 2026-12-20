@@ -31,6 +31,22 @@ private:
         bool ambiguous = false;
     };
 
+    struct EnumLookup {
+        enum class Status { NotFound, Found, Private, Ambiguous };
+        Status status = Status::NotFound;
+        int enumId = -1;
+    };
+
+    struct EnumValueLookup {
+        enum class Status { NotEnumPath, Found, UnknownVariant, Private, Ambiguous, EnumType };
+        Status status = Status::NotEnumPath;
+        int enumId = -1;
+        int variant = -1;
+        std::int32_t discriminant = 0;
+        std::string enumName;
+        std::string variantName;
+    };
+
     void checkFunction(Function& fn);
     void checkStmt(Stmt& stmt, Function& fn);
     Type checkExpr(Expr& expr, Type expected);
@@ -38,6 +54,13 @@ private:
     Type checkCall(Expr& expr);
     Type checkMethodCall(Expr& expr);
     Type checkConstruct(Expr& expr);
+    EnumLookup lookupEnumName(const std::string& name, const std::string& namespaceName,
+                              const std::vector<std::string>& usings) const;
+    bool enumPathRootIsValue(const Expr& expr) const;
+    EnumValueLookup lookupEnumValueExpr(const Expr& expr) const;
+    void applyEnumValue(Expr& expr, int enumId, int variant) const;
+    void validateEnums();
+    void checkMatch(Stmt& stmt, Function& fn);
     Type checkIndex(Expr& expr);
     bool rewriteImplicitField(Expr& expr);
     Type resolveType(Type type, const std::string& namespaceName,
@@ -61,6 +84,7 @@ private:
     Diagnostics& diags_;
     const Function* currentFunction_ = nullptr;
     std::unordered_map<std::string, int> structs_;
+    std::unordered_map<std::string, int> enums_;
     std::unordered_map<std::string, int> functions_;
     std::unordered_map<std::string, int> methods_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;

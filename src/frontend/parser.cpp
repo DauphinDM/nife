@@ -186,6 +186,83 @@ void Parser::skipUnsupportedItem() {
     }
 }
 
+std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic) {
+    auto def = std::make_unique<EnumDef>();
+    def->isPublic = isPublic;
+    def->loc = expect(TokenKind::Enum, "'enum'").loc;
+    const Token nameTok = expect(TokenKind::Identifier, "enum name");
+    def->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
+    expect(TokenKind::LBrace, "'{' after enum name");
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        if (!at(TokenKind::Identifier)) {
+            errorAt(peek(), "E0202", "expected enum variant name");
+            while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::RBrace)) advance();
+            if (match(TokenKind::Comma)) {
+                if (at(TokenKind::RBrace)) break;
+                continue;
+            }
+            break;
+        }
+        const Token vtok = advance();
+        EnumVariant variant;
+        variant.name = vtok.text;
+        variant.loc = vtok.loc;
+        if (at(TokenKind::LParen)) {
+            errorAt(peek(), "E0425", "payload enum variants are not supported in this compiler slice");
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LParen)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RParen)) {
+                    advance();
+                    if (--depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+        }
+        if (match(TokenKind::Eq)) {
+            bool negated = false;
+            if (match(TokenKind::Minus)) {
+                negated = true;
+            }
+            if (at(TokenKind::Integer)) {
+                const Token lit = advance();
+                bool valid = !lit.intOverflow;
+                if (valid && negated) valid = lit.intValue <= 0x80000000ULL;
+                else if (valid) valid = lit.intValue <= 0x7FFFFFFFULL;
+                if (!valid) {
+                    errorAt(lit, "E0414", "enum variant discriminant is out of range for i32");
+                } else {
+                    variant.hasExplicitValue = true;
+                    const std::int64_t signedValue = negated ? -static_cast<std::int64_t>(lit.intValue)
+                                                             : static_cast<std::int64_t>(lit.intValue);
+                    variant.value = static_cast<std::int32_t>(signedValue);
+                }
+            } else {
+                errorAt(peek(), "E0414", "enum variant discriminant must be an i32 integer literal");
+                while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::RBrace)) advance();
+            }
+        }
+        def->variants.push_back(std::move(variant));
+        if (match(TokenKind::Comma)) {
+            if (at(TokenKind::RBrace)) break;
+            continue;
+        }
+        if (!at(TokenKind::RBrace)) {
+            errorAt(peek(), "E0200", "expected ',' or '}' after enum variant");
+            while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::RBrace)) advance();
+            match(TokenKind::Comma);
+        }
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after enum body");
+    match(TokenKind::Semicolon);
+    return def;
+}
+
 std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
                                                std::vector<std::unique_ptr<Function>>& functions) {
     auto def = std::make_unique<StructDef>();
@@ -371,6 +448,45 @@ std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
     return s;
 }
 
+std::unique_ptr<Stmt> Parser::parseMatch() {
+    const Token kw = advance();
+    auto s = makeStmt(Stmt::Kind::Match, kw.loc);
+    expect(TokenKind::LParen, "'(' after 'match'");
+    s->expr = parseExpr();
+    expect(TokenKind::RParen, "')' after match scrutinee");
+    expect(TokenKind::LBrace, "'{' after match header");
+    while (!atEnd() && !at(TokenKind::RBrace)) {
+        const std::size_t before = pos_;
+        MatchArm arm;
+        arm.loc = peek().loc;
+        if (match(TokenKind::Else)) {
+            arm.isElse = true;
+        } else if (at(TokenKind::Arrow) || at(TokenKind::Comma)) {
+            errorHere("E0200", "expected match pattern or 'else'");
+            while (at(TokenKind::Comma)) advance();
+        } else {
+            for (;;) {
+                if (at(TokenKind::Comma) || at(TokenKind::Arrow) || at(TokenKind::RBrace)) {
+                    errorHere("E0200", "expected match pattern");
+                    break;
+                }
+                arm.patterns.push_back(parseExpr());
+                if (!match(TokenKind::Comma)) break;
+                if (at(TokenKind::Arrow)) {
+                    errorHere("E0200", "expected match pattern after ','");
+                    break;
+                }
+            }
+        }
+        expect(TokenKind::Arrow, "'=>' after match pattern");
+        arm.body = parseStatement();
+        s->arms.push_back(std::move(arm));
+        if (pos_ == before) advance();
+    }
+    expect(TokenKind::RBrace, "'}' after match arms");
+    return s;
+}
+
 std::unique_ptr<Stmt> Parser::parseStatement() {
     if (at(TokenKind::LBrace)) return parseBlock();
     if (match(TokenKind::Unsafe)) {
@@ -386,7 +502,10 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         s->expr = parseExpr();
         expect(TokenKind::RParen, "')' after if condition");
         s->thenBranch = parseStatement();
-        if (match(TokenKind::Else)) s->elseBranch = parseStatement();
+        if (at(TokenKind::Else) && peek(1).kind != TokenKind::Arrow) {
+            advance();
+            s->elseBranch = parseStatement();
+        }
         return s;
     }
     if (at(TokenKind::While)) {
@@ -421,9 +540,34 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         advance();
         return parseVarDecl(true);
     }
-    if (at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
+    if (at(TokenKind::Match)) {
+        return parseMatch();
+    }
+    if (at(TokenKind::Interface) || at(TokenKind::Impl)) {
         skipUnsupportedItem();
         return makeStmt(Stmt::Kind::Block, peek().loc);
+    }
+    if (at(TokenKind::Enum)) {
+        const Token kw = advance();
+        errorAt(kw, "E0210", "enum declarations must be top-level");
+        while (!atEnd() && !at(TokenKind::LBrace) && !at(TokenKind::Semicolon)) advance();
+        if (at(TokenKind::LBrace)) {
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LBrace)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RBrace)) {
+                    --depth;
+                    advance();
+                    if (depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+        }
+        match(TokenKind::Semicolon);
+        return makeStmt(Stmt::Kind::Block, kw.loc);
     }
     if (at(TokenKind::Struct)) {
         const Token kw = advance();
@@ -667,8 +811,13 @@ Program Parser::parse() {
             }
         }
 
-        if (at(TokenKind::Enum) || at(TokenKind::Interface) || at(TokenKind::Impl)) {
+        if (at(TokenKind::Interface) || at(TokenKind::Impl)) {
             skipUnsupportedItem();
+            continue;
+        }
+        if (at(TokenKind::Enum)) {
+            program.enums.push_back(parseEnum(isPublic));
+            if (pos_ == before) advance();
             continue;
         }
         if (at(TokenKind::Struct)) {
@@ -683,6 +832,10 @@ Program Parser::parse() {
         if (pos_ == before) advance();
     }
     for (auto& def : program.structs) {
+        def->namespaceName = program.namespaceName;
+        def->usings = program.usings;
+    }
+    for (auto& def : program.enums) {
         def->namespaceName = program.namespaceName;
         def->usings = program.usings;
     }

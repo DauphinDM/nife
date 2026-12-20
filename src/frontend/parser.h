@@ -29,11 +29,13 @@ private:
     std::string parseLibrary();
     std::unique_ptr<StructDef> parseStruct(bool isPublic,
                                            std::vector<std::unique_ptr<Function>>& functions);
+    std::unique_ptr<EnumDef> parseEnum(bool isPublic);
     std::unique_ptr<Function> parseFunction(bool isPublic);
     void parseParameterList(Function& fn);
     void parseFunctionBody(Function& fn);
     std::unique_ptr<Stmt> parseBlock();
     std::unique_ptr<Stmt> parseStatement();
+    std::unique_ptr<Stmt> parseMatch();
     std::unique_ptr<Stmt> parseVarDecl(bool isMut);
     std::unique_ptr<Expr> parseExpr();
     std::unique_ptr<Expr> parseAssignment();

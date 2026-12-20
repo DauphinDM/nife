@@ -113,19 +113,35 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     if (!type.isAggregate()) return type;
     if (type.structId >= 0) return type;
     const std::string& name = type.name;
+    int foundKind = -1;
     int foundId = -1;
     bool ambiguous = false;
-    bool privateFound = false;
+    bool privateStruct = false;
+    bool privateEnum = false;
     const auto consider = [&](const std::string& key) {
-        const auto it = structs_.find(key);
-        if (it == structs_.end()) return;
-        const StructDef& def = *program_.structs[static_cast<std::size_t>(it->second)];
-        if (!def.isPublic && def.namespaceName != namespaceName) {
-            privateFound = true;
-            return;
+        const auto check = [&](int kind, int id, bool isPublic, const std::string& ns) {
+            if (!isPublic && ns != namespaceName) {
+                if (kind == 0) privateStruct = true;
+                else privateEnum = true;
+                return;
+            }
+            if (foundId < 0) {
+                foundKind = kind;
+                foundId = id;
+            } else if (foundKind != kind || foundId != id) {
+                ambiguous = true;
+            }
+        };
+        const auto sit = structs_.find(key);
+        if (sit != structs_.end()) {
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(sit->second)];
+            check(0, sit->second, def.isPublic, def.namespaceName);
         }
-        if (foundId < 0) foundId = it->second;
-        else if (foundId != it->second) ambiguous = true;
+        const auto eit = enums_.find(key);
+        if (eit != enums_.end()) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(eit->second)];
+            check(1, eit->second, def.isPublic, def.namespaceName);
+        }
     };
     if (name.find('.') != std::string::npos) {
         consider(name);
@@ -139,16 +155,22 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         diags_.error(loc, "E0332", "ambiguous type '" + name + "'");
         return Type::Error;
     }
-    if (foundId < 0) {
-        if (privateFound) {
-            diags_.error(loc, "E0318", "struct '" + name + "' is private");
-        } else {
-            diags_.error(loc, "E0205", "unknown type '" + name + "'");
-        }
-        return Type::Error;
+    if (foundKind == 0) {
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(foundId)];
+        return Type::structType(foundId, def.name);
     }
-    const StructDef& def = *program_.structs[static_cast<std::size_t>(foundId)];
-    return Type::structType(foundId, def.name);
+    if (foundKind == 1) {
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(foundId)];
+        return Type::enumType(foundId, def.name);
+    }
+    if (privateEnum) {
+        diags_.error(loc, "E0413", "enum '" + name + "' is private");
+    } else if (privateStruct) {
+        diags_.error(loc, "E0318", "struct '" + name + "' is private");
+    } else {
+        diags_.error(loc, "E0205", "unknown type '" + name + "'");
+    }
+    return Type::Error;
 }
 
 bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
@@ -189,7 +211,8 @@ bool Sema::computeLayout(StructDef& def, std::vector<int>& state) {
         } else if (field.type == Type::Bool) {
             size = 1;
             align = 1;
-        } else if (field.type == Type::I32 || field.type == Type::U32 || field.type == Type::F32) {
+        } else if (field.type == Type::I32 || field.type == Type::U32 || field.type == Type::F32 ||
+                   field.type.isEnum()) {
             size = 4;
             align = 4;
         } else if (field.type == Type::I64 || field.type == Type::U64 ||
@@ -254,6 +277,12 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
             return false;
         }
         if (isNumeric(field.type)) continue;
+        if (field.type.isEnum()) {
+            reason = "field '" + path + "' has enum type '" + typeName(field.type) +
+                     "'; enums are not supported in the C ABI";
+            active.pop_back();
+            return false;
+        }
         if (field.type.isAggregate()) {
             if (!checkNumericStructFields(field.type.structId, path, active, valid, reason)) {
                 active.pop_back();
@@ -273,6 +302,10 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
 
 bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
     if (isNumeric(type)) return true;
+    if (type.isEnum()) {
+        reason = "enum type '" + typeName(type) + "' is not supported in the C ABI";
+        return false;
+    }
     if (!type.isAggregate()) {
         reason = "type '" + typeName(type) + "' is not an allowed C ABI type";
         return false;
@@ -299,7 +332,8 @@ void Sema::resolveStructsAndLayout() {
                 diags_.error(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
                                                   typeName(field.type) + "'");
             } else if (!field.type.isAggregate() &&
-                       !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str)) {
+                       !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str ||
+                         field.type.isEnum())) {
                 diags_.error(field.loc, "E0319", "struct field '" + field.name +
                                                   "' must be a scalar or nested struct");
             }
@@ -317,6 +351,186 @@ void Sema::resolveFunctionSignatures() {
         fn.returnType = resolveType(fn.returnType, fn.namespaceName, fn.usings, fn.loc);
         for (auto& p : fn.params) {
             p.type = resolveType(p.type, fn.namespaceName, fn.usings, p.loc);
+        }
+    }
+}
+
+Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string& namespaceName,
+                                      const std::vector<std::string>& usings) const {
+    EnumLookup result;
+    int found = -1;
+    bool privateFound = false;
+    bool ambiguous = false;
+    const auto consider = [&](const std::string& key) {
+        const auto it = enums_.find(key);
+        if (it == enums_.end()) return;
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != namespaceName) {
+            privateFound = true;
+            return;
+        }
+        if (found < 0) found = it->second;
+        else if (found != it->second) ambiguous = true;
+    };
+    if (name.find('.') != std::string::npos) {
+        consider(name);
+    } else {
+        consider(qualifyName(namespaceName, name));
+        if (found < 0) {
+            for (const auto& ns : usings) consider(qualifyName(ns, name));
+        }
+    }
+    if (ambiguous) {
+        result.status = EnumLookup::Status::Ambiguous;
+    } else if (found >= 0) {
+        result.status = EnumLookup::Status::Found;
+        result.enumId = found;
+    } else if (privateFound) {
+        result.status = EnumLookup::Status::Private;
+    }
+    return result;
+}
+
+bool Sema::enumPathRootIsValue(const Expr& expr) const {
+    const Expr* root = &expr;
+    while (root->kind == Expr::Kind::Member) {
+        if (!root->a) return true;
+        root = root->a.get();
+    }
+    if (root->kind != Expr::Kind::Var) return true;
+    if (root->name == "this" || findLocal(root->name) != nullptr) return true;
+    if (currentFunction_ && currentFunction_->isMethod && currentFunction_->ownerId >= 0 &&
+        static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size()) {
+        const StructDef& owner =
+            *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
+        for (const auto& field : owner.fields) {
+            if (field.name == root->name) return true;
+        }
+    }
+    return false;
+}
+
+Sema::EnumValueLookup Sema::lookupEnumValueExpr(const Expr& expr) const {
+    EnumValueLookup result;
+    if (!currentFunction_) return result;
+    const std::string path = qualifiedPath(expr);
+    if (path.empty() || enumPathRootIsValue(expr)) return result;
+    const std::size_t dot = path.rfind('.');
+    if (dot != std::string::npos) {
+        const std::string prefix = path.substr(0, dot);
+        const std::string last = path.substr(dot + 1);
+        const EnumLookup el = lookupEnumName(prefix, currentFunction_->namespaceName,
+                                             currentFunction_->usings);
+        if (el.status == EnumLookup::Status::Found) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(el.enumId)];
+            result.enumId = el.enumId;
+            result.enumName = def.name;
+            result.variantName = last;
+            for (std::size_t i = 0; i < def.variants.size(); ++i) {
+                if (def.variants[i].name == last) {
+                    result.status = EnumValueLookup::Status::Found;
+                    result.variant = static_cast<int>(i);
+                    result.discriminant = def.variants[i].value;
+                    return result;
+                }
+            }
+            result.status = EnumValueLookup::Status::UnknownVariant;
+            return result;
+        }
+        if (el.status == EnumLookup::Status::Private) {
+            result.status = EnumValueLookup::Status::Private;
+            result.enumName = prefix;
+            return result;
+        }
+        if (el.status == EnumLookup::Status::Ambiguous) {
+            result.status = EnumValueLookup::Status::Ambiguous;
+            result.enumName = prefix;
+            return result;
+        }
+        const EnumLookup whole = lookupEnumName(path, currentFunction_->namespaceName,
+                                                currentFunction_->usings);
+        if (whole.status == EnumLookup::Status::Found) {
+            result.status = EnumValueLookup::Status::EnumType;
+            result.enumId = whole.enumId;
+            result.enumName = program_.enums[static_cast<std::size_t>(whole.enumId)]->name;
+        } else if (whole.status == EnumLookup::Status::Private) {
+            result.status = EnumValueLookup::Status::Private;
+            result.enumName = path;
+        } else if (whole.status == EnumLookup::Status::Ambiguous) {
+            result.status = EnumValueLookup::Status::Ambiguous;
+            result.enumName = path;
+        }
+        return result;
+    }
+    const EnumLookup el = lookupEnumName(path, currentFunction_->namespaceName,
+                                         currentFunction_->usings);
+    if (el.status == EnumLookup::Status::Found) {
+        result.status = EnumValueLookup::Status::EnumType;
+        result.enumId = el.enumId;
+        result.enumName = program_.enums[static_cast<std::size_t>(el.enumId)]->name;
+    } else if (el.status == EnumLookup::Status::Private) {
+        result.status = EnumValueLookup::Status::Private;
+        result.enumName = path;
+    } else if (el.status == EnumLookup::Status::Ambiguous) {
+        result.status = EnumValueLookup::Status::Ambiguous;
+        result.enumName = path;
+    }
+    return result;
+}
+
+void Sema::applyEnumValue(Expr& expr, int enumId, int variant) const {
+    const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
+    const EnumVariant& value = def.variants[static_cast<std::size_t>(variant)];
+    expr.kind = Expr::Kind::EnumValue;
+    expr.name = value.name;
+    expr.enumId = enumId;
+    expr.variant = variant;
+    expr.discriminant = value.value;
+    expr.type = Type::enumType(enumId, def.name);
+    expr.builtin.clear();
+    expr.a.reset();
+    expr.b.reset();
+    expr.c.reset();
+    expr.args.clear();
+    expr.symbol = -1;
+    expr.field = -1;
+    expr.mode = Mode::Value;
+    expr.indirect = false;
+    expr.take = false;
+}
+
+void Sema::validateEnums() {
+    for (auto& up : program_.enums) {
+        EnumDef& def = *up;
+        if (def.variants.empty()) {
+            diags_.error(def.loc, "E0414", "enum '" + def.name + "' must declare at least one variant");
+            continue;
+        }
+        std::unordered_map<std::string, int> names;
+        for (const auto& variant : def.variants) {
+            if (!names.emplace(variant.name, 1).second) {
+                diags_.error(variant.loc, "E0411", "duplicate enum variant '" + variant.name +
+                                                        "' in enum '" + def.name + "'");
+            }
+        }
+        std::unordered_map<std::int32_t, int> discriminants;
+        std::int64_t next = 0;
+        for (auto& variant : def.variants) {
+            if (!variant.hasExplicitValue) {
+                if (next > 0x7FFFFFFFLL) {
+                    diags_.error(variant.loc, "E0414", "enum variant '" + variant.name +
+                                                            "' overflows the i32 discriminant range");
+                    variant.value = 0x7FFFFFFF;
+                } else {
+                    variant.value = static_cast<std::int32_t>(next);
+                }
+            }
+            next = static_cast<std::int64_t>(variant.value) + 1;
+            if (!discriminants.emplace(variant.value, 1).second) {
+                diags_.error(variant.loc, "E0414", "duplicate discriminant value " +
+                                                        std::to_string(variant.value) + " in enum '" +
+                                                        def.name + "'");
+            }
         }
     }
 }
@@ -476,6 +690,22 @@ Type Sema::checkCall(Expr& e) {
         return checkConstruct(e);
     }
     if (lookup.target.empty()) {
+        const EnumLookup el = lookupEnumName(e.name, caller.namespaceName, caller.usings);
+        if (el.status == EnumLookup::Status::Found) {
+            diags_.error(e.loc, "E0416", "enum type '" + e.name + "' cannot be called as a constructor");
+            for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+            return Type::Error;
+        }
+        if (el.status == EnumLookup::Status::Private) {
+            diags_.error(e.loc, "E0413", "enum '" + e.name + "' is private");
+            for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+            return Type::Error;
+        }
+        if (el.status == EnumLookup::Status::Ambiguous) {
+            diags_.error(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
+            for (auto& arg : e.args) checkExpr(*arg, Type::Error);
+            return Type::Error;
+        }
         if (lookup.ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
         else if (lookup.inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
         else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
@@ -606,6 +836,44 @@ Type Sema::checkMethodCall(Expr& e) {
             e.a.reset();
             return checkCall(e);
         }
+        if (!enumPathRootIsValue(*e.a)) {
+            const EnumLookup enumReceiver = lookupEnumName(
+                receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
+            if (enumReceiver.status == EnumLookup::Status::Found) {
+                diags_.error(e.loc, "E0425",
+                             "payload enum variants and patterns are not supported in this compiler slice");
+                return Type::Error;
+            }
+            if (enumReceiver.status == EnumLookup::Status::Private) {
+                diags_.error(e.loc, "E0413", "enum '" + receiverPath + "' is private");
+                return Type::Error;
+            }
+            if (enumReceiver.status == EnumLookup::Status::Ambiguous) {
+                diags_.error(e.loc, "E0332", "ambiguous enum type '" + receiverPath + "'");
+                return Type::Error;
+            }
+            const EnumLookup enumFull = lookupEnumName(
+                fullName, currentFunction_->namespaceName, currentFunction_->usings);
+            if (enumFull.status == EnumLookup::Status::Found) {
+                diags_.error(e.loc, "E0416", "enum type '" + fullName +
+                                                 "' cannot be called as a constructor");
+                return Type::Error;
+            }
+            if (enumFull.status == EnumLookup::Status::Private) {
+                diags_.error(e.loc, "E0413", "enum '" + fullName + "' is private");
+                return Type::Error;
+            }
+            if (enumFull.status == EnumLookup::Status::Ambiguous) {
+                diags_.error(e.loc, "E0332", "ambiguous enum type '" + fullName + "'");
+                return Type::Error;
+            }
+            const EnumValueLookup receiverValue = lookupEnumValueExpr(*e.a);
+            if (receiverValue.status == EnumValueLookup::Status::Found) {
+                diags_.error(e.loc, "E0412", "enum '" + receiverValue.enumName +
+                                                 "' has no member '" + e.name + "'");
+                return Type::Error;
+            }
+        }
         bool valueRoot = false;
         const Expr* base = e.a.get();
         while (base && base->kind == Expr::Kind::Member) base = base->a.get();
@@ -640,7 +908,13 @@ Type Sema::checkMethodCall(Expr& e) {
     const Type receiverType = checkExpr(*e.a, Type::Error);
     if (receiverType == Type::Error) return finishWithError();
     if (!receiverType.isAggregate()) {
-        diags_.error(e.loc, "E0403", "type '" + typeName(receiverType) + "' has no method '" + e.name + "'");
+        if (receiverType.isEnum()) {
+            diags_.error(e.loc, "E0412", "enum '" + typeName(receiverType) +
+                                             "' has no member '" + e.name + "'");
+        } else {
+            diags_.error(e.loc, "E0403", "type '" + typeName(receiverType) +
+                                             "' has no method '" + e.name + "'");
+        }
         return finishWithError();
     }
     if (receiverType.structId < 0 ||
@@ -758,9 +1032,45 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
+            const EnumValueLookup enumPath = lookupEnumValueExpr(e);
+            if (enumPath.status != EnumValueLookup::Status::NotEnumPath) {
+                switch (enumPath.status) {
+                    case EnumValueLookup::Status::Found:
+                        applyEnumValue(e, enumPath.enumId, enumPath.variant);
+                        actual = e.type;
+                        break;
+                    case EnumValueLookup::Status::UnknownVariant:
+                        diags_.error(e.loc, "E0412", "enum '" + enumPath.enumName +
+                                                         "' has no variant '" + enumPath.variantName + "'");
+                        actual = Type::Error;
+                        break;
+                    case EnumValueLookup::Status::Private:
+                        diags_.error(e.loc, "E0413", "enum '" + enumPath.enumName + "' is private");
+                        actual = Type::Error;
+                        break;
+                    case EnumValueLookup::Status::Ambiguous:
+                        diags_.error(e.loc, "E0332", "ambiguous enum type '" + enumPath.enumName + "'");
+                        actual = Type::Error;
+                        break;
+                    case EnumValueLookup::Status::EnumType:
+                        diags_.error(e.loc, "E0416", "enum type '" + enumPath.enumName +
+                                                         "' is not a value");
+                        actual = Type::Error;
+                        break;
+                    case EnumValueLookup::Status::NotEnumPath:
+                        break;
+                }
+                break;
+            }
             const bool lvalueBase = e.a->kind == Expr::Kind::Var || e.a->kind == Expr::Kind::Member;
             const Type baseType = checkExpr(*e.a, Type::Error);
             if (baseType == Type::Error) {
+                actual = Type::Error;
+                break;
+            }
+            if (baseType.isEnum()) {
+                diags_.error(e.loc, "E0412", "enum '" + typeName(baseType) +
+                                                 "' has no member '" + e.name + "'");
                 actual = Type::Error;
                 break;
             }
@@ -801,6 +1111,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
         case Expr::Kind::Construct:
             actual = checkConstruct(e);
             break;
+        case Expr::Kind::EnumValue:
+            if (e.enumId >= 0 && static_cast<std::size_t>(e.enumId) < program_.enums.size()) {
+                actual = Type::enumType(e.enumId, program_.enums[static_cast<std::size_t>(e.enumId)]->name);
+            } else {
+                actual = Type::Error;
+            }
+            break;
         case Expr::Kind::Var: {
             if (e.name == "this" && !(currentFunction_ && currentFunction_->isMethod)) {
                 diags_.error(e.loc, "E0401", "'this' is only valid inside a method");
@@ -809,6 +1126,22 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const auto* local = findLocal(e.name);
             if (!local) {
                 if (rewriteImplicitField(e)) return checkExpr(e, expected);
+                if (currentFunction_) {
+                    const EnumLookup enumName = lookupEnumName(
+                        e.name, currentFunction_->namespaceName, currentFunction_->usings);
+                    if (enumName.status == EnumLookup::Status::Found) {
+                        diags_.error(e.loc, "E0416", "enum type '" + e.name + "' is not a value");
+                        break;
+                    }
+                    if (enumName.status == EnumLookup::Status::Private) {
+                        diags_.error(e.loc, "E0413", "enum '" + e.name + "' is private");
+                        break;
+                    }
+                    if (enumName.status == EnumLookup::Status::Ambiguous) {
+                        diags_.error(e.loc, "E0332", "ambiguous enum type '" + e.name + "'");
+                        break;
+                    }
+                }
                 diags_.error(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
             } else {
                 actual = local->type;
@@ -867,8 +1200,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
                     e.args.push_back(std::move(e.a));
                     e.args.push_back(std::move(e.b));
-                } else if (t != Type::Error && !isNumeric(t) && t != Type::Bool) {
-                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool or str operands of the same type");
+                } else if (t != Type::Error && !isNumeric(t) && t != Type::Bool && !t.isEnum()) {
+                    diags_.error(e.loc, "E0313", "equality operators require numeric, bool, enum or str operands of the same type");
                 }
                 actual = Type::Bool;
                 break;
@@ -878,7 +1211,11 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const bool numeric = comparison || e.op == TokenKind::Plus || e.op == TokenKind::Minus ||
                                  e.op == TokenKind::Star || e.op == TokenKind::Slash;
             const Type t = checkPair(*e.a, *e.b, !comparison && isNumeric(expected) ? expected : Type::Error);
-            if (t != Type::Error && !(numeric ? isNumeric(t) : isInteger(t))) {
+            const bool enumOperand = (e.a && e.a->type.isEnum()) || (e.b && e.b->type.isEnum());
+            if (t != Type::Error && enumOperand) {
+                diags_.error(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
+                                                      "' cannot be applied to enum operands");
+            } else if (t != Type::Error && !(numeric ? isNumeric(t) : isInteger(t))) {
                 diags_.error(e.loc, "E0311", std::string("operator '") + opSpelling(e.op) +
                              (numeric ? "' requires numeric operands" : "' requires integer operands"));
             } else {
@@ -998,6 +1335,113 @@ Type Sema::checkExpr(Expr& e, Type expected) {
     return finishType(e, actual, expected, e.loc);
 }
 
+void Sema::checkMatch(Stmt& s, Function& fn) {
+    const Type scrutineeType = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
+    const EnumDef* def = nullptr;
+    if (scrutineeType != Type::Error) {
+        if (scrutineeType.isEnum() && scrutineeType.enumId >= 0 &&
+            static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
+            def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
+        } else {
+            diags_.error(s.expr ? s.expr->loc : s.loc, "E0420", "match scrutinee must be an enum type");
+        }
+    }
+    std::vector<char> covered(def ? def->variants.size() : 0, 0);
+    bool seenElse = false;
+    bool anyElse = false;
+    for (std::size_t i = 0; i < s.arms.size(); ++i) {
+        MatchArm& arm = s.arms[i];
+        if (arm.isElse) {
+            anyElse = true;
+            if (seenElse) {
+                diags_.error(arm.loc, "E0424", "duplicate 'else' arm in match");
+            }
+            if (i + 1 < s.arms.size()) {
+                diags_.error(arm.loc, "E0424", "'else' arm must be the last match arm");
+            }
+            seenElse = true;
+        } else {
+            if (seenElse) {
+                if (arm.patterns.empty()) {
+                    diags_.error(arm.loc, "E0422", "unreachable match arm after 'else'");
+                } else {
+                    for (const auto& pattern : arm.patterns) {
+                        if (pattern) {
+                            diags_.error(pattern->loc, "E0422", "match pattern after 'else' is unreachable");
+                        }
+                    }
+                }
+            }
+            for (auto& pattern : arm.patterns) {
+                if (!pattern) continue;
+                if (pattern->kind == Expr::Kind::MethodCall) {
+                    diags_.error(pattern->loc, "E0425",
+                                 "payload enum variants and patterns are not supported in this compiler slice");
+                    continue;
+                }
+                if (!def) continue;
+                const EnumValueLookup value = lookupEnumValueExpr(*pattern);
+                switch (value.status) {
+                    case EnumValueLookup::Status::Found:
+                        if (value.enumId != scrutineeType.enumId) {
+                            diags_.error(pattern->loc, "E0421",
+                                         "match pattern is not a variant of enum '" + def->name + "'");
+                        } else {
+                            if (!seenElse) {
+                                if (covered[static_cast<std::size_t>(value.variant)]) {
+                                    diags_.error(pattern->loc, "E0422",
+                                                 "duplicate match pattern variant '" + value.variantName + "'");
+                                }
+                                covered[static_cast<std::size_t>(value.variant)] = 1;
+                            }
+                            applyEnumValue(*pattern, value.enumId, value.variant);
+                        }
+                        break;
+                    case EnumValueLookup::Status::UnknownVariant:
+                        diags_.error(pattern->loc, "E0412", "enum '" + value.enumName +
+                                                                 "' has no variant '" + value.variantName + "'");
+                        diags_.error(pattern->loc, "E0421",
+                                     "match pattern must be a variant constant of enum '" + def->name + "'");
+                        break;
+                    case EnumValueLookup::Status::Private:
+                        diags_.error(pattern->loc, "E0413", "enum '" + value.enumName + "' is private");
+                        break;
+                    case EnumValueLookup::Status::Ambiguous:
+                        diags_.error(pattern->loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
+                        break;
+                    case EnumValueLookup::Status::EnumType:
+                    case EnumValueLookup::Status::NotEnumPath:
+                        diags_.error(pattern->loc, "E0421",
+                                     "match pattern must be a variant constant of enum '" + def->name + "'");
+                        break;
+                }
+            }
+        }
+        if (arm.body) {
+            scopes_.emplace_back();
+            checkStmt(*arm.body, fn);
+            scopes_.pop_back();
+        }
+    }
+    bool allCovered = def != nullptr;
+    if (def) {
+        for (char value : covered) {
+            if (!value) allCovered = false;
+        }
+    }
+    s.exhaustive = (def == nullptr) ? true : (anyElse || allCovered);
+    if (def && !anyElse && !allCovered) {
+        std::string missing;
+        for (std::size_t i = 0; i < def->variants.size(); ++i) {
+            if (covered[i]) continue;
+            if (!missing.empty()) missing += ", ";
+            missing += def->variants[i].name;
+        }
+        diags_.error(s.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
+                                         (missing.empty() ? std::string() : "; missing " + missing));
+    }
+}
+
 void Sema::checkStmt(Stmt& s, Function& fn) {
     switch (s.kind) {
         case Stmt::Kind::Block:
@@ -1081,6 +1525,9 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
         case Stmt::Kind::Continue:
             if (loopDepth_ == 0) diags_.error(s.loc, "E0344", "'continue' outside of a loop");
             break;
+        case Stmt::Kind::Match:
+            checkMatch(s, fn);
+            break;
     }
 }
 
@@ -1094,6 +1541,12 @@ bool Sema::alwaysReturns(const Stmt& s) const {
             return false;
         case Stmt::Kind::If:
             return s.thenBranch && s.elseBranch && alwaysReturns(*s.thenBranch) && alwaysReturns(*s.elseBranch);
+        case Stmt::Kind::Match:
+            if (!s.exhaustive || s.arms.empty()) return false;
+            for (const auto& arm : s.arms) {
+                if (!arm.body || !alwaysReturns(*arm.body)) return false;
+            }
+            return true;
         default:
             return false;
     }
@@ -1116,6 +1569,10 @@ void Sema::checkFunction(Function& fn) {
         if (fn.returnType == Type::Bool) {
             diags_.error(fn.loc, "E0384", "native functions cannot return bool; use an explicit integer width");
         }
+        if (fn.returnType.isEnum()) {
+            diags_.error(fn.loc, "E0385", "native function cannot return enum '" + typeName(fn.returnType) +
+                                              "': enums are not supported in the C ABI");
+        }
         if (fn.returnType.isAggregate()) {
             std::string reason;
             if (!checkNumericStruct(fn.returnType, reason)) {
@@ -1131,6 +1588,10 @@ void Sema::checkFunction(Function& fn) {
         if (fn.returnType != Type::Void && fn.returnType != Type::Error) {
             if (isNumeric(fn.returnType)) {
                 // allowed
+            } else if (fn.returnType.isEnum()) {
+                diags_.error(fn.loc, "E0391", "exported function '" + fn.name + "' cannot return enum '" +
+                                                  typeName(fn.returnType) +
+                                                  "': enums are not supported in the C ABI");
             } else if (fn.returnType.isAggregate()) {
                 std::string reason;
                 if (!checkNumericStruct(fn.returnType, reason)) {
@@ -1148,6 +1609,12 @@ void Sema::checkFunction(Function& fn) {
             }
             if (p.type == Type::Error) continue;
             if (isNumeric(p.type)) continue;
+            if (p.type.isEnum()) {
+                diags_.error(p.loc, "E0393", "exported parameter '" + p.name + "' cannot use enum '" +
+                                                  typeName(p.type) +
+                                                  "': enums are not supported in the C ABI");
+                continue;
+            }
             if (p.type.isAggregate()) {
                 std::string reason;
                 if (!checkNumericStruct(p.type, reason)) {
@@ -1170,6 +1637,10 @@ void Sema::checkFunction(Function& fn) {
         }
         if (p.type == Type::Buffer && p.mode == Mode::Value) {
             diags_.error(p.loc, "E0370", "buffer parameters require 'in' or 'ref'");
+        }
+        if (fn.isExternal() && p.type.isEnum()) {
+            diags_.error(p.loc, "E0385", "native function parameter '" + p.name + "' cannot use enum '" +
+                                              typeName(p.type) + "': enums are not supported in the C ABI");
         }
         if (fn.isExternal() && p.type.isAggregate()) {
             std::string reason;
@@ -1208,6 +1679,7 @@ void Sema::checkFunction(Function& fn) {
 
 bool Sema::analyze() {
     structs_.clear();
+    enums_.clear();
     functions_.clear();
     methods_.clear();
     mainIndex_ = -1;
@@ -1218,6 +1690,19 @@ bool Sema::analyze() {
         const std::string key = qualifyName(def.namespaceName, def.name);
         if (!structs_.emplace(key, static_cast<int>(i)).second) {
             diags_.error(def.loc, "E0316", "duplicate struct '" + key + "'");
+        }
+    }
+
+    for (std::size_t i = 0; i < program_.enums.size(); ++i) {
+        EnumDef& def = *program_.enums[i];
+        def.id = static_cast<int>(i);
+        const std::string key = qualifyName(def.namespaceName, def.name);
+        if (structs_.contains(key) || isBuiltin(key)) {
+            diags_.error(def.loc, "E0410", "enum '" + def.name +
+                                              "' conflicts with a struct, function, or builtin '" + key + "'");
+        }
+        if (!enums_.emplace(key, static_cast<int>(i)).second) {
+            diags_.error(def.loc, "E0410", "duplicate enum or type name '" + key + "'");
         }
     }
 
@@ -1274,7 +1759,16 @@ bool Sema::analyze() {
             diags_.error(def.loc, "E0316", "struct '" + def.name + "' conflicts with function or builtin '" + key + "'");
         }
     }
+    for (const auto& up : program_.enums) {
+        const EnumDef& def = *up;
+        const std::string key = qualifyName(def.namespaceName, def.name);
+        if (functions_.contains(key)) {
+            diags_.error(def.loc, "E0410", "enum '" + def.name +
+                                              "' conflicts with a struct, function, or builtin '" + key + "'");
+        }
+    }
 
+    validateEnums();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
 

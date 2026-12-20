@@ -11,11 +11,12 @@
 namespace nife {
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, Struct, Enum };
 
     Kind kind = Kind::Error;
     int structId = -1;
     std::string name;
+    int enumId = -1;
 
     static const Type Error;
     static const Type Void;
@@ -37,10 +38,19 @@ struct Type {
         return t;
     }
 
+    static Type enumType(int id, std::string name = {}) {
+        Type t;
+        t.kind = Kind::Enum;
+        t.enumId = id;
+        t.name = std::move(name);
+        return t;
+    }
+
     bool isAggregate() const { return kind == Kind::Struct; }
+    bool isEnum() const { return kind == Kind::Enum; }
 
     bool operator==(const Type& other) const {
-        return kind == other.kind && structId == other.structId && name == other.name;
+        return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
@@ -84,12 +94,13 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
         case Type::Kind::Struct: return t.name.empty() ? "<struct>" : t.name;
+        case Type::Kind::Enum: return t.name.empty() ? "<enum>" : t.name;
         default: return "<error>";
     }
 }
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -109,14 +120,26 @@ struct Expr {
     std::vector<std::unique_ptr<Expr>> args;
     int symbol = -1;
     int field = -1;
+    int enumId = -1;
+    int variant = -1;
+    std::int32_t discriminant = 0;
+};
+
+struct Stmt;
+struct MatchArm {
+    std::vector<std::unique_ptr<Expr>> patterns;
+    std::unique_ptr<Stmt> body;
+    bool isElse = false;
+    SourceLoc loc;
 };
 
 struct Stmt {
-    enum class Kind { VarDecl, ExprStmt, Return, If, While, Break, Continue, Block };
+    enum class Kind { VarDecl, ExprStmt, Return, If, While, Break, Continue, Block, Match };
     Kind kind = Kind::Block;
     SourceLoc loc;
     bool isMut = false;
     bool unsafeBlock = false;
+    bool exhaustive = false;
     Type declaredType = Type::Error;
     std::string name;
     int localSlot = -1;
@@ -124,6 +147,7 @@ struct Stmt {
     std::unique_ptr<Stmt> thenBranch;
     std::unique_ptr<Stmt> elseBranch;
     std::vector<std::unique_ptr<Stmt>> stmts;
+    std::vector<MatchArm> arms;
 };
 
 struct Param {
@@ -151,6 +175,23 @@ struct StructDef {
     std::vector<StructField> fields;
     std::uint32_t size = 0;
     std::uint32_t align = 1;
+    int id = -1;
+};
+
+struct EnumVariant {
+    std::string name;
+    std::int32_t value = 0;
+    bool hasExplicitValue = false;
+    SourceLoc loc;
+};
+
+struct EnumDef {
+    std::string name;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    bool isPublic = false;
+    SourceLoc loc;
+    std::vector<EnumVariant> variants;
     int id = -1;
 };
 
@@ -195,6 +236,7 @@ struct Program {
     std::string namespaceName;
     std::vector<std::string> usings;
     std::vector<std::unique_ptr<StructDef>> structs;
+    std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;
 };
 
