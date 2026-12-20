@@ -1,0 +1,5 @@
+// expect-error: E0226
+namespace Bad;
+public interface A : B { i32 F(); }
+public interface B : A { i32 G(); }
+public i32 Main() => 0;

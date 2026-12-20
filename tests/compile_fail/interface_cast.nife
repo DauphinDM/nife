@@ -1,0 +1,4 @@
+// expect-error: E0234
+namespace Bad;
+public interface I { i32 F(); }
+public i32 Main() { i32 x = 1; i32 y = x as I; return 0; }

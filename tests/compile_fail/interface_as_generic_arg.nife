@@ -1,0 +1,5 @@
+// expect-error: E0234
+namespace Bad;
+public interface I { i32 F(); }
+public struct Box<U> { public U v; }
+public i32 Main() { Box<I> b = Box(0); return 0; }

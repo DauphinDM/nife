@@ -9,12 +9,16 @@ import sys
 import tempfile
 
 
+from applications import shared_export_names
+
 ROOT = Path(__file__).resolve().parents[1]
 INTEROP = ROOT / "tests" / "interop"
 LIB_SOURCE = INTEROP / "struct_abi_lib.c"
 HOST_SOURCE = INTEROP / "struct_abi_host.c"
 EXPORTS_SOURCE = INTEROP / "struct_abi_exports.nife"
 CALLS_SOURCE = INTEROP / "struct_abi_calls.nife"
+INTERFACE_EXPORTS_SOURCE = INTEROP / "interface_abi_exports.nife"
+INTERFACE_HOST_SOURCE = INTEROP / "interface_abi_host.c"
 
 
 class TestFailure(RuntimeError):
@@ -105,6 +109,12 @@ def check_elf_probe(path):
     check(b"c_add_pair_i64" in data, "shared Nife probe missing imported C struct function")
 
 
+def check_interface_exports(path, target):
+    names = shared_export_names(path.read_bytes(), target)
+    check(names == {"InterfaceScore"},
+          f"{target} interface impl export surface should be only InterfaceScore, got {sorted(names)}")
+
+
 def check_pe_probe(path):
     data = path.read_bytes()
     check(data[:2] == b"MZ", "shared Nife probe is not a PE image")
@@ -153,8 +163,22 @@ def run_linux(work, nifec, gcc):
             f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
         )
 
-    print("linux-x64: C host called Nife struct exports; Nife executable called C struct "
-          "library; shared Nife probe ELF exports/GOT/imports verified")
+    interface_so = work / "libnife_interface_abi.so"
+    interface_host = work / "interface_abi_host"
+    compile_nife(nifec, "linux-x64", interface_so, INTERFACE_EXPORTS_SOURCE, work, shared=True)
+    check_interface_exports(interface_so, "linux-x64")
+    compile_c([gcc, "-O2", "-std=c11", "-Wall", "-Wextra", "-o", str(interface_host),
+               str(INTERFACE_HOST_SOURCE), "-ldl"], work, "linux-x64 interface ABI C host")
+    loaded = run([str(interface_host), str(interface_so)], work, timeout=60)
+    if loaded.returncode != 0 or b"interface_abi_host: PASS" not in loaded.stdout:
+        stdout, stderr = output_text(loaded)
+        raise TestFailure(
+            f"linux-x64 C host loading Nife interface impl struct library failed "
+            f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
+        )
+
+    print("linux-x64: C host called Nife struct and interface-impl exports; Nife executable called "
+          "C struct library; shared Nife probe ELF exports/GOT/imports verified")
 
 
 def run_wine_command(wine, command, work, env, timeout=180):
@@ -209,8 +233,22 @@ def run_windows(work, nifec, require_windows):
             f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
         )
 
-    print("windows-x64: Wine C host called Nife struct exports; Wine Nife executable called "
-          "C struct DLL; shared Nife probe PE exports/IAT/imports verified")
+    interface_dll = work / "nife_interface_abi.dll"
+    interface_host = work / "interface_abi_host.exe"
+    compile_nife(nifec, "windows-x64", interface_dll, INTERFACE_EXPORTS_SOURCE, work, shared=True)
+    check_interface_exports(interface_dll, "windows-x64")
+    compile_c([mingw, "-O2", "-std=c11", "-Wall", "-Wextra", "-o", str(interface_host),
+               str(INTERFACE_HOST_SOURCE)], work, "windows-x64 interface ABI C host")
+    loaded = run_wine_command(wine, [str(interface_host), str(interface_dll)], work, env)
+    if loaded.returncode != 0 or b"interface_abi_host: PASS" not in loaded.stdout:
+        stdout, stderr = output_text(loaded)
+        raise TestFailure(
+            f"windows-x64 C host loading Nife interface impl struct DLL failed under Wine "
+            f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
+        )
+
+    print("windows-x64: Wine C host called Nife struct and interface-impl exports; Wine Nife "
+          "executable called C struct DLL; shared Nife probe PE exports/IAT/imports verified")
     return True
 
 

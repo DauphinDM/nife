@@ -1,0 +1,4 @@
+// expect-error: E0508
+namespace Bad;
+public interface I { i32 F<U>(U x); }
+public i32 Main() => 0;

@@ -1,0 +1,9 @@
+// expect-error: E0405
+namespace Bad;
+public interface I { mut void Touch(in S o); i32 Bad(in S o); }
+public struct S { public i32 x; }
+impl I for S {
+    mut void Touch(in S o) { this.x = this.x + o.x; }
+    i32 Bad(in S o) { this.Touch(in o); return this.x; }
+}
+public i32 Main() => 0;

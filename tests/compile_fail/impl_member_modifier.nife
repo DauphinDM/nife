@@ -1,0 +1,6 @@
+// expect-error: E0408
+namespace Bad;
+public interface I { i32 F(); }
+public struct S { public i32 x; }
+impl I for S { private i32 F() => 1; }
+public i32 Main() => 0;

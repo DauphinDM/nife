@@ -1,0 +1,6 @@
+// expect-error: E0233
+namespace Bad;
+public interface I { i32 Score(); }
+public struct S { public i32 x; }
+impl I for S { i32 Score() => this.x; }
+public i32 Main() { i32 q = 1; return I.Score(q); }

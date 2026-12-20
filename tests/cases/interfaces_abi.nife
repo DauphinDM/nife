@@ -1,0 +1,190 @@
+// expect-exit: 0
+namespace InterfacesAbi;
+using std;
+
+public interface Agg8 {
+    i64 Sum();
+    mut void Bump(i32 d);
+    Small8 Make(i32 a, i32 b);
+    Small8 Add(Small8 o);
+    Small8 AddIn(in Small8 o);
+}
+
+public struct Small8 {
+    public i32 A;
+    public i32 B;
+}
+
+impl Agg8 for Small8 {
+    i64 Sum() => (this.A as i64) + (this.B as i64);
+    mut void Bump(i32 d) { this.A = this.A + d; this.B = this.B + d; }
+    Small8 Make(i32 a, i32 b) => Small8(a, b);
+    Small8 Add(Small8 o) => Small8(this.A + o.A, this.B + o.B);
+    Small8 AddIn(in Small8 o) => Small8(this.A + o.A, this.B + o.B);
+}
+
+public interface Agg16 {
+    i64 Sum();
+    Pair16 Make(i64 a, i64 b);
+    Pair16 Add(Pair16 o);
+    Pair16 AddIn(in Pair16 o);
+    Pair16 AddRef(ref Pair16 o);
+    mut void Bump(i64 d);
+    i64 Combined(in Pair16 other) => this.Sum() + other.Sum();
+}
+
+public struct Pair16 {
+    public i64 A;
+    public i64 B;
+}
+
+impl Agg16 for Pair16 {
+    i64 Sum() => this.A + this.B;
+    Pair16 Make(i64 a, i64 b) => Pair16(a, b);
+    Pair16 Add(Pair16 o) => Pair16(this.A + o.A, this.B + o.B);
+    Pair16 AddIn(in Pair16 o) => Pair16(this.A + o.A, this.B + o.B);
+    Pair16 AddRef(ref Pair16 o) {
+        o = Pair16(o.A + 1, o.B + 2);
+        return Pair16(this.A + o.A, this.B + o.B);
+    }
+    mut void Bump(i64 d) { this.A = this.A + d; this.B = this.B + d; }
+}
+
+public interface Agg24 {
+    i64 Sum();
+    Triple24 Make(i64 x, i64 y, i64 z);
+    Triple24 Add(Triple24 o);
+    Triple24 AddIn(in Triple24 o);
+    mut void Bump(i64 d);
+    i64 Combined(in Triple24 other) => this.Sum() + other.Sum();
+}
+
+public struct Triple24 {
+    public i64 X;
+    public i64 Y;
+    public i64 Z;
+}
+
+impl Agg24 for Triple24 {
+    i64 Sum() => this.X + this.Y + this.Z;
+    Triple24 Make(i64 x, i64 y, i64 z) => Triple24(x, y, z);
+    Triple24 Add(Triple24 o) => Triple24(this.X + o.X, this.Y + o.Y, this.Z + o.Z);
+    Triple24 AddIn(in Triple24 o) => Triple24(this.X + o.X, this.Y + o.Y, this.Z + o.Z);
+    mut void Bump(i64 d) { this.X = this.X + d; this.Y = this.Y + d; this.Z = this.Z + d; }
+}
+
+public interface PayloadOps {
+    i64 Score();
+    Payload Echo();
+    Payload EchoIn(in Payload other);
+    mut void Set(i64 a, i64 b);
+    mut void Clear();
+    i64 Combined(in Payload other) => this.Score() + other.Score();
+}
+
+public enum Payload {
+    None, One(i64), Pair(i64, i64), Text(str),
+}
+
+impl PayloadOps for Payload {
+    i64 Score() => match (this) {
+        Payload.None => 0,
+        Payload.One(a) => a,
+        Payload.Pair(a, b) => a + b,
+        Payload.Text(t) => Str.Length(t) as i64,
+    };
+    Payload Echo() => this;
+    Payload EchoIn(in Payload other) => other;
+    mut void Set(i64 a, i64 b) { this = Payload.Pair(a, b); }
+    mut void Clear() { this = Payload.None; }
+}
+
+public struct Nested {
+    public i32 Tag;
+    public Pair16 P;
+    public Payload Body;
+}
+
+public interface NestedOps {
+    i64 Total();
+    Nested Make(i32 tag, Pair16 p, Payload body);
+    Nested Echo(Nested n);
+    Nested EchoIn(in Nested n);
+    mut void TagBump(i32 d);
+}
+
+impl NestedOps for Nested {
+    i64 Total() => (this.Tag as i64) + this.P.Sum() + this.Body.Score();
+    Nested Make(i32 tag, Pair16 p, Payload body) => Nested(tag, p, body);
+    Nested Echo(Nested n) => n;
+    Nested EchoIn(in Nested n) => n;
+    mut void TagBump(i32 d) { this.Tag = this.Tag + d; }
+}
+
+public i32 Main() {
+    Small8 s = Small8(3, 4);
+    if (s.Sum() != 7) { return 1; }
+    Small8 s2 = s.Add(Small8(10, 20));
+    if (s2.A != 13 || s2.B != 24 || s.A != 3 || s.B != 4) { return 2; }
+    Small8 s3 = s2.AddIn(in s);
+    if (s3.A != 16 || s3.B != 28) { return 3; }
+    mut Small8 ms = Small8(1, 2);
+    ms.Bump(5);
+    if (ms.Sum() != 13) { return 4; }
+
+    Pair16 p = Pair16(1, 2);
+    if (p.Sum() != 3 || p.Combined(in p) != 6) { return 5; }
+    Pair16 q = p.Add(p);
+    if (q.A != 2 || q.B != 4 || p.A != 1 || p.B != 2) { return 6; }
+    Pair16 qi = p.AddIn(in q);
+    if (qi.A != 3 || qi.B != 6) { return 7; }
+    mut Pair16 target = Pair16(10, 20);
+    Pair16 refAdded = p.AddRef(ref target);
+    if (target.A != 11 || target.B != 22 || refAdded.A != 12 || refAdded.B != 24) { return 8; }
+    Pair16 made = p.Make(7, 8);
+    if (made.A != 7 || made.B != 8) { return 9; }
+    mut Pair16 mp = Pair16(20, 30);
+    mp.Bump(5);
+    if (mp.A != 25 || mp.B != 35 || mp.Sum() != 60) { return 10; }
+
+    Triple24 t = Triple24(1, 2, 3);
+    if (t.Sum() != 6 || t.Combined(in t) != 12) { return 11; }
+    Triple24 t2 = t.Add(Triple24(4, 5, 6));
+    if (t2.X != 5 || t2.Y != 7 || t2.Z != 9) { return 12; }
+    Triple24 t3 = t.AddIn(in t2);
+    if (t3.X != 6 || t3.Y != 9 || t3.Z != 12) { return 13; }
+    Triple24 tm = t.Make(10, 20, 30);
+    if (tm.X != 10 || tm.Y != 20 || tm.Z != 30) { return 14; }
+    mut Triple24 mt = Triple24(10, 20, 30);
+    mt.Bump(3);
+    if (mt.X != 13 || mt.Y != 23 || mt.Z != 33 || mt.Sum() != 69) { return 15; }
+
+    Payload pl = Payload.One(11);
+    if (pl.Score() != 11 || pl.Combined(in pl) != 22) { return 16; }
+    Payload pe = pl.Echo();
+    if (pe.Score() != 11) { return 17; }
+    Payload pin = pe.EchoIn(in pl);
+    if (pin.Score() != 11) { return 18; }
+    Payload pt = Payload.Pair(7, 8);
+    if (pt.Score() != 15) { return 19; }
+    Payload ps = Payload.Text("hello");
+    if (ps.Score() != 5) { return 20; }
+    mut Payload mp2 = Payload.None;
+    mp2.Set(4, 5);
+    if (mp2.Score() != 9) { return 21; }
+    mp2.Clear();
+    if (mp2.Score() != 0) { return 22; }
+
+    Nested n = Nested(5, Pair16(1, 2), Payload.Pair(3, 4));
+    if (n.Total() != 15) { return 23; }
+    Nested n2 = n.Make(9, Pair16(10, 20), Payload.One(30));
+    if (n2.Total() != 69) { return 24; }
+    Nested n3 = n2.Echo(n);
+    if (n3.Total() != 15) { return 25; }
+    Nested n4 = n2.EchoIn(in n2);
+    if (n4.Tag != 9 || n4.P.A != 10 || n4.Body.Score() != 30) { return 26; }
+    mut Nested mn = Nested(5, Pair16(1, 2), Payload.None);
+    mn.TagBump(4);
+    if (mn.Tag != 9) { return 27; }
+    return 0;
+}

@@ -1,0 +1,6 @@
+// expect-error: E0360
+namespace Bad;
+public interface I { i32 Mix(in S o); }
+public struct S { public i32 x; }
+impl I for S { i32 Mix(in S o) => this.x + o.x; }
+public i32 Main() { mut S p = S(1); mut S q = S(2); return p.Mix(ref q); }

@@ -1,0 +1,7 @@
+// expect-error: E0601
+namespace Bad;
+using std;
+public interface I { i32 Len(in buffer b); i32 Bad(in buffer b) { drop b; return 0; } }
+public struct S { public i32 x; }
+impl I for S { i32 Len(in buffer b) => Buffer.Length(b); }
+public i32 Main() => 0;

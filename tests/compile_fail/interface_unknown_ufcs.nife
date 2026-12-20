@@ -1,0 +1,4 @@
+// expect-error: E0225
+namespace Bad;
+public struct S { public i32 x; }
+public i32 Main() { S s = S(1); return Missing.F(s); }
