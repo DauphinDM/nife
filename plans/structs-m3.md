@@ -216,7 +216,9 @@ Owned files: new `tests/cases/structs_methods.nife`, new `tests/cases/structs_me
 - Repurpose `struct_method.nife` to a real method error (`E0402`) and `struct_this.nife` to `this` outside a method (`E0401`); add cases for all new method diagnostics and retain the existing `E0361` explicit-field-borrow test.
 - Add a method unit test using the existing Lexer/Parser/Sema harness to assert method metadata, hidden receiver mode, link-name uniqueness, implicit field rewrite, and diagnostic codes.
 
-### Wave 2 — M3.2 C-like enums and `match`
+### Wave 2 — M3.2 C-like enums and `match` (complete)
+
+Status: landed in `6e34b39` (frontend), `dd4e621` (codegen/ABI), `e5f002d` (tests/oracle), and `a7dbfc7` (review fixes); see [Results (M3.2)](#results-m32). `enum_match_unit` passes, focused `enum`/`match`/`struct`/`method` filters, applications, and struct interop pass on Linux and Windows/Wine, and the full integrated CTest 15/15 passed (896.22 s).
 
 **WP-E1: Frontend enums/`match`** — specialist: `orchestra-implementer` (frontend).
 
@@ -293,7 +295,7 @@ M2b is landed, so also rerun its interop/shared suites, including `python3 tests
 
 ## Results (M3.1)
 
-M3.1 methods and `this` landed while M3.2 remains pending:
+M3.1 methods and `this` landed (M3.2 followed; see [Results (M3.2)](#results-m32)):
 
 - `8d6d16f`: frontend parses instance methods inside structs next to fields (optional `public`/`private`, optional `mut`, block or `=>` body), adds method metadata plus a hidden first `this` parameter (`Mode::In` read-only, `Mode::Ref` mutable), resolves postfix `MethodCall` nodes on lvalue receivers rooted in a local/parameter/`this` (including nested fields), binds `this`, normalizes implicit fields to `this.<field>` with locals/parameters shadowing, checks visibility/mutability/borrows, emits `E0401`–`E0408` plus existing arity/mode/borrow diagnostics, and uses internal link names `Namespace.Owner$Method`. Methods are excluded from the free-function table, entry `Main`, exports, and shared symbols; recursion, mutual calls, by-value struct args/returns, `str` fields, ownership, and buffers work; explicit `ref p.X`/`in p.X` remains `E0361`.
 - `8fc0158`: tests add CTest `method_unit` (`tests/unit/method_tests.cpp`; 14 CTests total), positive `structs_methods.nife`/`structs_methods_abi.nife` (8/12/16/24-byte returns, hidden receiver plus struct/float args, Windows by-reference/sret), app `structs_methods_app.nife` with bounds modes, generated multi-file/privacy and shared export-to-method client coverage in `applications.py`, repurposed `struct_method.nife` (`E0402`) and `struct_this.nife` (`E0401`), and 18 `method_*` compile-fail cases.
@@ -301,7 +303,18 @@ M3.1 methods and `this` landed while M3.2 remains pending:
 - `f48edff`: test hardening uses a unique failure code off 42 and asserts against the actual ELF `.dynsym` and PE export table that only `MethodApi` is exported.
 - Review fixes landed: the failure-code 42 collision and the export-table assertion described above.
 - Verification: `method_unit` passes; `run_tests.py` 340 passed Linux + Windows/Wine (`--filter method` 56, `--filter struct` 146); `applications.py` passes Linux + Wine. Full integrated CTest 14/14 passed (849.76 s).
-- Remaining: M3.2 C-like enums and `match` are next per Wave 2; payload enums/bindings remain deferred to M3.3; struct equality/ternary/casts and rvalue member access remain unsupported; generics/interfaces/classes remain roadmap items.
+- Remaining after M3.1: M3.2 C-like enums and `match` subsequently landed (see Results (M3.2) below); payload enums/bindings remain deferred to M3.3; struct equality/ternary/casts and rvalue member access remain unsupported; generics/interfaces/classes remain roadmap items.
+
+## Results (M3.2)
+
+M3.2 C-like enums and statement `match` landed; payload enums and binding patterns remain deferred to M3.3.
+
+- `6e34b39`: frontend adds C-like enum declarations and constants (`EnumDef`/`EnumVariant`, `Type::Kind::Enum` as a 4-byte scalar, `Program.enums`, `Expr::Kind::EnumValue`, `Stmt::Kind::Match`/`MatchArm`). `public|private? enum Name { Variant (, Variant)*,? }` variants accept an optional explicit `[-]i32` discriminant (default increments from 0); empty/duplicate/overlapping/non-integer/overflowing declarations report `E0410`–`E0414`. `Color.Red` plus qualified and `using` references respect visibility and ambiguity (`E0412`/`E0413`/`E0332`); values are nominal with same-type `==`/`!=` and ternary only (no ordering/arithmetic/casts/constructors; `E0416`), and a bare enum type is not a value. Statement `match (expr) { variant => stmt, multi-pattern, => block, else => ... }` checks enum scrutinee, variant patterns, duplicate and post-`else` patterns, exhaustiveness without `else` or a unique last `else`, arm scopes, and `alwaysReturns` (`E0420`–`E0425`; payload variants/patterns report the deferred `E0425`). Enum-typed locals, parameters, returns, struct fields, and `in`/`ref` enum values work across methods, namespaces, and usings; enum signatures and enum-containing structs are rejected at the C ABI boundary (`E0385`/`E0391`/`E0393`), and `impl`/`interface` remain `E0210`.
+- `dd4e621`: codegen/ABI lowers enums as 4-byte 32-bit scalars (`EnumValue` leaf; enum `==`/`!=` use 32-bit comparisons) and classifies enum struct fields as 4-byte `INTEGER` in `src/codegen/abi.h` (System V marking and Windows total-size predicates) without changing existing struct classification. `match` evaluates its single scrutinee once into a temporary slot, dispatches arms without fallthrough, emits each arm in its own `genScope` so owner drops and `return`/`break`/`continue` stay correct, conservatively clears/joins `FlowState`, and is covered by loop-use, effect, and mutation scans. No IR or runtime dependency is added.
+- `e5f002d`: tests add CTest `enum_match_unit` (`tests/unit/enum_match_tests.cpp`; 15 CTests total), positive cases `enums_values.nife` and `enums_match_abi.nife` (enum-only/padded/16/24-byte and mixed enum+float ABI, returns from match arms, method interactions), app `enums_app.nife` with four bounds fallback ops (`bounds-read`, `bounds-write`, `bounds-match`, `bounds-loop`; status `101` and exact stderr), generated multi-file privacy/usings/E0413 rejection coverage in `applications.py`, repurposed `enum_unsupported.nife` for the deferred payload `E0425`, and 34 `enum_*`/`match_*` compile-fail files (25 `enum_*` plus 9 `match_*`). `struct_abi_tests.cpp` extends the classifier matrix for enum fields; `enum_match_tests.cpp` covers metadata, AST shape, diagnostics, and multi-file lookup.
+- `a7dbfc7`: review fixes unify lookup: `lookupCall` now includes enums with current-namespace shadowing and cross-kind ambiguity `E0332`, and `lookupEnumName` shares the enum/struct/function/builtin namespace with ambiguity handling; test failure codes were made unique.
+- Verification: the five unit targets (`binary_emitters`, `struct_layout`, `struct_abi_unit`, `method_unit`, `enum_match_unit`) pass 5/5; focused `run_tests.py --filter` counts are 70 enum, 40 match, 158 struct, and 58 method (after the Pass 72 register cases), and the full `run_tests.py` passed 414 checks in the E3 worktree before those two cases were added; `applications.py` passes Linux and Wine; `struct_abi.py` prints `struct_abi: PASS (linux and windows)`. The full integrated CTest 15/15 passed (896.22 s).
+- Remaining: payload enums and binding patterns (M3.3 deferred; `E0425`), match expressions/bindings/guards, methods on enums, and enum values across the C ABI remain unsupported; struct equality/ternary/casts and rvalue member access remain rejected; generics/interfaces/classes remain roadmap items.
 
 ## Assumptions and risks
 

@@ -16,7 +16,7 @@ The following historical milestone labels are not package versions:
 - [Language completeness](language-completeness.md) tracks removal of temporary language, platform, library and tooling limits.
 - [Structs M1](structs-m1.md) records the first value-struct milestone (layout, construction, fields, copies/nesting, `in`/`ref` parameters).
 - [Structs M2](structs-m2.md) records M2a internal by-value params/returns and aggregate ABI and M2b numeric-only C ABI exports/extern interop (both landed).
-- [Structs M3](structs-m3.md) covers the struct milestone: M3.1 methods/`this` landed (`8d6d16f`, `8fc0158`, `263fe05`, `f48edff`), and M3.2 C-like enums with `match` is pending.
+- [Structs M3](structs-m3.md) covers the struct milestone: M3.1 methods/`this` landed (`8d6d16f`, `8fc0158`, `263fe05`, `f48edff`), and M3.2 C-like enums with statement `match` landed (`6e34b39`, `dd4e621`, `e5f002d`, `a7dbfc7`); M3.3 payload enums/binding patterns remain pending/deferred.
 - [Rust parity](rust-parity.md) and [Rust gap](rust-gap.md) track the head-to-head `rustc -O` harness and phased codegen work to close the runtime gap.
 - [Nife.WebFrame](webframe.md) covers the OS-WebView desktop app framework.
 

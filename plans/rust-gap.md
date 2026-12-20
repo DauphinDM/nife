@@ -32,14 +32,16 @@
 
 Pass 71 outcomes: full 55-fixture runtime sum 438.006 -> 399.451 ms (-8.8%), compile median 80.492 -> 79.936 ms (-0.7%), binaries 211,040 -> 213,904 B (+1.36%), all outputs/artifact hashes matched, max non-target regression +3.5%. Rust parity 7-run rerun: Nife wins 6, Rust 7, tie 2; `buffer` now Nife 1.385 vs 2.131 ms, `loop` 3.377 vs 3.267 ms, `cond` 2.547 vs 2.038 ms, `divpow` 5.243 vs 4.918 ms; geomean Rust/Nife compile 73.48x, run 0.93x, binary 202.17x, stripped 153.59x. Review found no findings; disassembly confirmed packed SSE2 without scalar fallbacks. Next: phase 3.
 
-## Phase 3: structural (next)
+## Phase 3: structural (in progress)
 
-1. **Non-loop register placement + callee-saved temp spill**: score parameters/non-loop locals for RBX/R12-R15; callee-saved temp for spill live across calls; targets fib <=10ms with Windows/ABI tests.
-2. **Optional closed-form loop reduction** for pure invariant accumulators with exact wrap and no side effects/memory/calls; strict whitelist and oracles (fairness note).
-3. Sort/stats regression guards only (near parity).
+1. **Non-loop register placement + callee-saved temp spill**: WP1 non-loop register placement landed (`d9659fb`, tests `3ac527d`): after loop allocation, fill unused callee-saved RBX/R12–R15 with eligible direct non-loop parameters/locals used at least twice, with direct argument-register-to-register parameter setup and register-to-register LEA immediate support; loop ranking, frames, probes, and raw slots are preserved. Full 55-fixture 7-run vs pass71: runtime sum 398.772 -> 397.280 ms (-0.37%), compile median 83.562 -> 85.892 ms (+2.79%, noisy), binaries 213,904 -> 213,064 B (-840 B); call-heavy wins `smalldecode` -10.8%, `collections` -10.1%, `endian` -9.9%, `resize` -8.7%, `datetime` -6.7%, `ini` -5.6%, with 11-run retests clearing noisy >5% regressions. `fib` remains 14.539 vs Rust 7.917 ms (Rust partially loopifies the second recursion). WP2 callee-saved temp spill across calls was implemented and measured, then rejected: `fib` regressed +3.2% over WP1 and +5.3% over WP1+WP2 due to save/restore latency. WP3 (magicdiv/expression-temp/`mayMutateState`) is in progress in a separate worktree and is not landed.
+2. **Optional closed-form loop reduction** for pure invariant accumulators with exact wrap and no side effects/memory/calls; strict whitelist and oracles. Deferred for now (not pursued in pass 72); if revisited it needs a fair Rust comparison rather than a benchmark-specific reduction.
+3. Sort/stats regression guards only (near parity). Sort WP4 landed (`99e3bba`): dropped radix histogram/scatter key/slot temporaries, computed the byte position once, and kept exact signed i32 key math; sort 9.438 -> 7.904 ms (-16.3%, 15-run paired), binary -96 B, `stats` +0.3% noise; full suite sort -15.6%, collections -6.7%, no regression >5%, non-sort binaries byte-identical; Linux+Wine library tests passed.
+
+Pass 72 outcomes: Rust parity rerun (`tests/rust_parity.py`) has Nife wins 6, Rust 6, tie 3; geomean Rust/Nife compile 72.16x, run 0.94x, binary 202.70x, stripped 154.00x. Next: WP3 magicdiv/expression-temp/`mayMutateState` integration (not landed), optional `bytescopy` work, then rerun head-to-head benchmarks.
 
 ## Gates
 
-- Full CTest (currently 14 targets), Linux+Windows/Wine focused tests, exact stdout/artifact parity.
+- Full CTest (currently 15 targets), Linux+Windows/Wine focused tests, exact stdout/artifact parity.
 - No non-target regression >5%; compile median overhead <10%; bounded binary growth; disassembly confirms intended loops/no spills.
 - Track against `tests/rust_parity.py` after each phase.
