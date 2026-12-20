@@ -207,6 +207,13 @@ std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::v
            encodeTypeArgsMangle(args, program) + "$" + methodName;
 }
 
+std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
+                                  const std::string& methodName, const Program& program) {
+    return encodeConcreteTypeMangle(self, program) + "$tr" +
+           std::to_string(qualifiedInterface.size()) + ":" + qualifiedInterface + "$" +
+           methodName;
+}
+
 std::string genericTemplateDisplayName(const std::string& name,
                                        const std::vector<TypeParam>& params) {
     std::string out = name + "<";
@@ -312,6 +319,12 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     out->isMethod = tmpl.isMethod;
     out->ownerIsEnum = tmpl.ownerIsEnum;
     out->mutatesReceiver = tmpl.mutatesReceiver;
+    out->methodKind = tmpl.methodKind;
+    out->interfaceName = tmpl.interfaceName;
+    out->resolvedInterfaceName = tmpl.resolvedInterfaceName;
+    out->implKey = tmpl.implKey;
+    out->interfaceId = tmpl.interfaceId;
+    out->implId = tmpl.implId;
     out->ownerName = tmpl.ownerName;
     out->ownerId = ownerId;
     out->ownerTemplateIndex = tmpl.ownerTemplateIndex;
@@ -324,6 +337,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
         copy.name = param.name;
         copy.loc = param.loc;
         copy.slot = -1;
+        copy.isMut = param.isMut;
         out->params.push_back(std::move(copy));
     }
     if (tmpl.body) out->body = cloneStmt(*tmpl.body, bindings);
