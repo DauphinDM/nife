@@ -92,17 +92,17 @@ std::string qualifiedPath(const Expr& expr) {
     return {};
 }
 
-const Expr* explicitTypeArgsExpr(const Expr& expr) {
-    const Expr* cur = &expr;
+bool exprChainHasExplicitTypeArgs(const Expr* expr) {
+    const Expr* cur = expr;
     while (cur) {
-        if (cur->hasExplicitTypeArgs) return cur;
+        if (cur->hasExplicitTypeArgs) return true;
         if (cur->kind == Expr::Kind::Member || cur->kind == Expr::Kind::MethodCall) {
             cur = cur->a.get();
         } else {
             break;
         }
     }
-    return nullptr;
+    return false;
 }
 
 const char* opSpelling(TokenKind k) {
@@ -361,6 +361,68 @@ void Sema::ensureLayoutStates() {
     if (enumLayoutState_.size() < program_.enums.size()) {
         enumLayoutState_.resize(program_.enums.size(), 0);
     }
+}
+
+bool Sema::completePendingGenericLayouts(bool focusIsEnum, int focusId) {
+    if (deferGenericLayout_ || !activeStructTemplates_.empty() ||
+        !activeEnumTemplates_.empty()) {
+        return true;
+    }
+    ensureLayoutStates();
+    const auto displayFor = [&](int origin, const std::vector<Type>& args,
+                                bool enumKind) -> std::string {
+        if (origin < 0) return {};
+        if (enumKind) {
+            if (static_cast<std::size_t>(origin) >= program_.enumTemplates.size()) return {};
+            const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(origin)];
+            return genericInstanceDisplayName(tmpl.name, args);
+        }
+        if (static_cast<std::size_t>(origin) >= program_.structTemplates.size()) return {};
+        const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(origin)];
+        return genericInstanceDisplayName(tmpl.name, args);
+    };
+    for (std::size_t index = 0; index < program_.structs.size(); ++index) {
+        ensureLayoutStates();
+        StructDef& candidate = *program_.structs[index];
+        if (candidate.templateOrigin < 0 || candidate.id < 0 ||
+            static_cast<std::size_t>(candidate.id) >= structLayoutState_.size() ||
+            structLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
+            continue;
+        }
+        const std::string saved = instantiationContext_;
+        const std::string display =
+            displayFor(candidate.templateOrigin, candidate.typeArgs, false);
+        instantiationContext_ =
+            display.empty() ? saved : (saved.empty() ? display : saved + " -> " + display);
+        computeStructLayout(candidate);
+        instantiationContext_ = saved;
+    }
+    for (std::size_t index = 0; index < program_.enums.size(); ++index) {
+        ensureLayoutStates();
+        EnumDef& candidate = *program_.enums[index];
+        if (candidate.templateOrigin < 0 || candidate.id < 0 ||
+            static_cast<std::size_t>(candidate.id) >= enumLayoutState_.size() ||
+            enumLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
+            continue;
+        }
+        const std::string saved = instantiationContext_;
+        const std::string display =
+            displayFor(candidate.templateOrigin, candidate.typeArgs, true);
+        instantiationContext_ =
+            display.empty() ? saved : (saved.empty() ? display : saved + " -> " + display);
+        computeEnumLayout(candidate);
+        instantiationContext_ = saved;
+    }
+    if (focusId < 0) return true;
+    ensureLayoutStates();
+    if (focusIsEnum) {
+        return static_cast<std::size_t>(focusId) < program_.enums.size() &&
+               static_cast<std::size_t>(focusId) < enumLayoutState_.size() &&
+               enumLayoutState_[static_cast<std::size_t>(focusId)] == 2;
+    }
+    return static_cast<std::size_t>(focusId) < program_.structs.size() &&
+           static_cast<std::size_t>(focusId) < structLayoutState_.size() &&
+           structLayoutState_[static_cast<std::size_t>(focusId)] == 2;
 }
 
 bool Sema::computeStructLayout(StructDef& def) {
@@ -1169,21 +1231,12 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
             if (!deferGenericLayout_ && activeStructTemplates_.empty() &&
                 activeEnumTemplates_.empty() &&
                 static_cast<std::size_t>(id) < program_.structs.size()) {
-                ensureLayoutStates();
-                if (structLayoutState_[static_cast<std::size_t>(id)] == 0) {
-                    const std::string saved = instantiationContext_;
-                    instantiationContext_ =
-                        saved.empty() ? display : saved + " -> " + display;
-                    const bool ok = computeStructLayout(
-                        *program_.structs[static_cast<std::size_t>(id)]);
-                    instantiationContext_ = saved;
-                    if (!ok) {
-                        const auto it = structInstances_.find(cacheKey);
-                        if (it != structInstances_.end()) {
-                            it->second.state = InstanceState::Failed;
-                        }
-                        return -1;
+                if (!completePendingGenericLayouts(false, id)) {
+                    const auto it = structInstances_.find(cacheKey);
+                    if (it != structInstances_.end()) {
+                        it->second.state = InstanceState::Failed;
                     }
+                    return -1;
                 }
             }
             return id;
@@ -1254,39 +1307,10 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         }
     }
     activeStructTemplates_.erase(templateIndex);
-    if (!deferGenericLayout_ && activeStructTemplates_.empty() && activeEnumTemplates_.empty()) {
-        bool focusOk = true;
-        for (std::size_t index = 0; index < program_.structs.size(); ++index) {
-            ensureLayoutStates();
-            StructDef& candidate = *program_.structs[index];
-            if (candidate.templateOrigin < 0 || candidate.id < 0 ||
-                static_cast<std::size_t>(candidate.id) >= structLayoutState_.size() ||
-                structLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
-                continue;
-            }
-            const std::string saved = instantiationContext_;
-            if (candidate.templateOrigin <
-                    static_cast<int>(program_.structTemplates.size())) {
-                const StructDef& candidateTmpl =
-                    *program_.structTemplates[static_cast<std::size_t>(candidate.templateOrigin)];
-                const std::string candidateDisplay =
-                    genericInstanceDisplayName(candidateTmpl.name, candidate.typeArgs);
-                instantiationContext_ =
-                    saved.empty() ? candidateDisplay : saved + " -> " + candidateDisplay;
-            } else {
-                instantiationContext_ = saved;
-            }
-            const bool ok = computeStructLayout(candidate);
-            instantiationContext_ = saved;
-            if (!ok && candidate.id == id) {
-                focusOk = false;
-            }
-        }
-        if (!focusOk) {
-            const auto it = structInstances_.find(cacheKey);
-            if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
-            return -1;
-        }
+    if (!completePendingGenericLayouts(false, id)) {
+        const auto it = structInstances_.find(cacheKey);
+        if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
+        return -1;
     }
     return id;
 }
@@ -1317,21 +1341,12 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
             if (!deferGenericLayout_ && activeEnumTemplates_.empty() &&
                 activeStructTemplates_.empty() &&
                 static_cast<std::size_t>(id) < program_.enums.size()) {
-                ensureLayoutStates();
-                if (enumLayoutState_[static_cast<std::size_t>(id)] == 0) {
-                    const std::string saved = instantiationContext_;
-                    instantiationContext_ =
-                        saved.empty() ? display : saved + " -> " + display;
-                    const bool ok = computeEnumLayout(
-                        *program_.enums[static_cast<std::size_t>(id)]);
-                    instantiationContext_ = saved;
-                    if (!ok) {
-                        const auto it = enumInstances_.find(cacheKey);
-                        if (it != enumInstances_.end()) {
-                            it->second.state = InstanceState::Failed;
-                        }
-                        return -1;
+                if (!completePendingGenericLayouts(true, id)) {
+                    const auto it = enumInstances_.find(cacheKey);
+                    if (it != enumInstances_.end()) {
+                        it->second.state = InstanceState::Failed;
                     }
+                    return -1;
                 }
             }
             return id;
@@ -1420,37 +1435,10 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
         }
     }
     activeEnumTemplates_.erase(templateIndex);
-    if (!deferGenericLayout_ && activeEnumTemplates_.empty() && activeStructTemplates_.empty()) {
-        bool focusOk = true;
-        ensureLayoutStates();
-        for (std::size_t index = 0; index < program_.enums.size(); ++index) {
-            ensureLayoutStates();
-            EnumDef& candidate = *program_.enums[index];
-            if (candidate.templateOrigin < 0 || candidate.id < 0 ||
-                static_cast<std::size_t>(candidate.id) >= enumLayoutState_.size() ||
-                enumLayoutState_[static_cast<std::size_t>(candidate.id)] != 0) {
-                continue;
-            }
-            const std::string saved = instantiationContext_;
-            if (candidate.templateOrigin < static_cast<int>(program_.enumTemplates.size())) {
-                const EnumDef& candidateTmpl =
-                    *program_.enumTemplates[static_cast<std::size_t>(candidate.templateOrigin)];
-                const std::string candidateDisplay =
-                    genericInstanceDisplayName(candidateTmpl.name, candidate.typeArgs);
-                instantiationContext_ =
-                    saved.empty() ? candidateDisplay : saved + " -> " + candidateDisplay;
-            } else {
-                instantiationContext_ = saved;
-            }
-            const bool ok = computeEnumLayout(candidate);
-            instantiationContext_ = saved;
-            if (!ok && candidate.id == id) focusOk = false;
-        }
-        if (!focusOk) {
-            const auto it = enumInstances_.find(cacheKey);
-            if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
-            return -1;
-        }
+    if (!completePendingGenericLayouts(true, id)) {
+        const auto it = enumInstances_.find(cacheKey);
+        if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
+        return -1;
     }
     return id;
 }
@@ -1837,8 +1825,7 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
                 privateFound = true;
             } else {
                 keyEnum = true;
-                if ((found >= 0 && found != eit->second) ||
-                    (foundTemplate >= 0 && foundTemplate != eit->second)) {
+                if ((found >= 0 && found != eit->second) || foundTemplate >= 0) {
                     ambiguous = true;
                 }
                 found = eit->second;
@@ -2494,6 +2481,18 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         return finishWithError();
     }
     const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(templateIndex)];
+    const Expr* carrier = e.a.get();
+    const Expr* carrierPrefix = carrier ? carrier->a.get() : nullptr;
+    if (e.hasExplicitTypeArgs) {
+        reportError(e.loc, "E0502", "enum variant '" + tmpl.name + "." + e.name +
+                                        "' does not take type arguments");
+        return finishWithError();
+    }
+    if (exprChainHasExplicitTypeArgs(carrierPrefix)) {
+        reportError(carrierPrefix->loc, "E0502",
+                    "enum path qualifier does not take type arguments");
+        return finishWithError();
+    }
     int variantIndex = -1;
     for (std::size_t i = 0; i < tmpl.variants.size(); ++i) {
         if (tmpl.variants[i].name == e.name) {
@@ -2506,8 +2505,7 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         return finishWithError();
     }
     const EnumVariant& tmplVariant = tmpl.variants[static_cast<std::size_t>(variantIndex)];
-    const Expr* carrier = explicitTypeArgsExpr(e);
-    if (carrier) {
+    if (carrier && carrier->hasExplicitTypeArgs) {
         const int enumId = instantiateEnumFromExprArgs(templateIndex, carrier->typeArgs, e.loc);
         if (enumId < 0) return finishWithError();
         const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
@@ -2826,7 +2824,7 @@ Type Sema::checkMethodCall(Expr& e) {
                 receiverPath, currentFunction_->namespaceName, currentFunction_->usings);
             if (enumReceiver.status == EnumLookup::Status::Found) {
                 const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumReceiver.enumId)];
-                if (e.a && e.a->hasExplicitTypeArgs) {
+                if (e.hasExplicitTypeArgs || exprChainHasExplicitTypeArgs(e.a.get())) {
                     reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
                 }
                 int variantIndex = -1;
@@ -3088,7 +3086,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 switch (enumPath.status) {
                     case EnumValueLookup::Status::Found: {
                         const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumPath.enumId)];
-                        if (e.a && e.a->hasExplicitTypeArgs) {
+                        if (e.hasExplicitTypeArgs || exprChainHasExplicitTypeArgs(e.a.get())) {
                             reportError(e.loc, "E0502", "enum '" + def.name + "' does not take type arguments");
                         }
                         const EnumVariant& variant = def.variants[static_cast<std::size_t>(enumPath.variant)];
@@ -3128,8 +3126,22 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                             actual = Type::Error;
                             break;
                         }
-                        const Expr* carrier = explicitTypeArgsExpr(e);
-                        if (!carrier) {
+                        const Expr* carrier = e.a.get();
+                        const Expr* carrierPrefix = carrier ? carrier->a.get() : nullptr;
+                        if (e.hasExplicitTypeArgs) {
+                            reportError(e.loc, "E0502", "enum variant '" + tmpl.name + "." +
+                                                             enumPath.variantName +
+                                                             "' does not take type arguments");
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (exprChainHasExplicitTypeArgs(carrierPrefix)) {
+                            reportError(carrierPrefix->loc, "E0502",
+                                        "enum path qualifier does not take type arguments");
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (!carrier || !carrier->hasExplicitTypeArgs) {
                             for (const auto& param : tmpl.typeParams) {
                                 reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
                                                                 "'; supply explicit type arguments with '::<...>'");

@@ -173,6 +173,7 @@ private:
     bool computeStructLayout(StructDef& def);
     bool computeEnumLayout(EnumDef& def);
     void ensureLayoutStates();
+    bool completePendingGenericLayouts(bool focusIsEnum, int focusId);
     bool cycleInvolvesEnum(const std::pair<bool, int>& target) const;
     bool checkNumericStructFields(int structId, const std::string& prefix,
                                   std::vector<int>& active, std::vector<char>& valid,
