@@ -1434,14 +1434,17 @@ private:
         return static_cast<std::int64_t>(arg.intValue);
     }
 
-    static bool safeLoopCall(const Expr& e) {
-        return e.builtin == "$Buffer.ReadByte" || e.builtin == "$Buffer.WriteByte" ||
-               e.builtin == "$Buffer.Read32" || e.builtin == "$Buffer.Write32" ||
-               e.builtin == "$Buffer.Length" || e.builtin == "$Str.Length" ||
-               e.builtin == "$Str.ByteAt";
+    bool safeLoopCall(const Expr& e) const {
+        if (e.builtin == "$Buffer.ReadByte" || e.builtin == "$Buffer.WriteByte" ||
+            e.builtin == "$Buffer.Read32" || e.builtin == "$Buffer.Write32" ||
+            e.builtin == "$Buffer.Length" || e.builtin == "$Str.Length" ||
+            e.builtin == "$Str.ByteAt") {
+            return true;
+        }
+        return e.builtin.empty() && vecInlineCallCandidate(e) != nullptr;
     }
 
-    static bool exprHasLoopEffect(const Expr& e) {
+    bool exprHasLoopEffect(const Expr& e) const {
         if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
             e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
             return true;
@@ -1456,7 +1459,7 @@ private:
         return false;
     }
 
-    static bool stmtHasLoopEffect(const Stmt& s) {
+    bool stmtHasLoopEffect(const Stmt& s) const {
         if (s.unsafeBlock) return true;
         if (s.kind == Stmt::Kind::Match) return true;
         if (s.expr && exprHasLoopEffect(*s.expr)) return true;
@@ -1868,6 +1871,38 @@ private:
         const auto it = stringLiterals_.find(e.symbol);
         if (it == stringLiterals_.end()) return nullptr;
         return &it->second;
+    }
+
+    bool foldStringConstant(const Expr& e, std::uint64_t& value) const {
+        if (e.builtin == "$Str.Length" && e.args.size() == 1 && e.args[0]) {
+            const Expr& arg = *e.args[0];
+            if (arg.kind == Expr::Kind::StringLit) {
+                value = arg.name.size();
+                return true;
+            }
+            if (const std::string* bytes = trackedString(arg)) {
+                value = bytes->size();
+                return true;
+            }
+        }
+        if (e.builtin == "$Str.ByteAt" && e.args.size() == 2 && e.args[0] && e.args[1]) {
+            const Expr& arg = *e.args[0];
+            const Expr& index = *e.args[1];
+            if (arg.kind == Expr::Kind::StringLit && index.kind == Expr::Kind::IntLit &&
+                index.intValue < arg.name.size()) {
+                value = static_cast<std::uint8_t>(
+                    arg.name[static_cast<std::size_t>(index.intValue)]);
+                return true;
+            }
+            if (const std::string* bytes = trackedString(arg);
+                bytes && index.kind == Expr::Kind::IntLit && !index.intOverflow &&
+                isInteger(index.type) && index.intValue < bytes->size()) {
+                value = static_cast<std::uint8_t>(
+                    (*bytes)[static_cast<std::size_t>(index.intValue)]);
+                return true;
+            }
+        }
+        return false;
     }
 
     struct RelativeBound {
@@ -4193,33 +4228,10 @@ private:
             }
             case Expr::Kind::Call: {
                 if (e.builtin.empty() && emitInlineCall(e)) break;
-                if (e.builtin == "$Str.Length" && e.args.size() == 1) {
-                    const Expr& arg = *e.args[0];
-                    if (arg.kind == Expr::Kind::StringLit) {
-                        asm_.movRi(x64::Reg::RAX, arg.name.size(), false);
-                        break;
-                    }
-                    if (const std::string* bytes = trackedString(arg)) {
-                        asm_.movRi(x64::Reg::RAX, bytes->size(), false);
-                        break;
-                    }
-                }
-                if (e.builtin == "$Str.ByteAt" && e.args.size() == 2) {
-                    const Expr& arg = *e.args[0];
-                    const Expr& index = *e.args[1];
-                    if (arg.kind == Expr::Kind::StringLit && index.kind == Expr::Kind::IntLit &&
-                        index.intValue < arg.name.size()) {
-                        asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
-                            arg.name[static_cast<std::size_t>(index.intValue)]), false);
-                        break;
-                    }
-                    if (const std::string* bytes = trackedString(arg);
-                        bytes && index.kind == Expr::Kind::IntLit && !index.intOverflow &&
-                        isInteger(index.type) && index.intValue < bytes->size()) {
-                        asm_.movRi(x64::Reg::RAX, static_cast<std::uint8_t>(
-                            (*bytes)[static_cast<std::size_t>(index.intValue)]), false);
-                        break;
-                    }
+                std::uint64_t folded = 0;
+                if (foldStringConstant(e, folded)) {
+                    asm_.movRi(x64::Reg::RAX, folded, false);
+                    break;
                 }
                 if (e.builtin == "$Buffer.Length" && e.args.size() == 1 &&
                     e.args[0]->kind == Expr::Kind::Var && e.args[0]->type == Type::Buffer &&
@@ -4386,6 +4398,7 @@ private:
         bool accSubtract = false;
         bool conditional = false;
         const Expr* accExpr = nullptr;
+        std::unique_ptr<Expr> resolvedExpr;
         const Expr* condExpr = nullptr;
         std::uint32_t condDelta = 0;
         std::uint32_t fillA = 0;
@@ -4855,6 +4868,213 @@ private:
         return true;
     }
 
+    static constexpr int kVecResolveMaxDepth = 8;
+    static constexpr int kVecResolveMaxNodes = 256;
+
+    struct VecResolveState {
+        int depth = 0;
+        int nodes = 0;
+        std::vector<int> active;
+    };
+
+    static std::unique_ptr<Expr> vecCloneExprShape(const Expr& e) {
+        auto out = std::make_unique<Expr>();
+        out->kind = e.kind;
+        out->loc = e.loc;
+        out->type = e.type;
+        out->castType = e.castType;
+        out->mode = e.mode;
+        out->indirect = e.indirect;
+        out->take = e.take;
+        out->builtin = e.builtin;
+        out->intValue = e.intValue;
+        out->intOverflow = e.intOverflow;
+        out->boolValue = e.boolValue;
+        out->op = e.op;
+        out->name = e.name;
+        out->symbol = e.symbol;
+        out->field = e.field;
+        out->enumId = e.enumId;
+        out->variant = e.variant;
+        out->discriminant = e.discriminant;
+        out->exhaustive = e.exhaustive;
+        return out;
+    }
+
+    static bool vecResolveAccount(VecResolveState& st) {
+        if (st.nodes >= kVecResolveMaxNodes) return false;
+        ++st.nodes;
+        return true;
+    }
+
+    std::unique_ptr<Expr> vecCloneResolvedExpr(const Expr& e, VecResolveState& st) const {
+        if (!vecResolveAccount(st)) return nullptr;
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::Var:
+                return vecCloneExprShape(e);
+            case Expr::Kind::Unary: {
+                if (!e.a) return nullptr;
+                auto out = vecCloneExprShape(e);
+                out->a = vecCloneResolvedExpr(*e.a, st);
+                return out->a ? std::move(out) : nullptr;
+            }
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b) return nullptr;
+                auto out = vecCloneExprShape(e);
+                out->a = vecCloneResolvedExpr(*e.a, st);
+                if (!out->a) return nullptr;
+                out->b = vecCloneResolvedExpr(*e.b, st);
+                return out->b ? std::move(out) : nullptr;
+            }
+            default:
+                return nullptr;
+        }
+    }
+
+    std::unique_ptr<Expr> vecResolveIntLiteral(const Expr& proto, std::uint64_t value,
+                                               VecResolveState& st) const {
+        if (!vecResolveAccount(st)) return nullptr;
+        auto out = vecCloneExprShape(proto);
+        out->kind = Expr::Kind::IntLit;
+        out->type = Type::I32;
+        out->mode = Mode::Value;
+        out->indirect = false;
+        out->take = false;
+        out->builtin.clear();
+        out->name.clear();
+        out->op = TokenKind::End;
+        out->intValue = value & 0xFFFFFFFFULL;
+        out->intOverflow = false;
+        out->symbol = -1;
+        return out;
+    }
+
+    const Function* vecInlineCallCandidate(const Expr& call) const {
+        if (!call.builtin.empty() || call.symbol < 0 || call.type != Type::I32 ||
+            static_cast<std::size_t>(call.symbol) >= program_.functions.size()) {
+            return nullptr;
+        }
+        const Function& fn = *program_.functions[static_cast<std::size_t>(call.symbol)];
+        if (fn.isExternal() || fn.isUnsafe || fn.isExport || fn.isMethod ||
+            fn.returnType != Type::I32 || !fn.body || fn.body->unsafeBlock ||
+            fn.body->stmts.size() != 1 || fn.params.size() > 4 ||
+            fn.params.size() != call.args.size()) {
+            return nullptr;
+        }
+        const Stmt* stmt = fn.body->stmts.front().get();
+        if (!stmt || stmt->kind != Stmt::Kind::Return || !stmt->expr) return nullptr;
+        int purityBudget = 16;
+        if (!isPure(*stmt->expr, &purityBudget)) return nullptr;
+        if (stmt->expr->type != Type::I32) return nullptr;
+        for (std::size_t i = 0; i < fn.params.size(); ++i) {
+            const Param& p = fn.params[i];
+            const Expr* arg = call.args[i].get();
+            if (!arg || p.mode != Mode::Value || p.type != Type::I32 ||
+                p.slot != static_cast<int>(i) ||
+                arg->mode != Mode::Value || arg->type != Type::I32 ||
+                arg->take || arg->indirect) {
+                return nullptr;
+            }
+        }
+        return &fn;
+    }
+
+    std::unique_ptr<Expr> vecResolveInlineCall(const Expr& call, VecResolveState& st) const {
+        const Function* fn = vecInlineCallCandidate(call);
+        if (!fn || st.depth >= kVecResolveMaxDepth) return nullptr;
+        ++st.depth;
+        std::vector<std::unique_ptr<Expr>> args;
+        args.reserve(call.args.size());
+        bool ok = true;
+        for (const auto& arg : call.args) {
+            auto resolved = vecResolveExpr(*arg, st, nullptr);
+            if (!resolved) {
+                ok = false;
+                break;
+            }
+            args.push_back(std::move(resolved));
+        }
+        std::unique_ptr<Expr> out;
+        if (ok) {
+            if (std::find(st.active.begin(), st.active.end(), call.symbol) != st.active.end()) {
+                ok = false;
+            } else {
+                const Stmt& stmt = *fn->body->stmts.front();
+                std::vector<const Expr*> subst;
+                subst.reserve(args.size());
+                for (const auto& arg : args) subst.push_back(arg.get());
+                st.active.push_back(call.symbol);
+                out = vecResolveExpr(*stmt.expr, st, &subst);
+                st.active.pop_back();
+            }
+        }
+        --st.depth;
+        return out;
+    }
+
+    std::unique_ptr<Expr> vecResolveExpr(const Expr& e, VecResolveState& st,
+                                         const std::vector<const Expr*>* params) const {
+        switch (e.kind) {
+            case Expr::Kind::IntLit:
+            case Expr::Kind::BoolLit:
+            case Expr::Kind::FloatLit:
+            case Expr::Kind::StringLit:
+                if (!vecResolveAccount(st)) return nullptr;
+                return vecCloneExprShape(e);
+            case Expr::Kind::Var: {
+                if (params) {
+                    if (e.symbol < 0 || static_cast<std::size_t>(e.symbol) >= params->size() ||
+                        !(*params)[static_cast<std::size_t>(e.symbol)] ||
+                        e.mode != Mode::Value || e.indirect || e.take || e.type != Type::I32) {
+                        return nullptr;
+                    }
+                    return vecCloneResolvedExpr(*(*params)[static_cast<std::size_t>(e.symbol)], st);
+                }
+                if (!vecResolveAccount(st)) return nullptr;
+                return vecCloneExprShape(e);
+            }
+            case Expr::Kind::Unary: {
+                if (!e.a || !vecResolveAccount(st)) return nullptr;
+                auto out = vecCloneExprShape(e);
+                out->a = vecResolveExpr(*e.a, st, params);
+                return out->a ? std::move(out) : nullptr;
+            }
+            case Expr::Kind::Binary: {
+                if (!e.a || !e.b || !vecResolveAccount(st)) return nullptr;
+                auto out = vecCloneExprShape(e);
+                out->a = vecResolveExpr(*e.a, st, params);
+                if (!out->a) return nullptr;
+                out->b = vecResolveExpr(*e.b, st, params);
+                return out->b ? std::move(out) : nullptr;
+            }
+            case Expr::Kind::Call: {
+                std::uint64_t folded = 0;
+                if (e.type == Type::I32 && !e.take && foldStringConstant(e, folded)) {
+                    return vecResolveIntLiteral(e, folded, st);
+                }
+                return vecResolveInlineCall(e, st);
+            }
+            default:
+                return nullptr;
+        }
+    }
+
+    std::unique_ptr<Expr> vecResolveLoopUpdate(const Expr& expr) const {
+        if (!stateEnabled() || expr.kind != Expr::Kind::Assign || !expr.a || !expr.b ||
+            expr.take || expr.indirect || expr.type != Type::I32) {
+            return nullptr;
+        }
+        VecResolveState st;
+        if (!vecResolveAccount(st)) return nullptr;
+        auto out = vecCloneExprShape(expr);
+        out->a = vecCloneResolvedExpr(*expr.a, st);
+        if (!out->a) return nullptr;
+        out->b = vecResolveExpr(*expr.b, st, nullptr);
+        if (!out->b) return nullptr;
+        return out;
+    }
+
     bool analyzeVectorLoop(Stmt& s, VecLoopPlan& plan) const {
         if (!s.expr || !s.thenBranch || s.unsafeBlock) return false;
         if (s.thenBranch->kind != Stmt::Kind::Block || s.thenBranch->unsafeBlock) return false;
@@ -4873,7 +5093,12 @@ private:
         if (!vecCanonicalIncrement(*stmts[1]->expr, iSlot)) return false;
 
         if (stmts[0]->kind == Stmt::Kind::ExprStmt && stmts[0]->expr) {
-            const Expr& expr = *stmts[0]->expr;
+            const Expr& rawExpr = *stmts[0]->expr;
+            std::unique_ptr<Expr> resolvedExpr;
+            if (rawExpr.kind == Expr::Kind::Assign) {
+                resolvedExpr = vecResolveLoopUpdate(rawExpr);
+            }
+            const Expr& expr = resolvedExpr ? *resolvedExpr : rawExpr;
             if (expr.kind == Expr::Kind::Assign) {
                 int parsedAcc = -1;
                 int parsedBuffer = -1;
@@ -4912,6 +5137,7 @@ private:
                 plan.accSlot = parsedAcc;
                 plan.accSubtract = parsedSubtract;
                 plan.accExpr = parsedRhs;
+                if (resolvedExpr) plan.resolvedExpr = std::move(resolvedExpr);
                 plan.constOffset0 = plan.addConst({0, 1, 2, 3});
                 plan.constBcast4 = plan.addBroadcast(4);
                 plan.constBcast8 = plan.addBroadcast(8);

@@ -1,0 +1,456 @@
+// expect-exit: 0
+namespace Tests;
+using std;
+
+public struct Pair {
+    public i32 A;
+    public i32 B;
+}
+
+private i32 Add(i32 a, i32 b) => a + b;
+private i32 Triple(i32 x) => x * 3;
+private i32 Mix(i32 x, i32 k) => (x * 3 + k) ^ (x >> 1);
+private i32 Fold(i32 x) => ((x + 11) * 5 - (x >> 2)) + (x & 7);
+private i32 Scale(i32 x, i32 k) => x * k;
+private i32 ShiftBy(i32 x, i32 k) => x << k;
+private i32 DivPow(i32 x, i32 d) => x / d;
+private i32 ModPow(i32 x, i32 d) => x % d;
+private i32 Identity(i32 x) => x;
+private i32 Seven() => 7;
+private i32 Quad(i32 a, i32 b, i32 c, i32 d) => a * 2 + b * 3 + c * 4 + d;
+
+private i32 Touch(ref i32 log, i32 v) {
+    log += 1;
+    return v + log;
+}
+
+private i32 ReadRef(ref i32 value) => value;
+
+private Pair MakePair(i32 x) => Pair(x, x + 1);
+private i32 PairSum(Pair p) => p.A + p.B;
+private i32 FirstByte(in buffer data) => Buffer.ReadByte(in data, 0);
+private i32 BufferLen(ref buffer data) => Buffer.Length(in data);
+
+private i32 ClearFacts(ref i32 log) {
+    log += 1;
+    return log;
+}
+
+private i32 RuntimeStringSum(str text, i32 n) {
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < n) {
+        sum += Str.Length(text) + Str.ByteAt(text, 0);
+        i += 1;
+    }
+    return sum;
+}
+
+private i32 CheckPureHelpers() {
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < 23) {
+        sum += Add(i, 5);
+        i += 1;
+    }
+    if (i != 23 || sum != 368) { return 1; }
+
+    i = -17;
+    sum = 0;
+    while (i < 21) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 21 || sum != 2504) { return 2; }
+
+    i = 5;
+    sum = 0;
+    while (i <= 27) {
+        sum = sum + Triple(i);
+        i += 1;
+    }
+    if (i != 28 || sum != 1104) { return 3; }
+
+    i = 0;
+    sum = 0;
+    while (i < 19) {
+        sum -= Mix(i, 3);
+        i += 1;
+    }
+    if (i != 19 || sum != -577) { return 4; }
+
+    i = 0;
+    sum = 0;
+    while (i < 21) {
+        sum = Add(sum, 1);
+        i += 1;
+    }
+    if (i != 21 || sum != 21) { return 5; }
+
+    i = 0;
+    sum = 0;
+    while (i < 19) {
+        sum += Add(Triple(i), 5);
+        i += 1;
+    }
+    if (i != 19 || sum != 608) { return 6; }
+
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Scale(Add(i, 2), 4);
+        i += 1;
+    }
+    if (i != 17 || sum != 680) { return 7; }
+
+    i = 0;
+    sum = 0;
+    while (i < 15) {
+        sum += Add(Add(i, 1), 2);
+        i += 1;
+    }
+    if (i != 15 || sum != 150) { return 8; }
+
+    i = 0;
+    sum = 0;
+    while (i < 13) {
+        sum += Identity(Add(Scale(i, 2), Seven()));
+        i += 1;
+    }
+    if (i != 13 || sum != 247) { return 9; }
+
+    i = -21;
+    sum = 0;
+    while (i < 18) {
+        sum += ShiftBy(i, 3) + DivPow(i, 4) + ModPow(i, 8);
+        i += 1;
+    }
+    if (i != 18 || sum != -656) { return 10; }
+
+    i = 0;
+    sum = 0;
+    while (i < 16) {
+        sum += Add(Seven(), Identity(i));
+        i += 1;
+    }
+    if (i != 16 || sum != 232) { return 11; }
+
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Mix(i, 3);
+        i += 1;
+    }
+    if (i != 17 || sum != 467) { return 12; }
+
+    i = 0;
+    sum = 0;
+    while (i < 20) {
+        sum += Quad(i, 1, 2, 3);
+        i += 1;
+    }
+    if (i != 20 || sum != 660) { return 13; }
+    return 0;
+}
+
+private i32 CheckStringFolding() {
+    str ascii = "hello";
+    str asciiCopy = ascii;
+    str asciiChain = asciiCopy;
+    str utf = "aé雪🙂z";
+    str utfCopy = utf;
+    str escaped = "a\n\t\\\"";
+    str empty = "";
+
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < 25) {
+        sum += Str.Length(ascii);
+        i += 1;
+    }
+    if (i != 25 || sum != 125) { return 1; }
+
+    i = 0;
+    sum = 0;
+    while (i < 18) {
+        sum += Str.Length(utfCopy);
+        i += 1;
+    }
+    if (i != 18 || sum != 198) { return 2; }
+
+    i = 0;
+    sum = 0;
+    while (i < 19) {
+        sum += Str.ByteAt(utf, 1);
+        i += 1;
+    }
+    if (i != 19 || sum != 3705) { return 3; }
+
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Str.ByteAt(asciiChain, 4);
+        i += 1;
+    }
+    if (i != 17 || sum != 1887) { return 4; }
+
+    i = 0;
+    sum = 0;
+    while (i < 14) {
+        sum += Str.ByteAt(escaped, 1) + Str.ByteAt(escaped, 3) + Str.ByteAt(escaped, 4);
+        i += 1;
+    }
+    if (i != 14 || sum != 1904) { return 5; }
+
+    i = 0;
+    sum = 0;
+    while (i < 16) {
+        sum += Str.Length(utf) * 2 + Str.ByteAt(utf, 6);
+        i += 1;
+    }
+    if (i != 16 || sum != 4192) { return 6; }
+
+    i = 0;
+    sum = 0;
+    while (i < 20) {
+        sum += Add(Str.Length(ascii), Str.ByteAt(ascii, 0));
+        i += 1;
+    }
+    if (i != 20 || sum != 2180) { return 7; }
+
+    i = 0;
+    sum = 0;
+    while (i < 12) {
+        sum += Str.Length(empty);
+        i += 1;
+    }
+    if (i != 12 || sum != 0) { return 8; }
+
+    i = 0;
+    sum = 0;
+    while (i < 13) {
+        sum += Str.Length(escaped);
+        i += 1;
+    }
+    if (i != 13 || sum != 65) { return 9; }
+
+    i = 0;
+    sum = 0;
+    while (i < 11) {
+        sum += Str.Length("abcd") + Str.ByteAt("abcd", 2);
+        i += 1;
+    }
+    if (i != 11 || sum != 1133) { return 10; }
+
+    i = -9;
+    sum = 0;
+    while (i < 12) {
+        sum += Str.ByteAt(utf, 0);
+        i += 1;
+    }
+    if (i != 12 || sum != 2037) { return 11; }
+
+    i = 0;
+    sum = 0;
+    while (i <= 18) {
+        sum += Str.Length(asciiCopy);
+        i += 1;
+    }
+    if (i != 19 || sum != 95) { return 12; }
+    return 0;
+}
+
+private i32 CheckEdgesAndWrap() {
+    mut i32 i = -100;
+    mut i32 sum = 0;
+    while (i < 25) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 25 || sum != -15199) { return 1; }
+
+    i = -7;
+    sum = 0;
+    while (i <= 22) {
+        sum += Add(i, 1000000000);
+        i += 1;
+    }
+    if (i != 23 || sum != -64770847) { return 2; }
+
+    i = 2147483620;
+    sum = 0;
+    while (i <= 2147483640) {
+        sum += Add(i, 1);
+        i += 1;
+    }
+    if (i != 2147483641 || sum != 2147483291) { return 3; }
+
+    i = 0;
+    sum = 0;
+    while (i < 19) {
+        sum += Add(i, 2147483647);
+        i += 1;
+    }
+    if (i != 19 || sum != -2147483496) { return 4; }
+
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Add(2147483647, 1);
+        i += 1;
+    }
+    if (i != 17 || sum != -2147483648) { return 5; }
+
+    i = 0;
+    sum = 0;
+    while (i < 13) {
+        sum -= Add(2147483647, 1);
+        i += 1;
+    }
+    if (i != 13 || sum != -2147483648) { return 6; }
+
+    i = 5;
+    sum = 7;
+    while (i < 5) {
+        sum += Add(i, 1);
+        i += 1;
+    }
+    if (i != 5 || sum != 7) { return 7; }
+
+    i = 5;
+    sum = 0;
+    while (i < 6) {
+        sum += Add(i, 1);
+        i += 1;
+    }
+    if (i != 6 || sum != 6) { return 8; }
+
+    i = 0;
+    sum = 0;
+    while (i < 8) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 8 || sum != 604) { return 9; }
+
+    i = 0;
+    sum = 0;
+    while (i < 9) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 9 || sum != 697) { return 10; }
+
+    i = 0;
+    sum = 0;
+    while (i <= 7) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 8 || sum != 604) { return 11; }
+
+    i = 0;
+    sum = 0;
+    while (i <= 6) {
+        sum += Fold(i);
+        i += 1;
+    }
+    if (i != 7 || sum != 508) { return 12; }
+
+    i = 7;
+    sum = 0;
+    while (i < 23) {
+        sum += Add(i, 1);
+        i += 1;
+    }
+    if (i != 23 || sum != 248) { return 13; }
+    return 0;
+}
+
+private i32 CheckNegativeInvalidation() {
+    mut str mutText = "abc";
+    mutText = "longer";
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    while (i < 13) {
+        sum += Str.Length(mutText);
+        i += 1;
+    }
+    if (i != 13 || sum != 78) { return 1; }
+
+    mutText = "z";
+    i = 0;
+    sum = 0;
+    while (i < 9) {
+        sum += Str.ByteAt(mutText, 0);
+        i += 1;
+    }
+    if (i != 9 || sum != 1098) { return 2; }
+
+    mut i32 log = 0;
+    i = 0;
+    sum = 0;
+    while (i < 11) {
+        sum += Touch(ref log, i);
+        i += 1;
+    }
+    if (i != 11 || sum != 121 || log != 11) { return 3; }
+
+    mut i32 shared = 9;
+    i = 0;
+    sum = 0;
+    while (i < 12) {
+        sum += ReadRef(ref shared);
+        i += 1;
+    }
+    if (i != 12 || sum != 108) { return 4; }
+
+    i = 0;
+    sum = 0;
+    while (i < 13) {
+        sum += PairSum(MakePair(i));
+        i += 1;
+    }
+    if (i != 13 || sum != 169) { return 5; }
+
+    mut buffer data = Buffer.New(4);
+    data[0] = 9;
+    i = 0;
+    sum = 0;
+    while (i < 15) {
+        sum += FirstByte(in data);
+        i += 1;
+    }
+    if (i != 15 || sum != 135) { return 6; }
+
+    mut buffer refBuf = Buffer.New(3);
+    i = 0;
+    sum = 0;
+    while (i < 7) {
+        sum += BufferLen(ref refBuf);
+        i += 1;
+    }
+    if (i != 7 || sum != 21) { return 7; }
+
+    str cleared = "abcdef";
+    mut i32 calls = 0;
+    if (ClearFacts(ref calls) != 1 || calls != 1) { return 8; }
+    i = 0;
+    sum = 0;
+    while (i < 17) {
+        sum += Str.Length(cleared);
+        i += 1;
+    }
+    if (i != 17 || sum != 102) { return 9; }
+    return 0;
+}
+
+public i32 Main() {
+    if (CheckPureHelpers() != 0) { return 10; }
+    if (CheckStringFolding() != 0) { return 11; }
+    if (CheckEdgesAndWrap() != 0) { return 12; }
+    if (CheckNegativeInvalidation() != 0) { return 13; }
+    if (RuntimeStringSum("abc", 7) != 700) { return 14; }
+    if (RuntimeStringSum("雪x", 5) != 1185) { return 15; }
+    return 0;
+}
