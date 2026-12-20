@@ -89,7 +89,7 @@ inline std::string typeName(const Type& t) {
 }
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, Ternary, Cast, Index, Member, Construct };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -163,6 +163,10 @@ struct Function {
     bool isPublic = false;
     bool isUnsafe = false;
     bool isExport = false;
+    bool isMethod = false;
+    bool mutatesReceiver = false;
+    std::string ownerName;
+    int ownerId = -1;
     Type returnType = Type::Error;
     std::vector<Param> params;
     std::unique_ptr<Stmt> body;
@@ -171,7 +175,14 @@ struct Function {
 
     bool isExternal() const { return !linuxLibrary.empty(); }
     const std::string& linkName() const {
-        if (linkedName_.empty()) linkedName_ = namespaceName.empty() ? name : namespaceName + "." + name;
+        if (linkedName_.empty()) {
+            if (isMethod) {
+                const std::string owner = namespaceName.empty() ? ownerName : namespaceName + "." + ownerName;
+                linkedName_ = owner + "$" + name;
+            } else {
+                linkedName_ = namespaceName.empty() ? name : namespaceName + "." + name;
+            }
+        }
         return linkedName_;
     }
 

@@ -23,12 +23,23 @@ private:
         bool moved = false;
     };
 
+    struct CallLookup {
+        int ctorId = -1;
+        std::string target;
+        bool inaccessible = false;
+        bool ctorPrivate = false;
+        bool ambiguous = false;
+    };
+
     void checkFunction(Function& fn);
     void checkStmt(Stmt& stmt, Function& fn);
     Type checkExpr(Expr& expr, Type expected);
+    CallLookup lookupCall(const std::string& name, const Function& caller) const;
     Type checkCall(Expr& expr);
+    Type checkMethodCall(Expr& expr);
     Type checkConstruct(Expr& expr);
     Type checkIndex(Expr& expr);
+    bool rewriteImplicitField(Expr& expr);
     Type resolveType(Type type, const std::string& namespaceName,
                      const std::vector<std::string>& usings, SourceLoc loc);
     void resolveStructsAndLayout();
@@ -51,6 +62,7 @@ private:
     const Function* currentFunction_ = nullptr;
     std::unordered_map<std::string, int> structs_;
     std::unordered_map<std::string, int> functions_;
+    std::unordered_map<std::string, int> methods_;
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;

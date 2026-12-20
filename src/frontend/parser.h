@@ -27,8 +27,11 @@ private:
     Type parseType();
     Mode parseMode();
     std::string parseLibrary();
-    std::unique_ptr<StructDef> parseStruct(bool isPublic);
+    std::unique_ptr<StructDef> parseStruct(bool isPublic,
+                                           std::vector<std::unique_ptr<Function>>& functions);
     std::unique_ptr<Function> parseFunction(bool isPublic);
+    void parseParameterList(Function& fn);
+    void parseFunctionBody(Function& fn);
     std::unique_ptr<Stmt> parseBlock();
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseVarDecl(bool isMut);
@@ -39,6 +42,7 @@ private:
     std::unique_ptr<Expr> parseUnary();
     std::unique_ptr<Expr> parsePrimary();
     std::unique_ptr<Expr> parseCall(std::string name, SourceLoc loc);
+    void parseArguments(Expr& e);
     void skipUnsupportedItem();
 
     std::vector<Token> tokens_;

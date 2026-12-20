@@ -66,6 +66,20 @@ std::string qualifyName(const std::string& ns, const std::string& name) {
     return ns.empty() ? name : ns + "." + name;
 }
 
+std::string methodKey(int ownerId, const std::string& name) {
+    return std::to_string(ownerId) + "$" + name;
+}
+
+std::string qualifiedPath(const Expr& expr) {
+    if (expr.kind == Expr::Kind::Var) return expr.name;
+    if (expr.kind == Expr::Kind::Member && expr.a && !expr.name.empty()) {
+        std::string base = qualifiedPath(*expr.a);
+        if (base.empty()) return {};
+        return base + "." + expr.name;
+    }
+    return {};
+}
+
 const char* opSpelling(TokenKind k) {
     switch (k) {
         case TokenKind::Plus: return "+";
@@ -407,62 +421,68 @@ Type Sema::checkIndex(Expr& e) {
     return write ? Type::Void : Type::I32;
 }
 
-Type Sema::checkCall(Expr& e) {
-    const Function& caller = *currentFunction_;
-    int ctorId = -1;
-    std::string target;
-    bool inaccessible = false;
-    bool ambiguous = false;
-    bool ctorPrivate = false;
+Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& caller) const {
+    CallLookup result;
     const auto consider = [&](const std::string& key) {
         const auto sit = structs_.find(key);
         if (sit != structs_.end()) {
             const StructDef& def = *program_.structs[static_cast<std::size_t>(sit->second)];
             if (!def.isPublic && def.namespaceName != caller.namespaceName) {
-                ctorPrivate = true;
+                result.ctorPrivate = true;
             } else {
-                if ((ctorId >= 0 && ctorId != sit->second) || !target.empty()) ambiguous = true;
-                ctorId = sit->second;
+                if ((result.ctorId >= 0 && result.ctorId != sit->second) || !result.target.empty()) {
+                    result.ambiguous = true;
+                }
+                result.ctorId = sit->second;
             }
         }
         const auto fit = functions_.find(key);
         if (fit != functions_.end()) {
             const auto& fn = *program_.functions[static_cast<std::size_t>(fit->second)];
             if (!fn.isPublic && fn.namespaceName != caller.namespaceName) {
-                inaccessible = true;
+                result.inaccessible = true;
                 return;
             }
         } else if (!isBuiltin(key)) {
             return;
         }
-        if ((!target.empty() && target != key) || ctorId >= 0) ambiguous = true;
-        target = key;
+        if ((!result.target.empty() && result.target != key) || result.ctorId >= 0) {
+            result.ambiguous = true;
+        }
+        result.target = key;
     };
-    if (e.name.find('.') != std::string::npos) {
-        consider(e.name);
+    if (name.find('.') != std::string::npos) {
+        consider(name);
     } else {
-        consider(qualifyName(caller.namespaceName, e.name));
+        consider(qualifyName(caller.namespaceName, name));
     }
-    if (ctorId < 0 && target.empty()) {
-        for (const auto& ns : caller.usings) consider(qualifyName(ns, e.name));
+    if (result.ctorId < 0 && result.target.empty()) {
+        for (const auto& ns : caller.usings) consider(qualifyName(ns, name));
     }
-    if (ambiguous) {
+    return result;
+}
+
+Type Sema::checkCall(Expr& e) {
+    const Function& caller = *currentFunction_;
+    const CallLookup lookup = lookupCall(e.name, caller);
+    if (lookup.ambiguous) {
         diags_.error(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
-    if (ctorId >= 0) {
+    if (lookup.ctorId >= 0) {
         e.kind = Expr::Kind::Construct;
-        e.symbol = ctorId;
+        e.symbol = lookup.ctorId;
         return checkConstruct(e);
     }
-    if (target.empty()) {
-        if (ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
-        else if (inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
+    if (lookup.target.empty()) {
+        if (lookup.ctorPrivate) diags_.error(e.loc, "E0318", "struct '" + e.name + "' is private");
+        else if (lookup.inaccessible) diags_.error(e.loc, "E0333", "function '" + e.name + "' is private");
         else diags_.error(e.loc, "E0330", "call to unknown function '" + e.name + "'");
         for (auto& arg : e.args) checkExpr(*arg, Type::Error);
         return Type::Error;
     }
+    const std::string& target = lookup.target;
 
     auto checkArgs = [&](const auto& params) {
         if (e.args.size() != params.size()) {
@@ -540,6 +560,151 @@ Type Sema::checkConstruct(Expr& e) {
     }
     e.type = result;
     return result;
+}
+
+bool Sema::rewriteImplicitField(Expr& expr) {
+    if (expr.kind != Expr::Kind::Var) return false;
+    if (!currentFunction_ || !currentFunction_->isMethod) return false;
+    if (expr.name == "this") return false;
+    if (findLocal(expr.name) != nullptr) return false;
+    const int ownerId = currentFunction_->ownerId;
+    if (ownerId < 0 || static_cast<std::size_t>(ownerId) >= program_.structs.size()) return false;
+    const StructDef& owner = *program_.structs[static_cast<std::size_t>(ownerId)];
+    bool hasField = false;
+    for (const auto& field : owner.fields) {
+        if (field.name == expr.name) {
+            hasField = true;
+            break;
+        }
+    }
+    if (!hasField) return false;
+    auto receiver = std::make_unique<Expr>();
+    receiver->kind = Expr::Kind::Var;
+    receiver->loc = expr.loc;
+    receiver->name = "this";
+    expr.kind = Expr::Kind::Member;
+    expr.a = std::move(receiver);
+    return true;
+}
+
+Type Sema::checkMethodCall(Expr& e) {
+    auto finishWithError = [&]() {
+        for (auto& arg : e.args) {
+            if (arg) checkExpr(*arg, Type::Error);
+        }
+        return Type::Error;
+    };
+    if (!e.a) return finishWithError();
+    const std::string receiverPath = qualifiedPath(*e.a);
+    if (!receiverPath.empty() && currentFunction_) {
+        const std::string fullName = receiverPath + "." + e.name;
+        const CallLookup probe = lookupCall(fullName, *currentFunction_);
+        if (probe.ctorId >= 0 || !probe.target.empty() || probe.ambiguous ||
+            probe.inaccessible || probe.ctorPrivate) {
+            e.kind = Expr::Kind::Call;
+            e.name = fullName;
+            e.a.reset();
+            return checkCall(e);
+        }
+        bool valueRoot = false;
+        const Expr* base = e.a.get();
+        while (base && base->kind == Expr::Kind::Member) base = base->a.get();
+        if (base && base->kind == Expr::Kind::Var) {
+            if (base->name == "this" || findLocal(base->name) != nullptr) {
+                valueRoot = true;
+            } else if (currentFunction_->isMethod && currentFunction_->ownerId >= 0 &&
+                       static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size()) {
+                const StructDef& owner =
+                    *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
+                for (const auto& field : owner.fields) {
+                    if (field.name == base->name) {
+                        valueRoot = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!valueRoot) {
+            e.kind = Expr::Kind::Call;
+            e.name = fullName;
+            e.a.reset();
+            return checkCall(e);
+        }
+    }
+    const Expr* chain = e.a.get();
+    while (chain && chain->kind == Expr::Kind::Member) chain = chain->a.get();
+    if (!chain || chain->kind != Expr::Kind::Var) {
+        diags_.error(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+        return finishWithError();
+    }
+    const Type receiverType = checkExpr(*e.a, Type::Error);
+    if (receiverType == Type::Error) return finishWithError();
+    if (!receiverType.isAggregate()) {
+        diags_.error(e.loc, "E0403", "type '" + typeName(receiverType) + "' has no method '" + e.name + "'");
+        return finishWithError();
+    }
+    if (receiverType.structId < 0 ||
+        static_cast<std::size_t>(receiverType.structId) >= program_.structs.size()) {
+        return finishWithError();
+    }
+    const StructDef& def = *program_.structs[static_cast<std::size_t>(receiverType.structId)];
+    const auto methodIt = methods_.find(methodKey(def.id, e.name));
+    if (methodIt == methods_.end()) {
+        diags_.error(e.loc, "E0403", "struct '" + def.name + "' has no method '" + e.name + "'");
+        return finishWithError();
+    }
+    const int methodIndex = methodIt->second;
+    const Function& method = *program_.functions[static_cast<std::size_t>(methodIndex)];
+    if (!method.isPublic && currentFunction_ &&
+        currentFunction_->namespaceName != def.namespaceName) {
+        diags_.error(e.loc, "E0404", "method '" + e.name + "' of struct '" + def.name + "' is private");
+    }
+    const Expr* root = e.a.get();
+    while (root && root->kind == Expr::Kind::Member) root = root->a.get();
+    const LocalInfo* rootInfo =
+        (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
+    if (!root || !rootInfo) {
+        diags_.error(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+        return finishWithError();
+    }
+    if (method.mutatesReceiver && !rootInfo->isMutable) {
+        diags_.error(e.loc, "E0405", "cannot call mut method '" + e.name +
+                                         "' on immutable receiver '" + root->name + "'");
+    }
+    const Mode receiverMode = method.mutatesReceiver ? Mode::Ref : Mode::In;
+    e.a->mode = receiverMode;
+    const std::size_t explicitParams = method.params.empty() ? 0 : method.params.size() - 1;
+    if (e.args.size() != explicitParams) {
+        diags_.error(e.loc, "E0331", "method '" + e.name + "' expects " + std::to_string(explicitParams) +
+                                         " argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<int, Mode> borrows;
+    const int rootSlot = root->symbol >= 0 ? root->symbol : rootInfo->slot;
+    if (rootSlot >= 0) borrows.emplace(rootSlot, receiverMode);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        const std::size_t paramIndex = i + 1;
+        const bool hasParam = paramIndex < method.params.size();
+        checkExpr(arg, hasParam ? method.params[paramIndex].type : Type::Error);
+        if (hasParam && arg.mode != method.params[paramIndex].mode) {
+            diags_.error(arg.loc, "E0360", "argument mode does not match parameter of '" + e.name + "'");
+        }
+        if (arg.mode == Mode::Value) continue;
+        checkBorrow(arg);
+        if (arg.kind != Expr::Kind::Var || arg.symbol < 0) continue;
+        const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
+        if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
+            diags_.error(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
+        }
+    }
+    std::vector<std::unique_ptr<Expr>> forwarded;
+    forwarded.reserve(e.args.size() + 1);
+    forwarded.push_back(std::move(e.a));
+    for (auto& arg : e.args) forwarded.push_back(std::move(arg));
+    e.args = std::move(forwarded);
+    e.kind = Expr::Kind::Call;
+    e.symbol = methodIndex;
+    return method.returnType;
 }
 
 Type Sema::checkExpr(Expr& e, Type expected) {
@@ -637,8 +802,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             actual = checkConstruct(e);
             break;
         case Expr::Kind::Var: {
+            if (e.name == "this" && !(currentFunction_ && currentFunction_->isMethod)) {
+                diags_.error(e.loc, "E0401", "'this' is only valid inside a method");
+                break;
+            }
             const auto* local = findLocal(e.name);
             if (!local) {
+                if (rewriteImplicitField(e)) return checkExpr(e, expected);
                 diags_.error(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
             } else {
                 actual = local->type;
@@ -717,6 +887,16 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             break;
         }
         case Expr::Kind::Assign: {
+            if (e.a && e.a->kind == Expr::Kind::Var && e.a->name == "this" &&
+                !(currentFunction_ && currentFunction_->isMethod)) {
+                diags_.error(e.a->loc, "E0401", "'this' is only valid inside a method");
+                if (e.b) checkExpr(*e.b, Type::Error);
+                actual = Type::Error;
+                break;
+            }
+            if (e.a && e.a->kind == Expr::Kind::Var) {
+                rewriteImplicitField(*e.a);
+            }
             if (e.a && e.a->kind == Expr::Kind::Index) {
                 actual = checkIndex(e);
                 break;
@@ -735,8 +915,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     break;
                 }
                 if (!info->isMutable) {
-                    diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + root->name +
-                                                    "'; declare it 'mut'");
+                    if (root->kind == Expr::Kind::Var && root->name == "this" &&
+                        currentFunction_ && currentFunction_->isMethod) {
+                        diags_.error(e.loc, "E0407", "cannot assign to a field of the read-only receiver in method '" +
+                                                        currentFunction_->name + "'");
+                    } else {
+                        diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + root->name +
+                                                        "'; declare it 'mut'");
+                    }
                 }
                 if (e.op != TokenKind::Eq) {
                     diags_.error(e.loc, "E0323", "compound assignment is not supported on fields");
@@ -764,7 +950,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             e.a->indirect = info.mode != Mode::Value && info.type != Type::Buffer;
             if (info.type == Type::Buffer) diags_.error(e.loc, "E0374", "cannot reassign a buffer");
             if (!info.isMutable) {
-                diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name + "'; declare it 'mut'");
+                if (e.a->name == "this" && currentFunction_ && currentFunction_->isMethod) {
+                    diags_.error(e.loc, "E0407", "cannot assign to the receiver in read-only method '" +
+                                                    currentFunction_->name + "'");
+                } else {
+                    diags_.error(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name +
+                                                    "'; declare it 'mut'");
+                }
             }
             if (e.op != TokenKind::Eq && info.type != Type::Error &&
                 (!isNumeric(info.type) || (e.op == TokenKind::PercentEq && isFloat(info.type)))) {
@@ -777,6 +969,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
         }
         case Expr::Kind::Call:
             actual = checkCall(e);
+            break;
+        case Expr::Kind::MethodCall:
+            actual = checkMethodCall(e);
             break;
         case Expr::Kind::Ternary: {
             if (!e.a || !e.b || !e.c) {
@@ -929,7 +1124,7 @@ void Sema::checkFunction(Function& fn) {
             }
         }
     }
-    if (fn.isExport) {
+    if (fn.isExport && !fn.isMethod) {
         if (fn.isExternal()) {
             diags_.error(fn.loc, "E0390", "exported function '" + fn.name + "' cannot be declared extern");
         }
@@ -1014,6 +1209,7 @@ void Sema::checkFunction(Function& fn) {
 bool Sema::analyze() {
     structs_.clear();
     functions_.clear();
+    methods_.clear();
     mainIndex_ = -1;
 
     for (std::size_t i = 0; i < program_.structs.size(); ++i) {
@@ -1028,6 +1224,7 @@ bool Sema::analyze() {
     std::unordered_map<std::string, SourceLoc> exportNames;
     for (std::size_t i = 0; i < program_.functions.size(); ++i) {
         Function& fn = *program_.functions[i];
+        if (fn.isMethod) continue;
         const std::string key = fn.linkName();
         if (isBuiltin(key) || !functions_.emplace(key, static_cast<int>(i)).second) {
             diags_.error(fn.loc, "E0306", "duplicate function '" + key + "'");
@@ -1044,6 +1241,32 @@ bool Sema::analyze() {
         }
     }
 
+    for (std::size_t i = 0; i < program_.functions.size(); ++i) {
+        Function& fn = *program_.functions[i];
+        if (!fn.isMethod) continue;
+        const auto ownerIt = structs_.find(qualifyName(fn.namespaceName, fn.ownerName));
+        if (ownerIt == structs_.end()) {
+            diags_.error(fn.loc, "E0408", "method '" + fn.name + "' has no owner struct");
+            continue;
+        }
+        const int ownerId = ownerIt->second;
+        fn.ownerId = ownerId;
+        const StructDef& owner = *program_.structs[static_cast<std::size_t>(ownerId)];
+        bool collidesField = false;
+        for (const auto& field : owner.fields) {
+            if (field.name == fn.name) {
+                collidesField = true;
+                break;
+            }
+        }
+        if (collidesField) {
+            diags_.error(fn.loc, "E0402", "method '" + fn.name + "' collides with a field in struct '" + owner.name + "'");
+        }
+        if (!methods_.emplace(methodKey(ownerId, fn.name), static_cast<int>(i)).second) {
+            diags_.error(fn.loc, "E0402", "duplicate method '" + fn.name + "' in struct '" + owner.name + "'");
+        }
+    }
+
     for (const auto& up : program_.structs) {
         const StructDef& def = *up;
         const std::string key = qualifyName(def.namespaceName, def.name);
@@ -1055,10 +1278,21 @@ bool Sema::analyze() {
     resolveStructsAndLayout();
     resolveFunctionSignatures();
 
+    for (auto& up : program_.functions) {
+        Function& fn = *up;
+        if (!fn.isMethod || fn.ownerId < 0) continue;
+        const StructDef& owner = *program_.structs[static_cast<std::size_t>(fn.ownerId)];
+        if (fn.params.empty() || fn.params.front().name != "this" ||
+            fn.params.front().type != Type::structType(fn.ownerId, owner.name) ||
+            fn.params.front().mode != (fn.mutatesReceiver ? Mode::Ref : Mode::In)) {
+            diags_.error(fn.loc, "E0408", "method '" + fn.name + "' has an invalid receiver");
+        }
+    }
+
     if (shared_) {
         bool anyExport = false;
         for (const auto& fn : program_.functions) {
-            if (fn->isExport) {
+            if (fn->isExport && !fn->isMethod) {
                 anyExport = true;
                 break;
             }

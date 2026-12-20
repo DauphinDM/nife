@@ -186,7 +186,8 @@ void Parser::skipUnsupportedItem() {
     }
 }
 
-std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic) {
+std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
+                                               std::vector<std::unique_ptr<Function>>& functions) {
     auto def = std::make_unique<StructDef>();
     def->isPublic = isPublic;
     def->loc = expect(TokenKind::Struct, "'struct'").loc;
@@ -195,67 +196,125 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic) {
     expect(TokenKind::LBrace, "'{' after struct name");
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
-        bool fieldPublic = false;
-        if (match(TokenKind::Public)) fieldPublic = true;
-        else match(TokenKind::Private);
-        StructField field;
-        field.isPublic = fieldPublic;
-        field.loc = peek().loc;
-        field.type = parseType();
-        const Token fn = expect(TokenKind::Identifier, "field name");
-        field.name = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
-        if (at(TokenKind::LParen)) {
-            errorAt(fn, "E0210", "struct methods are not supported in this compiler slice");
-            int parens = 0;
-            while (!atEnd()) {
-                if (at(TokenKind::LParen)) {
-                    ++parens;
-                    advance();
-                    continue;
+        if (match(TokenKind::Semicolon)) continue;
+        bool memberPublic = false;
+        bool isMut = false;
+        Token mutTok;
+        for (;;) {
+            if (match(TokenKind::Public)) {
+                memberPublic = true;
+                continue;
+            }
+            if (match(TokenKind::Private)) {
+                memberPublic = false;
+                continue;
+            }
+            if (at(TokenKind::Mut)) {
+                const Token tok = advance();
+                if (isMut) {
+                    errorAt(tok, "E0408", "duplicate 'mut' modifier on struct member");
                 }
-                if (at(TokenKind::RParen)) {
-                    if (parens > 0) --parens;
-                    advance();
-                    if (parens == 0 && at(TokenKind::Arrow)) {
-                        while (!atEnd() && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace)) advance();
-                        match(TokenKind::Semicolon);
-                        break;
-                    }
-                    continue;
-                }
-                if (parens == 0 && at(TokenKind::LBrace)) {
-                    int braces = 0;
+                isMut = true;
+                mutTok = tok;
+                continue;
+            }
+            if (at(TokenKind::Export) || at(TokenKind::Extern) ||
+                at(TokenKind::Static) || at(TokenKind::Unsafe)) {
+                const Token tok = advance();
+                errorAt(tok, "E0408", "'" + tok.text + "' is not a valid struct member modifier");
+                if (tok.kind == TokenKind::Extern && at(TokenKind::LParen)) {
+                    int depth = 0;
                     while (!atEnd()) {
-                        if (at(TokenKind::LBrace)) {
-                            ++braces;
+                        if (at(TokenKind::LParen)) {
+                            ++depth;
                             advance();
-                        } else if (at(TokenKind::RBrace)) {
-                            --braces;
+                        } else if (at(TokenKind::RParen)) {
                             advance();
-                            if (braces == 0) break;
+                            if (--depth == 0) break;
                         } else {
                             advance();
                         }
                     }
-                    match(TokenKind::Semicolon);
-                    break;
                 }
-                if (parens == 0 && at(TokenKind::Semicolon)) {
-                    advance();
-                    break;
-                }
-                advance();
+                continue;
             }
+            break;
+        }
+        const SourceLoc memberLoc = peek().loc;
+        Type memberType = parseType();
+        const Token fn = expect(TokenKind::Identifier, "field or method name");
+        const std::string memberName = fn.kind == TokenKind::Identifier ? fn.text : "<error>";
+        if (at(TokenKind::LParen)) {
+            auto method = std::make_unique<Function>();
+            method->isMethod = true;
+            method->isPublic = memberPublic;
+            method->mutatesReceiver = isMut;
+            method->ownerName = def->name;
+            method->loc = memberLoc;
+            method->name = memberName;
+            method->returnType = std::move(memberType);
+            Param receiver;
+            receiver.type = Type::structType(-1, def->name);
+            receiver.mode = isMut ? Mode::Ref : Mode::In;
+            receiver.name = "this";
+            receiver.loc = fn.loc;
+            method->params.push_back(std::move(receiver));
+            parseParameterList(*method);
+            parseFunctionBody(*method);
+            match(TokenKind::Semicolon);
+            functions.push_back(std::move(method));
             if (pos_ == before) advance();
             continue;
         }
+        if (isMut) {
+            errorAt(mutTok, "E0408", "'mut' is only valid on methods");
+        }
         expect(TokenKind::Semicolon, "';' after field declaration");
+        StructField field;
+        field.isPublic = memberPublic;
+        field.loc = memberLoc;
+        field.type = std::move(memberType);
+        field.name = memberName;
         def->fields.push_back(std::move(field));
         if (pos_ == before) advance();
     }
     expect(TokenKind::RBrace, "'}' after struct body");
     match(TokenKind::Semicolon);
     return def;
+}
+
+void Parser::parseParameterList(Function& fn) {
+    expect(TokenKind::LParen, "'(' after function name");
+    if (!at(TokenKind::RParen) && !atEnd()) {
+        for (;;) {
+            Param p;
+            p.loc = peek().loc;
+            p.mode = parseMode();
+            p.type = parseType();
+            const Token pn = expect(TokenKind::Identifier, "parameter name");
+            p.name = pn.kind == TokenKind::Identifier ? pn.text : "<error>";
+            fn.params.push_back(std::move(p));
+            if (match(TokenKind::Comma)) {
+                if (at(TokenKind::RParen)) break;
+                continue;
+            }
+            break;
+        }
+    }
+    expect(TokenKind::RParen, "')' after parameter list");
+}
+
+void Parser::parseFunctionBody(Function& fn) {
+    if (match(TokenKind::Arrow)) {
+        auto ret = makeStmt(Stmt::Kind::Return, peek().loc);
+        ret->expr = parseExpr();
+        expect(TokenKind::Semicolon, "';' after expression-bodied function");
+        auto block = makeStmt(Stmt::Kind::Block, fn.loc);
+        block->stmts.push_back(std::move(ret));
+        fn.body = std::move(block);
+    } else {
+        fn.body = parseBlock();
+    }
 }
 
 std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
@@ -274,36 +333,12 @@ std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     fn->returnType = parseType();
     const Token nameTok = expect(TokenKind::Identifier, "function name");
     fn->name = nameTok.kind == TokenKind::Identifier ? nameTok.text : "<error>";
-    expect(TokenKind::LParen, "'(' after function name");
-    if (!at(TokenKind::RParen) && !atEnd()) {
-        for (;;) {
-            Param p;
-            p.loc = peek().loc;
-            p.mode = parseMode();
-            p.type = parseType();
-            const Token pn = expect(TokenKind::Identifier, "parameter name");
-            p.name = pn.kind == TokenKind::Identifier ? pn.text : "<error>";
-            fn->params.push_back(std::move(p));
-            if (match(TokenKind::Comma)) {
-                if (at(TokenKind::RParen)) break;
-                continue;
-            }
-            break;
-        }
-    }
-    expect(TokenKind::RParen, "')' after parameter list");
+    parseParameterList(*fn);
 
     if (external) {
         expect(TokenKind::Semicolon, "';' after external declaration");
-    } else if (match(TokenKind::Arrow)) {
-        auto ret = makeStmt(Stmt::Kind::Return, peek().loc);
-        ret->expr = parseExpr();
-        expect(TokenKind::Semicolon, "';' after expression-bodied function");
-        auto block = makeStmt(Stmt::Kind::Block, fn->loc);
-        block->stmts.push_back(std::move(ret));
-        fn->body = std::move(block);
     } else {
-        fn->body = parseBlock();
+        parseFunctionBody(*fn);
     }
     return fn;
 }
@@ -483,18 +518,28 @@ std::unique_ptr<Expr> Parser::parseUnary() {
     }
     auto operand = parsePrimary();
     while (at(TokenKind::LBracket) || at(TokenKind::As) || at(TokenKind::Dot)) {
-        const Token& op = advance();
+        const Token op = advance();
         if (op.kind == TokenKind::Dot) {
-            auto member = makeExpr(Expr::Kind::Member, op.loc);
             if (!at(TokenKind::Identifier)) {
                 errorHere("E0202", "expected field name after '.'");
-            } else {
-                const Token nameTok = advance();
-                member->loc = nameTok.loc;
-                member->name = nameTok.text;
+                auto member = makeExpr(Expr::Kind::Member, op.loc);
+                member->a = std::move(operand);
+                operand = std::move(member);
+                continue;
             }
-            member->a = std::move(operand);
-            operand = std::move(member);
+            const Token nameTok = advance();
+            if (at(TokenKind::LParen)) {
+                auto call = makeExpr(Expr::Kind::MethodCall, nameTok.loc);
+                call->name = nameTok.text;
+                call->a = std::move(operand);
+                parseArguments(*call);
+                operand = std::move(call);
+            } else {
+                auto member = makeExpr(Expr::Kind::Member, nameTok.loc);
+                member->name = nameTok.text;
+                member->a = std::move(operand);
+                operand = std::move(member);
+            }
         } else if (op.kind == TokenKind::LBracket) {
             auto index = makeExpr(Expr::Kind::Index, op.loc);
             index->a = std::move(operand);
@@ -511,16 +556,14 @@ std::unique_ptr<Expr> Parser::parseUnary() {
     return operand;
 }
 
-std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
+void Parser::parseArguments(Expr& e) {
     expect(TokenKind::LParen, "'('");
-    auto e = makeExpr(Expr::Kind::Call, loc);
-    e->name = std::move(name);
     if (!at(TokenKind::RParen) && !atEnd()) {
         for (;;) {
             const Mode mode = parseMode();
             auto arg = parseExpr();
             arg->mode = mode;
-            e->args.push_back(std::move(arg));
+            e.args.push_back(std::move(arg));
             if (match(TokenKind::Comma)) {
                 if (at(TokenKind::RParen)) break;
                 continue;
@@ -529,6 +572,12 @@ std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
         }
     }
     expect(TokenKind::RParen, "')' after arguments");
+}
+
+std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
+    auto e = makeExpr(Expr::Kind::Call, loc);
+    e->name = std::move(name);
+    parseArguments(*e);
     return e;
 }
 
@@ -554,19 +603,17 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
     }
     if (at(TokenKind::This)) {
         const Token tok = advance();
-        errorAt(tok, "E0210", "'this' is not supported in this compiler slice");
-        return makeExpr(Expr::Kind::IntLit, tok.loc);
+        auto e = makeExpr(Expr::Kind::Var, tok.loc);
+        e->name = "this";
+        return e;
     }
     if (at(TokenKind::Identifier)) {
-        const SourceLoc loc = peek().loc;
-        std::size_t j = 1;
-        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
-        if (peek(j).kind == TokenKind::LParen) {
-            auto name = parseQualifiedName();
-            return parseCall(std::move(name), loc);
+        const Token tok = advance();
+        if (at(TokenKind::LParen)) {
+            return parseCall(tok.text, tok.loc);
         }
-        auto e = makeExpr(Expr::Kind::Var, loc);
-        e->name = advance().text;
+        auto e = makeExpr(Expr::Kind::Var, tok.loc);
+        e->name = tok.text;
         return e;
     }
     if (at(TokenKind::StringLiteral)) {
@@ -625,7 +672,7 @@ Program Parser::parse() {
             continue;
         }
         if (at(TokenKind::Struct)) {
-            program.structs.push_back(parseStruct(isPublic));
+            program.structs.push_back(parseStruct(isPublic, program.functions));
             if (pos_ == before) advance();
             continue;
         }
