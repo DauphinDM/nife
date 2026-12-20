@@ -10,7 +10,7 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
 
-This checkout builds **0.7.0** for local development. It includes 42 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
+This checkout builds **0.8.0** for local development. It includes 42 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
 
 ## Examples
 
@@ -59,7 +59,7 @@ Generated machine code uses compact x86-64 encodings (iterative rel32-to-rel8 br
 
 Pass 71 adds canonical pure i32 `while` loop SSE2 vectorization (8 lanes in 2 XMM registers with horizontal reduction, guarded strict/`<=` bounds, signed shifts, power-of-two signed div/mod and fused `(i/C)+(i%C)`, constant multiply shift/add decomposition, conditional mask updates with implied-conjunct handling and exact i32 wrapping) plus byte-buffer `paddb` fill and `psadbw`/`paddq` sum vectorization with runtime guards and scalar tails that preserve failure order and status `101`. Paired against the M2a baseline (11 runs, warmup 2): `loop` 10.267 -> 3.441 ms (-66.5%), `cond` 10.388 -> 2.526 ms (-75.7%), `divpow` 15.977 -> 5.326 ms (-66.7%), and `buffer` 6.453 -> 1.425 ms (-77.9%), all targets met; full 55-fixture suite runtime 438.006 -> 399.451 ms (-8.8%) with all outputs and artifact hashes matching.
 
-Pass 72 places eligible direct non-loop parameters and locals used at least twice in otherwise unused callee-saved registers (RBX, R12–R15) after loop allocation, with direct argument-register-to-register parameter setup and register-to-register LEA immediates, and trims `Sort` radix histogram/scatter temporaries. The sort fixture drops 9.438 -> 7.904 ms (-16.3%, 15-run paired), binaries shrink by 840 B across the suite, and there are no regressions over 5%.
+Pass 72 also lowers 64-bit magic division with unsigned-multiply sign-mask correction and unsigned power-of-two factoring, treats read-only builtins as non-mutating for index spill avoidance, and emits pure right-hand expressions into scratch temporaries: `magicdiv64` drops 16.614 -> 8.253 ms (-50.3%), `i64fmt` -25.2%, full-suite runtime sum -3.4%, and binaries shrink by ~1.5 KB with all outputs matched.
 
 A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
 
@@ -73,7 +73,9 @@ Head-to-head Nife vs `rustc -O` measurements (compile time, runtime, binary size
 python3 tests/rust_parity.py --nifec build/nifec --runs 11 --warmup 2
 ```
 
-Current honest baseline on the development host (pass 72 WP1 rerun): Nife compiles ~72× faster, emits ~203× smaller binaries (default Rust) and ~154× smaller stripped binaries, and wins 6 of 15 runtime cases with 3 ties while Rust wins 6 (Rust/Nife runtime geomean 0.94×). Rust still wins `fib` (14.539 vs 7.917 ms, where Rust partially loopifies the second recursion), `magicdiv64`, and `bytescopy`. Closing the remaining runtime gap and adding language capabilities are active roadmap targets in [`plans/rust-parity.md`](plans/rust-parity.md) and [`plans/language-completeness.md`](plans/language-completeness.md).
+Pass 72 places eligible direct non-loop parameters and locals used at least twice in otherwise unused callee-saved registers (RBX, R12–R15) after loop allocation, with direct argument-register-to-register parameter setup and register-to-register LEA immediates, and trims `Sort` radix histogram/scatter temporaries. The sort fixture drops 9.438 -> 7.904 ms (-16.3%, 15-run paired), binaries shrink by 840 B across the suite, and there are no regressions over 5%.
+
+Current honest baseline on the development host (pass 72 WP3 rerun): Nife compiles ~73× faster, emits ~204× smaller binaries (default Rust) and ~155× smaller stripped binaries, and wins 5 of 15 runtime cases with 5 ties while Rust wins 5 (Rust/Nife runtime geomean 0.98×). Rust still wins `fib` (14.539 vs 7.917 ms, where Rust partially loopifies the second recursion) and `bytescopy`, with `magicdiv64` now close (8.300 vs 7.733 ms). Closing the remaining runtime gap and adding language capabilities are active roadmap targets in [`plans/rust-parity.md`](plans/rust-parity.md) and [`plans/language-completeness.md`](plans/language-completeness.md).
 
 Example medians on the development x86-64 Linux machine (Release build, `0328cf6` baseline -> current):
 
@@ -136,17 +138,17 @@ Compile times for small programs stay around 1-2 ms. `nifec` statically links it
 
 ## Install and packages
 
-This checkout and the [packaging scripts](packaging/README.md) target **0.7.0**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.7.0** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
+This checkout and the [packaging scripts](packaging/README.md) target **0.8.0**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.8.0** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
 
 | Format | Build / artifact |
 | --- | --- |
-| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.7.0-1-x86_64.pkg.tar.zst` |
-| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.7.0-1_amd64.deb` |
-| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.7.0-1.x86_64.rpm` |
-| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.7.0-x86_64.AppImage` |
+| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.8.0-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.8.0-1_amd64.deb` |
+| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.8.0-1.x86_64.rpm` |
+| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.8.0-x86_64.AppImage` |
 | Nix | root `flake.nix` + `nix/package.nix`; `nix build .#nife` |
-| Portable Linux | `dist/linux/nife-0.7.0-linux-x64.tar.gz` |
-| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
+| Portable Linux | `dist/linux/nife-0.8.0-linux-x64.tar.gz` |
+| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
 
 ```sh
 python3 packaging/build_linux.py --format all --update-aur-checksum
@@ -169,8 +171,8 @@ On Windows, choose libraries in the installer or use Command Prompt with a fresh
 
 ```bat
 dist\windows\NifeInstaller.exe --list
-dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.7.0 compiler,lib-ppm
-"%LOCALAPPDATA%\NifeDev\0.7.0\bin\nifec.exe" --list-libs
+dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.8.0 compiler,lib-ppm
+"%LOCALAPPDATA%\NifeDev\0.8.0\bin\nifec.exe" --list-libs
 ```
 
 ### Package repositories and indexes
@@ -284,7 +286,7 @@ usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir 
 ./build/nifec --lib-dir ./lib --target windows-x64 -o codec.exe examples/codec.nife
 ```
 
-Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`) or numeric-only structs by value (transitively containing only `i32`, `u32`, `i64`, `u64`, `f32`, and `f64` fields or nested numeric-only structs); C-like enums and enum-containing structs are rejected at the C ABI boundary, and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.7.0` in this checkout).
+Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`) or numeric-only structs by value (transitively containing only `i32`, `u32`, `i64`, `u64`, `f32`, and `f64` fields or nested numeric-only structs); C-like enums and enum-containing structs are rejected at the C ABI boundary, and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.8.0` in this checkout).
 
 Exit status is `0` on success, `1` for a compile, emission, or file write error, and `2` for an invalid command line. Compiler diagnostics look like `path:line:column: error[Ecode]: message`. The driver will not overwrite an input file, including through a symlink or hard link.
 

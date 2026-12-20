@@ -1,5 +1,5 @@
 Name:           nife
-Version:        0.7.0
+Version:        0.8.0
 Release:        1
 Summary:        Compiler for the Nife programming language
 License:        LicenseRef-Nife
@@ -31,6 +31,9 @@ DESTDIR=%{buildroot} cmake --install build
 %{_datadir}/doc/nife
 
 %changelog
+* Sun Dec 20 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.8.0-1
+- Add C-like enums with match, struct methods/this, numeric-only C ABI struct interop, SSE2 loop/buffer vectorization, non-loop register placement, and Sort radix cleanup.
+
 * Sun Dec 20 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.7.0-1
 - Add value structs M1, iterative branch relaxation with static-linked nifec, and review fixes.
 

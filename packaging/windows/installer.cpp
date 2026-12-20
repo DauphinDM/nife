@@ -1175,7 +1175,7 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.7.0)\n"
+    L"  <version>     Release id from --list (for example 0.8.0)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
     L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
     L"                Required libraries are included automatically.\n"
@@ -1509,9 +1509,12 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     L.brandIcon = {P(24), P(26), P(58), P(60)};
     L.brandText = {P(68), P(22), P(236), P(64)};
     L.releasesLabel = {P(24), P(110), P(228), P(128)};
+    const bool compactSidebar = !picking && sidebar_count > 6;
+    const int sidebarPitch = picking ? 50 : (compactSidebar ? 68 : 78);
+    const int sidebarHeight = picking ? 44 : (compactSidebar ? 58 : 68);
     for (size_t i = 0; i < sidebar_count; ++i) {
-        const int top = P(144) + static_cast<int>(i) * P(picking ? 50 : 78);
-        L.sidebarRows.push_back({P(16), top, P(236), top + P(picking ? 44 : 68)});
+        const int top = P(144) + static_cast<int>(i) * P(sidebarPitch);
+        L.sidebarRows.push_back({P(16), top, P(236), top + P(sidebarHeight)});
     }
     L.contentX = P(252) + P(32);
     L.contentRight = w - P(32);

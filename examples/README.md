@@ -1,6 +1,6 @@
 # Examples
 
-These ten programs use the local Nife 0.7.0 toolchain. Each builds from a single example path: `using` directives load the required [libraries](../lib/README.md).
+These ten programs use the local Nife 0.8.0 toolchain. Each builds from a single example path: `using` directives load the required [libraries](../lib/README.md).
 
 From the repository root, build everything with:
 

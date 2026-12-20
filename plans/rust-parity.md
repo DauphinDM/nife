@@ -6,7 +6,7 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
 
 ## Current baseline
 
-- Nife 0.7.0 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, value structs M1 plus M2a internal by-value, M2b numeric-only C ABI struct interop, M3.1 struct methods/`this`, and M3.2 C-like enums with statement `match` (`6e34b39`, `dd4e621`, `e5f002d`, `a7dbfc7`), fast startup/compile times, and strong microbenchmark results, but lacks payload enums/binding patterns (M3.3 deferred), match expressions/guards, generics, interfaces/traits, classes, closures, networking, GUI, and package tooling.
+- Nife 0.8.0 has 42 libraries, ELF64/PE32+ native output, no-GC owned buffers, value structs M1 plus M2a internal by-value, M2b numeric-only C ABI struct interop, M3.1 struct methods/`this`, and M3.2 C-like enums with statement `match` (`6e34b39`, `dd4e621`, `e5f002d`, `a7dbfc7`), fast startup/compile times, and strong microbenchmark results, but lacks payload enums/binding patterns (M3.3 deferred), match expressions/guards, generics, interfaces/traits, classes, closures, networking, GUI, and package tooling.
 - Host has `rustc 1.99.1` / `cargo 1.99.1`; Nife benchmark suite lives in `tests/bench.py` with deterministic fixtures and artifact hashes.
 - Language roadmap is in [`language-completeness.md`](language-completeness.md); low-memory OS-WebView framework plan is in [`webframe.md`](webframe.md).
 - Head-to-head harness added in commit `93cebaa`: `tests/rust_parity.py` + 15 Rust std-only equivalents in `tests/bench/rust/`. Baseline against Nife pass66+67 (`/tmp/opencode/nife-rust-parity.json`, 11 runs after 2 warmups):
@@ -18,16 +18,16 @@ Make Nife measurably better than Rust on the axes that matter for native apps: r
   - Re-run after pass69 branch relaxation/static linking (`--runs 11`): Nife compile 0.84–2.42 ms vs Rust 75–205 ms (geomean 88.0× faster), binaries default 215.8× / stripped 163.9× smaller; runtime Nife wins 3/15 (`add`, `base64`, `hex`; `jsonlit`/`stats`/`tone` near parity), Rust geomean ~1.9× faster.
   - Re-run after pass70 Rust-gap phase 1 (`tests/rust_parity.py`, 7 runs, warmup 2): geomean Rust/Nife compile=74.82×, run=0.63×, binary=218.51×, stripped=166.01×. Nife wins 4/15 (`add`, `base64`, `hex`, `strlen`); Rust faster in 9, tie 2. Nife medians (ms): loop 10.079, cond 10.468, divpow 15.818, magicdiv64 16.369, strlen 5.401, buffer 6.145, bytescopy 3.440, jsonlit 8.634, base64 11.829, hex 10.561, sort 9.613, stats 20.059. Next: phase 2 SSE2 loop/buffer vectorization, then phase 3 structural work (`plans/rust-gap.md`).
   - Re-run after pass71 SSE2 loop/buffer vectorization (`tests/rust_parity.py`, 7 runs, warmup 2): Nife wins 6/15, Rust 7, tie 2; geomean Rust/Nife compile 73.48×, run 0.93×, binary 202.17×, stripped 153.59×. Nife wins `add`, `strlen`, `buffer`, `jsonlit`, Base64, and Hex; `buffer` is now a clear Nife win (1.385 vs 2.131 ms), while `loop` (3.377 vs 3.267 ms), `cond` (2.547 vs 2.038 ms), and `divpow` (5.243 vs 4.918 ms) remain close. Rust's larger remaining wins include `fib`, `magicdiv64`, `bytescopy`, `sort`, and `example-tone`; phase 2 is complete and phase 3 structural work is next.
-  - Re-run after pass72 WP1 non-loop register placement (`d9659fb`, `3ac527d`; `tests/rust_parity.py`): Nife wins 6/15, Rust 6, tie 3; geomean Rust/Nife compile 72.16×, run 0.94×, binary 202.70×, stripped 154.00×. `fib` remains 14.539 vs Rust 7.917 ms (Rust partially loopifies the second recursion); `magicdiv64` and `bytescopy` remain notable Rust wins. Pass 72 also landed Sort radix cleanup (`99e3bba`), while WP2 callee-saved temp spill was rejected after `fib` regressed; WP3 magicdiv/expression-temp/`mayMutateState` is in progress in a separate worktree and is not landed.
+  - Re-run after pass72 WP3 magicdiv/expression-temp (`5a17e9e`; `tests/rust_parity.py`): Nife wins 5/15, Rust 5, tie 5; geomean Rust/Nife compile 73.36×, run 0.98×, binary 203.81×, stripped 154.84×. `magicdiv64` is now close (8.300 vs 7.733 ms, down from ~2.15× gap); `fib` remains 14.539 vs 7.917 ms and `bytescopy` remains a Rust win. Pass 72 combined Sort radix cleanup (`99e3bba`), non-loop register placement (`d9659fb`, `3ac527d`), and WP3 magicdiv/expression-temp/`mayMutateState` (`5a17e9e`); WP2 callee-saved temp spill was rejected after `fib` regressed.
 
-| Pass 71 key case (historical) | Nife ms | Rust ms | Result |
+| Pass 72 WP3 key case (historical) | Nife ms | Rust ms | Result |
 | --- | ---: | ---: | --- |
-| `loop` | 3.377 | 3.267 | tie (Rust 3.4% faster, within 5%) |
-| `cond` | 2.547 | 2.038 | Rust faster |
-| `divpow` | 5.243 | 4.918 | Rust faster |
-| `buffer` | 1.385 | 2.131 | Nife faster |
+| `magicdiv64` | 8.300 | 7.733 | close Rust win |
+| `loop` | ~3.4 | ~3.2 | tie/slight Rust |
+| `buffer` | ~1.4 | ~2.1 | Nife win |
+| `fib` | 14.539 | 7.917 | Rust win |
 
-Pass 72 parity summary: Nife 6 wins, Rust 6, tie 3; geomean Rust/Nife compile 72.16×, run 0.94×, binary 202.70×, stripped 154.00×; `fib` 14.539 vs 7.917 ms, with `magicdiv64` and `bytescopy` still Rust wins.
+Pass 72 parity summary: Nife 5 wins, Rust 5, tie 5; geomean Rust/Nife compile 73.36×, run 0.98×, binary 203.81×, stripped 154.84×; `fib` 14.539 vs 7.917 ms, `magicdiv64` 8.300 vs 7.733 ms, with `bytescopy` still a Rust win.
 
 ## Execution plan
 
@@ -40,7 +40,7 @@ Pass 72 parity summary: Nife 6 wins, Rust 6, tie 3; geomean Rust/Nife compile 72
 ### 2. Performance closure
 
 - Use hotspot scouts each pass; keep only >=5% targeted or major clarity wins; shrink binaries where possible.
-- Close remaining measured loss fixtures against `rustc -O`; run head-to-head after each accepted batch. Pass 70 closed Rust-gap phase 1; pass 71 closed phase 2 SSE2 loop/buffer vectorization; pass 72 kept non-loop register placement (`d9659fb`, `3ac527d`) plus Sort radix cleanup (`99e3bba`) and rejected callee-saved temp spill across calls after a `fib` latency regression; next is WP3 magicdiv/expression-temp/`mayMutateState` work (`plans/rust-gap.md`, in progress).
+- Close remaining measured loss fixtures against `rustc -O`; run head-to-head after each accepted batch. Pass 70 closed Rust-gap phase 1; pass 71 closed phase 2 SSE2 loop/buffer vectorization; pass 72 kept non-loop register placement (`d9659fb`, `3ac527d`), Sort radix cleanup (`99e3bba`), and WP3 64-bit magic division/expression-temp/`mayMutateState` (`5a17e9e`), and rejected callee-saved temp spill across calls after a `fib` latency regression. Optional follow-ups: `bytescopy`, structural `fib`; closed-form reduction deferred.
 - Keep testing bounds-safety, zero-init, ABI and exact output contracts.
 
 ### 3. Language capability milestones (from language-completeness)
