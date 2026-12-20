@@ -187,7 +187,9 @@ Each wave has one writer per file. Packages in the same wave own disjoint files 
 
 M2b landed as the base for M3 at `2d5bd78` (`5ad2b22` sema allowlist, `e72398b` C interop harness/tests, `2d5bd78` review fixes). Wave 0 is complete: M3 owns must preserve `checkNumericStruct*`, the M2b export/native diagnostics, `src/codegen/abi.h`, and M2b tests.
 
-### Wave 1 — M3.1 methods and `this`
+### Wave 1 — M3.1 methods and `this` (complete)
+
+Status: landed in `8d6d16f` (frontend), `8fc0158` (tests), `263fe05` (codegen fixes), and `f48edff` (test hardening); see [Results (M3.1)](#results-m31). `method_unit` passes, `run_tests.py` 340 passed on Linux and Windows/Wine, applications pass, and full integrated CTest 14/14 passed (849.76 s).
 
 **WP-M1: Frontend methods/`this`** — specialist: `orchestra-implementer` (frontend).
 
@@ -288,6 +290,18 @@ M2b is landed, so also rerun its interop/shared suites, including `python3 tests
 5. `E0210` remains for `impl` and `interface`; `struct_method.nife`, `struct_this.nife`, and `enum_unsupported.nife` are replaced/repurposed so no obsolete rejection test claims a now-supported C-like feature is unsupported.
 6. All new positive cases and apps run on Linux and Windows/Wine; every compile-fail case returns its expected diagnostic on both targets; method/enum unit tests and existing struct layout/ABI tests pass; full `run_tests.py`, applications, and integrated CTest pass; documentation matches verified behavior.
 7. No third-party compiler/runtime dependency is added; no new ELF/PE formats or relocations are introduced; payload enums/bindings, match expressions, static/overloaded methods, traits/impl, and enum C interop remain explicitly documented as future work.
+
+## Results (M3.1)
+
+M3.1 methods and `this` landed while M3.2 remains pending:
+
+- `8d6d16f`: frontend parses instance methods inside structs next to fields (optional `public`/`private`, optional `mut`, block or `=>` body), adds method metadata plus a hidden first `this` parameter (`Mode::In` read-only, `Mode::Ref` mutable), resolves postfix `MethodCall` nodes on lvalue receivers rooted in a local/parameter/`this` (including nested fields), binds `this`, normalizes implicit fields to `this.<field>` with locals/parameters shadowing, checks visibility/mutability/borrows, emits `E0401`–`E0408` plus existing arity/mode/borrow diagnostics, and uses internal link names `Namespace.Owner$Method`. Methods are excluded from the free-function table, entry `Main`, exports, and shared symbols; recursion, mutual calls, by-value struct args/returns, `str` fields, ownership, and buffers work; explicit `ref p.X`/`in p.X` remains `E0361`.
+- `8fc0158`: tests add CTest `method_unit` (`tests/unit/method_tests.cpp`; 14 CTests total), positive `structs_methods.nife`/`structs_methods_abi.nife` (8/12/16/24-byte returns, hidden receiver plus struct/float args, Windows by-reference/sret), app `structs_methods_app.nife` with bounds modes, generated multi-file/privacy and shared export-to-method client coverage in `applications.py`, repurposed `struct_method.nife` (`E0402`) and `struct_this.nife` (`E0401`), and 18 `method_*` compile-fail cases.
+- `263fe05`: codegen excludes methods from the `Main` entry point/export/inliner, throws on an unlowered `MethodCall`, silences switch warnings, and adds a regression for a method named `Main`.
+- `f48edff`: test hardening uses a unique failure code off 42 and asserts against the actual ELF `.dynsym` and PE export table that only `MethodApi` is exported.
+- Review fixes landed: the failure-code 42 collision and the export-table assertion described above.
+- Verification: `method_unit` passes; `run_tests.py` 340 passed Linux + Windows/Wine (`--filter method` 56, `--filter struct` 146); `applications.py` passes Linux + Wine. Full integrated CTest 14/14 passed (849.76 s).
+- Remaining: M3.2 C-like enums and `match` are next per Wave 2; payload enums/bindings remain deferred to M3.3; struct equality/ternary/casts and rvalue member access remain unsupported; generics/interfaces/classes remain roadmap items.
 
 ## Assumptions and risks
 
