@@ -446,15 +446,18 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
     while (!atEnd() && !at(TokenKind::RBrace)) {
         const std::size_t before = pos_;
         bool memberPublic = false;
+        bool hasVisibility = false;
+        Token visibilityTok;
         bool isMut = false;
         Token mutTok;
         for (;;) {
-            if (match(TokenKind::Public)) {
-                memberPublic = true;
-                continue;
-            }
-            if (match(TokenKind::Private)) {
-                memberPublic = false;
+            if (at(TokenKind::Public) || at(TokenKind::Private)) {
+                const Token tok = advance();
+                if (!hasVisibility) {
+                    visibilityTok = tok;
+                    hasVisibility = true;
+                }
+                memberPublic = tok.kind == TokenKind::Public;
                 continue;
             }
             if (at(TokenKind::Mut)) {
@@ -488,7 +491,12 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             }
             break;
         }
-        if (looksLikeEnumMethod(tokens_, pos_)) {
+        const bool memberIsMethod = looksLikeEnumMethod(tokens_, pos_);
+        if (hasVisibility && !memberIsMethod) {
+            errorAt(visibilityTok, "E0408",
+                    "'" + visibilityTok.text + "' is only valid on enum methods");
+        }
+        if (memberIsMethod) {
             const SourceLoc memberLoc = peek().loc;
             Type memberType = parseType();
             const Token fn = expect(TokenKind::Identifier, "method name");

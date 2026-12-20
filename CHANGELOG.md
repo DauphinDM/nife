@@ -164,8 +164,8 @@ extracted by `packaging/release_notes.py`.
   `generics_enum_methods_abi.nife`); `tests/apps/enum_methods_app.nife`
   with `bounds-method`/`bounds-loop-method`/`bounds-write-method` status-101
   exact-stderr operations; and multi-file namespace/private (`E0404`) and
-  shared-wrapper export checks in `tests/applications.py`. Added 32
-  compile-fail fixtures (25 `enum_method_*` and 7
+  shared-wrapper export checks in `tests/applications.py`. Added 33
+  compile-fail fixtures (26 `enum_method_*` and 7
   `generic_enum_method_*`) covering `E0402`, `E0403`, `E0405`, `E0406`,
   `E0407`, `E0408`, `E0412`, `E0414`, `E0502`, `E0508`, `E0506`, `E0310`,
   `E0311`, `E0331`, `E0360`, `E0361`, and `E0363`, repurposed
@@ -174,8 +174,8 @@ extracted by `packaging/release_notes.py`.
   by multi-file unit/app tests because single-file compile-fail cases cannot
   declare two namespaces. Verified on Linux and Windows/Wine (native Windows
   execution remains unverified): focused eight C++ unit targets pass;
-  `run_tests.py --filter enum_method --require-windows` 95 passed/0 failures
-  (91 passed/0 with `--no-windows`); filtered `generic` 202, `payload` 103,
+  `run_tests.py --filter enum_method --require-windows` 97 passed/0 failures
+  (93 passed/0 with `--no-windows`); filtered `generic` 202, `payload` 103,
   `match_guard` 53, `memory_view` 123, `enum` 299 (`--require-windows`), and
   `method` 155 (`--require-windows`); `applications.py --require-windows`
   Linux+Windows pass; `struct_abi.py --require-windows` PASS

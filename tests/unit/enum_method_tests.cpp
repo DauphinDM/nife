@@ -1193,6 +1193,30 @@ void testDiagnostics() {
     expectCode("enum mut variant E0408",
                "namespace Bad; public enum Color { mut Red, Green } "
                "public i32 Main() => 0;", "E0408");
+    expectCode("enum public visibility on variant E0408",
+               "namespace Bad; public enum Color { public Red, Green } "
+               "public i32 Main() => 0;", "E0408");
+    expectCode("enum private visibility on variant E0408",
+               "namespace Bad; public enum Color { private Red, Green } "
+               "public i32 Main() => 0;", "E0408");
+    expectCode("payload enum public visibility on variant E0408",
+               "namespace Bad; public enum Result { Ok(i32), public Err(str) } "
+               "public i32 Main() => 0;", "E0408");
+    expectCode("enum private visibility on discriminant variant E0408",
+               "namespace Bad; public enum Color { Red = 1, private Green = 2 } "
+               "public i32 Main() => 0;", "E0408");
+    expectCode("enum public mut visibility on variant E0408",
+               "namespace Bad; public enum Color { public mut Red, Green } "
+               "public i32 Main() => 0;", "E0408");
+    expectClean("enum declaration and method visibility combinations parse",
+                "namespace Good; using std; "
+                "private enum Hidden { Red, public i32 Code() => 0; } "
+                "public enum Shown { Red = 1, Blue = 2, "
+                "mut public void Set(Shown s) { this = s; } "
+                "private mut i32 Reset() { this = Shown.Red; return 0; } "
+                "private i32 Get() => 0; public i32 Read() => this.Get(); } "
+                "public i32 Main() { mut Shown s = Shown.Red; s.Set(Shown.Blue); "
+                "Hidden h = Hidden.Red; return s.Reset() + h.Code() + s.Read(); }");
     expectCode("empty enum with methods E0414",
                "namespace Bad; public enum Empty { public i32 Get() => 0; } "
                "public i32 Main() => 0;", "E0414");
