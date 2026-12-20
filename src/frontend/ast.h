@@ -128,16 +128,6 @@ struct Pattern {
     bool hasBindingList = false;
     bool malformed = false;
     std::vector<PatternBinding> bindings;
-
-    // Transitional adapter for codegen paths that still treat patterns as
-    // expression nodes; codegen consumes the fields above once updated.
-    const Expr* get() const { return compatExpr(); }
-    const Expr* operator->() const { return compatExpr(); }
-    const Expr& operator*() const { return *compatExpr(); }
-    explicit operator bool() const { return !malformed; }
-
-private:
-    const Expr* compatExpr() const;
 };
 
 struct Expr {
@@ -174,25 +164,6 @@ struct MatchExprArm {
     bool isElse = false;
     SourceLoc loc;
 };
-
-inline const Expr* Pattern::compatExpr() const {
-    static thread_local Expr compat;
-    compat = Expr{};
-    compat.enumId = enumId;
-    compat.variant = variant;
-    compat.discriminant = discriminant;
-    compat.name = path;
-    const auto dot = path.rfind('.');
-    if (dot != std::string::npos) compat.name = path.substr(dot + 1);
-    if (!malformed && !hasBindingList) {
-        compat.kind = Expr::Kind::EnumValue;
-        if (enumId >= 0) compat.type = Type::enumType(enumId, {});
-    } else {
-        compat.kind = Expr::Kind::EnumConstruct;
-        if (enumId >= 0) compat.type = Type::payloadEnumType(enumId, {});
-    }
-    return &compat;
-}
 
 struct Stmt;
 struct MatchArm {
