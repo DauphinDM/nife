@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import ctypes
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -834,6 +837,7 @@ import time
 helper_path, pack_path = sys.argv[1], sys.argv[2]
 initial_path = sys.argv[3] if len(sys.argv) > 3 else "index.html"
 expected_path = sys.argv[4] if len(sys.argv) > 4 else initial_path
+fail_prefix = sys.argv[5] if len(sys.argv) > 5 else "fail.html"
 
 
 def fail(message):
@@ -934,8 +938,8 @@ while time.monotonic() < deadline and finished is None:
             if path_text == expected_path:
                 finished = path_text
                 break
-            if path_text == "fail.html":
-                fail("CSS/JS regression probe navigated to fail.html")
+            if path_text.startswith(fail_prefix):
+                fail(f"runtime probe navigated to failure page: {path_text}")
             continue
         if kind == 3:
             fail("LOAD_FAILED event: " + payload.decode("utf-8", errors="replace"))
@@ -1029,12 +1033,14 @@ print("WEBFRAME_PROBE_JSON:" + json.dumps(result, sort_keys=True))
 
 def runtime_probe(helper: Path, pack: Path, cwd: Path, env: dict[str, str], work: Path,
                   initial_path: str = "index.html",
-                  expected_path: str = "index.html") -> dict:
+                  expected_path: str = "index.html",
+                  fail_prefix: str = "fail.html") -> dict:
     script = work / "runtime_probe.py"
     if not script.exists():
         script.write_text(RUNTIME_PROBE_SOURCE, encoding="utf-8")
     proc = run_cmd(
-        [sys.executable, str(script), str(helper), str(pack), initial_path, expected_path],
+        [sys.executable, str(script), str(helper), str(pack), initial_path, expected_path,
+         fail_prefix],
         cwd, env=env, check_status=False, timeout=90,
     )
     if proc.returncode != 0:
@@ -1206,6 +1212,149 @@ def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.h
     check(info["listening_tcp"] == [], f"helper process tree opened a listening TCP socket: {info['listening_tcp']}")
 
 
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+SECURITY_FAILURE_PAGES = (
+    "inline-script",
+    "remote-script",
+    "inline-style",
+    "connect-src",
+    "popup-remote",
+    "popup-local",
+    "asset-reject",
+    "unexpected",
+)
+
+
+@contextlib.contextmanager
+def loopback_deny_server():
+    """Loopback-only probe server; any hit proved denied traffic escaped policy."""
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path.endswith(".js"):
+                body = b'document.documentElement.setAttribute("data-remote-script","ran");'
+                content_type = "text/javascript; charset=utf-8"
+            else:
+                body = b'<!DOCTYPE html><html lang="en"><body><h1>remote</h1></body></html>\n'
+                content_type = "text/html; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
+    thread.start()
+    try:
+        yield server.server_address[1], hits
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def write_security_fixture(project: Path, remote_page: str, remote_script: str) -> None:
+    web = project / "web"
+    (web / "index.html").write_text(
+        '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n'
+        '<link rel="stylesheet" href="app.css">\n'
+        '<style>#csp-inline-style { color: rgb(9, 9, 9); }</style>\n'
+        f'<script src="{remote_script}"></script>\n'
+        '</head><body>\n'
+        '<div id="csp-inline-style">x</div>\n'
+        '<script>document.documentElement.setAttribute("data-inline-script", "ran");</script>\n'
+        '<img id="invalid-query" data-invalid-asset src="nife://app/tiny.png?bad=1">\n'
+        '<img id="invalid-encoded" data-invalid-asset src="nife://app/%2e%2e%2ftiny.png">\n'
+        '<img id="invalid-manifest" data-invalid-asset src="nife://app/webframe.json">\n'
+        '<img id="invalid-missing" data-invalid-asset src="nife://app/missing.png">\n'
+        '<script src="app.js"></script>\n'
+        '</body></html>\n',
+        encoding="utf-8")
+    (web / "app.css").write_text("#csp-inline-style { color: rgb(1, 2, 3); }\n", encoding="utf-8")
+    js = r'''"use strict";
+(async () => {
+  const timer = setTimeout(() => {
+    window.location.replace("security-fail-unexpected.html");
+  }, 8000);
+  const failures = [];
+  if (document.documentElement.hasAttribute("data-inline-script")) failures.push("inline-script");
+  if (document.documentElement.hasAttribute("data-remote-script")) failures.push("remote-script");
+  const styleProbe = document.getElementById("csp-inline-style");
+  if (!styleProbe || window.getComputedStyle(styleProbe).color !== "rgb(1, 2, 3)") {
+    failures.push("inline-style");
+  }
+  const probes = Array.from(document.querySelectorAll("img[data-invalid-asset]"));
+  if (probes.length !== 4) failures.push("asset-reject");
+  const probeResults = await Promise.all(probes.map(async (img) => {
+    let decoded = true;
+    try {
+      await img.decode();
+    } catch (error) {
+      decoded = false;
+    }
+    return { id: img.id, decoded: decoded, naturalWidth: img.naturalWidth };
+  }));
+  if (!probeResults.every((result) => !result.decoded && result.naturalWidth === 0)) {
+    failures.push("asset-reject");
+  }
+  let connectBlocked = false;
+  try {
+    await fetch("__REMOTE_PAGE__", { mode: "no-cors", cache: "no-store" });
+  } catch (error) {
+    connectBlocked = true;
+  }
+  if (!connectBlocked) failures.push("connect-src");
+  let remotePopup = null;
+  let localPopup = null;
+  try { remotePopup = window.open("__REMOTE_PAGE__", "_blank"); } catch (error) {}
+  try { localPopup = window.open("nife://app/ok.html", "_blank"); } catch (error) {}
+  if (remotePopup != null) {
+    try { remotePopup.close(); } catch (error) {}
+    failures.push("popup-remote");
+  }
+  if (localPopup != null) {
+    try { localPopup.close(); } catch (error) {}
+    failures.push("popup-local");
+  }
+  if (failures.length > 0) {
+    clearTimeout(timer);
+    window.location.replace("security-fail-" + failures[0] + ".html");
+    return;
+  }
+  // Remote top-level navigation must be denied by policy. If allowed, this document
+  // unloads and the loopback server records the request instead of loading ok.html.
+  window.location.href = "__REMOTE_PAGE__";
+  setTimeout(() => {
+    clearTimeout(timer);
+    window.location.replace("ok.html");
+  }, 1000);
+})().catch(() => {
+  window.location.replace("security-fail-unexpected.html");
+});
+'''.replace("__REMOTE_PAGE__", remote_page)
+    (web / "app.js").write_text(js, encoding="utf-8")
+    (web / "tiny.png").write_bytes(TINY_PNG)
+    (web / "ok.html").write_text(
+        '<!DOCTYPE html><html lang="en"><body><h1 id="ok">ok</h1></body></html>\n',
+        encoding="utf-8")
+    for reason in SECURITY_FAILURE_PAGES:
+        (web / f"security-fail-{reason}.html").write_text(
+            '<!DOCTYPE html><html lang="en"><body><h1 id="security-fail">security failure</h1>'
+            '</body></html>\n',
+            encoding="utf-8")
+
+
 def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path) -> None:
     log("== webframe Linux runtime smoke ==")
     helper, xvfb, xauth = runtime_prerequisites(build_dir)
@@ -1280,6 +1429,45 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
         validate_runtime_probe(style_info, style_pack, expected_path="ok.html",
                                expected_entries=5, min_asset_requests=4)
         log("linux-x64: CSS/JS applied regression passed (computed style checked, navigated to ok.html)")
+
+        # Security regression: invalid scheme requests must be rejected with
+        # metrics.asset_rejects, CSP must block inline and remote execution plus
+        # network fetches, and remote navigation/new-window requests must be denied.
+        # Observable oracles: every invalid asset fails to decode, the remote URL
+        # is loopback-only and receives zero requests, and the page still completes
+        # a successful local navigation to ok.html.
+        security_root = runtime_root / "security-probe"
+        security_root.mkdir()
+        with loopback_deny_server() as (port, hits):
+            remote_base = f"http://127.0.0.1:{port}"
+            remote_page = remote_base + "/remote.html"
+            remote_script = remote_base + "/remote-script.js"
+            run_cmd([pack_tool, "create", "security-demo", "--name", "Security Probe"],
+                    security_root, timeout=30)
+            security_project = security_root / "security-demo"
+            write_security_fixture(security_project, remote_page, remote_script)
+            security_pack = security_root / "security.nwap"
+            run_cmd([pack_tool, "pack", "security-demo", "-o", str(security_pack)],
+                    security_root, timeout=30)
+            security_info = runtime_probe(
+                helper, security_pack, app_dir, env, runtime_root,
+                "index.html", "ok.html", fail_prefix="security-fail-")
+            time.sleep(0.2)
+            check(hits == [], f"denied policy traffic reached loopback server: {hits}")
+        validate_runtime_probe(security_info, security_pack, expected_path="ok.html",
+                               expected_entries=13, min_asset_requests=4)
+        security_metrics = security_info["metrics"]
+        invalid_assets = 4
+        check(security_metrics.get("asset_rejects", 0) >= invalid_assets,
+              f"invalid scheme asset requests were not rejected: {security_metrics}")
+        check(security_info["loaded_paths"] == ["index.html", "ok.html"],
+              f"unexpected navigation in security probe: {security_info['loaded_paths']}")
+        log(
+            "linux-x64: security regressions passed "
+            f"(asset_rejects={security_metrics.get('asset_rejects')}; "
+            "CSP inline/remote-script/connect-src enforced; remote navigation and "
+            "new-window denied; loopback hits=0; local control ok.html loaded)"
+        )
 
 
 def tool_version(args) -> str:
