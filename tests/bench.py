@@ -41,6 +41,7 @@ FIXTURES = [
     ("mem_view_copy", BENCH / "mem_view_copy.nife", [], "4266347456"),
     ("mem_view_parse", BENCH / "mem_view_parse.nife", [], "4266347456"),
     ("mem_slice_copy", BENCH / "mem_slice_copy.nife", [], "483917824"),
+    ("mem_shared_probe", BENCH / "mem_shared_probe.nife", [], "16310623854364927088"),
     ("magicdiv", BENCH / "magicdiv.nife", [], "489209807"),
     ("ppm", BENCH / "ppm.nife", [], "25720138"),
     ("audio", BENCH / "audio.nife", [], "1499834588"),

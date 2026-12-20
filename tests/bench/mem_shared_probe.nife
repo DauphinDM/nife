@@ -1,0 +1,604 @@
+using std;
+using Arena;
+
+private i32 EventHandlers() => 16;
+private i32 EventSubscribers() => 128;
+private i32 EventPayload() => 48;
+private i32 EventRcStride() => 64;
+private i32 EventRounds() => 8000;
+
+private i32 GraphNodes() => 48;
+private i32 GraphRoots() => 16;
+private i32 GraphEdges() => 96;
+private i32 GraphPayload() => 40;
+private i32 GraphRcStride() => 64;
+private i32 GraphRounds() => 5000;
+
+private void InitEventPayload(ref buffer slab, i32 p, i32 id) {
+    Buffer.Write32(ref slab, p, id);
+    Buffer.Write32(ref slab, p + 4, 0);
+    Buffer.Write32(ref slab, p + 8, 0);
+    Buffer.Write32(ref slab, p + 12, id * 17 + 3);
+    mut i32 lane = 0;
+    while (lane < 8) {
+        Buffer.Write32(ref slab, p + 16 + lane * 4, id * 31 + lane * 7 + 5);
+        lane += 1;
+    }
+}
+
+private u32 TouchEventPayload(ref buffer slab, i32 p, i32 subscriber, i32 round) {
+    i32 id = Buffer.Read32(in slab, p);
+    mut i32 calls = Buffer.Read32(in slab, p + 4);
+    mut i32 acc = Buffer.Read32(in slab, p + 8);
+    mut i32 state = Buffer.Read32(in slab, p + 12);
+    i32 lane = (subscriber + round) & 7;
+    i32 laneOff = p + 16 + lane * 4;
+    mut i32 laneVal = Buffer.Read32(in slab, laneOff);
+    calls += 1;
+    acc = acc * 3 + id + state + subscriber + laneVal + (round & 255);
+    state = state * 5 + calls + lane;
+    laneVal = laneVal * 7 + state + acc + round;
+    Buffer.Write32(ref slab, p + 4, calls);
+    Buffer.Write32(ref slab, p + 8, acc);
+    Buffer.Write32(ref slab, p + 12, state);
+    Buffer.Write32(ref slab, laneOff, laneVal);
+    return (acc as u32) * 3 + (state as u32) * 5 + (laneVal as u32) + (calls as u32);
+}
+
+private u32 EventChecksum(in buffer slab, i32 base, i32 stride, i32 bias) {
+    mut u32 sum = 0;
+    mut i32 h = 0;
+    while (h < EventHandlers()) {
+        i32 p = base + h * stride + bias;
+        sum = sum * 33 + (Buffer.Read32(in slab, p) as u32);
+        sum = sum * 33 + (Buffer.Read32(in slab, p + 4) as u32);
+        sum = sum * 33 + (Buffer.Read32(in slab, p + 8) as u32);
+        sum = sum * 33 + (Buffer.Read32(in slab, p + 12) as u32);
+        h += 1;
+    }
+    return sum;
+}
+
+private bool ReleaseEventObject(ref buffer slab, i32 off, ref i32 freed) {
+    mut i32 strong = Buffer.Read32(in slab, off);
+    if (strong <= 0) { return false; }
+    strong -= 1;
+    Buffer.Write32(ref slab, off, strong);
+    if (strong == 0) {
+        mut i32 weak = Buffer.Read32(in slab, off + 4);
+        if (weak <= 0) { return false; }
+        weak -= 1;
+        Buffer.Write32(ref slab, off + 4, weak);
+        if (weak == 0) { freed += 1; }
+    }
+    return true;
+}
+
+private bool RunEventsCopy(ref u32 outChecksum) {
+    mut buffer arena = Arena.Create(8192);
+    i32 handBase = Arena.Alloc(ref arena, EventHandlers() * EventPayload(), 8);
+    i32 subBase = Arena.Alloc(ref arena, EventSubscribers() * 4, 4);
+    if (handBase < 0 || subBase < 0) { return false; }
+    mut i32 h = 0;
+    while (h < EventHandlers()) {
+        InitEventPayload(ref arena, handBase + h * EventPayload(), h);
+        h += 1;
+    }
+    mut i32 s = 0;
+    while (s < EventSubscribers()) {
+        Buffer.Write32(ref arena, subBase + s * 4, s % EventHandlers());
+        s += 1;
+    }
+    mut buffer scratch = Buffer.New(EventPayload());
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < EventRounds()) {
+        s = 0;
+        while (s < EventSubscribers()) {
+            i32 hid = Buffer.Read32(in arena, subBase + s * 4);
+            i32 hOff = handBase + hid * EventPayload();
+            if (!Buffer.Copy(in arena, hOff, ref scratch, 0, EventPayload())) { return false; }
+            checksum = checksum * 33 + TouchEventPayload(ref scratch, 0, s, round);
+            if (!Buffer.Copy(in scratch, 0, ref arena, hOff, EventPayload())) { return false; }
+            s += 1;
+        }
+        round += 1;
+    }
+    outChecksum = EventChecksum(in arena, handBase, EventPayload(), 0);
+    return true;
+}
+
+private bool RunEventsBorrow(ref u32 outChecksum) {
+    mut buffer arena = Arena.Create(8192);
+    i32 handBase = Arena.Alloc(ref arena, EventHandlers() * EventPayload(), 8);
+    i32 subBase = Arena.Alloc(ref arena, EventSubscribers() * 4, 4);
+    if (handBase < 0 || subBase < 0) { return false; }
+    mut i32 h = 0;
+    while (h < EventHandlers()) {
+        InitEventPayload(ref arena, handBase + h * EventPayload(), h);
+        h += 1;
+    }
+    mut i32 s = 0;
+    while (s < EventSubscribers()) {
+        Buffer.Write32(ref arena, subBase + s * 4, s % EventHandlers());
+        s += 1;
+    }
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < EventRounds()) {
+        s = 0;
+        while (s < EventSubscribers()) {
+            i32 hid = Buffer.Read32(in arena, subBase + s * 4);
+            i32 hOff = handBase + hid * EventPayload();
+            checksum = checksum * 33 + TouchEventPayload(ref arena, hOff, s, round);
+            s += 1;
+        }
+        round += 1;
+    }
+    outChecksum = EventChecksum(in arena, handBase, EventPayload(), 0);
+    return true;
+}
+
+private bool RunEventsRc(ref u32 outChecksum, i32 variant) {
+    mut buffer arena = Arena.Create(8192);
+    i32 handBase = Arena.Alloc(ref arena, EventHandlers() * EventRcStride(), 16);
+    i32 subBase = Arena.Alloc(ref arena, EventSubscribers() * 4, 4);
+    if (handBase < 0 || subBase < 0) { return false; }
+    mut i32 h = 0;
+    while (h < EventHandlers()) {
+        i32 obj = handBase + h * EventRcStride();
+        Buffer.Write32(ref arena, obj, 1);
+        Buffer.Write32(ref arena, obj + 4, 1);
+        Buffer.Write32(ref arena, obj + 8, 0x52430001);
+        Buffer.Write32(ref arena, obj + 12, 0);
+        InitEventPayload(ref arena, obj + 16, h);
+        h += 1;
+    }
+    mut i32 s = 0;
+    while (s < EventSubscribers()) {
+        i32 hid = s % EventHandlers();
+        i32 obj = handBase + hid * EventRcStride();
+        mut i32 strong = Buffer.Read32(in arena, obj);
+        if (strong <= 0 || strong == 2147483647) { return false; }
+        Buffer.Write32(ref arena, obj, strong + 1);
+        Buffer.Write32(ref arena, subBase + s * 4, hid);
+        s += 1;
+    }
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    if (variant == 0) {
+        while (round < EventRounds()) {
+            s = 0;
+            while (s < EventSubscribers()) {
+                i32 hid = Buffer.Read32(in arena, subBase + s * 4);
+                i32 obj = handBase + hid * EventRcStride();
+                checksum = checksum * 33 + TouchEventPayload(ref arena, obj + 16, s, round);
+                s += 1;
+            }
+            round += 1;
+        }
+    } else {
+        while (round < EventRounds()) {
+            s = 0;
+            while (s < EventSubscribers()) {
+                i32 hid = Buffer.Read32(in arena, subBase + s * 4);
+                i32 obj = handBase + hid * EventRcStride();
+                mut i32 strong = Buffer.Read32(in arena, obj);
+                if (strong <= 0 || strong == 2147483647) { return false; }
+                Buffer.Write32(ref arena, obj, strong + 1);
+                checksum = checksum * 33 + TouchEventPayload(ref arena, obj + 16, s, round);
+                strong = Buffer.Read32(in arena, obj) - 1;
+                Buffer.Write32(ref arena, obj, strong);
+                if (strong == 0) { return false; }
+                s += 1;
+            }
+            round += 1;
+        }
+    }
+    mut i32 freed = 0;
+    s = 0;
+    while (s < EventSubscribers()) {
+        i32 hid = Buffer.Read32(in arena, subBase + s * 4);
+        if (!ReleaseEventObject(ref arena, handBase + hid * EventRcStride(), ref freed)) { return false; }
+        s += 1;
+    }
+    h = 0;
+    while (h < EventHandlers()) {
+        if (!ReleaseEventObject(ref arena, handBase + h * EventRcStride(), ref freed)) { return false; }
+        h += 1;
+    }
+    if (freed != EventHandlers()) { return false; }
+    outChecksum = EventChecksum(in arena, handBase, EventRcStride(), 16);
+    return true;
+}
+
+private void InitGraphNode(ref buffer slab, i32 p, i32 id) {
+    Buffer.Write32(ref slab, p, id);
+    Buffer.Write32(ref slab, p + 4, id * 13 + 7);
+    Buffer.Write32(ref slab, p + 8, id < GraphRoots() ? -1 : (id - GraphRoots()) % GraphRoots());
+    Buffer.Write32(ref slab, p + 12, id < GraphRoots() ? id * 6 : -1);
+    Buffer.Write32(ref slab, p + 16, id < GraphRoots() ? 6 : 0);
+    Buffer.Write32(ref slab, p + 20, id * 3 + 1);
+    mut i32 lane = 0;
+    while (lane < 4) {
+        Buffer.Write32(ref slab, p + 24 + lane * 4, id * 5 + lane * 11 + 1);
+        lane += 1;
+    }
+}
+
+private void InitGraphEdge(ref buffer slab, i32 eOff, i32 owner, i32 k) {
+    i32 target = GraphRoots() + ((k * 7 + owner * 3 + 5) % 32);
+    Buffer.Write32(ref slab, eOff, target);
+    Buffer.Write32(ref slab, eOff + 4, owner * 100 + k * 7 + target);
+}
+
+private u32 TouchGraphPayload(ref buffer slab, i32 p, i32 nodeId, i32 owner, i32 k, i32 round, i32 parentValue) {
+    mut i32 value = Buffer.Read32(in slab, p + 4);
+    mut i32 state = Buffer.Read32(in slab, p + 20);
+    i32 lane = (owner + k + round) & 3;
+    i32 laneOff = p + 24 + lane * 4;
+    mut i32 laneVal = Buffer.Read32(in slab, laneOff);
+    value = value * 3 + owner + round + nodeId + laneVal;
+    state = state * 5 + owner + k + parentValue;
+    laneVal = laneVal * 7 + state + value + round;
+    Buffer.Write32(ref slab, p + 4, value);
+    Buffer.Write32(ref slab, p + 20, state);
+    Buffer.Write32(ref slab, laneOff, laneVal);
+    return (value as u32) * 3 + (state as u32) * 5 + (laneVal as u32) + (parentValue as u32);
+}
+
+private u32 GraphChecksum(in buffer slab, i32 base, i32 stride, i32 bias) {
+    mut u32 sum = 0;
+    mut i32 i = 0;
+    while (i < GraphNodes()) {
+        i32 p = base + i * stride + bias;
+        sum = sum * 33 + (Buffer.Read32(in slab, p + 4) as u32);
+        sum = sum * 33 + (Buffer.Read32(in slab, p + 20) as u32);
+        i += 1;
+    }
+    return sum;
+}
+
+private bool RunGraphCopy(ref u32 outChecksum) {
+    mut buffer arena = Arena.Create(16384);
+    i32 nodeBase = Arena.Alloc(ref arena, GraphNodes() * GraphPayload(), 8);
+    i32 edgeBase = Arena.Alloc(ref arena, GraphEdges() * 8, 4);
+    if (nodeBase < 0 || edgeBase < 0) { return false; }
+    mut i32 i = 0;
+    while (i < GraphNodes()) {
+        InitGraphNode(ref arena, nodeBase + i * GraphPayload(), i);
+        i += 1;
+    }
+    mut i32 e = 0;
+    while (e < GraphEdges()) {
+        InitGraphEdge(ref arena, edgeBase + e * 8, e / 6, e % 6);
+        e += 1;
+    }
+    mut buffer scratch = Buffer.New(GraphPayload());
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < GraphRounds()) {
+        mut i32 owner = 0;
+        while (owner < GraphRoots()) {
+            mut i32 k = 0;
+            while (k < 6) {
+                i32 eOff = edgeBase + (owner * 6 + k) * 8;
+                i32 target = Buffer.Read32(in arena, eOff);
+                i32 parent = Buffer.Read32(in arena, nodeBase + target * GraphPayload() + 8);
+                i32 parentValue = parent >= 0 ? Buffer.Read32(in arena, nodeBase + parent * GraphPayload() + 4) : 0;
+                i32 targetOff = nodeBase + target * GraphPayload();
+                if (!Buffer.Copy(in arena, targetOff, ref scratch, 0, GraphPayload())) { return false; }
+                checksum = checksum * 33 + TouchGraphPayload(ref scratch, 0, target, owner, k, round, parentValue);
+                if (!Buffer.Copy(in scratch, 0, ref arena, targetOff, GraphPayload())) { return false; }
+                k += 1;
+            }
+            owner += 1;
+        }
+        round += 1;
+    }
+    outChecksum = GraphChecksum(in arena, nodeBase, GraphPayload(), 0);
+    return true;
+}
+
+private bool RunGraphBorrow(ref u32 outChecksum) {
+    mut buffer arena = Arena.Create(16384);
+    i32 nodeBase = Arena.Alloc(ref arena, GraphNodes() * GraphPayload(), 8);
+    i32 edgeBase = Arena.Alloc(ref arena, GraphEdges() * 8, 4);
+    if (nodeBase < 0 || edgeBase < 0) { return false; }
+    mut i32 i = 0;
+    while (i < GraphNodes()) {
+        InitGraphNode(ref arena, nodeBase + i * GraphPayload(), i);
+        i += 1;
+    }
+    mut i32 e = 0;
+    while (e < GraphEdges()) {
+        InitGraphEdge(ref arena, edgeBase + e * 8, e / 6, e % 6);
+        e += 1;
+    }
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    while (round < GraphRounds()) {
+        mut i32 owner = 0;
+        while (owner < GraphRoots()) {
+            mut i32 k = 0;
+            while (k < 6) {
+                i32 eOff = edgeBase + (owner * 6 + k) * 8;
+                i32 target = Buffer.Read32(in arena, eOff);
+                i32 targetOff = nodeBase + target * GraphPayload();
+                i32 parent = Buffer.Read32(in arena, targetOff + 8);
+                i32 parentValue = parent >= 0 ? Buffer.Read32(in arena, nodeBase + parent * GraphPayload() + 4) : 0;
+                checksum = checksum * 33 + TouchGraphPayload(ref arena, targetOff, target, owner, k, round, parentValue);
+                k += 1;
+            }
+            owner += 1;
+        }
+        round += 1;
+    }
+    outChecksum = GraphChecksum(in arena, nodeBase, GraphPayload(), 0);
+    return true;
+}
+
+private bool ReleaseGraphNode(ref buffer slab, i32 nodeBase, i32 edgeBase, i32 index, ref i32 freed) {
+    i32 obj = nodeBase + index * GraphRcStride();
+    mut i32 strong = Buffer.Read32(in slab, obj);
+    if (strong <= 0) { return false; }
+    strong -= 1;
+    Buffer.Write32(ref slab, obj, strong);
+    if (strong != 0) { return true; }
+    mut i32 weak = Buffer.Read32(in slab, obj + 4);
+    if (weak <= 0) { return false; }
+    weak -= 1;
+    Buffer.Write32(ref slab, obj + 4, weak);
+    if (weak != 0) { return true; }
+    freed += 1;
+    i32 p = obj + 16;
+    i32 edgeCount = Buffer.Read32(in slab, p + 16);
+    i32 edgeStart = Buffer.Read32(in slab, p + 12);
+    if (edgeCount > 0 && edgeStart >= 0) {
+        mut i32 k = 0;
+        while (k < edgeCount) {
+            i32 eOff = edgeBase + (edgeStart + k) * 8;
+            i32 target = Buffer.Read32(in slab, eOff);
+            if (!ReleaseGraphNode(ref slab, nodeBase, edgeBase, target, ref freed)) { return false; }
+            k += 1;
+        }
+    }
+    return true;
+}
+
+private bool WeakAlive(in buffer slab, i32 nodeBase, i32 index) {
+    return Buffer.Read32(in slab, nodeBase + index * GraphRcStride()) > 0;
+}
+
+private bool RunGraphRc(ref u32 outChecksum, i32 variant) {
+    mut buffer arena = Arena.Create(16384);
+    i32 nodeBase = Arena.Alloc(ref arena, GraphNodes() * GraphRcStride(), 16);
+    i32 edgeBase = Arena.Alloc(ref arena, GraphEdges() * 8, 4);
+    if (nodeBase < 0 || edgeBase < 0) { return false; }
+    mut i32 i = 0;
+    while (i < GraphNodes()) {
+        i32 obj = nodeBase + i * GraphRcStride();
+        Buffer.Write32(ref arena, obj, 1);
+        Buffer.Write32(ref arena, obj + 4, 1);
+        Buffer.Write32(ref arena, obj + 8, 0x52430002);
+        Buffer.Write32(ref arena, obj + 12, 0);
+        InitGraphNode(ref arena, obj + 16, i);
+        i += 1;
+    }
+    mut i32 e = 0;
+    while (e < GraphEdges()) {
+        i32 eOff = edgeBase + e * 8;
+        InitGraphEdge(ref arena, eOff, e / 6, e % 6);
+        i32 target = Buffer.Read32(in arena, eOff);
+        i32 targetObj = nodeBase + target * GraphRcStride();
+        mut i32 strong = Buffer.Read32(in arena, targetObj);
+        if (strong <= 0 || strong == 2147483647) { return false; }
+        Buffer.Write32(ref arena, targetObj, strong + 1);
+        e += 1;
+    }
+    mut i32 freed = 0;
+    i = GraphRoots();
+    while (i < GraphNodes()) {
+        i32 obj = nodeBase + i * GraphRcStride();
+        mut i32 strong = Buffer.Read32(in arena, obj);
+        if (strong <= 0) { return false; }
+        strong -= 1;
+        Buffer.Write32(ref arena, obj, strong);
+        i += 1;
+    }
+    mut u32 checksum = 0;
+    mut i32 round = 0;
+    if (variant == 0) {
+        while (round < GraphRounds()) {
+            mut i32 owner = 0;
+            while (owner < GraphRoots()) {
+                mut i32 k = 0;
+                while (k < 6) {
+                    i32 eOff = edgeBase + (owner * 6 + k) * 8;
+                    i32 target = Buffer.Read32(in arena, eOff);
+                    i32 p = nodeBase + target * GraphRcStride() + 16;
+                    i32 parent = Buffer.Read32(in arena, p + 8);
+                    i32 parentValue = parent >= 0 ? Buffer.Read32(in arena, nodeBase + parent * GraphRcStride() + 20) : 0;
+                    checksum = checksum * 33 + TouchGraphPayload(ref arena, p, target, owner, k, round, parentValue);
+                    k += 1;
+                }
+                owner += 1;
+            }
+            round += 1;
+        }
+    } else if (variant == 1) {
+        while (round < GraphRounds()) {
+            mut i32 owner = 0;
+            while (owner < GraphRoots()) {
+                mut i32 k = 0;
+                while (k < 6) {
+                    i32 eOff = edgeBase + (owner * 6 + k) * 8;
+                    i32 target = Buffer.Read32(in arena, eOff);
+                    i32 targetObj = nodeBase + target * GraphRcStride();
+                    i32 parent = Buffer.Read32(in arena, targetObj + 16 + 8);
+                    mut i32 parentValue = 0;
+                    if (parent >= 0) {
+                        if (!WeakAlive(in arena, nodeBase, parent)) { return false; }
+                        parentValue = Buffer.Read32(in arena, nodeBase + parent * GraphRcStride() + 16 + 4);
+                    }
+                    checksum = checksum * 33 + TouchGraphPayload(ref arena, targetObj + 16, target, owner, k, round, parentValue);
+                    k += 1;
+                }
+                owner += 1;
+            }
+            round += 1;
+        }
+    } else {
+        while (round < GraphRounds()) {
+            mut i32 owner = 0;
+            while (owner < GraphRoots()) {
+                mut i32 k = 0;
+                while (k < 6) {
+                    i32 eOff = edgeBase + (owner * 6 + k) * 8;
+                    i32 target = Buffer.Read32(in arena, eOff);
+                    i32 targetObj = nodeBase + target * GraphRcStride();
+                    i32 parent = Buffer.Read32(in arena, targetObj + 16 + 8);
+                    mut i32 parentValue = 0;
+                    if (parent >= 0) {
+                        if (!WeakAlive(in arena, nodeBase, parent)) { return false; }
+                        parentValue = Buffer.Read32(in arena, nodeBase + parent * GraphRcStride() + 16 + 4);
+                    }
+                    mut i32 strong = Buffer.Read32(in arena, targetObj);
+                    if (strong <= 0 || strong == 2147483647) { return false; }
+                    Buffer.Write32(ref arena, targetObj, strong + 1);
+                    checksum = checksum * 33 + TouchGraphPayload(ref arena, targetObj + 16, target, owner, k, round, parentValue);
+                    strong = Buffer.Read32(in arena, targetObj) - 1;
+                    Buffer.Write32(ref arena, targetObj, strong);
+                    if (strong == 0) { return false; }
+                    k += 1;
+                }
+                owner += 1;
+            }
+            round += 1;
+        }
+    }
+    i = 0;
+    while (i < GraphRoots()) {
+        if (!ReleaseGraphNode(ref arena, nodeBase, edgeBase, i, ref freed)) { return false; }
+        i += 1;
+    }
+    if (freed != GraphNodes()) { return false; }
+    if (WeakAlive(in arena, nodeBase, GraphRoots())) { return false; }
+    outChecksum = GraphChecksum(in arena, nodeBase, GraphRcStride(), 16);
+    return true;
+}
+
+private bool RunWeakCycle(ref u32 outValue) {
+    mut buffer arena = Arena.Create(1024);
+    i32 base = Arena.Alloc(ref arena, 256, 16);
+    if (base < 0) { return false; }
+    Buffer.Write32(ref arena, base, 1);
+    Buffer.Write32(ref arena, base + 4, 1);
+    Buffer.Write32(ref arena, base + 64, 1);
+    Buffer.Write32(ref arena, base + 68, 1);
+    Buffer.Write32(ref arena, base + 64, Buffer.Read32(in arena, base + 64) + 1);
+    Buffer.Write32(ref arena, base, Buffer.Read32(in arena, base) + 1);
+    Buffer.Write32(ref arena, base, Buffer.Read32(in arena, base) - 1);
+    Buffer.Write32(ref arena, base + 64, Buffer.Read32(in arena, base + 64) - 1);
+    mut i32 leaked = 0;
+    if (Buffer.Read32(in arena, base) > 0) { leaked += 1; }
+    if (Buffer.Read32(in arena, base + 64) > 0) { leaked += 1; }
+
+    i32 weakBase = base + 128;
+    Buffer.Write32(ref arena, weakBase, 1);
+    Buffer.Write32(ref arena, weakBase + 4, 1);
+    Buffer.Write32(ref arena, weakBase + 64, 1);
+    Buffer.Write32(ref arena, weakBase + 68, 1);
+    Buffer.Write32(ref arena, weakBase + 64, Buffer.Read32(in arena, weakBase + 64) + 1);
+    Buffer.Write32(ref arena, weakBase, Buffer.Read32(in arena, weakBase) - 1);
+    mut i32 weakFreed = 0;
+    if (Buffer.Read32(in arena, weakBase) == 0) {
+        weakFreed += 1;
+        Buffer.Write32(ref arena, weakBase + 64, Buffer.Read32(in arena, weakBase + 64) - 1);
+        Buffer.Write32(ref arena, weakBase + 64, Buffer.Read32(in arena, weakBase + 64) - 1);
+        if (Buffer.Read32(in arena, weakBase + 64) == 0) { weakFreed += 1; }
+    }
+    i32 weakAlive = Buffer.Read32(in arena, weakBase) > 0 ? 1 : 0;
+    outValue = (leaked as u32) * 100 + (weakFreed as u32) * 10 + (weakAlive as u32);
+    return true;
+}
+
+public i32 Main() {
+    mut str mode = "all";
+    if (Args.Count() > 0) { mode = Args.Get(0); }
+    if (mode == "events-copy") {
+        mut u32 value = 0;
+        if (!RunEventsCopy(ref value)) { return 10; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "events-borrow") {
+        mut u32 value = 0;
+        if (!RunEventsBorrow(ref value)) { return 11; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "events-rc") {
+        mut u32 value = 0;
+        if (!RunEventsRc(ref value, 0)) { return 12; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "events-rc-copy") {
+        mut u32 value = 0;
+        if (!RunEventsRc(ref value, 1)) { return 13; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "graph-copy") {
+        mut u32 value = 0;
+        if (!RunGraphCopy(ref value)) { return 20; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "graph-borrow") {
+        mut u32 value = 0;
+        if (!RunGraphBorrow(ref value)) { return 21; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "graph-rc-nocheck") {
+        mut u32 value = 0;
+        if (!RunGraphRc(ref value, 0)) { return 25; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "graph-rc") {
+        mut u32 value = 0;
+        if (!RunGraphRc(ref value, 1)) { return 22; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "graph-rc-copy") {
+        mut u32 value = 0;
+        if (!RunGraphRc(ref value, 2)) { return 23; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "weak-cycle") {
+        mut u32 value = 0;
+        if (!RunWeakCycle(ref value)) { return 24; }
+        Console.WriteLine(value);
+        return 0;
+    }
+    if (mode == "all") {
+        mut u32 evBorrow = 0;
+        mut u32 evRc = 0;
+        mut u32 graphBorrow = 0;
+        mut u32 graphRc = 0;
+        if (!RunEventsBorrow(ref evBorrow)) { return 30; }
+        if (!RunEventsRc(ref evRc, 0)) { return 31; }
+        if (!RunGraphBorrow(ref graphBorrow)) { return 32; }
+        if (!RunGraphRc(ref graphRc, 1)) { return 33; }
+        mut u64 combined = (evBorrow as u64) * 1000003 + (evRc as u64) * 1000033;
+        combined = combined * 1000037 + (graphBorrow as u64) * 1000039 + (graphRc as u64);
+        Console.WriteLine(combined);
+        return 0;
+    }
+    return 2;
+}
