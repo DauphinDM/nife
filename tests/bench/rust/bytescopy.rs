@@ -17,6 +17,7 @@ fn main() {
         ok += 1;
         work.copy_within(1..size, 0);
         ok += 1;
+        let _ = black_box(work.as_ptr());
         round += 1;
     }
     let _ = black_box(&work);
