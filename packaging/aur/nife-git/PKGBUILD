@@ -6,8 +6,8 @@ pkgdesc="Compiler for the Nife programming language (git checkout)"
 arch=('x86_64')
 url="https://github.com/DauphinDM/nife"
 license=('LicenseRef-Nife')
-depends=('gcc-libs')
-makedepends=('git' 'cmake')
+depends=('gcc-libs' 'gtk3' 'webkit2gtk-4.1')
+makedepends=('git' 'cmake' 'pkgconf')
 provides=('nife')
 conflicts=('nife')
 source=("nife::git+https://github.com/DauphinDM/nife.git")
@@ -26,7 +26,7 @@ pkgver() {
 
 build() {
   cd "${srcdir}/nife"
-  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF -DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON
   cmake --build build --parallel
 }
 

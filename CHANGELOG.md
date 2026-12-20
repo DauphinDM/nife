@@ -15,6 +15,29 @@ extracted by `packaging/release_notes.py`.
 - Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
   postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
   native `macos-arm64` later).
+- Nife.WebFrame phase 1: native helper ABI v1 with a Linux WebKitGTK 4.1 +
+  GTK 3 backend (`share/nife/native/linux-x64/libnifeweb.so`), identical-symbol
+  Windows unsupported stub (`share/nife/native/windows-x64/nifeweb.dll`), and
+  deterministic NWPK v1 asset packs served read-only over `nife://app/` with a
+  fixed CSP/navigation policy and MIME allowlist.
+- `WebFrame` library wrapper (44-module catalog, 8 groups, Graphics 5) and the
+  standalone `nifeweb-pack` scaffold/pack/inspect tool; Tauri vanilla example
+  ported to phase 1 with local JavaScript only (no JS-to-Nife IPC yet).
+- `nifec` discovers and atomically stages imported native helpers from
+  `share/nife/native/<target>/` or `--native-dir DIR`, emits
+  `DT_RUNPATH=$ORIGIN` on dynamic Linux executables, and leaves static and
+  `--shared` output staging unchanged.
+- Linux release packaging builds `nifeweb`/`nifeweb-pack` with
+  `NIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, rejects stub helpers, and declares
+  system WebKitGTK 4.1/GTK 3 runtime dependencies in Debian, RPM, Arch, and
+  Nix recipes; release CI installs WebKitGTK/GTK 3/Xvfb tooling. Latest Windows
+  installer/portable `compiler` component includes `bin/nifeweb-pack.exe` and
+  the `nifeweb.dll` stub; legacy releases, catalog caps, and component IDs stay
+  unchanged.
+- Recorded WebFrame phase 1 baseline in `plans/webframe-baseline.json` and the
+  scoreboard/roadmap docs (`README.md`, `lib/README.md`, `src/README.md`,
+  `plans/webframe.md`, `plans/best-language.md`,
+  `plans/language-completeness.md`, `plans/README.md`).
 
 ### Performance
 
@@ -26,8 +49,24 @@ extracted by `packaging/release_notes.py`.
   mismatch/NUL resolution and page-safe fallbacks; `strcompare` -19% to -22%
   with +352 B helper size.
 
+### Fixed
+
+- Linux `nife://` scheme responses now send the pack-declared `Content-Type`
+  header for HTML/CSS/JS/JSON/SVG/image assets, so WebKitGTK applies external
+  stylesheets and scripts; the runtime Content-Type regression probe guards it.
+
 ### Tests
 
+- Added `webframe_pack`, `webframe_abi`, and `webframe` CTest targets (20
+  default targets: 10 C++ unit targets and 10 Python-driven targets) covering
+  deterministic scaffold/pack/inspect, event framing on Linux and Wine, helper
+  ABI/staging and `DT_RUNPATH`, Windows stub exports/imports under Wine, real
+  WebKitGTK runtime under isolated Xvfb with skip `77` when unavailable, and
+  optional `--bench` JSON metrics.
+- Extended Windows installer/portable checks for latest `compiler` payload
+  `bin/nifeweb-pack.exe` + `share/nife/native/windows-x64/nifeweb.dll` and
+  legacy-release absence, library-driver `--native-dir`/installed staging
+  checks, ELF/PE import unit fixtures, and `tests/README.md`.
 - Added `ownership_unit`, `vector_call_fold.nife`, `str_equal_masks.nife`, and
   `check_vector_call_fallback` opcode probes for vector fallback/trap parity
   and string-fact clearing.

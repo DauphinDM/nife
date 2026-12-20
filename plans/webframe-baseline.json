@@ -1,0 +1,77 @@
+{
+  "comparisons": {
+    "csharp": "not measured here",
+    "electron": "not measured here",
+    "rust": "not measured here",
+    "tauri": "not measured here"
+  },
+  "environment": {
+    "gtk3": "3.24.52",
+    "kernel": "7.2.15-1-omarchy",
+    "machine": "x86_64",
+    "nifec": "nifec 0.8.1",
+    "nifeweb_pack": "nifeweb-pack 0.8.1",
+    "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+    "webkit2gtk": "2.54.1",
+    "wine": "wine-11.20",
+    "xvfb": "/tmp/opencode/tgr-verify/x/usr/bin/Xvfb"
+  },
+  "generated_by": "tests/webframe.py --bench",
+  "helper_metrics": {
+    "abi_version": 1,
+    "asset_bytes": 1856,
+    "asset_copies": 0,
+    "asset_rejects": 0,
+    "asset_requests": 3,
+    "events_dropped": 0,
+    "events_queued": 2,
+    "load_finish_ns": 198604311,
+    "load_start_ns": 180428382,
+    "pack_bytes": 1994,
+    "pack_entries": 3,
+    "pack_open_ns": 18685
+  },
+  "helper_metrics_reason": "",
+  "helper_metrics_status": "verified",
+  "notes": [
+    "No Tauri/Rust/C# baseline was built or measured on this host; no comparison claim is made.",
+    "Startup measured as spawn-to-exit of scaffold --test under an isolated private Xvfb display."
+  ],
+  "schema": "nife-webframe-bench-v1",
+  "sizes": {
+    "hello_exe_bytes": 488,
+    "helper_linux_bytes": 155816,
+    "host_exe_bytes": 9280,
+    "pack_bytes": 1994,
+    "pack_sha256": "25a4f44614d73d3a7f5ce877ddd50ea206a0d65c013522da20e30d73022bade6",
+    "stub_windows_bytes": 14336
+  },
+  "startup": {
+    "max_ms": 341.932,
+    "median_ms": 334.472,
+    "min_ms": 327.816,
+    "reason": "",
+    "runs": 11,
+    "status": "verified",
+    "values_ms": [
+      329.29,
+      328.23,
+      334.054,
+      341.932,
+      335.056,
+      340.148,
+      334.993,
+      327.816,
+      334.472,
+      329.704,
+      337.464
+    ]
+  },
+  "status": {
+    "linux_runtime": "pass",
+    "pack": "pass",
+    "tauri_baseline": "not measured here",
+    "windows_runtime": "not implemented (phase 1 unsupported stub; no WebView2)",
+    "windows_stub": "present"
+  }
+}

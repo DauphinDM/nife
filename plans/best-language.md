@@ -41,13 +41,34 @@ Every milestone updates `tests/rust_parity.py`, `tests/bench.py`, packaging chec
 
 Links: NativeAOT output is a dynamically linked PIE against `libc`/`libm`; Nife hello is statically linked with no runtime/GC. C# still wins massively on language surface and ecosystem (generics, classes/interfaces, LINQ, async, exceptions, reflection, BCL, IDE/debugger); closing that is the language roadmap, while Nife already wins deployment footprint, startup, compile time, and deterministic no-GC memory. Keep this as a scoreboard row once NativeAOT is installed; do not compare against full runtime-dependent C# for binary/startup claims.
 
+## WebFrame phase 1 baseline (2026-12-20)
+
+Nife.WebFrame phase 1 is recorded as a separate Linux-first row, not as a win over other frameworks. Measured with
+`python3 tests/webframe.py --nifec build/nifec --nifeweb-pack build/nifeweb-pack --build-dir build --bench` on the development host (Linux 7.2.15 x86-64, WebKitGTK 2.54.1, GTK 3.24.52, Wine 11.20, isolated private Xvfb display); the machine-readable output is in [`webframe-baseline.json`](webframe-baseline.json) and the implementation notes are in [`webframe.md`](webframe.md).
+
+| Metric | Measured | Status / limitation |
+| --- | ---: | --- |
+| Generated host executable (`app`) | 9,280 B | Linux dynamic ELF with `DT_RUNPATH=$ORIGIN` |
+| Non-WebFrame hello executable (reference) | 488 B | Linux static syscall-only ELF |
+| Linux helper `libnifeweb.so` | 155,816 B | Dynamic links system WebKitGTK 4.1/GTK 3; no bundled engine |
+| Windows helper `nifeweb.dll` stub | 14,336 B | Unsupported stub; loads under Wine; no WebView2 runtime/native Windows UI |
+| Deterministic asset pack (`demo.nwap`) | 1,994 B | 3 entries (`index.html`, `app.css`, `app.js`), external read-only file |
+| Cold startup, spawn to scaffold `--test` exit | 334.472 ms median | 11 runs (min 327.816, max 341.932) under isolated Xvfb; no Tauri baseline |
+| Helper asset counters | `asset_requests=3`, `asset_bytes=1856`, `asset_copies=0`, `events_dropped=0` | Mapped pack served over `nife://app/`; asset bytes never cross Nife event frames |
+| Real Linux runtime | pass | WebKitGTK 4.1 window + scheme + Content-Type regression probe under Xvfb |
+| Windows runtime | not implemented / unverified | Stub exports all eight symbols and returns unsupported under Wine only |
+| Tauri / Electron / Rust / C# baselines | not measured here | No paired same-host build/run; no comparative claim is made |
+| Host/helper memory | not measured here | Current harness does not record `smaps_rollup`/process-tree metrics |
+
+The ported `examples/webframe/tauri-vanilla` app preserves the Tauri vanilla look with local JavaScript only: phase 1 has no JS↔Nife command IPC, so its greet message is computed in the page. Remaining WebFrame gaps are tracked in [`webframe.md`](webframe.md): typed IPC/capabilities, embedded/compressed packs, dev reload, multi-window/dialogs/tray, WebView2/native Windows verification, paired framework baselines, and memory counters. Phase 2 must not claim a framework win until those paired measurements exist.
+
 ## Execution order
 
 1. **Finish M3.3** payload enums, binding patterns, match expressions; land tests/review/docs.
 2. **Land pass 73** vector loop hoist/end precompute, pre-prologue early-return fast path, fair `bytescopy` oracle; flip Rust runtime geomean and document residual gaps.
 3. **Generics G1/G2** per `plans/generics.md`, then traits/interfaces/impl, arrays/slices, closures/delegates, error types, classes/refcount, owned fields/RAII.
 4. **Backend**: optimizing IR/register allocator, loop/branch/vectorization depth, debug symbols/backtraces, sanitizer/fuzz harness; no benchmark-specific hacks or semantic shortcuts.
-5. **Platform/runtime**: native Windows CI/hardware validation, complete C ABI, threading/network/process/filesystem APIs, WebFrame phase 1-2, GUI/widget path.
+5. **Platform/runtime**: native Windows CI/hardware validation, complete C ABI, threading/network/process/filesystem APIs, WebFrame phase 2 IPC/WebView2 (phase 1 Linux helper + Windows stub landed), GUI/widget path.
 6. **Tooling/ecosystem**: package manager/registry, formatter/linter/LSP/debugger, docs generator, framework/library breadth, real app ports and third-party packages.
 7. **Hardening**: long-run fuzzing, compatibility corpus, security audit, license clarity, release discipline without moving published tags; AUR publish remains on hold until credentials exist.
 

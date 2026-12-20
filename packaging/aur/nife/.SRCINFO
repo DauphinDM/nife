@@ -6,7 +6,10 @@ pkgbase = nife
 	arch = x86_64
 	license = LicenseRef-Nife
 	makedepends = cmake
+	makedepends = pkgconf
 	depends = gcc-libs
+	depends = gtk3
+	depends = webkit2gtk-4.1
 	source = nife-0.8.1.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1.tar.gz
 	sha256sums = f9e9238da532d1f2edeca068e44976f9f6b19879022814a3cdca238ecd2fb2b6
 

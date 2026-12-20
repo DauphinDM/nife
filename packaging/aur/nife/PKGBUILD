@@ -6,14 +6,14 @@ pkgdesc="Compiler for the Nife programming language"
 arch=('x86_64')
 url="https://github.com/DauphinDM/nife"
 license=('LicenseRef-Nife')
-depends=('gcc-libs')
-makedepends=('cmake')
+depends=('gcc-libs' 'gtk3' 'webkit2gtk-4.1')
+makedepends=('cmake' 'pkgconf')
 source=("nife-${pkgver}.tar.gz::https://github.com/DauphinDM/nife/releases/download/v${pkgver}/nife-${pkgver}.tar.gz")
 sha256sums=('f9e9238da532d1f2edeca068e44976f9f6b19879022814a3cdca238ecd2fb2b6')
 
 build() {
   cd "${srcdir}/nife-${pkgver}"
-  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF -DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON
   cmake --build build --parallel
 }
 

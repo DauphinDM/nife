@@ -131,7 +131,16 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path, dest: Path) -> Path:
+def has_webframe(tree: Path) -> bool:
+    return (
+        (tree / "cmake" / "WebFrame.cmake").is_file()
+        and (tree / "tools" / "webframe").is_dir()
+        and (tree / "native" / "webframe").is_dir()
+    )
+
+
+def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
+                dest: Path) -> tuple[Path, dict[str, Path]]:
     log(args, f"==> cross-building nifec.exe from {tree}")
     configure = [
         "cmake", "-S", str(tree), "-B", str(build_dir),
@@ -142,9 +151,13 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path, dest: Pat
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
         "-DBUILD_TESTING=OFF",
     ]
+    webframe = has_webframe(tree)
     run(configure, verbose=args.verbose, what="cmake configure (nifec)")
-    run(["cmake", "--build", str(build_dir), "--target", "nifec", "-j", "2"],
-        verbose=args.verbose, what="cmake build (nifec)")
+    targets = ["nifec"]
+    if webframe:
+        targets += ["nifeweb", "nifeweb-pack"]
+    run(["cmake", "--build", str(build_dir), "--target", *targets, "-j", "2"],
+        verbose=args.verbose, what=f"cmake build ({' '.join(targets)})")
     built = build_dir / "nifec.exe"
     if not built.is_file():
         raise BuildError(f"nifec.exe was not produced at {built}")
@@ -154,7 +167,46 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path, dest: Pat
         verbose=args.verbose, what="strip nifec.exe")
     if dest.stat().st_size < 100_000:
         raise BuildError(f"stripped nifec.exe looks too small: {dest}")
-    return dest
+
+    extras: dict[str, Path] = {}
+    if webframe:
+        pack_built = build_dir / "nifeweb-pack.exe"
+        helper_built = build_dir / "nifeweb.dll"
+        if not pack_built.is_file():
+            raise BuildError(f"nifeweb-pack.exe was not produced at {pack_built}")
+        if not helper_built.is_file():
+            raise BuildError(f"nifeweb.dll was not produced at {helper_built}")
+        pack_dest = dest.parent / "nifeweb-pack.exe"
+        helper_dest = dest.parent / "nifeweb.dll"
+        shutil.copy2(pack_built, pack_dest)
+        shutil.copy2(helper_built, helper_dest)
+        run(["x86_64-w64-mingw32-strip", "--strip-all", str(pack_dest)],
+            verbose=args.verbose, what="strip nifeweb-pack.exe")
+        run(["x86_64-w64-mingw32-strip", "--strip-all", str(helper_dest)],
+            verbose=args.verbose, what="strip nifeweb.dll")
+        if pack_dest.read_bytes()[:2] != b"MZ" or pack_dest.stat().st_size < 100_000:
+            raise BuildError(f"nifeweb-pack.exe looks invalid: {pack_dest}")
+        if helper_dest.read_bytes()[:2] != b"MZ" or helper_dest.stat().st_size < 1_024:
+            raise BuildError(f"nifeweb.dll looks invalid: {helper_dest}")
+        pack_bytes = pack_dest.read_bytes()
+        for dependency in ("libstdc++-6.dll", "libgcc_s_seh-1.dll"):
+            if dependency.encode() in pack_bytes:
+                raise BuildError(
+                    f"nifeweb-pack.exe dynamically imports {dependency}; "
+                    "the portable tool must use a static C++ runtime"
+                )
+        helper_bytes = helper_dest.read_bytes()
+        if b"WebView2Loader.dll" in helper_bytes:
+            raise BuildError("nifeweb.dll unexpectedly links WebView2Loader.dll")
+        for symbol in (
+            b"nifeweb_abi_version", b"nifeweb_host_create", b"nifeweb_host_load",
+            b"nifeweb_host_wait", b"nifeweb_poll_event", b"nifeweb_last_error",
+            b"nifeweb_metrics", b"nifeweb_host_destroy",
+        ):
+            if symbol not in helper_bytes:
+                raise BuildError(f"nifeweb.dll is missing exported symbol {symbol.decode()}")
+        extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest}
+    return dest, extras
 
 
 def archive_previous_tree(temp_root: Path, version: str) -> Path:
@@ -519,11 +571,25 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
              "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
              "files": component_libraries(tree)}]
         stage = temp_root / version
-        nifec = build_nifec(args, tree, stage / "build", stage / "nifec.exe")
+        nifec, webframe_tools = build_nifec(
+            args, tree, stage / "build", stage / "nifec.exe")
+        compiler_files = [("bin/nifec.exe", nifec.read_bytes())]
+        compiler_description = (
+            "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.")
+        if webframe_tools:
+            compiler_files.extend([
+                ("bin/nifeweb-pack.exe",
+                 webframe_tools["nifeweb-pack"].read_bytes()),
+                ("share/nife/native/windows-x64/nifeweb.dll",
+                 webframe_tools["nifeweb"].read_bytes()),
+            ])
+            compiler_description = (
+                "nifec.exe, nifeweb-pack.exe, and the phase 1 nifeweb.dll "
+                "unsupported WebFrame helper stub.")
         components = [
             {"id": "compiler", "name": "Nife compiler",
-             "description": "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.",
-             "files": [("bin/nifec.exe", nifec.read_bytes())]},
+             "description": compiler_description,
+             "files": compiler_files},
             *libraries,
             {"id": "examples", "name": "Examples and shaders",
              "description": "Runnable .nife examples, shaders, and support library files.",

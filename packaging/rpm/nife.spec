@@ -10,16 +10,23 @@ BuildRequires:  cmake
 BuildRequires:  gcc-c++
 BuildRequires:  libstdc++-static
 BuildRequires:  make
+BuildRequires:  pkgconfig(webkit2gtk-4.1)
+BuildRequires:  pkgconfig(gtk+-3.0)
+
+Requires:       webkit2gtk4.1
+Requires:       gtk3
 
 %description
 Nife is a small ahead-of-time compiler for the Nife programming language.
 It emits standalone x86_64 executables for Linux and Windows.
+The Linux WebFrame helper links against the system WebKitGTK 4.1 and GTK 3
+runtime; no web engine is bundled.
 
 %prep
 %setup -q -n nife-%{version}
 
 %build
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF -DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON
 cmake --build build --parallel
 
 %install
@@ -27,6 +34,7 @@ DESTDIR=%{buildroot} cmake --install build
 
 %files
 %{_bindir}/nifec
+%{_bindir}/nifeweb-pack
 %{_datadir}/nife
 %{_datadir}/doc/nife
 

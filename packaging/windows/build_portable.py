@@ -38,7 +38,8 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_staging(staged: Path, wine: str, env: dict[str, str]) -> None:
+def verify_staging(staged: Path, wine: str, env: dict[str, str],
+                   work: Path) -> None:
     compiler = staged / "bin" / "nifec.exe"
     if not compiler.is_file():
         raise SystemExit("portable staging did not produce bin/nifec.exe")
@@ -54,6 +55,62 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str]) -> None:
     names = proc.stdout.decode("utf-8").splitlines()
     if names != sorted(p.stem for p in expected.values()):
         raise SystemExit(f"unexpected portable nifec --list-libs output: {names!r}")
+
+    tool = staged / "bin" / "nifeweb-pack.exe"
+    helper = staged / "share" / "nife" / "native" / "windows-x64" / "nifeweb.dll"
+    if not tool.is_file():
+        raise SystemExit("portable staging did not produce bin/nifeweb-pack.exe")
+    if not helper.is_file():
+        raise SystemExit(
+            "portable staging did not produce "
+            "share/nife/native/windows-x64/nifeweb.dll")
+    if tool.read_bytes()[:2] != b"MZ" or helper.read_bytes()[:2] != b"MZ":
+        raise SystemExit("portable WebFrame payload is not a PE image")
+    if b"WebView2Loader.dll" in helper.read_bytes():
+        raise SystemExit("portable nifeweb.dll unexpectedly links WebView2Loader.dll")
+    proc = run([wine, str(tool), "--version"], env=env)
+    version = proc.stdout.decode("utf-8").strip()
+    if version != f"nifeweb-pack {VERSION}":
+        raise SystemExit(f"unexpected portable nifeweb-pack --version: {version!r}")
+    probe = work / "portable-webframe"
+    probe.mkdir(parents=True)
+    run([wine, str(tool), "create", "demo", "--name", "Portable"], cwd=probe, env=env)
+    run([wine, str(tool), "pack", "demo", "-o", "demo.nwap"], cwd=probe, env=env)
+    packed = probe / "demo.nwap"
+    if not packed.is_file() or not packed.read_bytes().startswith(b"NWPK"):
+        raise SystemExit("portable nifeweb-pack did not create an NWPK pack")
+    inspect = run([wine, str(tool), "inspect", str(packed), "--json"],
+                  cwd=probe, env=env)
+    if b'"format": "NWPK"' not in inspect.stdout or b'"version": 1' not in inspect.stdout:
+        raise SystemExit("portable nifeweb-pack inspect --json output is unexpected")
+    mingw = shutil.which("x86_64-w64-mingw32-gcc")
+    if mingw:
+        loader_source = work / "nifeweb_loader.c"
+        loader_source.write_text(
+            "#include <windows.h>\n"
+            "#include <stdio.h>\n"
+            "typedef int (__cdecl *abi_fn)(void);\n"
+            "typedef unsigned long long (__cdecl *create_fn)(const char *, int, int, const char *);\n"
+            "int main(void) {\n"
+            "    HMODULE mod = LoadLibraryA(\"nifeweb.dll\");\n"
+            "    if (!mod) { fprintf(stderr, \"LoadLibrary failed: %lu\\n\", (unsigned long)GetLastError()); return 1; }\n"
+            "    const char *names[] = {\"nifeweb_abi_version\", \"nifeweb_host_create\",\n"
+            "        \"nifeweb_host_load\", \"nifeweb_host_wait\", \"nifeweb_poll_event\",\n"
+            "        \"nifeweb_last_error\", \"nifeweb_metrics\", \"nifeweb_host_destroy\"};\n"
+            "    for (int i = 0; i < 8; ++i) { if (!GetProcAddress(mod, names[i])) return 2; }\n"
+            "    abi_fn abi = (abi_fn)GetProcAddress(mod, \"nifeweb_abi_version\");\n"
+            "    if (!abi || abi() != 1) return 3;\n"
+            "    create_fn create = (create_fn)GetProcAddress(mod, \"nifeweb_host_create\");\n"
+            "    if (!create || create(\"stub\", 320, 200, \"missing.nwap\") != 0) return 4;\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        loader = work / "nifeweb_loader.exe"
+        run([mingw, "-O2", "-static", "-o", str(loader), str(loader_source)],
+            cwd=work, timeout=120)
+        run([wine, str(loader)], cwd=helper.parent, env=env, timeout=120)
+        print("  verified nifeweb.dll stub exports and unsupported result under Wine")
 
 
 def main() -> int:
@@ -85,7 +142,7 @@ def main() -> int:
         staged = root / VERSION
         try:
             run([args.wine, str(installer), "--install", win_root, VERSION, "all"], env=env)
-            verify_staging(staged, args.wine, env)
+            verify_staging(staged, args.wine, env, temp / "verify")
         finally:
             wineserver = shutil.which("wineserver")
             if wineserver:

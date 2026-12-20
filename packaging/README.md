@@ -21,6 +21,16 @@ to AUR. See the [Linux guide](linux/README.md) for prerequisites, paths and
 package checks, or the [Windows guide](windows/README.md) for the picker,
 command line and side-by-side installation.
 
+Linux packages build and stage the real WebFrame helper
+`share/nife/native/linux-x64/libnifeweb.so`, the `bin/nifeweb-pack` tool, and
+the `WebFrame` library. Packaging configures CMake with
+`-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, so it fails instead of shipping the
+unsupported stub. The helper links the system WebKitGTK 4.1 and GTK 3 runtime
+declared by the Debian, RPM, Arch, and Nix recipes; no WebKit/Chromium or Node
+engine is bundled. The Windows installer includes `bin\nifeweb-pack.exe` and
+the phase 1 unsupported `nifeweb.dll` stub in the latest `compiler` component
+only; legacy releases are unchanged and WebView2 is not bundled.
+
 ## Choosing libraries
 
 Linux binary packages, a full CMake install and the Windows portable ZIP

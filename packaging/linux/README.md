@@ -26,11 +26,19 @@ Keep `bin/nifec` and `share/nife/lib` under the same prefix.
 
 ## Build packages
 
-Use Python 3, CMake and a C++20 compiler. The builder rebuilds `nifec` in
-the configured `build/` directory or configures a temporary build. Arch
-requires `makepkg` on an Arch host. RPM and Nix checks use rootless `podman`.
-AppImage uses `curl` to fetch the pinned `appimagetool` unless you supply a
-matching binary via `APPIMAGETOOL`.
+Use Python 3, CMake, a C++20 compiler, `pkg-config`, and the WebKitGTK 4.1
+and GTK 3 development packages (Debian/Ubuntu: `libwebkit2gtk-4.1-dev`,
+`libgtk-3-dev`; Fedora: `webkit2gtk4.1-devel`, `gtk3-devel`; Arch:
+`pkgconf`, `webkit2gtk-4.1`, `gtk3`). The builder reconfigures the selected
+build directory with `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, builds `nifec`,
+`nifeweb`, and `nifeweb-pack`, and fails instead of packaging the unsupported
+helper stub. Installed Linux packages depend on the system runtime
+(`libwebkit2gtk-4.1-0` and `libgtk-3-0`/`libgtk-3-0t64`; RPM `webkit2gtk4.1`
+and `gtk3`; Arch `webkit2gtk-4.1` and `gtk3`; Nix `webkitgtk_4_1` and `gtk3`),
+not a bundled engine. The builder rebuilds `nifec` in the configured `build/`
+directory or configures a temporary build. Arch requires `makepkg` on an Arch
+host. RPM and Nix checks use rootless `podman`. AppImage uses `curl` to fetch
+the pinned `appimagetool` unless you supply a matching binary via `APPIMAGETOOL`.
 
 ```sh
 python3 packaging/build_linux.py --format tarball,deb
@@ -72,19 +80,27 @@ python3 packaging/build_linux.py --format arch
 The builder copies the archive next to the recipe for `makepkg`; it does not
 need a published 0.8.1 archive or upload anything to AUR. The separate
 `packaging/aur/nife-git/` recipe tracks the upstream default branch, not this
-local checkout.
+local checkout. This development branch intentionally keeps the committed
+`packaging/aur/nife` checksum matching the published v0.8.1 tag; the release
+conductor refreshes it with `--update-aur-checksum` once source changes settle.
 
 ## Check the packages
 
 During CMake staging the builder compares installed modules with `lib/*.nife`,
 checks `--list-libs` and compiles a `Graphics` probe outside the source tree.
-To inspect the resulting packages separately:
+It also verifies `bin/nifeweb-pack`, `share/nife/native/linux-x64/libnifeweb.so`,
+the helper's dynamic `libwebkit2gtk-4.1.so.0`/`libgtk-3.so.0` dependencies
+(rejecting the stub), and compiles a `WebFrame` probe that stages the installed
+helper; `nifeweb-pack create`/`pack` are exercised without a display. To
+inspect the resulting packages separately:
 
 ```sh
 check=$(mktemp -d)
 tar -xzf dist/linux/nife-0.8.1-linux-x64.tar.gz -C "$check"
 "$check/nife-0.8.1-linux-x64/bin/nifec" --version
 "$check/nife-0.8.1-linux-x64/bin/nifec" --list-libs
+"$check/nife-0.8.1-linux-x64/bin/nifeweb-pack" --version
+test -f "$check/nife-0.8.1-linux-x64/share/nife/native/linux-x64/libnifeweb.so"
 
 tar --zstd -xf dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst -C "$check"
 "$check/usr/bin/nifec" --list-libs

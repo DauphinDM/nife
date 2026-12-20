@@ -1,6 +1,6 @@
 # Libraries and built-ins
 
-Nife has a small set of compiler built-ins and 43 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
+Nife has a small set of compiler built-ins and 44 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
 
 ## Built-ins
 
@@ -118,7 +118,7 @@ public i32 Main() {
 ./build/nifec --lib Base64 --target linux-x64 -o inspect inspect.nife
 ```
 
-Libraries have no hidden native dependencies. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`. The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
+Libraries have no hidden Nife library dependencies beyond those listed here. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`. `WebFrame` has no Nife library dependencies but loads its staged native helper (`libnifeweb.so` or `nifeweb.dll`). The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
 
 The catalog is in [`lib/catalog.json`](catalog.json). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
 
@@ -196,7 +196,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### Graphics and media
 
-`Graphics`, `Window`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [OpenGL](#opengl), and [Vulkan](#vulkan) sections below. The media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
+`Graphics`, `Window`, `WebFrame`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [WebFrame](#webframe), [OpenGL](#opengl), and [Vulkan](#vulkan) sections below. The media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
 
 | Module | Public operations |
 | --- | --- |
@@ -236,6 +236,36 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 | `Present(renderer, texture, in canvas, verify) -> bool` | no | Upload the canvas and present it. With `verify`, read the frame back and compare RGB pixels. |
 | `Delay(u32 milliseconds)` | yes | Sleep through SDL. |
 | `Close(ref window, ref renderer, ref texture)` | no | Destroy remaining resources and reset the handles to zero. |
+
+### WebFrame
+
+`lib/WebFrame.nife` wraps the phase 1 Nife.WebFrame native helper (ABI version 1) and its fixed event-frame decoder. The library catalog has 44 modules in 8 groups; `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkit2gtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The phase 1 Windows helper `share/nife/native/windows-x64/nifeweb.dll` exports the same eight `nifeweb_*` symbols but is an unsupported stub: it never links WebView2 and returns unsupported errors until a later WebView2 implementation. `nifec` discovers the active helper in the build tree or installed `share/nife/native/<target>/`, accepts `--native-dir DIR`, and stages an imported helper beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
+
+`nifeweb-pack` creates the scaffold, packs assets, and inspects packs:
+
+```sh
+./build/nifeweb-pack create demo --name Demo
+./build/nifeweb-pack pack demo -o demo.nwap
+./build/nifeweb-pack inspect demo.nwap --json
+./build/nifec --target linux-x64 -o demo-app demo/app.nife
+./demo-app demo.nwap --test
+```
+
+`webframe.json` is a strict UTF-8 manifest with `name`, `entry` (a canonical `.html` path in the pack), `width`, and `height`. `pack` collects files under `web/`, validates canonical ASCII paths, content, and the MIME allowlist (`.html`, `.css`, `.js`, `.json`, `.svg`, `.png`, `.jpg`/`.jpeg`), and writes a deterministic read-only NWPK v1 `.nwap` file as an external asset (not embedded in the executable). Caps are 4096 entries, 64 MiB pack size, 512-byte paths, and a 4 KiB manifest; the manifest is never served as an asset. The helper serves only bodyless GET requests for canonical `nife://app/<path>` entries from a read-only mapping, with a fixed CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and navigation/new-window denial outside pack entries.
+
+| Function | Notes |
+| --- | --- |
+| `Open(str title, i32 width, i32 height, str packPath) -> u64` | Validates dimensions, requires helper ABI version 1, and creates the host/window/WebView and mapped pack. Returns `0` on failure; startup text is available from `LastError(0, ...)`. |
+| `Load(u64 host, str assetPath) -> i32` | Loads a canonical relative asset path as `nife://app/<assetPath>`. Returns `0` on success, negative on invalid host/path or helper error. |
+| `Wait(u64 host, i32 timeoutMs) -> i32` | Blocking event-driven wait: `1` when activity/events are pending, `0` on timeout, negative on error/policy rejection; no sleep-poll loop. |
+| `Poll(u64 host, ref buffer out, i32 capacity) -> i32` | Pops one event frame into caller memory. Returns bytes written (`> 0`), `0` when empty, or negative (`-5` when the frame does not fit and stays queued). `capacity` must be between 16 and the buffer length. |
+| `LastError(u64 host, ref buffer out, i32 capacity) -> i32` | Writes NUL-terminated UTF-8 error text and returns bytes excluding the NUL, or negative. `host == 0` reads the thread-local startup error. |
+| `Close(u64 host)` | Destroys the host/window/view and releases the pack mapping. Repeated or invalid handles are ignored. |
+| `Run(str title, i32 width, i32 height, str packPath) -> i32` | Convenience `Open`/`Wait`/`Poll`/`Close` loop returning `0` on `CLOSE_REQUESTED`, `2` on `LOAD_FAILED`, `4` if `Open` fails, or `5` on host/error frames. It does not call `Load`; phase 1 reports load events after explicit `Load`. |
+
+Event frames are little-endian with a 16-byte header: `u32 total_size` (`16..1024`, includes header), `u16 kind`, `u16 flags` (must be `0`), and `u64 request_id` (reserved; phase 1 helpers emit `0`), followed by payload bytes. Asset bytes never travel in event frames. Constants are `EventHeaderSize() == 16`, `EventMaxSize() == 1024`, kinds `EventLoadStarted() == 1`, `EventLoadFinished() == 2`, `EventLoadFailed() == 3` (payload: little-endian `i32` error + UTF-8 message), `EventCloseRequested() == 4`, and `EventHostError() == 5`. `EventValid`, `EventSize`, `EventKind`, `EventFlags`, `EventRequestId`, `EventPayloadSize`, and `EventPayloadByte` decode validated frames; invalid headers return `-1`/`false`/`0` as documented in `lib/WebFrame.nife`. Helper error codes are `0` success, `-1` invalid argument/handle, `-2` unsupported, `-3` pack/I/O/format error, `-4` policy/security rejection, `-5` buffer too small/overflow, and `-6` internal/display error.
+
+Limitations in phase 1: there is no JS↔Nife command/event IPC or callback ABI (the ported [`examples/webframe/tauri-vanilla`](../examples/webframe/tauri-vanilla/README.md) example computes its greet message in local JavaScript); assets are an external `.nwap` file with no compression or embedded resource blob; CSP/navigation and the MIME allowlist are fixed; there is no dev reload, multi-window, tray, dialog, or updater support; Windows WebView2 is not implemented and the stub returns unsupported results under Wine; real native Windows execution is unverified. No Chromium, Node, or WebView2 runtime is bundled.
 
 ### OpenGL
 

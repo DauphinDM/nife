@@ -232,6 +232,85 @@ def gzip_bytes(data: bytes) -> bytes:
 # CMake install staging
 # ---------------------------------------------------------------------------
 
+WEBFRAME_SYSTEM_NEEDED = ("libwebkit2gtk-4.1.so.0", "libgtk-3.so.0")
+BUNDLED_RUNTIME_NAMES = (
+    "libcef.",
+    "chrome",
+    "chromium",
+    "icudtl.dat",
+    "libnode.",
+    "node",
+    "nodejs",
+    "webview2loader.dll",
+)
+
+
+def elf_needed(path: Path) -> set[str]:
+    readelf = shutil.which("readelf")
+    if readelf:
+        result = run([readelf, "-d", str(path)], capture=True)
+        needed: set[str] = set()
+        for line in result.stdout.splitlines():
+            match = re.search(r"\(NEEDED\).*\[([^\]]+)\]", line)
+            if match:
+                needed.add(match.group(1))
+        return needed
+    data = path.read_bytes()
+    return {name for name in WEBFRAME_SYSTEM_NEEDED if name.encode() in data}
+
+
+def check_webframe(prefix: Path, work: Path) -> None:
+    tool = prefix / "bin/nifeweb-pack"
+    helper = prefix / "share/nife/native/linux-x64/libnifeweb.so"
+    for path, label in ((tool, "nifeweb-pack"), (helper, "Linux WebFrame helper")):
+        if not path.is_file():
+            raise SystemExit(f"staged WebFrame payload missing {label}: {path}")
+    version = run([tool, "--version"], capture=True).stdout.strip()
+    if version != f"nifeweb-pack {VERSION}":
+        raise SystemExit(
+            f"staged nifeweb-pack reports {version!r}, expected {f'nifeweb-pack {VERSION}'!r}"
+        )
+    needed = elf_needed(helper)
+    missing = [name for name in WEBFRAME_SYSTEM_NEEDED if name not in needed]
+    if missing:
+        raise SystemExit(
+            "staged libnifeweb.so is the unsupported stub (missing system "
+            f"{', '.join(missing)}); install pkg-config, libwebkit2gtk-4.1-dev "
+            "and libgtk-3-dev and rebuild with NIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON"
+        )
+    for entry in prefix.rglob("*"):
+        if not entry.is_file():
+            continue
+        name = entry.name.lower()
+        if any(pattern in name for pattern in BUNDLED_RUNTIME_NAMES):
+            raise SystemExit(f"staged toolchain bundles a runtime artifact: {entry}")
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        cwd = Path(temp)
+        run([tool, "create", "demo", "--name", "Demo"], cwd=cwd, capture=True)
+        run([tool, "pack", "demo", "-o", "demo.nwap"], cwd=cwd, capture=True)
+        pack = cwd / "demo.nwap"
+        if not pack.is_file() or not pack.read_bytes().startswith(b"NWPK"):
+            raise SystemExit("staged nifeweb-pack did not produce an NWPK pack")
+        probe = cwd / "webframe_probe.nife"
+        probe.write_text(
+            "namespace WebFrameProbe;\n"
+            "using std;\n"
+            "using WebFrame;\n"
+            "public i32 Main() {\n"
+            "    u64 host = WebFrame.Open(\"Probe\", 320, 200, \"missing.nwap\");\n"
+            "    if (host != 0) { WebFrame.Close(host); }\n"
+            "    return WebFrame.EventHeaderSize() == 16 ? 0 : 1;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        run([prefix / "bin/nifec", "--target", "linux-x64", "-o", cwd / "probe", probe], cwd=cwd)
+        staged = cwd / "libnifeweb.so"
+        if not staged.is_file():
+            raise SystemExit("installed nifec did not stage libnifeweb.so from the native layout")
+        if staged.read_bytes() != helper.read_bytes():
+            raise SystemExit("staged libnifeweb.so differs from the installed helper")
+
+
 def check_libraries(prefix: Path, work: Path) -> None:
     source = REPO / "lib"
     installed = prefix / "share/nife/lib"
@@ -277,15 +356,20 @@ class Stager:
         else:
             repo_build = REPO / "build"
             candidate = repo_build if (repo_build / "CMakeCache.txt").exists() else self.work / "build"
-        if not (candidate / "CMakeCache.txt").is_file():
+        cache_exists = (candidate / "CMakeCache.txt").is_file()
+        configure = ["cmake", "-S", str(REPO), "-B", str(candidate)]
+        if not cache_exists:
             candidate.mkdir(parents=True, exist_ok=True)
-            run([
-                "cmake", "-S", str(REPO), "-B", str(candidate),
-                "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF",
-            ])
-        run(["cmake", "--build", str(candidate), "--target", "nifec", "--parallel"])
-        if not (candidate / "nifec").is_file():
-            raise SystemExit(f"CMake build did not produce {candidate / 'nifec'}")
+            configure += ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"]
+        configure += ["-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON"]
+        run(configure)
+        run([
+            "cmake", "--build", str(candidate),
+            "--target", "nifec", "nifeweb", "nifeweb-pack", "--parallel",
+        ])
+        for name in ("nifec", "nifeweb-pack"):
+            if not (candidate / name).is_file():
+                raise SystemExit(f"CMake build did not produce {candidate / name}")
         self._build_dir = candidate
         return candidate
 
@@ -310,11 +394,14 @@ class Stager:
             "share/nife/engine/gameplay.nife",
             "share/doc/nife/README.md",
             "share/doc/nife/plans/README.md",
+            "bin/nifeweb-pack",
+            "share/nife/native/linux-x64/libnifeweb.so",
         ]
         missing = [rel for rel in required if not (prefix / rel).is_file()]
         if missing:
             raise SystemExit(f"install staging missing: {', '.join(missing)}")
         check_libraries(prefix, self.work)
+        check_webframe(prefix, self.work)
         return prefix
 
 
@@ -604,7 +691,8 @@ def build_rpm(work: Path, args: argparse.Namespace, stager: Stager | None = None
 
     script = (
         "set -euo pipefail; "
-        "dnf install -y rpm-build cmake gcc-c++ libstdc++-static make >/dev/null; "
+        "dnf install -y rpm-build cmake gcc-c++ libstdc++-static make "
+        "pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel >/dev/null; "
         "rpmbuild -ba --define '_topdir /work' /work/SPECS/nife.spec"
     )
     log(f"building RPM in {FEDORA_IMAGE}")
@@ -726,6 +814,8 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
             "path:/src#packages.x86_64-linux.default --print-out-paths)",
             '"$out/bin/nifec" --version',
             '"$out/bin/nifec" --list-libs',
+            f'test "$("$out/bin/nifeweb-pack" --version)" = "nifeweb-pack {VERSION}"',
+            'test -f "$out/share/nife/native/linux-x64/libnifeweb.so"',
             '"$out/bin/nifec" --target linux-x64 -o /tmp/codec "$out/share/nife/examples/codec.nife"',
             'test "$(/tmp/codec base64 nife)" = bmlmZQ==',
         ])

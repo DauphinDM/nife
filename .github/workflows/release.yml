@@ -32,7 +32,7 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ python3 curl tar gzip
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ python3 curl tar gzip pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth
       - name: Build portable tarball, source tarball, deb, and AppImage
         run: python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers --update-aur-checksum
       - name: Test libraries from the portable Linux toolchain
@@ -40,6 +40,11 @@ jobs:
           toolchain="nife-$(cat VERSION)-linux-x64"
           tar -xzf "dist/linux/$toolchain.tar.gz" -C "$RUNNER_TEMP"
           python3 tests/libraries.py --nifec "$RUNNER_TEMP/$toolchain/bin/nifec" --no-windows
+      - name: Test WebFrame from the portable Linux toolchain
+        run: |
+          toolchain="nife-$(cat VERSION)-linux-x64"
+          root="$RUNNER_TEMP/$toolchain"
+          python3 tests/webframe.py --nifec "$root/bin/nifec" --nifeweb-pack "$root/bin/nifeweb-pack" --build-dir "$root" --mode pack,abi,runtime --require-runtime
       - name: Verify AUR checksum is in sync
         run: git diff --exit-code packaging/aur
       - uses: actions/upload-artifact@v4
@@ -67,7 +72,7 @@ jobs:
       - name: Install RPM build tools
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rpm cmake g++ make tar gzip
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rpm cmake g++ make tar gzip pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev
       - uses: actions/download-artifact@v4
         with:
           name: linux-artifacts
@@ -95,7 +100,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install build tools
-        run: pacman -Syu --noconfirm --needed cmake git python tar gzip
+        run: pacman -Syu --noconfirm --needed cmake git python tar gzip pkgconf gtk3 webkit2gtk-4.1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

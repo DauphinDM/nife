@@ -10,7 +10,7 @@
 
 Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
 
-This checkout builds **0.8.1** for local development. It includes 43 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
+This checkout builds **0.8.1** for local development. It includes 44 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
 
 ## Examples
 
@@ -33,9 +33,29 @@ cmake --build build --target engine_host   # when dotnet is found at configure t
 
 The headless check prints `NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames`. See [`engine/README.md`](engine/README.md) for controls, the plugin ABI, exit codes, and the Unity `DllImport` wrapper.
 
+## Nife.WebFrame (phase 1)
+
+[`lib/WebFrame.nife`](lib/README.md#webframe) is the OS-WebView desktop app library. On Linux the native helper `share/nife/native/linux-x64/libnifeweb.so` embeds system WebKitGTK 4.1 on GTK 3; on Windows phase 1 ships `share/nife/native/windows-x64/nifeweb.dll`, an identical-symbol unsupported stub (no WebView2 SDK or runtime yet). `nifeweb-pack` creates a starter project, packs deterministic read-only `.nwap` asset files, and inspects them. No Chromium, Node, npm, bundler, localhost server, or WebView2 runtime is bundled.
+
+`nifec` stages the helper beside generated executables and emits `DT_RUNPATH=$ORIGIN` on dynamic Linux executables; Windows uses the loader's executable-directory search for `nifeweb.dll`. The helper serves only validated pack entries over `nife://app/` with a fixed CSP/navigation policy and a minimal MIME allowlist, and never serves the manifest. `WebFrame` exposes lifecycle, load, event polling, error text, metrics, and fixed event-frame decoding; typed JS↔Nife command IPC is phase 2.
+
+The real Linux helper requires `pkg-config` with the `webkit2gtk-4.1` and `gtk+-3.0` development packages (Debian/Ubuntu `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`; runtime `libwebkit2gtk-4.1-0`, `libgtk-3-0` or distro equivalents). Without them CMake builds the unsupported stub unless `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON` is passed; Linux release packaging sets it and fails instead of shipping a stub. Installed toolchains place `nifeweb-pack` under `bin/` and the active helper under `share/nife/native/<target>/` in the `compiler` component.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+./build/nifeweb-pack create demo --name Demo
+./build/nifeweb-pack pack demo -o demo.nwap
+./build/nifec --target linux-x64 -o demo-app demo/app.nife
+./demo-app demo.nwap --test   # 0 after LOAD_FINISHED; needs a display
+python3 tests/webframe.py --nifec build/nifec --nifeweb-pack build/nifeweb-pack --build-dir build --bench
+```
+
+[`examples/webframe/tauri-vanilla`](examples/webframe/tauri-vanilla/README.md) is the Tauri vanilla template ported to WebFrame phase 1 with local JavaScript only (the greet button is computed in the page; there is no JS↔Nife IPC yet). `tests/webframe.py --bench` runs the real helper under an isolated private Xvfb display; missing Xvfb/xauth, WebKitGTK runtime, or a real helper reports skip `77`/unverified instead of a pass. On Windows, Wine loads the stub, calls all eight exports, and confirms unsupported results; native Windows WebView2 execution is not implemented or claimed. Recorded baseline: [`plans/webframe-baseline.json`](plans/webframe-baseline.json) and [`plans/webframe.md`](plans/webframe.md).
+
 ## Build
 
-Requirements are CMake 3.20+ and a C++20 compiler. SDL2, OpenGL, and Vulkan are only needed at runtime for the graphical examples; building the compiler and examples doesn't require their headers or libraries. Building the engine host also needs the .NET 10 SDK.
+Requirements are CMake 3.20+ and a C++20 compiler. SDL2, OpenGL, and Vulkan are only needed at runtime for the graphical examples; building the compiler and examples doesn't require their headers or libraries. Building the engine host also needs the .NET 10 SDK. Building the real Linux WebFrame helper needs `pkg-config` plus WebKitGTK 4.1 and GTK 3 development packages (`libwebkit2gtk-4.1-dev` and `libgtk-3-dev` on Debian/Ubuntu); without them CMake builds an unsupported stub unless `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON` is set.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -161,7 +181,7 @@ The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; 
 
 ### Selecting libraries
 
-Full Linux installs and the portable Windows ZIP include all 43 modules. For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
+Full Linux installs and the portable Windows ZIP include all 44 modules (8 groups; Graphics has 5, including `WebFrame`). For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
 
 ```sh
 cmake --install build --prefix "$PWD/build/minimal" --component compiler
