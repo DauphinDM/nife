@@ -1,6 +1,6 @@
 # Examples
 
-These ten programs use the local Nife 0.8.1 toolchain. Each builds from a single example path: `using` directives load the required [libraries](../lib/README.md).
+These eleven programs use the local Nife 0.8.1 toolchain. Each builds from a single example path: `using` directives load the required [libraries](../lib/README.md).
 
 From the repository root, build everything with:
 
@@ -154,6 +154,16 @@ It handles arbitrary bytes, including NULs and lines split across reads. If writ
 ./build/examples/linux-x64/tone chord.wav
 ```
 
+## Generics
+
+`generics.nife` demonstrates generic value structs (`Box<T>`, `Pair<A, B>`), generic functions, explicit turbofish arguments, conservative inference, nested generic fields (`Box<Pair<i64, i64>>`), and methods on a generic struct (`Get`, `Set`, `Swapped`). It uses only supported value types and the built-in `std` module; there is no `Stack<T>` or generic container library yet.
+
+```sh
+./build/examples/linux-x64/generics
+```
+
+It checks its computed values, prints `generics: ok`, and exits `0`. `cmake --build build --target example_generics` (or the `examples` target) builds both the Linux binary and the Windows `.exe`; `tests/libraries.py` compiles and runs it on both targets, including Windows/Wine.
+
 ## Engine plugin
 
 The Unity-style C# host and its Nife gameplay plugin live in [`engine/`](../engine/README.md). The plugin is built as a shared library with `nifec --shared`, not as an executable:
@@ -189,4 +199,4 @@ nifec.exe --target windows-x64 -o scene.exe examples\landscape.nife
 .\scene.exe sunset.bmp
 ```
 
-With a [partial install](../README.md#selecting-libraries), use `nifec --list-libs` to check availability. `landscape` needs `Graphics`; `tone` needs `Audio` and `Wav`. Add `--lib-dir lib` to compile against the repository's full library directory instead.
+With a [partial install](../README.md#selecting-libraries), use `nifec --list-libs` to check availability. `landscape` needs `Graphics`; `tone` needs `Audio` and `Wav`; `generics` needs only the built-in `std` module. Add `--lib-dir lib` to compile against the repository's full library directory instead.

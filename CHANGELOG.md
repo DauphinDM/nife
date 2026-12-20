@@ -38,6 +38,25 @@ extracted by `packaging/release_notes.py`.
   scoreboard/roadmap docs (`README.md`, `lib/README.md`, `src/README.md`,
   `plans/webframe.md`, `plans/best-language.md`,
   `plans/language-completeness.md`, `plans/README.md`).
+- Generics G1: generic functions, value structs, payload-free enum type
+  arguments, and methods on generic structs with explicit `::<...>` turbofish
+  arguments, conservative value/field inference, on-demand cached
+  monomorphization, collision-free internal `$` mangling, per-instantiation
+  checking without bounds, `E0501`–`E0508` diagnostics, generic `Main`
+  exclusion, and `E0507` rejection of generic/generic-derived types at
+  export/extern boundaries; non-generic syntax and ABI remain unchanged.
+- Generics G2a: generic payload-enum templates (`Option<T>`, `Result<T, E>`),
+  payload substitution, explicit `Enum::<...>.Variant` construction,
+  payload-driven inference, explicit-required payloadless variants (`E0504`),
+  scrutinee-driven `match` binding substitution, and reuse of M3.3 payload
+  layout/match/internal ABI paths; the interim generic-enum guard is removed.
+  WP-G2b codegen/ABI audit completed with no codegen changes; WP-G2c
+  generic-enum tests remain pending.
+- `examples/generics.nife` (`example_generics` CMake target) demonstrates
+  `Box<T>`, `Pair<A, B>`, generic helpers, explicit/inferred arguments, and
+  methods on generic structs; it prints `generics: ok` on Linux and
+  Windows/Wine. No generic container library (`Stack<T>`) is added; owned
+  fields, arrays/slices, and drop rules remain deferred.
 
 ### Performance
 
@@ -70,6 +89,18 @@ extracted by `packaging/release_notes.py`.
 - Added `ownership_unit`, `vector_call_fold.nife`, `str_equal_masks.nife`, and
   `check_vector_call_fallback` opcode probes for vector fallback/trap parity
   and string-fact clearing.
+- Generics G1 coverage: new `generics_unit` CTest target; 7 positive
+  `generics_*.nife` cases; 48 compile-fail `generic_*.nife` cases for
+  `E0501`–`E0508` plus existing constructor/operator/mismatch/field/entry
+  diagnostics; multi-file `generics_lib`/`generics_app` privacy/ambiguity
+  checks and shared `GenericApi` wrapper export-symbol validation; and
+  `tests/libraries.py` compile/run of `examples/generics.nife`. CTest now
+  registers 21 default targets (11 C++ unit and 10 Python-driven); focused
+  G1 verification passed `generics_unit`, `run_tests.py --filter generic
+  --require-windows` (`passed=133 failures=0 windows_runtime=yes`),
+  `applications.py --require-windows`, and `libraries.py --require-windows`
+  on Linux and Windows/Wine. WP-G2c generic-enum tests and the full
+  post-G2a 21-target CTest run are still pending.
 
 ## [0.8.1] - 2026-12-20
 
