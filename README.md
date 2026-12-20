@@ -404,7 +404,10 @@ impl Ranked for Player {
 }
 
 i32 Describe<T: Named>(in T value) => value.Score();
-T Best<T: Named + Ranked>(in T a, in T b) => a.Rank() >= b.Rank() ? a : b;
+T Best<T: Named + Ranked>(in T a, in T b) {
+    if (a.Rank() >= b.Rank()) { return a; }
+    return b;
+}
 
 public i32 Main() {
     Player p = Player("ada", 24);

@@ -206,11 +206,18 @@ extracted by `packaging/release_notes.py`.
   `struct_nested_decl.nife` changed to `E0222`; and
   `tests/interop/interface_abi_exports.nife`/`interface_abi_host.c` with
   `tests/struct_abi.py` checking the `InterfaceScore` export surface. Snapshot
-  verification reports focused `interface` 167 passed/0 failures and `impl`
+  verification reported focused `interface` 167 passed/0 failures and `impl`
   75 passed/0 failures with `--no-windows`, applications Linux pass plus
-  Windows compile, and the `InterfaceScore` export-surface check; full default
-  CTest and final Linux + Windows/Wine runtime verification remain
-  pending/not claimed, and native Windows execution remains unverified.
+  Windows compile, and the `InterfaceScore` export-surface check. Final
+  verification on code `5d50172` (later docs/plan commits differ only in
+  docs/plans) observed full default CTest 25/25 passed (1196.52 s),
+  `integration` 1137 passed/0 failures with `windows_runtime=yes`, and
+  targeted `tests/run_tests.py --nifec build/nifec --filter interface
+  --require-windows` 171 passed/0 failures with `windows_runtime=yes` under
+  Wine and isolated Xvfb; the Windows SDL2 runtime check was skipped because
+  `NIFE_SDL2_DLL` was unset, and native Windows execution remains unverified.
+  Integrated review source fixes were running separately; these counts cover
+  code `5d50172` before those fixes, and no post-fix counts are claimed.
 - Enum-method coverage (issue #5): new `enum_method_unit` CTest target and
   14 C++ unit targets total (24 default CTest targets: 14 unit plus 10
   Python-driven); four positive cases (`tests/cases/enum_methods.nife`,
@@ -233,7 +240,8 @@ extracted by `packaging/release_notes.py`.
   `match_guard` 53, `memory_view` 123, `enum` 299 (`--require-windows`), and
   `method` 155 (`--require-windows`); `applications.py --require-windows`
   Linux+Windows pass; `struct_abi.py --require-windows` PASS
-  Linux+Windows. Full default CTest remains pending/not yet claimed.
+  Linux+Windows. That milestone left the full default CTest unclaimed; the
+  full default CTest on `5d50172` later passed 25/25 (1196.52 s).
 - Match-guard coverage (issue #4): new `match_guard_unit` CTest target and
   13 C++ unit targets total (23 default CTest targets: 13 unit plus 10
   Python-driven); three positive cases (`tests/cases/match_guards.nife`,

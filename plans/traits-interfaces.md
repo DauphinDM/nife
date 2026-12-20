@@ -1,6 +1,6 @@
 # Traits, Interfaces, Bounds, and Impl Dispatch (Issue #6)
 
-Status: proposed. This plan adds the first Nife-native interface and bounded-generic milestone (M1), with dynamic trait objects explicitly deferred as an optional, gated M2. No compiler source, tests, or runtime code are changed by this plan.
+Status: M1 implemented and landed through `5d50172`. WP-T1–WP-T5 landed, WP-T6 integrated verification was observed (see `WP-T6 integrated verification result` below), WP-T7 synced active docs, and WP-T8 integrated review source fixes were running separately. This plan records the first Nife-native interface and bounded-generic milestone (M1), with dynamic trait objects explicitly deferred as an optional, gated M2. The pre-implementation findings and design sections below are historical plan context; the M1 language rules and limits describe the delivered implementation.
 
 ## Goal and first milestone
 
@@ -10,7 +10,7 @@ M1 is intentionally **static dispatch through monomorphization**. Calls through 
 
 This fits Nife's current design: generics already instantiate concrete clones into the normal concrete function/struct/enum vectors; methods already lower to internal functions with a hidden `In`/`Ref` receiver; codegen already emits only symbols reachable from `Main` or exports.
 
-## Current findings and evidence
+## Pre-implementation findings and evidence (historical)
 
 ### Syntax, AST, parser, and driver
 
@@ -72,8 +72,10 @@ impl Ranked for Player {
 
 i32 Describe<T: Named>(in T value) => value.Score();
 
-T Best<T: Named + Ranked>(in T a, in T b) =>
-    a.Rank() >= b.Rank() ? a : b;
+T Best<T: Named + Ranked>(in T a, in T b) {
+    if (a.Rank() >= b.Rank()) { return a; }
+    return b;
+}
 ```
 
 Rules:
@@ -378,3 +380,16 @@ Audited at `135213d` with Release build `/tmp/opencode/ti-t4-build` (`BUILD_TEST
 - **Entry/export/reachability:** impl/default functions have `isMethod=true`, `isExport=false`; methods named `Main` are neither entry points nor exports (no free `Main` reports `E0350`, shared with no export reports `E0396`, `export` on a member reports `E0408`). Shared Linux `.dynsym` and Windows PE `.edata` contain only the declared plain export names (`EchoPair`, `RunAll`, `ShiftPair`, `TotalExport`, and multi-namespace `RunA`/`RunB`); raw images contain no `$tr`, impl/default, or unused-type names. `MachineModule.symbols` contains only reachable impl/default clones and their transitive dependencies; unused impls, methods, and defaults are absent, confirmed also by unique marker constants (used `0x0BADF00D` present once; unused `0x2468ACE0`, `0x12345678`, `0x55667788` absent from both ELF and PE images). Shared ctypes calls returned expected results.
 - **ABI/layout:** Linux runtime probes exited 42 for 8/16/24-byte structs, scalar and payload enums, nested aggregates, hidden `In`/`Ref` receivers, by-value/`in`/`ref` parameters, register/sret returns, aggregate-returning defaults, and methods with a receiver plus six scalar and aggregate arguments; mutating whole struct and enum receivers through impl/default methods passed. Windows probes cross-compiled with `nifec --target windows-x64`; disassembly confirmed Windows x64 lowering (`DefaultMake16`/`Make24`: hidden sret in `RCX`, receiver in `RDX`, args in `R8`/`R9`/stack; `Sum16`: by-reference aggregate pointer in `RDX`; `Set` methods: `RCX` receiver pointer). No-impl vs impl inspection showed identical struct sizes, alignment, field offsets, SysV chunk classes, and Windows direct/byref/sret classification; enum, payload-enum, and generic-derived export boundaries still report `E0391`/`E0393`/`E0507`.
 - **Ownership/views/guards:** impl/default bodies run the existing `checkFunction`/`checkOwnership` path. Probes reported `E0373` for use after move in impl and default bodies, `E0373`/`E0600` for moves in match guards, `E0605` for conflicting views/owner mutation (including implicit fields and trait-call borrows on `this`), and `E0403` for direct field access, `match (this)`, and value use of `this` in defaults; valid buffer moves/views, borrowed-parameter views, `mut` defaults, and guarded defaults compiled and returned 42. Generic-derived views still report `E0609`. Focused CTest targets (`struct_abi_unit`, `method_unit`, `enum_match_unit`, `payload_enum_unit`, `ownership_unit`, `view_unit`, `generics_unit`, `match_guard_unit`, `enum_method_unit`, `shared_emitters`) passed 10/10.
+
+## WP-T6 integrated verification result
+
+Observed on Linux with Wine and isolated Xvfb at code commit `5d50172` (the subsequent docs/plan commits differ only in docs and plans):
+
+- Full default CTest: 25/25 passed (1196.52 s).
+- `integration` (`tests/run_tests.py --require-windows`): 1137 passed, 0 failures, `windows_runtime=yes`.
+- Targeted `python3 tests/run_tests.py --nifec build/nifec --filter interface --require-windows`: 171 passed, 0 failures, `windows_runtime=yes`.
+- Windows SDL2 runtime was skipped because `NIFE_SDL2_DLL` was not set; native Windows execution remains unverified.
+
+Earlier focused snapshot on the same code commit, before the final Wine run: `interface` 167 passed/0 failures and `impl` 75 passed/0 failures with `--no-windows`, applications Linux pass plus Windows compile, and the `InterfaceScore` shared export-surface check. The 167/0 count is the earlier no-Windows snapshot, distinct from the final targeted `--require-windows` 171/0 result.
+
+Integrated review source fixes (WP-T8) were running separately. These verification results cover code at `5d50172` before those fixes; no post-fix verification counts are claimed here.
