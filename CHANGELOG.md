@@ -6,6 +6,32 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+### Added
+
+- Memory-model WP1.1: call-site mode elision infers `in`/`ref` from parameter
+  declarations for free functions, methods, and builtins while preserving
+  explicit mismatch `E0360` and borrow diagnostics; new `ownership_unit` CTest
+  target.
+- Nife.WebFrame phase 1 implementation plan (`plans/webframe-phase1.md`) and
+  postponed macOS support plan (`plans/macos-support.md`; `macos-x64` first,
+  native `macos-arm64` later).
+
+### Performance
+
+- Pass 74 WP-A vectorizer pure-expression view: pure single-return helper
+  calls and constant `Str.Length`/`Str.ByteAt` are visible to vector analysis;
+  `add` -80.5%, `strlen` -71.2%. Unused non-leaf helper arguments stay scalar
+  so trap and evaluation behavior matches scalar lowering.
+- Pass 74 WP-B: 32-byte SSE2 `Str.Equal`/`NotEqual` fast path with mask-based
+  mismatch/NUL resolution and page-safe fallbacks; `strcompare` -19% to -22%
+  with +352 B helper size.
+
+### Tests
+
+- Added `ownership_unit`, `vector_call_fold.nife`, `str_equal_masks.nife`, and
+  `check_vector_call_fallback` opcode probes for vector fallback/trap parity
+  and string-fact clearing.
+
 ## [0.8.1] - 2026-12-20
 
 ### Added
