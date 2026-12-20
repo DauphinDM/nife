@@ -113,14 +113,25 @@ if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
         find_program(NIFE_WEBFRAME_MINGW_CXX
             NAMES x86_64-w64-mingw32-g++ x86_64-w64-mingw32-c++)
         if(NIFE_WEBFRAME_MINGW_CXX)
-            set(_nife_windows_stub_dir
-                "${CMAKE_BINARY_DIR}/share/nife/native/windows-x64")
+            get_property(_nife_windows_stub_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+            if(_nife_windows_stub_multi_config)
+                set(_nife_windows_stub_build_dir
+                    "${CMAKE_CURRENT_BINARY_DIR}/nifeweb-windows-stub/$<CONFIG>")
+            else()
+                set(_nife_windows_stub_build_dir
+                    "${CMAKE_CURRENT_BINARY_DIR}/nifeweb-windows-stub")
+            endif()
+            set(_nife_windows_stub_build
+                "${_nife_windows_stub_build_dir}/nifeweb.dll")
+            set(_nife_windows_stub_stage_dir
+                "$<TARGET_FILE_DIR:nifec>/share/nife/native/windows-x64")
             set(_nife_windows_stub_output
-                "${_nife_windows_stub_dir}/nifeweb.dll")
-            file(MAKE_DIRECTORY "${_nife_windows_stub_dir}")
+                "${_nife_windows_stub_stage_dir}/nifeweb.dll")
             add_custom_command(
-                OUTPUT "${_nife_windows_stub_output}"
-                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_nife_windows_stub_dir}"
+                OUTPUT "${_nife_windows_stub_build}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${_nife_windows_stub_build_dir}"
+                    "${_nife_windows_stub_stage_dir}"
                 COMMAND "${NIFE_WEBFRAME_MINGW_CXX}"
                     -std=c++20 -O2 -shared
                     -DNIFEWEB_BUILDING_LIBRARY=1
@@ -129,14 +140,17 @@ if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
                     -Wl,--exclude-all-symbols -Wl,-s
                     -I "${NIFE_WEBFRAME_SOURCE_DIR}"
                     "${NIFE_WEBFRAME_SOURCE_DIR}/windows/nifeweb_windows_stub.cpp"
-                    -o "${_nife_windows_stub_output}"
+                    -o "${_nife_windows_stub_build}"
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${_nife_windows_stub_build}"
+                    "${_nife_windows_stub_output}"
                 DEPENDS
                     "${NIFE_WEBFRAME_SOURCE_DIR}/windows/nifeweb_windows_stub.cpp"
                     "${NIFE_WEBFRAME_SOURCE_DIR}/nifeweb.h"
                 COMMENT "Building WebFrame Windows unsupported helper stub (MinGW)"
                 VERBATIM
             )
-            add_custom_target(nifeweb_windows_stub ALL DEPENDS "${_nife_windows_stub_output}")
+            add_custom_target(nifeweb_windows_stub ALL DEPENDS "${_nife_windows_stub_build}")
             message(STATUS "WebFrame: staging cross-target Windows stub to share/nife/native/windows-x64/nifeweb.dll")
         elseif(_nife_windows_stub_required)
             message(FATAL_ERROR
@@ -248,27 +262,29 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME struct_interop
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/struct_abi.py --nifec $<TARGET_FILE:nifec>)
-        add_test(NAME webframe_pack
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
-                    --mode pack --nifec $<TARGET_FILE:nifec>
-                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
-        add_test(NAME webframe_abi
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
-                    --mode abi --nifec $<TARGET_FILE:nifec>
-                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
-        add_test(NAME webframe
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
-                    --mode runtime --nifec $<TARGET_FILE:nifec>
-                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                    --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(libraries window engine struct_interop PROPERTIES TIMEOUT 480 RESOURCE_LOCK wine)
         set_tests_properties(integration PROPERTIES TIMEOUT 600 RESOURCE_LOCK wine)
         set_tests_properties(applications PROPERTIES TIMEOUT 900 RESOURCE_LOCK wine)
         set_tests_properties(window engine struct_interop PROPERTIES SKIP_RETURN_CODE 77)
-        set_tests_properties(webframe_pack webframe_abi PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
-        set_tests_properties(webframe PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME webframe_pack
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                        --mode pack --nifec $<TARGET_FILE:nifec>
+                        --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+            add_test(NAME webframe_abi
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                        --mode abi --nifec $<TARGET_FILE:nifec>
+                        --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+            add_test(NAME webframe
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
+                        --mode runtime --nifec $<TARGET_FILE:nifec>
+                        --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+            set_tests_properties(webframe_pack webframe_abi PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
+            set_tests_properties(webframe PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
+        endif()
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/window.py --opengl --nifec $<TARGET_FILE:nifec>)

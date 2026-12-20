@@ -8,9 +8,9 @@
 #   nifeweb       shared helper: libnifeweb.so (Linux WebKitGTK 4.1 + GTK 3)
 #                 or nifeweb.dll (Windows unsupported stub / Linux fallback)
 #
-# Build-tree artifacts are staged to:
-#   <build>/share/nife/native/linux-x64/libnifeweb.so
-#   <build>/share/nife/native/windows-x64/nifeweb.dll
+# Build-tree artifacts are staged next to nifec under:
+#   <nifec-dir>/share/nife/native/linux-x64/libnifeweb.so
+#   <nifec-dir>/share/nife/native/windows-x64/nifeweb.dll
 #
 # Install rules (compiler component) are owned by root CMake integration.
 
@@ -123,13 +123,13 @@ else()
     set(NIFE_WEBFRAME_STAGED_HELPER_NAME "libnifeweb.so")
 endif()
 
-# Stage build-tree copy next to the existing share/nife/lib layout so tests
-# and nifec discovery can find the helper without installing.
+# Stage build-tree copy next to nifec's share/nife/lib layout so tests and
+# nifec discovery can find the helper without installing. Use nifec's target
+# directory so multi-config generators stage beside <config>/nifec.
 set(NIFE_WEBFRAME_STAGE_DIR
-    "${CMAKE_BINARY_DIR}/share/nife/native/${NIFE_WEBFRAME_TARGET}")
+    "$<TARGET_FILE_DIR:nifec>/share/nife/native/${NIFE_WEBFRAME_TARGET}")
 set(NIFE_WEBFRAME_STAGED_HELPER
     "${NIFE_WEBFRAME_STAGE_DIR}/${NIFE_WEBFRAME_STAGED_HELPER_NAME}")
-file(MAKE_DIRECTORY "${NIFE_WEBFRAME_STAGE_DIR}")
 add_custom_command(TARGET nifeweb POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${NIFE_WEBFRAME_STAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
