@@ -1,6 +1,46 @@
-# Nife Windows installer
+# Nife Windows installation
 
-`NifeInstaller.exe` is an offline Windows x64 component manager. It embeds
+## Nife Installation Manager
+
+Build `dist/windows/NifeInstallationManager.exe` and its setup program with:
+
+```sh
+python3 packaging/windows/build_manager.py
+```
+
+Run `NifeInstallationManagerSetup.exe` and choose **Install for me only** or
+**Install for all users**. Per-user setup does not require elevation. The
+all-users choice requires administrator approval. Setup adds a Start Menu
+shortcut and an Apps & Features uninstall entry; removing the manager does not
+remove installed Nife toolchains.
+
+The manager checks GitHub Releases when opened and offers stable versions plus
+the nightly preview. Select a release and the compiler, libraries, examples,
+engine, or documentation you want. Required library dependencies are selected
+automatically. Downloads are checked against the SHA-256 digest published with
+each release. Install, modify, repair, set the default compiler, and uninstall
+are explicit actions; no release updates are installed silently. The default
+toolchain root is `%LOCALAPPDATA%\Nife`.
+
+The CLI is available for automation:
+
+```text
+NifeInstallationManager.exe --list
+NifeInstallationManager.exe --status <root>
+NifeInstallationManager.exe --install <root> <version> <components>
+NifeInstallationManager.exe --repair <root> <version>
+NifeInstallationManager.exe --default <root> <version>
+NifeInstallationManager.exe --uninstall <root> <version>
+```
+
+These manager assets are prepared by development/nightly workflows but are
+not included in already-published `v0.8.1` release. Native Windows UAC and GUI
+verification remain unverified; CI exercises setup and manager lifecycle under
+Wine.
+
+## Legacy offline installer
+
+`NifeInstaller.exe` remains an offline Windows x64 component manager. It embeds
 the catalog and all payloads. **0.8.1 is the current version.**
 “Latest” refers to the newest version in the locally built installer.
 
@@ -103,7 +143,7 @@ they exceed the visible area, so adding catalog groups or modules needs no
 fixed picker cap (issue #18, `1a99cfc`).
 The phase 1 `nifeweb.dll` is an identical-symbol unsupported stub: it never
 links `WebView2Loader.dll` or bundles WebView2/Chromium. Wine loads and calls
-all eight exports for verification only; native Windows WebView2 execution is
+all ten exports for verification only; native Windows WebView2 execution is
 not implemented.
 
 ## Build and test from Linux

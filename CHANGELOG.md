@@ -229,6 +229,20 @@ extracted by `packaging/release_notes.py`.
   tests, and updates a rolling `nightly` GitHub prerelease that is never marked
   latest and never publishes AUR or updates package indexes. Docs describe the
   stable `v*` and nightly two-channel model.
+- Fixed-size Copy arrays (issue #8, Wave 1): `[T; N]` types and list/repeat
+  literals, generic substitution, nested field/index reads and writes, checked
+  runtime indexing (status `101`, `array index out of bounds\n`), array ABI
+  classification, local `in`/`ref` views, and C ABI rejection. Arrays remain
+  Copy-only; owned fields, containers, and const generics remain separate work.
+- Nife Installation Manager (issue #20): Windows `NifeInstallationManagerSetup.exe`
+  installs the persistent manager per-user or machine-wide, while Linux builds
+  `NifeInstallationManager-<VERSION>-x86_64.AppImage` using Nife.WebFrame.
+  WebFrame ABI v2 adds bounded UTF-8 JS↔Nife messages for the app. Managers list
+  stable and nightly GitHub releases, verify release SHA-256,
+  select components and dependency libraries, and manually install, repair,
+  switch defaults, or uninstall versioned toolchains. Updates are never silent.
+  CI workflows now build and test these artifacts; current published releases
+  have not been changed.
 
 ### Performance
 
@@ -256,6 +270,10 @@ extracted by `packaging/release_notes.py`.
 - `WebFrame.Run` now loads the default `index.html` entry and closes the host
   with status `2` on immediate `Load` failure; custom entry paths use `Open`
   and `Load` directly.
+- Array review fixes preserve NLL behavior for scalar struct fields while
+  rejecting owner reads through arrays covered by exclusive struct views;
+  generic contextual array literals use already-inferred type arguments; large
+  array copies/zeroing use bounded loops, and oversized frames report `E0700`.
 
 ### Tests
 
@@ -436,6 +454,19 @@ extracted by `packaging/release_notes.py`.
   Release at `09c045e` passed 20/21 default CTest targets with Wine disabled
   (`integration` 630 checks), and `struct_interop` passed separately with
   Wine.
+- Fixed-array Wave 1 verification: fresh Release build completed; the 13
+  `*_unit` CTest targets passed, array fixtures 87/0 with Linux + Wine, application checks
+  passed on Linux, and the large repeat-array executable is 1000 bytes and
+  returns the expected value. A 1 GiB stack-frame case reports `E0700`.
+  Full integrated CTest is still running; native Windows is unverified.
+- Installation Manager verification: Linux helper fixture suite passes;
+  stable GitHub downloads installed compiler plus `Ppm` and dependency `Graphics`
+  in an isolated root. Linux manager AppImage launched under private Xvfb for a
+  10-second smoke. Windows manager/setup lifecycle tests passed under Wine,
+  including per-user and machine-wide setup, checksum/path rejection, and
+  uninstall preserving toolchains. Windows GUI remained alive under private
+  Xvfb; no click-through GUI automation or native Windows run is claimed. New
+  manager assets have not been published; `v0.8.1` tags/assets remain unchanged.
 
 ## [0.8.1] - 2026-12-20
 

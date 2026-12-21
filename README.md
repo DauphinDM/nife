@@ -170,16 +170,21 @@ GitHub releases have two channels. **Stable** releases are immutable annotated `
 | Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.8.1-1_amd64.deb` |
 | Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.8.1-1.x86_64.rpm` |
 | AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.8.1-x86_64.AppImage` |
+| Installation Manager AppImage | `packaging/linux/build_manager.py`; `dist/appimage/NifeInstallationManager-0.8.1-x86_64.AppImage` |
 | Nix | root `flake.nix` + `nix/package.nix`; `nix build .#nife` |
 | Portable Linux | `dist/linux/nife-0.8.1-linux-x64.tar.gz` |
-| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
+| Windows | Legacy `dist/windows/NifeInstaller.exe`, portable ZIP, and `NifeInstallationManagerSetup.exe` (build from source) |
 
 ```sh
 python3 packaging/build_linux.py --format all --update-aur-checksum
+python3 packaging/linux/build_manager.py
+python3 packaging/windows/build_manager.py
 python3 packaging/windows/build_installer.py
 ```
 
-The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The Windows component manager is a static Win32 executable built with MinGW-w64, with payloads embedded for offline installs.
+The Linux compiler-package builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The legacy Windows component installer is a static Win32 executable built with MinGW-w64 and embeds offline payloads.
+
+The Nife Installation Manager is a separate graphical tool for users who prefer not to use the CLI. Its Windows setup offers per-user or all-users installation and adds a Start Menu entry; its Linux build is a Nife.WebFrame AppImage. Both managers check stable and nightly GitHub releases on launch, verify each archive's SHA-256 digest, and install selected compiler/library components only after the user requests it. Repair, default-version switching, and uninstall are manual. Manager assets are being added to development/nightly packaging; already-published `v0.8.1` assets are unchanged. See the [Windows guide](packaging/windows/README.md) and [Linux guide](packaging/linux/README.md).
 
 ### Selecting libraries
 

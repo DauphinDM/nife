@@ -9,7 +9,8 @@ Build from a checkout when testing changes not yet tagged.
 
 - **Stable** (`main`, immutable annotated `v*` tags): built by
   `.github/workflows/release.yml`, producing the Linux portable tarball, source
-  tarball, `.deb`, AppImage, RPM, Arch package, Windows installer, and portable
+  tarball, `.deb`, compiler AppImage, Installation Manager AppImage, RPM, Arch
+  package, legacy Windows installer, Installation Manager setup, and portable
   ZIP.
 - **Nightly** (`development`, rolling lightweight `nightly` tag): built by
   `.github/workflows/nightly.yml` on a daily schedule or manual dispatch. The
@@ -25,14 +26,20 @@ Build from a checkout when testing changes not yet tagged.
 | Linux portable tarball and native packages | `python3 packaging/build_linux.py --format tarball,deb,rpm,appimage` |
 | Source archive and local Arch package | `python3 packaging/build_linux.py --format src,arch --update-aur-checksum` |
 | Nix package | `nix build .#nife` or `python3 packaging/build_linux.py --format nix --nix-build` |
-| Offline Windows installer | `python3 packaging/windows/build_installer.py` |
-| Portable Windows ZIP (build the installer first) | `python3 packaging/windows/build_portable.py` |
+| Legacy offline Windows installer | `python3 packaging/windows/build_installer.py` |
+| Windows Installation Manager and setup | `python3 packaging/windows/build_manager.py` |
+| Portable Windows ZIP (build the legacy installer first) | `python3 packaging/windows/build_portable.py` |
+| Linux Installation Manager AppImage | `python3 packaging/linux/build_manager.py` |
 
 The Python builders write distribution files under `dist/`. The checksum
 option also updates the local Arch recipe and `.SRCINFO`; it does not publish
 to AUR. See the [Linux guide](linux/README.md) for prerequisites, paths and
-package checks, or the [Windows guide](windows/README.md) for the picker,
-command line and side-by-side installation.
+package checks, or the [Windows guide](windows/README.md) for the legacy picker,
+manager setup, and side-by-side installations. The new Windows setup installs
+`NifeInstallationManager.exe` per-user or machine-wide. On Linux, the manager is
+an AppImage built with `Nife.WebFrame`; both managers check stable and nightly
+GitHub releases on launch and install only when requested. The manager assets
+are present in development workflows; published `v0.8.1` assets remain unchanged.
 
 Linux packages build and stage the real WebFrame helper
 `share/nife/native/linux-x64/libnifeweb.so`, the `bin/nifeweb-pack` tool, and

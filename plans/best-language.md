@@ -56,11 +56,11 @@ Nife.WebFrame phase 1 is recorded as a separate Linux-first row, not as a win ov
 | Cold startup, spawn to scaffold `--test` exit | 334.472 ms median | 11 runs (min 327.816, max 341.932) under isolated Xvfb; no Tauri baseline |
 | Helper asset counters | `asset_requests=3`, `asset_bytes=1856`, `asset_copies=0`, `events_dropped=0` | Mapped pack served over `nife://app/`; asset bytes never cross Nife event frames |
 | Real Linux runtime | pass | WebKitGTK 4.1 window + scheme + Content-Type regression probe under Xvfb |
-| Windows runtime | not implemented / unverified | Stub exports all eight symbols and returns unsupported under Wine only |
+| Windows runtime | not implemented / unverified | Current ABI v2 stub exports all ten symbols and returns unsupported under Wine only |
 | Tauri / Electron / Rust / C# baselines | not measured here | No paired same-host build/run; no comparative claim is made |
 | Host/helper memory | not measured here | Current harness does not record `smaps_rollup`/process-tree metrics |
 
-The ported `examples/webframe/tauri-vanilla` app preserves the Tauri vanilla look with local JavaScript only: phase 1 has no JS↔Nife command IPC, so its greet message is computed in the page. Remaining WebFrame gaps are tracked in [`webframe.md`](webframe.md): typed IPC/capabilities, embedded/compressed packs, dev reload, multi-window/dialogs/tray, WebView2/native Windows verification, paired framework baselines, and memory counters. Phase 2 must not claim a framework win until those paired measurements exist.
+The ported `examples/webframe/tauri-vanilla` app preserves the Tauri vanilla look with local JavaScript only. ABI v2 now provides bounded UTF-8 JS↔Nife messaging, but the example still computes its greet message in the page. Remaining WebFrame gaps are tracked in [`webframe.md`](webframe.md): typed commands/capabilities, embedded/compressed packs, dev reload, multi-window/dialogs/tray, WebView2/native Windows verification, paired framework baselines, and memory counters. No framework performance win is claimed without paired measurements.
 
 ## Execution order
 

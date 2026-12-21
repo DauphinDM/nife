@@ -20,7 +20,7 @@ No silent/background updates and no AUR publication. Old `NifeInstaller.exe` rem
 - Stable Windows assets are `nife-<version>-windows-x64.zip` (tree relative to version root). Linux assets are `nife-<version>-linux-x64.tar.gz` (one top directory `nife-<version>-linux-x64/`). Nightly assets keep the base `VERSION` in their archive names while the release tag is `nightly`.
 - Library metadata lives in the tagged `lib/catalog.json` (`raw.githubusercontent.com/DauphinDM/nife/<tag>/lib/catalog.json`); older releases without a catalog use one `libraries` bundle. Archived files classify deterministically by path: `bin/*` and `share/nife/native/*` = `compiler`; `share/nife/lib/<Name>.nife` = `lib-<lowercase>`; `share/nife/examples/*` + `share/nife/shaders/*` = `examples`; `engine/*` = `engine` (absent in 0.4.0); `share/doc/nife/*` = `docs`; unmatched files belong to `compiler`.
 - Existing `packaging/windows/installer.cpp` has a polished dark Win32 UI, catalog/selection model, `.installed` markers, `.default` copy, and PATH registry logic; the new manager can reuse those styles/concepts but needs online metadata, async downloads/extraction, and installed-version discovery.
-- Current WebFrame ABI v1 only loads asset packs and emits lifecycle events; it has no JS↔host messages. Manager UI needs a minimal ABI v2 bridge.
+- WebFrame ABI v2 now provides bounded UTF-8 JS↔host messages while retaining v1 lifecycle/load behavior. The manager UI uses this transport; it is not a typed command or permissions system.
 - `src/driver/driver.cpp` only accepts `.default` markers equal to the compiled `NIFE_VERSION`; nightly installs need the marker to name the installed directory (e.g. `nightly`) while keeping old stable behavior.
 - Packaging: `build_linux.py` stages Linux tarballs/debs/RPMs/AppImage and builds with WebKitGTK 4.1 + GTK 3. MinGW static builds and Wine are available locally; Xvfb/xauth/xdotool exist in `/tmp/opencode/tgr-verify/x/usr/bin`; host has libcurl and zlib headers.
 
@@ -124,6 +124,6 @@ void nifeinstall_destroy(uint64_t h);
 
 - Manager uses the public GitHub Releases API without authentication; rate limit (60/hour/IP) is handled by showing the API error and retry; no token storage.
 - Manager does not self-update; users install a newer manager via new setup when desired. Release notes link/display from GitHub metadata.
-- No new CI runner needed; tests use local fixture HTTP servers. Real network smoke tests are manual only.
-- Linux AppImage/system packages depend on system WebKitGTK 4.1/GTK 3 plus libcurl/zlib (to be documented and added to package recipes if manager is packaged there; standalone AppImage assumes common distro libs).
+- No new CI runner needed; deterministic tests use local fixture HTTP servers. A separate public GitHub download/install smoke was run manually.
+- Linux AppImage/system packages depend on system WebKitGTK 4.1/GTK 3, libcurl, libarchive, GLib, and json-c; these runtimes are not bundled in the AppImage.
 - macOS and Windows native runtime verification remain out of scope; Windows behavior verified under Wine only.
