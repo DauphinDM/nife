@@ -472,7 +472,7 @@ struct Sema::OwnershipFlow {
                                           activeBorrows.end();
                     addEvent(std::move(access));
                 }
-                if (e.type.isArray() && e.mode == Mode::Value && trackedPlace(e.symbol)) {
+                if (e.type != Type::Buffer && e.mode == Mode::Value && trackedPlace(e.symbol)) {
                     Event access;
                     access.kind = EventKind::OwnerAccess;
                     access.loc = e.loc;
@@ -617,7 +617,7 @@ struct Sema::OwnershipFlow {
                 if (s.localSlot < 0) break;
                 const auto vit = views.find(s.localSlot);
                 if (vit == views.end() || !vit->second.valid) break;
-                if (s.expr && !vit->second.type.isArray()) expression(*s.expr);
+                if (s.expr && vit->second.type == Type::Buffer) expression(*s.expr);
                 Event decl;
                 decl.kind = EventKind::ViewDecl;
                 decl.loc = s.loc;

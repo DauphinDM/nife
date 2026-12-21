@@ -1,0 +1,11 @@
+// expect-error: E0605
+namespace Bad;
+
+public struct S { public [i32; 2] X; }
+
+public i32 Main() {
+    mut S s = S([1, 2]);
+    ref S v = s;
+    i32 n = s.X[0];
+    return n + v.X[1];
+}
