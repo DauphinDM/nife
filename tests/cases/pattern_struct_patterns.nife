@@ -102,13 +102,15 @@ public i32 Main() {
     Layout l1 = Layout(true, 6, 700, "ab", false);
     Layout l2 = Layout(false, 2, 800, "xyz", true);
     Layout l3 = Layout(false, 12, 900, "ab", false);
+    Layout l4 = Layout(false, 0, 1000, "ab", false);
 
     if (ScorePoint(Point(3, 4)) != 7 || ScorePoint(Point(12, 4)) != 12) { return 1; }
     if (WholePoint(Point(3, 4)) != 34) { return 2; }
     if (TypedWildPoint(Point(3, 4)) != 107) { return 3; }
     if (EmptyLayout(l1) != 6) { return 4; }
     if (ScoreLayout(l1) != 8 || ScoreLayout(l2) != 105) { return 5; }
-    if (ReadWide(l1) != 700 || ReadWide(l2) != 700 || ReadWide(l3) != 901) { return 6; }
+    if (ReadWide(l1) != 700 || ReadWide(l2) != 800 ||
+        ReadWide(l3) != 900 || ReadWide(l4) != 1001) { return 6; }
 
     Outer o1 = Outer(true, Inner(500, 4, true), "ab", 9);
     Outer o2 = Outer(false, Inner(600, -2, false), "xyz", 10);

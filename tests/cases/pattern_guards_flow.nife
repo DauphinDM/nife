@@ -67,6 +67,7 @@ private i32 StatementGuardFalse(ref i32 count, ref i32 trace, i32 n, str s) {
     match (ObserveFirst(ref count, n, s)) {
         Event.First(n, s) if TraceBool(ref trace, 6, n > 5) => { out = 999; }
         Event.First(n, s) => { out = n + 60; }
+        Event.Second(_, _) => { out = -2; }
         Event.Idle => { out = -1; }
     }
     return out;

@@ -4,7 +4,7 @@ using std;
 using Option;
 using Result;
 
-private i32 TraceBool(ref i32 trace, i32 tag, bool value) {
+private bool TraceBool(ref i32 trace, i32 tag, bool value) {
     trace = trace * 10 + tag;
     return value;
 }
