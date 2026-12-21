@@ -1,0 +1,11 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> { public T V; }
+public enum Option<T> {
+    None, Some(T),
+    public i32 Loop<U>(U seed) => this.Loop::<Box<U>>(Box::<U>(seed));
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    return o.Loop(1);
+}

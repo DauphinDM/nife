@@ -20,6 +20,24 @@ bool provenanceHasInfo(const BoundProvenance& provenance) {
     return false;
 }
 
+void mergeProvenance(BoundProvenance& into, const BoundProvenance& add) {
+    if (add.hasOrigin || !add.interfaces.empty()) into.hasOrigin = true;
+    for (const int id : add.interfaces) {
+        bool present = false;
+        for (const int existing : into.interfaces) {
+            if (existing == id) {
+                present = true;
+                break;
+            }
+        }
+        if (!present) into.interfaces.push_back(id);
+    }
+    if (add.typeArgs.size() > into.typeArgs.size()) into.typeArgs.resize(add.typeArgs.size());
+    for (std::size_t i = 0; i < add.typeArgs.size(); ++i) {
+        mergeProvenance(into.typeArgs[i], add.typeArgs[i]);
+    }
+}
+
 ProvenanceContext collectBoundContext(const std::vector<TypeParam>& params) {
     ProvenanceContext out;
     for (const auto& param : params) {
@@ -30,6 +48,15 @@ ProvenanceContext collectBoundContext(const std::vector<TypeParam>& params) {
         if (!origin.interfaces.empty()) origin.hasOrigin = true;
         out[param.name] = std::move(origin);
     }
+    return out;
+}
+
+ProvenanceContext collectCombinedBoundContext(const std::vector<TypeParam>* ownerTypeParams,
+                                              const std::vector<TypeParam>& methodTypeParams) {
+    ProvenanceContext out;
+    if (ownerTypeParams) out = collectBoundContext(*ownerTypeParams);
+    ProvenanceContext method = collectBoundContext(methodTypeParams);
+    for (auto& entry : method) out[entry.first] = std::move(entry.second);
     return out;
 }
 
@@ -131,12 +158,13 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     auto out = std::make_unique<Stmt>();
     out->kind = src.kind;
     out->loc = src.loc;
+    out->mode = src.mode;
     out->isMut = src.isMut;
     out->unsafeBlock = src.unsafeBlock;
     out->exhaustive = false;
     out->declaredType = substituteTypeParams(src.declaredType, bindings);
     out->provenance = provenanceForTemplateType(src.declaredType, boundMap);
-    if (!provenanceHasInfo(out->provenance)) out->provenance = src.provenance;
+    mergeProvenance(out->provenance, src.provenance);
     out->name = src.name;
     out->localSlot = -1;
     if (src.expr) out->expr = cloneExpr(*src.expr, bindings);
@@ -171,6 +199,12 @@ std::string encodeAggregateMangle(char prefix, const std::string& ns, const std:
     out += ':';
     for (const auto& arg : args) out += encodeConcreteTypeMangle(arg, program);
     return out;
+}
+
+std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Program& program) {
+    if (methodArgs.empty()) return {};
+    return "$mg" + std::to_string(methodArgs.size()) + "$" +
+           encodeTypeArgsMangle(methodArgs, program);
 }
 
 } // namespace
@@ -233,6 +267,12 @@ std::string genericArgsKey(const std::vector<Type>& args, const Program& program
     return std::to_string(args.size()) + ":" + encodeTypeArgsMangle(args, program);
 }
 
+std::string genericMethodArgsKey(const std::vector<Type>& ownerArgs,
+                                 const std::vector<Type>& methodArgs, const Program& program) {
+    if (methodArgs.empty()) return genericArgsKey(ownerArgs, program);
+    return genericArgsKey(ownerArgs, program) + "$m" + genericArgsKey(methodArgs, program);
+}
+
 std::string genericFunctionLinkName(const Function& tmpl, const std::vector<Type>& args,
                                     const Program& program) {
     const std::string qualified = qualifyName(tmpl.namespaceName, tmpl.name);
@@ -242,16 +282,46 @@ std::string genericFunctionLinkName(const Function& tmpl, const std::vector<Type
 
 std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vector<Type>& args,
                                   const std::string& methodName, const Program& program) {
+    return genericMethodLinkName(ownerTemplate, args, methodName, {}, program);
+}
+
+std::string genericMethodLinkName(const StructDef& ownerTemplate, const std::vector<Type>& ownerArgs,
+                                  const std::string& methodName, const std::vector<Type>& methodArgs,
+                                  const Program& program) {
     const std::string owner = qualifyName(ownerTemplate.namespaceName, ownerTemplate.name);
-    return owner + "$g" + std::to_string(args.size()) + "$" +
-           encodeTypeArgsMangle(args, program) + "$" + methodName;
+    const bool genericOwner = !ownerArgs.empty() || ownerTemplate.templateOrigin >= 0 ||
+                              !ownerTemplate.typeParams.empty() || !ownerTemplate.typeArgs.empty();
+    std::string out = owner;
+    if (genericOwner) {
+        out += "$g" + std::to_string(ownerArgs.size()) + "$" +
+               encodeTypeArgsMangle(ownerArgs, program) + "$" + methodName;
+    } else {
+        out += "$" + methodName;
+    }
+    out += methodTypeArgsMangle(methodArgs, program);
+    return out;
 }
 
 std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& args,
                                       const std::string& methodName, const Program& program) {
+    return genericEnumMethodLinkName(ownerTemplate, args, methodName, {}, program);
+}
+
+std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& ownerArgs,
+                                      const std::string& methodName, const std::vector<Type>& methodArgs,
+                                      const Program& program) {
     const std::string owner = qualifyName(ownerTemplate.namespaceName, ownerTemplate.name);
-    return owner + "$g" + std::to_string(args.size()) + "$" +
-           encodeTypeArgsMangle(args, program) + "$" + methodName;
+    const bool genericOwner = !ownerArgs.empty() || ownerTemplate.templateOrigin >= 0 ||
+                              !ownerTemplate.typeParams.empty() || !ownerTemplate.typeArgs.empty();
+    std::string out = owner;
+    if (genericOwner) {
+        out += "$g" + std::to_string(ownerArgs.size()) + "$" +
+               encodeTypeArgsMangle(ownerArgs, program) + "$" + methodName;
+    } else {
+        out += "$" + methodName;
+    }
+    out += methodTypeArgsMangle(methodArgs, program);
+    return out;
 }
 
 std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
@@ -283,6 +353,34 @@ std::string genericInstanceDisplayName(const std::string& name, const std::vecto
     return out;
 }
 
+std::string genericMethodDisplayName(const std::string& ownerName,
+                                     const std::vector<Type>& ownerArgs,
+                                     const std::string& methodName,
+                                     const std::vector<Type>& methodArgs) {
+    return genericInstanceDisplayName(ownerName, ownerArgs) + "." +
+           genericInstanceDisplayName(methodName, methodArgs);
+}
+
+std::unordered_map<std::string, Type> combineMethodTypeBindings(
+    const std::vector<TypeParam>& ownerTypeParams, const std::vector<Type>& ownerArgs,
+    const std::vector<TypeParam>& methodTypeParams, const std::vector<Type>& methodArgs) {
+    std::unordered_map<std::string, Type> out;
+    for (std::size_t i = 0; i < ownerTypeParams.size() && i < ownerArgs.size(); ++i) {
+        bool shadowedByMethod = false;
+        for (const auto& param : methodTypeParams) {
+            if (param.name == ownerTypeParams[i].name) {
+                shadowedByMethod = true;
+                break;
+            }
+        }
+        if (!shadowedByMethod) out[ownerTypeParams[i].name] = ownerArgs[i];
+    }
+    for (std::size_t i = 0; i < methodTypeParams.size() && i < methodArgs.size(); ++i) {
+        out[methodTypeParams[i].name] = methodArgs[i];
+    }
+    return out;
+}
+
 std::unique_ptr<StructDef> cloneStructTemplateForInstance(
     const StructDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs) {
@@ -302,7 +400,7 @@ std::unique_ptr<StructDef> cloneStructTemplateForInstance(
         copy.loc = field.loc;
         copy.offset = 0;
         copy.provenance = provenanceForTemplateType(field.type, boundMap);
-        if (!provenanceHasInfo(copy.provenance)) copy.provenance = field.provenance;
+        mergeProvenance(copy.provenance, field.provenance);
         out->fields.push_back(std::move(copy));
     }
     out->size = 0;
@@ -338,8 +436,8 @@ std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
             const Type& payloadType = variant.payloadTypes[pi];
             copy.payloadTypes.push_back(substituteTypeParams(payloadType, bindings));
             BoundProvenance provenance = provenanceForTemplateType(payloadType, boundMap);
-            if (!provenanceHasInfo(provenance) && pi < variant.payloadProvenance.size()) {
-                provenance = variant.payloadProvenance[pi];
+            if (pi < variant.payloadProvenance.size()) {
+                mergeProvenance(provenance, variant.payloadProvenance[pi]);
             }
             copy.payloadProvenance.push_back(std::move(provenance));
         }
@@ -366,7 +464,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     int templateOrigin, const std::vector<Type>& concreteArgs, const std::string& linkName,
     int ownerId, const std::vector<TypeParam>* ownerTypeParams) {
     auto out = std::make_unique<Function>();
-    const ProvenanceContext boundMap = collectBoundContext(ownerTypeParams ? *ownerTypeParams : tmpl.typeParams);
+    const ProvenanceContext boundMap = collectCombinedBoundContext(ownerTypeParams, tmpl.typeParams);
     out->name = tmpl.name;
     out->namespaceName = tmpl.namespaceName;
     out->usings = tmpl.usings;
@@ -398,7 +496,7 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
         copy.slot = -1;
         copy.isMut = param.isMut;
         copy.provenance = provenanceForTemplateType(param.type, boundMap);
-        if (!provenanceHasInfo(copy.provenance)) copy.provenance = param.provenance;
+        mergeProvenance(copy.provenance, param.provenance);
         out->params.push_back(std::move(copy));
     }
     if (tmpl.body) out->body = cloneStmt(*tmpl.body, bindings, boundMap);
@@ -408,6 +506,19 @@ std::unique_ptr<Function> cloneFunctionTemplateForInstance(
     out->templateOrigin = templateOrigin;
     out->typeArgs = concreteArgs;
     out->setLinkName(linkName);
+    return out;
+}
+
+std::unique_ptr<Function> cloneMethodTemplateForInstance(
+    const Function& tmpl, const std::vector<TypeParam>& ownerTypeParams,
+    const std::vector<Type>& ownerArgs, const std::vector<Type>& methodArgs,
+    int ownerTemplateOrigin, const std::string& linkName, int ownerId) {
+    const auto bindings =
+        combineMethodTypeBindings(ownerTypeParams, ownerArgs, tmpl.typeParams, methodArgs);
+    auto out = cloneFunctionTemplateForInstance(tmpl, bindings, ownerTemplateOrigin, ownerArgs,
+                                                linkName, ownerId, &ownerTypeParams);
+    out->methodTypeArgs = methodArgs;
+    if (ownerTemplateOrigin >= 0) out->ownerTemplateIndex = ownerTemplateOrigin;
     return out;
 }
 

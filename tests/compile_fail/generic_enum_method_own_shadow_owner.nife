@@ -1,0 +1,7 @@
+// expect-error: E0501
+namespace Bad;
+public enum Option<T> {
+    None, Some(T),
+    public T Shadow<T>(T x) => x;
+}
+public i32 Main() => 0;

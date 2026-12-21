@@ -1,0 +1,13 @@
+// expect-error: E0230
+namespace Bad;
+public interface Named { i32 Score(); }
+public struct BadArg { public i32 x; }
+public struct Host {
+    public i32 X;
+    public i32 Use<U: Named>(in U value) => value.Score();
+}
+public i32 Main() {
+    Host h = Host(0);
+    BadArg b = BadArg(1);
+    return h.Use(b);
+}

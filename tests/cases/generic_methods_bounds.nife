@@ -1,0 +1,84 @@
+// expect-exit: 42
+namespace GenericMethodsBounds;
+using std;
+
+public interface Named { i32 Score(); }
+public interface Ranked : Named {
+    i32 Rank();
+    i32 Weighted() => this.Rank() * 10 + this.Score();
+}
+public interface Other { i32 Score(); }
+public interface Left { i32 Pick(); }
+public interface Right { i32 Pick(); }
+
+public struct Player {
+    public i32 score;
+    public i32 Score() => 1000;
+}
+impl Named for Player { i32 Score() => this.score; }
+impl Ranked for Player { i32 Rank() => this.score / 10; }
+
+public struct Tricky {
+    public i32 x;
+    public i32 Score() => this.x + 1000;
+}
+impl Named for Tricky { i32 Score() => this.x + 1; }
+impl Other for Tricky { i32 Score() => this.x + 50; }
+
+public struct Both {
+    public i32 x;
+    public i32 Pick() => 9999;
+}
+impl Left for Both { i32 Pick() => this.x + 10; }
+impl Right for Both { i32 Pick() => this.x + 100; }
+
+public struct Box<T: Named> {
+    public T Value;
+    public i32 Read<U: Named>(in U other) => this.Value.Score() + other.Score();
+    public i32 Locals<U: Named>(U extra) {
+        T owner = this.Value;
+        U own = extra;
+        return owner.Score() + own.Score();
+    }
+}
+
+public enum Wrap<T: Named> {
+    Empty, Full(T),
+    public i32 ScoreBoth<U: Named>(in U extra) => match (this) {
+        Wrap.Full(v) => v.Score() + extra.Score(),
+        Wrap.Empty => extra.Score(),
+    };
+}
+
+public struct Host {
+    public i32 X;
+    public i32 Picked<U: Left + Right>(in U value) => Left.Pick(value) + Right.Pick(value);
+}
+
+public struct RankedHost {
+    public i32 X;
+    public i32 Weighted<U: Ranked>(in U value) => value.Weighted();
+}
+
+public i32 Main() {
+    Player p = Player(43);
+    Tricky t = Tricky(7);
+    Both b = Both(5);
+    Box<Tricky> box = Box::<Tricky>(t);
+    Wrap<Tricky> wrap = Wrap::<Tricky>.Full(t);
+    Host h = Host(0);
+    RankedHost rh = RankedHost(0);
+    i32 read = box.Read(in t);
+    i32 local = box.Locals(t);
+    i32 both = wrap.ScoreBoth(in t);
+    i32 picked = h.Picked(in b);
+    i32 weighted = rh.Weighted(in p);
+    if (read != 16) { return 1; }
+    if (p.Score() != 1000) { return 2; }
+    if (t.Score() != 1007) { return 3; }
+    if (local != 16) { return 4; }
+    if (both != 16) { return 5; }
+    if (picked != 120) { return 6; }
+    if (weighted != 83) { return 7; }
+    return 42;
+}

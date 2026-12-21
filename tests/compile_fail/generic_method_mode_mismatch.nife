@@ -1,0 +1,11 @@
+// expect-error: E0360
+namespace Bad;
+public struct S {
+    public i32 X;
+    public i32 Add<U>(in U a) => X;
+}
+public i32 Main() {
+    S s = S(0);
+    mut i32 v = 1;
+    return s.Add(ref v);
+}

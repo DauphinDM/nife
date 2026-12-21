@@ -83,12 +83,23 @@ private:
         enum class Kind { Function, Method, EnumMethod };
         Kind kind = Kind::Function;
         int templateIndex = -1;
+        int methodTemplateIndex = -1;
+        int ownerId = -1;
         std::string methodName;
         std::string argsKey;
         std::string display;
+        std::string templateDisplay;
 
         bool sameTemplate(const GenericIdentity& other) const {
-            return kind == other.kind && templateIndex == other.templateIndex &&
+            if (kind != other.kind) return false;
+            if (kind == Kind::Function) return templateIndex == other.templateIndex;
+            if (templateIndex >= 0 || other.templateIndex >= 0) {
+                return templateIndex == other.templateIndex &&
+                       methodTemplateIndex == other.methodTemplateIndex &&
+                       methodName == other.methodName;
+            }
+            return ownerId == other.ownerId &&
+                   methodTemplateIndex == other.methodTemplateIndex &&
                    methodName == other.methodName;
         }
     };
@@ -183,7 +194,8 @@ private:
     void resolveTemplateBounds();
     bool resolveBoundsForParams(std::vector<TypeParam>& params, const std::string& namespaceName,
                                 const std::vector<std::string>& usings,
-                                const std::string& declName);
+                                const std::string& declName,
+                                const std::vector<TypeParam>* outerParams = nullptr);
     std::string implCanonicalKey(int interfaceId, const Type& self) const;
     const ImplInfo* findImpl(int interfaceId, const Type& self) const;
     bool isNominalType(const Type& type) const;
@@ -199,6 +211,14 @@ private:
     Type failMethodCall(Expr& e);
     Type resolveMethodTarget(Expr& e, int methodIndex, const std::string& ownerKind,
                              const std::string& ownerName, const std::string& ownerNamespace);
+    bool prepareMethodReceiver(Expr& e, const Function& method, const std::string& ownerKind,
+                               const std::string& ownerName, const std::string& ownerNamespace,
+                               int& rootSlot, Mode& receiverMode);
+    void forwardMethodCall(Expr& e, int methodIndex);
+    Type resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
+                                  const std::vector<TypeParam>& ownerTypeParams,
+                                  const std::vector<Type>& ownerArgs, bool ownerIsEnum, int ownerId,
+                                  const std::string& ownerName, const std::string& ownerNamespace);
     Type dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& handled);
     Type dispatchDefaultSelfCall(Expr& e, bool& handled);
     Type dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
@@ -216,6 +236,8 @@ private:
     Type checkMethodCall(Expr& e);
     bool isValidTypeArgument(const Type& type) const;
     bool validateTypeParams(const std::vector<TypeParam>& params, const std::string& declName);
+    bool validateMethodTypeParams(const Function& method, const std::vector<TypeParam>& ownerParams,
+                                  const std::string& ownerKind, const std::string& ownerName);
     bool validateEnumDeclaration(EnumDef& def);
     void validateAndRegisterTemplates();
     void validateStructTemplate(int index);
@@ -233,8 +255,10 @@ private:
     int instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc);
     int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
-    int instantiateMethodTemplate(int ownerStructId, const std::string& methodName, SourceLoc loc);
-    int instantiateEnumMethodTemplate(int ownerEnumId, const std::string& methodName, SourceLoc loc);
+    int instantiateMethodTemplate(int ownerStructId, const std::string& methodName,
+                                  const std::vector<Type>& methodArgs, SourceLoc loc);
+    int instantiateEnumMethodTemplate(int ownerEnumId, const std::string& methodName,
+                                      const std::vector<Type>& methodArgs, SourceLoc loc);
     bool checkMethodGenericChain(const StructDef& owner, const std::string& methodName, SourceLoc loc);
     bool checkEnumMethodGenericChain(const EnumDef& owner, const std::string& methodName, SourceLoc loc);
     bool validateMethodClone(Function& clone, const StructDef& owner);
@@ -254,7 +278,7 @@ private:
     void validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode, const std::string& callee,
                               std::unordered_map<int, Mode>& borrows);
     const LocalInfo* directView(const Expr& expr) const;
-    bool isInvalidGenericMethod(const Function& fn) const;
+    bool isGenericMethodTemplate(const Function& fn) const;
 
     void checkFunction(Function& fn);
     void checkStmt(Stmt& stmt, Function& fn);
@@ -325,8 +349,12 @@ private:
     std::unordered_map<std::string, int> functionTemplateIndices_;
     std::unordered_map<std::string, int> structTemplateMethods_;
     std::unordered_map<std::string, int> enumTemplateMethods_;
+    std::unordered_map<std::string, int> concreteStructMethodTemplates_;
+    std::unordered_map<std::string, int> concreteEnumMethodTemplates_;
     std::unordered_set<std::string> invalidEnumMethods_;
+    std::unordered_set<std::string> invalidStructMethods_;
     std::unordered_set<std::string> invalidEnumTemplateMethods_;
+    std::unordered_set<std::string> invalidStructTemplateMethods_;
     std::unordered_set<int> invalidStructTemplates_;
     std::unordered_set<int> invalidEnumTemplates_;
     std::unordered_set<int> invalidFunctionTemplates_;
@@ -341,6 +369,7 @@ private:
     std::vector<PendingFunctionCheck> pendingChecks_;
     std::vector<PendingBoundObligation> pendingBoundObligations_;
     std::unordered_set<int> boundFailedFunctions_;
+    std::unordered_set<std::string> reportedBoundDiagnostics_;
     bool boundsReady_ = false;
     bool reportedBoundFailure_ = false;
     bool deferGenericLayout_ = false;

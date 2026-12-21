@@ -1,0 +1,185 @@
+// expect-exit: 42
+namespace GenericMethodsAbi;
+using std;
+
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+public struct Pair8 {
+    public i32 A;
+    public i32 B;
+}
+
+public struct Pair16 {
+    public i64 A;
+    public i64 B;
+    public Pair16 Mix<U>(Pair16 other, U tag) =>
+        Pair16(A + other.A + 1, B + other.B + 2);
+    public Pair16 EchoIn<U>(in Pair16 other, U tag) => other;
+    public mut Pair16 RefMix<U>(ref Pair16 other, i64 d, U tag) {
+        other = Pair16(other.A + d, other.B + d);
+        A = A + d;
+        B = B + d;
+        return Pair16(A + other.A, B + other.B);
+    }
+    public mut void Bump<U>(i64 d, U tag) { A = A + d; B = B + d; }
+    public i64 Sum<U>(U tag) => A + B;
+}
+
+public struct Triple24 {
+    public i64 X;
+    public i64 Y;
+    public i64 Z;
+    public Triple24 Shift<U>(i64 d, U tag) => Triple24(X + d, Y + d, Z + d);
+    public Triple24 EchoIn<U>(in Triple24 other, U tag) => other;
+    public mut void Bump<U>(i64 d, U tag) {
+        X = X + d;
+        Y = Y + d;
+        Z = Z + d;
+    }
+    public i64 Sum<U>(U tag) => X + Y + Z;
+}
+
+public enum E8 {
+    A(i32), B(i32),
+    public E8 Swap<U>(E8 other, U tag) => other;
+    public i32 Get<U>(U tag) => match (this) {
+        E8.A(v) => v,
+        E8.B(v) => v + 100,
+    };
+    public mut void Set<U>(i32 v, U tag) { this = E8.A(v); }
+}
+
+public enum E16 {
+    A(i64), B,
+    public E16 Pass<U>(U tag) => this;
+    public E16 EchoIn<U>(in E16 other, U tag) => other;
+    public mut void Set<U>(i64 v, U tag) { this = E16.A(v); }
+    public i64 Get<U>(U tag) => match (this) {
+        E16.A(v) => v,
+        E16.B => -1,
+    };
+}
+
+public enum E24 {
+    A(i64, i64), B,
+    public E24 Pass<U>(U tag) => this;
+    public E24 EchoIn<U>(in E24 other, U tag) => other;
+    public mut void Set<U>(i64 x, i64 y, U tag) { this = E24.A(x, y); }
+    public i64 Sum<U>(U tag) => match (this) {
+        E24.A(x, y) => x + y,
+        E24.B => -1,
+    };
+}
+
+public enum E32 {
+    A(i64, i64, i64), B,
+    public E32 Pass<U>(U tag) => this;
+    public E32 EchoIn<U>(in E32 other, U tag) => other;
+    public i64 Sum<U>(U tag) => match (this) {
+        E32.A(x, y, z) => x + y + z,
+        E32.B => -1,
+    };
+}
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => Value;
+    public Box<U> Map<U>(U value) => Box::<U>(value);
+    public Pair<T, U> PairWith<U>(U other) => Pair::<T, U>(Value, other);
+    public T Replay<U>(in T seed, U tag) => seed;
+    public mut void Replace<U>(T value, U tag) { Value = value; }
+}
+
+public i32 Main() {
+    Pair16 p = Pair16(1, 2);
+    Pair16 o = Pair16(10, 20);
+    Pair16 mixed = p.Mix(o, "tag");
+    if (mixed.A != 12 || mixed.B != 24) { return 1; }
+    Pair16 mixedI = p.Mix::<i64>(o, 3 as i64);
+    if (mixedI.A != 12 || mixedI.B != 24) { return 2; }
+    Pair16 echoed = p.EchoIn(in o, true);
+    if (echoed.A != 10 || echoed.B != 20) { return 3; }
+    mut Pair16 refOther = Pair16(5, 6);
+    mut Pair16 receiver = Pair16(10, 20);
+    Pair16 refResult = receiver.RefMix(ref refOther, 3, "tag");
+    if (refOther.A != 8 || refOther.B != 9) { return 4; }
+    if (receiver.A != 13 || receiver.B != 23) { return 5; }
+    if (refResult.A != 21 || refResult.B != 32) { return 6; }
+    receiver.Bump(2, "bump");
+    if (receiver.Sum("s") != 40) { return 7; }
+    if (p.Sum("s") != 3) { return 8; }
+
+    Triple24 t = Triple24(1, 2, 3);
+    Triple24 ts = t.Shift(5, "shift");
+    if (ts.X != 6 || ts.Y != 7 || ts.Z != 8) { return 9; }
+    if (ts.Sum("tag") != 21) { return 10; }
+    Triple24 to = Triple24(10, 20, 30);
+    Triple24 te = ts.EchoIn(in to, true);
+    if (te.Sum("tag") != 60) { return 11; }
+    mut Triple24 tm = te;
+    tm.Bump(3, "bump");
+    if (tm.X != 13 || tm.Y != 23 || tm.Z != 33 || tm.Sum("s") != 69) { return 12; }
+
+    E8 e8 = E8.A(5);
+    if (e8.Get("tag") != 5) { return 13; }
+    E8 other8 = E8.B(3);
+    E8 swapped8 = e8.Swap(other8, "swap");
+    if (swapped8.Get("tag") != 103) { return 14; }
+    mut E8 me8 = e8;
+    me8.Set(7, "set");
+    if (me8.Get("tag") != 7) { return 15; }
+
+    E16 e16 = E16.A(10000000000);
+    if (e16.Get("tag") != 10000000000) { return 16; }
+    E16 pass16 = e16.Pass("pass");
+    if (pass16.Get("tag") != 10000000000) { return 17; }
+    E16 none16 = E16.B;
+    E16 echo16 = pass16.EchoIn(in none16, 3);
+    if (echo16.Get("tag") != -1) { return 18; }
+    mut E16 me16 = none16;
+    me16.Set(20000000000, "set");
+    if (me16.Get("tag") != 20000000000) { return 19; }
+
+    E24 e24 = E24.A(10, 20);
+    if (e24.Sum("tag") != 30) { return 20; }
+    E24 pass24 = e24.Pass("pass");
+    E24 echo24 = pass24.EchoIn(in e24, true);
+    if (echo24.Sum("tag") != 30) { return 21; }
+    mut E24 me24 = E24.B;
+    me24.Set(4, 5, "set");
+    if (me24.Sum("tag") != 9) { return 22; }
+    E24 backed24 = me24.EchoIn(in pass24, 8);
+    if (backed24.Sum("tag") != 30) { return 23; }
+
+    E32 e32 = E32.A(1, 2, 3);
+    E32 pass32 = e32.Pass("pass");
+    E32 echo32 = pass32.EchoIn(in e32, true);
+    if (echo32.Sum("tag") != 6) { return 24; }
+
+    mut Box<Pair16> box = Box::<Pair16>(Pair16(10, 20));
+    Pair16 seed = Pair16(30, 40);
+    Pair16 replayed = box.Replay(in seed, "tag");
+    if (replayed.A != 30 || replayed.B != 40) { return 25; }
+    Pair16 boxed = box.Get();
+    if (boxed.A != 10 || boxed.B != 20) { return 26; }
+    Box<Pair8> smallBox = box.Map(Pair8(1, 2));
+    Pair8 smallGet = smallBox.Get();
+    if (smallBox.Value.A != 1 || smallBox.Value.B != 2 ||
+        smallGet.A != 1 || smallGet.B != 2) { return 27; }
+    Pair<Pair16, Pair8> combined = box.PairWith(Pair8(3, 4));
+    if (combined.First.A != 10 || combined.First.B != 20 ||
+        combined.Second.A != 3 || combined.Second.B != 4) { return 28; }
+    if (combined.First.Sum("tag") != 30) { return 29; }
+    mut Box<Pair<Pair16, Pair8>> nested = Box::<Pair<Pair16, Pair8>>(combined);
+    Pair<Pair16, Pair8> nestedGet = nested.Get();
+    if (nestedGet.First.A != 10 || nestedGet.Second.B != 4) { return 30; }
+    Pair<Pair16, Pair8> nestedReplay = nested.Replay(in nestedGet, "nested");
+    if (nestedReplay.First.Sum("tag") != 30 || nestedReplay.Second.A != 3) { return 31; }
+    box.Replace(Pair16(50, 60), "replace");
+    Pair16 replaced = box.Get();
+    if (replaced.A != 50 || replaced.B != 60) { return 32; }
+    return 42;
+}

@@ -1,0 +1,15 @@
+// expect-error: E0230
+namespace Bad;
+public interface Named { i32 Score(); }
+public interface Ranked : Named { i32 Rank(); }
+public struct OnlyNamed { public i32 x; }
+impl Named for OnlyNamed { i32 Score() => this.x; }
+public struct Host {
+    public i32 X;
+    public i32 Use<U: Ranked>(in U value) => value.Rank();
+}
+public i32 Main() {
+    Host h = Host(0);
+    OnlyNamed value = OnlyNamed(1);
+    return h.Use(value);
+}
