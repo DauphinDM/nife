@@ -1,0 +1,26 @@
+// expect-exit: 42
+private T First<T>(T seed, [T; 2] items) => items[0];
+private T Last<T>([T; 2] items, T seed) => items[1];
+private T Choose<T>(T value, T fallback) => value;
+
+public struct Batch<T> {
+    public [T; 2] Items;
+    public T Seed;
+    public U Pick<U>([U; 2] items, U seed) => items[0];
+}
+
+public enum Event<T> {
+    Values([T; 2], T),
+}
+
+public i32 Main() {
+    i32 a = 1;
+    if (First(a, [2, 3]) != 2 || Last([4, 5], a) != 5) { return 1; }
+    Batch<i32> batch = Batch([6; 2], a);
+    if (batch.Items[1] != 6 || batch.Pick([7, 8], a) != 7) { return 2; }
+    if (Choose([9, 10], batch.Items)[0] != 9) { return 3; }
+    Event<i32> event = Event.Values([41, 42], a);
+    return match (event) {
+        Event.Values(items, seed) => items[1],
+    };
+}

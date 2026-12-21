@@ -12,6 +12,10 @@ namespace nife {
 
 namespace {
 
+bool isArrayLiteral(const Expr& expr) {
+    return expr.kind == Expr::Kind::ArrayLit || expr.kind == Expr::Kind::ArrayRepeat;
+}
+
 const Type& arrayLeaf(const Type& type) {
     return type.isArray() ? arrayLeaf(type.arrayElement()) : type;
 }
@@ -3791,6 +3795,7 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
         } else {
+            if (hasParam && isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
             if (hasParam) {
@@ -3837,6 +3842,10 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < fn.params.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkArgument(arg, true, fn.params[i].type, fn.params[i].mode, e.name, borrows);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == fn.params[i].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(fn.params[i].type) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -3911,6 +3920,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
                 checkExpr(arg, expected == Type::Error ? Type::Error : expected);
                 hadExpected[i] = 1;
             } else {
+                if (isArrayLiteral(arg)) continue;
                 checkExpr(arg, Type::Error);
                 if (arg.type != Type::Error) {
                     unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
@@ -3949,6 +3959,10 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < def.fields.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkExpr(arg, def.fields[i].type);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == def.fields[i].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(def.fields[i].type) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -4081,6 +4095,7 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
             checkExpr(arg, expected == Type::Error ? Type::Error : expected);
             hadExpected[i] = 1;
         } else {
+            if (isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type != Type::Error) {
                 unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
@@ -4118,6 +4133,10 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < variant.payloadTypes.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkExpr(arg, variant.payloadTypes[i]);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == variant.payloadTypes[i]) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(variant.payloadTypes[i]) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -4472,6 +4491,7 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
         } else {
+            if (isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
             if (directView(arg) && param.mode == Mode::Value) {
@@ -4518,6 +4538,11 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
     for (std::size_t i = 0; i < e.args.size() && i + 1 < fn.params.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            const Param& param = fn.params[i + 1];
+            checkArgument(arg, true, param.type, param.mode, e.name, borrows);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == fn.params[i + 1].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" +
                                            typeName(fn.params[i + 1].type) + "', found '" +

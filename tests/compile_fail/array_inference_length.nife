@@ -1,0 +1,7 @@
+// expect-error: E0701
+private T First<T>([T; 2] items, T seed) => items[0];
+
+public i32 Main() {
+    i32 a = 1;
+    return First([2; 3], a);
+}
