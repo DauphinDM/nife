@@ -11,7 +11,7 @@
 namespace nife {
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array };
 
     Kind kind = Kind::Error;
     int structId = -1;
@@ -19,6 +19,7 @@ struct Type {
     int enumId = -1;
     std::vector<Type> typeArgs;
     bool hasExplicitTypeArgs = false;
+    std::uint32_t arrayLength = 0;
 
     static const Type Error;
     static const Type Void;
@@ -63,15 +64,26 @@ struct Type {
         return t;
     }
 
-    bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum; }
+    static Type arrayType(Type element, std::uint32_t length) {
+        Type t;
+        t.kind = Kind::Array;
+        t.typeArgs.push_back(std::move(element));
+        t.arrayLength = length;
+        return t;
+    }
+
+    bool isArray() const { return kind == Kind::Array; }
+    Type& arrayElement() { return typeArgs.front(); }
+    const Type& arrayElement() const { return typeArgs.front(); }
+    bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum || isArray(); }
     bool isEnum() const { return kind == Kind::Enum || kind == Kind::PayloadEnum; }
     bool isPayloadEnum() const { return kind == Kind::PayloadEnum; }
     bool isTypeParam() const { return kind == Kind::TypeParam; }
-    bool hasTypeArgs() const { return !typeArgs.empty() || hasExplicitTypeArgs; }
+    bool hasTypeArgs() const { return !isArray() && (!typeArgs.empty() || hasExplicitTypeArgs); }
 
     bool operator==(const Type& other) const {
         return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name &&
-               typeArgs == other.typeArgs;
+               arrayLength == other.arrayLength && typeArgs == other.typeArgs;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
@@ -114,6 +126,7 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::F64: return "f64";
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
+        case Type::Kind::Array: return "[" + typeName(t.arrayElement()) + "; " + std::to_string(t.arrayLength) + "]";
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
         case Type::Kind::Struct:
         case Type::Kind::Enum:
@@ -199,7 +212,7 @@ struct Pattern {
 };
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;

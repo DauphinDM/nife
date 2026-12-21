@@ -113,6 +113,21 @@ bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
 }
 
 bool scanTypeLookahead(TypeLookaheadState& scan) {
+    if (scan.at(TokenKind::LBracket)) {
+        scan.advance();
+        if (!scanTypeLookahead(scan)) return false;
+        const bool separated = scan.at(TokenKind::Semicolon);
+        if (separated) scan.advance();
+        while (!scan.at(TokenKind::RBracket)) {
+            if (scan.at(TokenKind::End) || scan.at(TokenKind::LBrace) || scan.at(TokenKind::RBrace) ||
+                scan.at(TokenKind::Semicolon) || scan.at(TokenKind::Eq)) return false;
+            if (separated && scan.at(TokenKind::Identifier) && scan.pos + 1 < scan.tokens.size() &&
+                scan.tokens[scan.pos + 1].kind == TokenKind::Eq) return true;
+            scan.advance();
+        }
+        scan.advance();
+        return true;
+    }
     if (!scan.at(TokenKind::Identifier)) return false;
     scan.advance();
     while (scan.at(TokenKind::Dot)) {
@@ -126,7 +141,7 @@ bool scanTypeLookahead(TypeLookaheadState& scan) {
     return true;
 }
 
-bool looksLikeEnumMethod(const std::vector<Token>& tokens, std::size_t start) {
+bool looksLikeTypedName(const std::vector<Token>& tokens, std::size_t start) {
     TypeLookaheadState scan{tokens, start, false};
     if (!scanTypeLookahead(scan)) return false;
     return scan.at(TokenKind::Identifier);
@@ -206,7 +221,39 @@ std::string Parser::parseQualifiedName() {
     return result;
 }
 
+std::uint32_t Parser::parseArrayLength() {
+    const bool separated = match(TokenKind::Semicolon);
+    if (separated && at(TokenKind::Integer) && peek(1).kind == TokenKind::RBracket) {
+        const Token& count = advance();
+        advance();
+        if (!count.intOverflow && count.intValue > 0 && count.intValue <= 0x7FFFFFFF &&
+            count.text.find_first_not_of("0123456789_") == std::string::npos) {
+            return static_cast<std::uint32_t>(count.intValue);
+        }
+        errorAt(count, "E0700", "array length must be a positive decimal integer no greater than 2147483647");
+        return 0;
+    }
+    errorHere("E0700", "expected ';' and a positive decimal array length followed by ']'");
+    int parens = 0;
+    while (!atEnd() && !at(TokenKind::RBracket) && !at(TokenKind::Semicolon) &&
+           !at(TokenKind::LBrace) && !at(TokenKind::RBrace) && !at(TokenKind::Eq)) {
+        if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::Eq) break;
+        if (!parens && (at(TokenKind::RParen) || at(TokenKind::Comma))) break;
+        if (at(TokenKind::LParen)) ++parens;
+        if (at(TokenKind::RParen)) --parens;
+        advance();
+    }
+    match(TokenKind::RBracket);
+    return 0;
+}
+
 Type Parser::parseType() {
+    if (match(TokenKind::LBracket)) {
+        Type element = parseType();
+        const auto length = parseArrayLength();
+        if (!length || element == Type::Error) return Type::Error;
+        return Type::arrayType(std::move(element), length);
+    }
     if (!at(TokenKind::Identifier)) {
         errorHere("E0203", "expected type name");
         return Type::Error;
@@ -256,7 +303,7 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
     advance();
     if (!atTypeClosingGt()) {
         for (;;) {
-            if (!at(TokenKind::Identifier)) {
+            if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
                 errorHere("E0203", "expected type name");
                 while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
                        !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
@@ -584,7 +631,7 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             if (pos_ == before) advance();
             continue;
         }
-        const bool memberIsMethod = looksLikeEnumMethod(tokens_, pos_);
+        const bool memberIsMethod = looksLikeTypedName(tokens_, pos_);
         if (hasVisibility && !memberIsMethod) {
             errorAt(visibilityTok, "E0408",
                     "'" + visibilityTok.text + "' is only valid on enum methods");
@@ -668,7 +715,7 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
                 bool stopPayload = false;
                 while (!stopPayload && !atEnd()) {
                     if (at(TokenKind::Eq)) break;
-                    if (!at(TokenKind::Identifier)) {
+                    if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
                         errorAt(peek(), "E0426", "expected payload field type in variant '" +
                                                          variant.name + "'");
                         while (!atEnd() && !at(TokenKind::RParen) && !at(TokenKind::Comma) &&
@@ -1368,7 +1415,7 @@ void Parser::parsePatternTypeAscription(Pattern& pattern) {
     advance();
     pattern.hasTypeAscription = true;
     pattern.ascriptionLoc = peek().loc;
-    if (!at(TokenKind::Identifier)) {
+    if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
         errorHere("E0440", "expected type after ':' in match pattern");
         recoverMalformedPattern();
         return;
@@ -1645,6 +1692,7 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         skipNestedDeclaration();
         return makeStmt(Stmt::Kind::Block, loc);
     }
+    if (at(TokenKind::LBracket) && looksLikeTypedName(tokens_, pos_)) return parseVarDecl(false);
     if (at(TokenKind::Identifier)) {
         if (peek().text == "drop" && peek(1).kind == TokenKind::Identifier &&
             peek(2).kind == TokenKind::Semicolon) {
@@ -1657,42 +1705,13 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         std::size_t j = 1;
         while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
         const std::size_t pathEnd = j;
-        bool genericType = false;
         if (peek(pathEnd).kind == TokenKind::Lt) {
-            std::size_t k = pathEnd + 1;
-            int depth = 1;
-            bool valid = true;
-            while (depth > 0) {
-                const TokenKind kind = peek(k).kind;
-                if (kind == TokenKind::End) {
-                    valid = false;
-                    break;
-                }
-                if (kind == TokenKind::Lt) {
-                    ++depth;
-                    ++k;
-                } else if (kind == TokenKind::Gt) {
-                    --depth;
-                    ++k;
-                } else if (kind == TokenKind::GtGt) {
-                    depth -= 2;
-                    ++k;
-                } else if (kind == TokenKind::Identifier || kind == TokenKind::Dot ||
-                           kind == TokenKind::Comma) {
-                    ++k;
-                } else {
-                    valid = false;
-                    break;
-                }
+            TypeLookaheadState scan{tokens_, pos_ + pathEnd, false};
+            if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
+                scan.advance();
+                if (scan.at(TokenKind::Eq)) return parseVarDecl(false);
             }
-            if (valid && depth <= 0) {
-                genericType = true;
-                j = k;
-            }
-        }
-        if (!genericType) {
-            if (peek(pathEnd).kind == TokenKind::Identifier) return parseVarDecl(false);
-        } else if (peek(j).kind == TokenKind::Identifier && peek(j + 1).kind == TokenKind::Eq) {
+        } else if (peek(pathEnd).kind == TokenKind::Identifier) {
             return parseVarDecl(false);
         }
     }
@@ -1950,6 +1969,21 @@ std::unique_ptr<Expr> Parser::parseCall(std::string name, SourceLoc loc) {
 
 std::unique_ptr<Expr> Parser::parsePrimary() {
     if (at(TokenKind::Match)) return parseMatchExpr();
+    if (at(TokenKind::LBracket)) {
+        auto e = makeExpr(Expr::Kind::ArrayLit, advance().loc);
+        if (match(TokenKind::RBracket)) return e;
+        auto first = parseExpr();
+        if (at(TokenKind::Semicolon)) {
+            e->kind = Expr::Kind::ArrayRepeat;
+            e->a = std::move(first);
+            e->intValue = parseArrayLength();
+            return e;
+        }
+        e->args.push_back(std::move(first));
+        while (match(TokenKind::Comma) && !at(TokenKind::RBracket)) e->args.push_back(parseExpr());
+        expect(TokenKind::RBracket, "']' after array literal");
+        return e;
+    }
     if (at(TokenKind::FloatLiteral)) {
         const Token& tok = advance();
         auto e = makeExpr(Expr::Kind::FloatLit, tok.loc);
