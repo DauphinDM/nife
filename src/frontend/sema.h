@@ -307,8 +307,9 @@ private:
     Type checkMatchExpr(Expr& expr, Type expected);
     Type checkIndex(Expr& expr);
     bool rewriteImplicitField(Expr& expr);
+    static const Expr* placeRoot(const Expr* expr);
     Type resolveType(Type type, const std::string& namespaceName,
-                     const std::vector<std::string>& usings, SourceLoc loc);
+                     const std::vector<std::string>& usings, SourceLoc loc, bool typeArgument = false);
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
     void resolveInstanceSignature(Function& clone, const Function& tmpl);
@@ -376,6 +377,7 @@ private:
     bool boundsReady_ = false;
     bool reportedBoundFailure_ = false;
     bool deferGenericLayout_ = false;
+    std::vector<std::pair<Type, SourceLoc>> pendingArraySizes_;
     std::string instantiationContext_;
     std::vector<int> structLayoutState_;
     std::vector<int> enumLayoutState_;
