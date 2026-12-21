@@ -1,0 +1,10 @@
+// expect-error: E0363
+namespace Bad;
+public struct S {
+    public i32 X;
+    public mut i32 Touch<U>(in U a, in U b) => X;
+}
+public i32 Main() {
+    mut S s = S(1);
+    return s.Touch(in s, in s);
+}

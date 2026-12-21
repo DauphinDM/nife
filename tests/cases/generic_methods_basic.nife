@@ -1,0 +1,94 @@
+// expect-exit: 42
+namespace GenericMethodsBasic;
+using std;
+
+public struct Player {
+    public i32 Score;
+    public str Name;
+    public U Describe<U>(U value) => value;
+    public i32 AddWith<U>(i32 delta, U token) => Score + delta;
+    public mut void Bump<U>(i32 delta, U token) { Score = Score + delta; }
+    public i32 Fact<U>(U token, i32 n) => n <= 1 ? 1 : n * this.Fact(token, n - 1);
+    public i32 CallThis<U>(U token, i32 n) => this.Fact(token, n) + this.AddWith(1, token);
+}
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => Value;
+    public U Convert<U>(U seed) => seed;
+    public Pair<T, U> PairWith<U>(U other) => Pair::<T, U>(Value, other);
+    public U PickOwner<U>(U fallback, T next) => fallback;
+    public Box<U> Rewrap<U>(U value) => Box::<U>(value);
+    public Box<Pair<T, U>> NestPair<U>(U other) =>
+        Box::<Pair<T, U>>(Pair::<T, U>(Value, other));
+    public U FirstOf<U>(Pair<T, U> p) => p.Second;
+    public i32 Fact<U>(U token, i32 n) => n <= 1 ? 1 : n * this.Fact(token, n - 1);
+    public mut void SetWith<U>(T next, U token) { Value = next; }
+    public T OwnerValue<U>(U tag) => Value;
+    public U CallNested<U>(Box<Pair<T, U>> holder) => holder.Value.Second;
+}
+
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+public struct Holder<T> {
+    public Box<T> Boxed;
+    public U ReadNested<U>(U token) => Boxed.Convert::<U>(token);
+    public U FromPair<U>(Pair<T, U> p) => p.Second;
+    public i32 NestedFact<U>(U token, i32 n) => Boxed.Fact(token, n);
+    public mut void NestedSet<U>(T next, U tag) { Boxed.SetWith::<U>(next, tag); }
+    public T NestedGet<U>(U tag) => Boxed.OwnerValue(tag);
+}
+
+public struct Team {
+    public Player Lead;
+    public U Pass<U>(U value) => Lead.Describe(value);
+    public i32 Bonus<U>(U token, i32 n) => Lead.Fact(token, n) + Lead.AddWith(1, token);
+}
+
+public i32 Main() {
+    mut Player p = Player(10, "p");
+    if (p.Describe::<i64>(7 as i64) != 7) { return 1; }
+    if (p.Describe(8) != 8) { return 2; }
+    if (p.AddWith::<str>(5, "tag") != 15 || p.Score != 10) { return 3; }
+    p.Bump(4, true);
+    if (p.Score != 14) { return 4; }
+    if (p.Fact("x", 5) != 120) { return 5; }
+    if (p.CallThis(1, 4) != 39) { return 6; }
+
+    mut Box<i32> b = Box::<i32>(100);
+    if (b.Convert::<i64>(9 as i64) != 9) { return 7; }
+    if (b.Convert("abc") != "abc") { return 8; }
+    if (b.Convert(7) != 7) { return 9; }
+    Pair<i32, str> bp = b.PairWith("nife");
+    if (bp.First != 100 || bp.Second != "nife") { return 10; }
+    if (b.PickOwner::<str>("fallback", 55) != "fallback") { return 11; }
+    Box<i64> rw = b.Rewrap(42 as i64);
+    if (rw.Get() != 42) { return 12; }
+    Box<Pair<i32, str>> nested = b.NestPair("deep");
+    if (nested.Value.First != 100 || nested.Value.Second != "deep") { return 13; }
+    if (b.CallNested(nested) != "deep") { return 14; }
+    Pair<i32, str> pr = Pair::<i32, str>(7, "seven");
+    if (b.FirstOf(pr) != "seven") { return 15; }
+    if (b.Fact(0, 4) != 24) { return 16; }
+    b.SetWith(200, "tag");
+    if (b.Value != 200 || b.Get() != 200) { return 17; }
+
+    mut Holder<i32> h = Holder::<i32>(Box::<i32>(300));
+    if (h.ReadNested::<str>("inner") != "inner") { return 18; }
+    if (h.Boxed.Convert::<str>("holder") != "holder") { return 19; }
+    if (h.Boxed.Fact("", 3) != 6) { return 20; }
+    if (h.NestedFact::<i64>(5 as i64, 4) != 24) { return 21; }
+    if (h.FromPair(Pair::<i32, str>(5, "pair")) != "pair") { return 22; }
+    h.NestedSet::<str>(400, "set");
+    if (h.Boxed.Value != 400 || h.NestedGet("tag") != 400) { return 23; }
+
+    Team team = Team(Player(3, "lead"));
+    if (team.Bonus("team", 4) != 28) { return 24; }
+    if (team.Pass("pass") != "pass") { return 25; }
+
+    if (b.Convert::<i32>(11) != 11 || b.Convert(12) != 12) { return 26; }
+    return 42;
+}

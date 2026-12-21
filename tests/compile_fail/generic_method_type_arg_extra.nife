@@ -1,0 +1,11 @@
+// expect-error: E0502
+namespace Bad;
+public struct S {
+    public i32 X;
+    public U Pick<U>(U a) => a;
+}
+public i32 Main() {
+    S s = S(0);
+    s.Pick::<i32, i64>(1);
+    return 0;
+}

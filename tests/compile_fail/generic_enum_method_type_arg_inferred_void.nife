@@ -1,0 +1,12 @@
+// expect-error: E0503
+namespace Bad;
+private void Noop() {}
+public enum Option<T> {
+    None, Some(T),
+    public U Pick<U>(U a) => a;
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    o.Pick(Noop());
+    return 0;
+}

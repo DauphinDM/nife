@@ -1,0 +1,12 @@
+// expect-error: E0230
+namespace Bad;
+public interface Named { i32 Score(); }
+public struct BadArg { public i32 x; }
+public struct Box<T: Named> {
+    public T Value;
+    public i32 Use<U>(U seed) => this.Value.Score();
+}
+public i32 Main() {
+    Box<BadArg> b = Box::<BadArg>(BadArg(1));
+    return b.Use(0);
+}

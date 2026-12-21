@@ -1,0 +1,10 @@
+// expect-error: E0502
+namespace Bad;
+public struct S {
+    public i32 X;
+    public i32 Get() => X;
+}
+public i32 Main() {
+    S s = S(0);
+    return s.Get::<i32>();
+}

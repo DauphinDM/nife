@@ -1,0 +1,11 @@
+// expect-error: E0502
+namespace Bad;
+public enum Option<T> {
+    None, Some(T),
+    public U Pick<U, V>(U a, V b) => a;
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    o.Pick::<i32>(1, "x");
+    return 0;
+}

@@ -133,6 +133,235 @@ def check_pe_probe(path):
     check(b"c_add_pair_i64" in data, "shared Nife probe missing imported C struct function")
 
 
+GENERIC_METHOD_EXPORTS = """namespace GenericMethodAbi;
+using std;
+
+public struct Pair<A, B> { public A First; public B Second; }
+
+public struct Pair16 {
+    public i64 A;
+    public i64 B;
+    public Pair16 AddGeneric<U>(U delta, Pair16 other) =>
+        Pair16(A + other.A + (delta as i64), B + other.B + (delta as i64));
+    public Pair16 EchoIn<U>(in Pair16 other, U tag) => other;
+    public mut void Bump<U>(i64 d, U tag) { A = A + d; B = B + d; }
+}
+
+public struct Triple24 {
+    public i64 X;
+    public i64 Y;
+    public i64 Z;
+    public Triple24 Shift<U>(i64 d, U tag) => Triple24(X + d, Y + d, Z + d);
+    public Triple24 EchoIn<U>(in Triple24 other, U tag) => other;
+    public mut void Bump<U>(i64 d, U tag) { X = X + d; Y = Y + d; Z = Z + d; }
+    public i64 Sum<U>(U tag) => X + Y + Z;
+}
+
+public enum E24 {
+    A(i64, i64), B,
+    public E24 Pass<U>(U tag) => this;
+    public E24 EchoIn<U>(in E24 other, U tag) => other;
+    public mut void Set<U>(i64 x, i64 y, U tag) { this = E24.A(x, y); }
+    public i64 Sum<U>(U tag) => match (this) { E24.A(x, y) => x + y, E24.B => -1, };
+}
+
+public struct Box<T> {
+    public T V;
+    public Pair<T, U> PairWith<U>(U other) => Pair::<T, U>(V, other);
+    public T Replay<U>(in T value, U tag) => value;
+}
+
+export Pair16 GenericPairRoundTrip(i64 a, i64 b, i32 delta) {
+    Pair16 p = Pair16(a, b);
+    Pair16 other = Pair16(1, 2);
+    Pair16 sum = p.AddGeneric::<i64>(delta as i64, other);
+    mut Pair16 out = sum;
+    out.Bump::<str>(delta as i64, "tag");
+    Pair16 q = Pair16(5, 6);
+    Pair16 echoed = out.EchoIn::<str>(in q, "in");
+    return echoed.AddGeneric::<i64>(delta as i64, out);
+}
+
+export Triple24 GenericTripleRoundTrip(i64 x, i64 y, i64 z, i32 delta) {
+    Triple24 t = Triple24(x, y, z);
+    return t.Shift::<str>(delta as i64, "shift");
+}
+
+export i64 GenericTripleInSum(i64 x, i64 y, i64 z, i32 delta) {
+    Triple24 t = Triple24(x, y, z);
+    Triple24 q = Triple24(x + 1, y + 2, z + 3);
+    Triple24 echoed = t.EchoIn::<str>(in q, "in");
+    mut Triple24 out = echoed;
+    out.Bump::<i64>(delta as i64, delta as i64);
+    return out.Sum::<str>("sum");
+}
+
+export i64 GenericEnumAbiSum(i64 x, i64 y, i32 delta) {
+    E24 e = E24.A(x, y);
+    E24 passed = e.Pass::<str>("pass");
+    E24 base = E24.A(1, 2);
+    E24 echoed = passed.EchoIn::<i64>(in base, delta as i64);
+    mut E24 out = echoed;
+    out.Set::<str>(x + 1, y + 2, "set");
+    return passed.Sum::<str>("sum") + out.Sum::<i64>(delta as i64);
+}
+
+export i64 GenericBoxReplay(i64 a, i64 b, i32 delta) {
+    Box<Pair16> box = Box::<Pair16>(Pair16(a, b));
+    Pair16 seed = Pair16(a + 2, b + 3);
+    Pair16 replayed = box.Replay::<i64>(in seed, delta as i64);
+    Pair16 other = Pair16(4, 5);
+    Pair<Pair16, Pair16> p = box.PairWith::<Pair16>(other);
+    return replayed.A + replayed.B + p.First.A + p.First.B + p.Second.A + p.Second.B;
+}
+"""
+
+GENERIC_METHOD_HOST = """#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+typedef HMODULE LibHandle;
+#else
+#include <dlfcn.h>
+typedef void* LibHandle;
+#endif
+
+typedef struct {
+    int64_t a;
+    int64_t b;
+} Pair16;
+
+typedef struct {
+    int64_t x;
+    int64_t y;
+    int64_t z;
+} Triple24;
+
+typedef Pair16 (*FnPair)(int64_t, int64_t, int32_t);
+typedef Triple24 (*FnTriple)(int64_t, int64_t, int64_t, int32_t);
+typedef int64_t (*FnI64Triple)(int64_t, int64_t, int64_t, int32_t);
+typedef int64_t (*FnI64Pair)(int64_t, int64_t, int32_t);
+
+static LibHandle open_library(const char* path) {
+#if defined(_WIN32)
+    return LoadLibraryA(path);
+#else
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#endif
+}
+
+static void close_library(LibHandle lib) {
+#if defined(_WIN32)
+    FreeLibrary(lib);
+#else
+    dlclose(lib);
+#endif
+}
+
+static void* find_symbol(LibHandle lib, const char* name) {
+#if defined(_WIN32)
+    FARPROC proc = GetProcAddress(lib, name);
+    void* raw = NULL;
+    memcpy(&raw, &proc, sizeof(raw) < sizeof(proc) ? sizeof(raw) : sizeof(proc));
+    return raw;
+#else
+    return dlsym(lib, name);
+#endif
+}
+
+static int load_fn(LibHandle lib, const char* name, void* out, size_t size) {
+    void* raw = find_symbol(lib, name);
+    if (raw == NULL) {
+        fprintf(stderr, "generic_method_abi_host: missing export %s\\n", name);
+        return 0;
+    }
+    memcpy(out, &raw, size < sizeof(raw) ? size : sizeof(raw));
+    return 1;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        fprintf(stderr, "generic_method_abi_host: missing library path\\n");
+        return 2;
+    }
+    LibHandle lib = open_library(argv[1]);
+    if (lib == NULL) {
+        fprintf(stderr, "generic_method_abi_host: cannot open %s\\n", argv[1]);
+        return 2;
+    }
+    FnPair pair = NULL;
+    FnTriple triple = NULL;
+    FnI64Triple in_sum = NULL;
+    FnI64Pair enum_sum = NULL;
+    FnI64Pair replay = NULL;
+    if (!load_fn(lib, "GenericPairRoundTrip", &pair, sizeof(pair)) ||
+        !load_fn(lib, "GenericTripleRoundTrip", &triple, sizeof(triple)) ||
+        !load_fn(lib, "GenericTripleInSum", &in_sum, sizeof(in_sum)) ||
+        !load_fn(lib, "GenericEnumAbiSum", &enum_sum, sizeof(enum_sum)) ||
+        !load_fn(lib, "GenericBoxReplay", &replay, sizeof(replay))) {
+        close_library(lib);
+        return 2;
+    }
+    int ok = 1;
+    Pair16 p = pair(10, 20, 3);
+    if (p.a != 25 || p.b != 37) {
+        printf("FAIL GenericPairRoundTrip: got (%lld,%lld)\\n",
+               (long long)p.a, (long long)p.b);
+        ok = 0;
+    }
+    Triple24 t = triple(10, 20, 30, 3);
+    if (t.x != 13 || t.y != 23 || t.z != 33) {
+        printf("FAIL GenericTripleRoundTrip: got (%lld,%lld,%lld)\\n",
+               (long long)t.x, (long long)t.y, (long long)t.z);
+        ok = 0;
+    }
+    int64_t in_sum_value = in_sum(10, 20, 30, 3);
+    if (in_sum_value != 75) {
+        printf("FAIL GenericTripleInSum: got %lld\\n", (long long)in_sum_value);
+        ok = 0;
+    }
+    int64_t enum_sum_value = enum_sum(10, 20, 3);
+    if (enum_sum_value != 63) {
+        printf("FAIL GenericEnumAbiSum: got %lld\\n", (long long)enum_sum_value);
+        ok = 0;
+    }
+    int64_t replay_value = replay(10, 20, 3);
+    if (replay_value != 74) {
+        printf("FAIL GenericBoxReplay: got %lld\\n", (long long)replay_value);
+        ok = 0;
+    }
+    printf("generic_method_abi_host: %s\\n", ok ? "PASS" : "FAIL");
+    close_library(lib);
+    return ok ? 0 : 1;
+}
+"""
+
+GENERIC_METHOD_EXPORTS_NAMES = {
+    "GenericPairRoundTrip",
+    "GenericTripleRoundTrip",
+    "GenericTripleInSum",
+    "GenericEnumAbiSum",
+    "GenericBoxReplay",
+}
+
+
+def write_generic_method_probe(work):
+    exports_source = work / "generic_method_abi_exports.nife"
+    host_source = work / "generic_method_abi_host.c"
+    exports_source.write_text(GENERIC_METHOD_EXPORTS, encoding="utf-8")
+    host_source.write_text(GENERIC_METHOD_HOST, encoding="utf-8")
+    return exports_source, host_source
+
+
+def check_generic_method_exports(path, target):
+    names = shared_export_names(path.read_bytes(), target)
+    check(names == GENERIC_METHOD_EXPORTS_NAMES,
+          f"{target} generic-method ABI export surface should be exactly "
+          f"{sorted(GENERIC_METHOD_EXPORTS_NAMES)}, got {sorted(names)}")
+
+
 def run_linux(work, nifec, gcc):
     build_c_library(work, gcc, "linux-x64")
     host = build_c_host(work, gcc, "linux-x64")
@@ -174,6 +403,21 @@ def run_linux(work, nifec, gcc):
         stdout, stderr = output_text(loaded)
         raise TestFailure(
             f"linux-x64 C host loading Nife interface impl struct library failed "
+            f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
+        )
+
+    generic_exports_source, generic_host_source = write_generic_method_probe(work)
+    generic_so = work / "libnife_generic_method_abi.so"
+    compile_nife(nifec, "linux-x64", generic_so, generic_exports_source, work, shared=True)
+    check_generic_method_exports(generic_so, "linux-x64")
+    generic_host = work / "generic_method_abi_host"
+    compile_c([gcc, "-O2", "-std=c11", "-Wall", "-Wextra", "-o", str(generic_host),
+               str(generic_host_source), "-ldl"], work, "linux-x64 generic method ABI C host")
+    loaded = run([str(generic_host), str(generic_so)], work, timeout=60)
+    if loaded.returncode != 0 or b"generic_method_abi_host: PASS" not in loaded.stdout:
+        stdout, stderr = output_text(loaded)
+        raise TestFailure(
+            f"linux-x64 C host calling generic-method ABI exports failed "
             f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
         )
 
@@ -244,6 +488,21 @@ def run_windows(work, nifec, require_windows):
         stdout, stderr = output_text(loaded)
         raise TestFailure(
             f"windows-x64 C host loading Nife interface impl struct DLL failed under Wine "
+            f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
+        )
+
+    generic_exports_source, generic_host_source = write_generic_method_probe(work)
+    generic_dll = work / "nife_generic_method_abi.dll"
+    compile_nife(nifec, "windows-x64", generic_dll, generic_exports_source, work, shared=True)
+    check_generic_method_exports(generic_dll, "windows-x64")
+    generic_host = work / "generic_method_abi_host.exe"
+    compile_c([mingw, "-O2", "-std=c11", "-Wall", "-Wextra", "-o", str(generic_host),
+               str(generic_host_source)], work, "windows-x64 generic method ABI C host")
+    loaded = run_wine_command(wine, [str(generic_host), str(generic_dll)], work, env)
+    if loaded.returncode != 0 or b"generic_method_abi_host: PASS" not in loaded.stdout:
+        stdout, stderr = output_text(loaded)
+        raise TestFailure(
+            f"windows-x64 Wine C host calling generic-method ABI exports failed "
             f"(exit {loaded.returncode}): stdout={stdout!r} stderr={stderr!r}"
         )
 

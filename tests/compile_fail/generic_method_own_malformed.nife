@@ -1,0 +1,7 @@
+// expect-error: E0501
+namespace Bad;
+public struct S {
+    public i32 X;
+    public U Bad<U V>(U x) => x;
+}
+public i32 Main() => 0;

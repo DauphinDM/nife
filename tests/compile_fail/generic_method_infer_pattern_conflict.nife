@@ -1,0 +1,12 @@
+// expect-error: E0505
+namespace Bad;
+public struct Box<T> { public T V; }
+public struct S {
+    public i32 X;
+    public U Unbox<U>(Box<U> b) => b.V;
+}
+public i32 Main() {
+    S s = S(0);
+    s.Unbox(5);
+    return 0;
+}

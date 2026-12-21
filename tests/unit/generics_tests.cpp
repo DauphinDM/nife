@@ -953,9 +953,9 @@ public i32 Main() {
     expectCode("generic-derived extern return",
                "namespace B; public struct Box<T> { public T V; } extern(\"libc.so.6\", \"ucrtbase.dll\") Box<i32> Make(); public i32 Main() => 0;",
                "E0507");
-    expectCode("generic method own type parameters",
-               "namespace B; public struct S { public i32 X; public T Convert<T>() => X as T; } public i32 Main() => 0;",
-               "E0508");
+    expectClean("generic method own type parameters",
+                "namespace B; public struct S { public i32 X; public T Convert<T>() => X as T; } "
+                "public i32 Main() { S s = S(1); return s.Convert::<i32>(); }");
     expectCode("instantiation type mismatch",
                "namespace B; public struct Box<T> { public T V; } public i32 Main() { Box<i32> a = Box::<i32>(1); Box<i64> b = Box::<i64>(1); a = b; return 0; }",
                "E0310");
@@ -3327,20 +3327,11 @@ public i32 Main() {
     return o.Score();
 }
 )", "E0311");
-    expectCode("generic enum method own type parameter", R"(
+    expectClean("generic enum method own type parameter", R"(
 namespace B;
 public enum Option<T> { None, Some(T), public U Id<U>(U x) => x; }
-public i32 Main() => 0;
-)", "E0508");
-    {
-        Diagnostics ownDiags;
-        analyze("namespace B; using std; public enum Option<T> { None, Some(T), "
-                "public U Id<U>(U x) => x; } public i32 Main() { Option<i32> o = Option::<i32>.None; "
-                "return o.Id(1); }", ownDiags);
-        check(hasCode(ownDiags, "E0508"), "generic enum own type param call reports E0508");
-        check(!hasCode(ownDiags, "E0403"),
-              "invalid generic enum method call does not cascade E0403");
-    }
+public i32 Main() { Option<i32> o = Option::<i32>.None; return o.Id(1); }
+)");
     expectCode("growing generic enum method cycle", R"(
 namespace B;
 public struct Box<T> { public T V; }

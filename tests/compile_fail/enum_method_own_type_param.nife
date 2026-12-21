@@ -1,4 +1,0 @@
-// expect-error: E0508
-namespace Bad;
-public enum Color { Red, public T Id<T>(T x) => x; }
-public i32 Main() => 0;

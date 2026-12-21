@@ -708,6 +708,152 @@ def suite(nifec, target, cwd, env, runner):
     check(enum_exported == {"EnumMethodApi"},
           f"{target}: expected only EnumMethodApi enum export, got {sorted(enum_exported)}")
 
+    generic_methods_lib = cwd / "generic_methods_lib.nife"
+    generic_methods_peer = cwd / "generic_methods_peer.nife"
+    generic_methods_client = cwd / "generic_methods_client.nife"
+    generic_methods_lib.write_text(
+        "namespace GenericMethodsLib;\n"
+        "using std;\n"
+        "public struct Box<T> {\n"
+        "    public T Value;\n"
+        "    public T Get() => Value;\n"
+        "    public U Convert<U>(U seed, T next) => seed;\n"
+        "    public mut void Replace<U>(T next, U tag) { Value = next; }\n"
+        "    private U Hidden<U>(U seed) => seed;\n"
+        "    public U Expose<U>(U seed) => this.Hidden(seed);\n"
+        "}\n"
+        "public enum Option<T> {\n"
+        "    None, Some(T),\n"
+        "    public T UnwrapOr(T fallback) => match (this) {\n"
+        "        Option.None => fallback,\n"
+        "        Option.Some(v) => v,\n"
+        "    };\n"
+        "    public Option<U> Map<U>(U value) => match (this) {\n"
+        "        Option.None => Option::<U>.None,\n"
+        "        Option.Some(v) => Option::<U>.Some(value),\n"
+        "    };\n"
+        "    private U Secret<U>(U fallback) => fallback;\n"
+        "    public U ViaSecret<U>(U fallback) => this.Secret(fallback);\n"
+        "}\n"
+        "private U HiddenFree<U>(U value) => value;\n"
+        "public U PublicFree<U>(U value) => HiddenFree(value);\n", encoding="utf-8")
+    generic_methods_peer.write_text(
+        "namespace GenericMethodsLib;\n"
+        "using std;\n"
+        "public str PeerHidden(Box<i32> b) => b.Hidden(\"peer\");\n"
+        "public str PeerSecret(Option<i32> o) => o.Secret(\"secret\");\n", encoding="utf-8")
+    generic_methods_client.write_text(
+        "namespace GenericMethodsClient;\n"
+        "using GenericMethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    mut Box<i32> b = Box::<i32>(10);\n"
+        "    if (b.Expose::<i64>(7 as i64) != 7) { return 1; }\n"
+        "    str converted = b.Convert(\"seed\", 20);\n"
+        "    if (converted != \"seed\") { return 2; }\n"
+        "    b.Replace(11, \"tag\");\n"
+        "    if (b.Get() != 11) { return 3; }\n"
+        "    Option<i32> o = Option::<i32>.Some(2);\n"
+        "    Option<str> mapped = o.Map(\"mapped\");\n"
+        "    if (mapped.UnwrapOr(\"x\") != \"mapped\") { return 4; }\n"
+        "    if (o.ViaSecret(\"via\") != \"via\") { return 5; }\n"
+        "    if (PeerHidden(b) != \"peer\") { return 6; }\n"
+        "    if (PeerSecret(o) != \"secret\") { return 7; }\n"
+        "    if (PublicFree::<i64>(9 as i64) != 9) { return 8; }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "-o", "generic_methods_multi" + suffix, generic_methods_lib,
+         generic_methods_peer, generic_methods_client], cwd, env)
+    generic_methods_private_client = cwd / "generic_methods_private_client.nife"
+    generic_methods_private_client.write_text(
+        "namespace GenericMethodsPrivateClient;\n"
+        "using GenericMethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Box<i32> b = Box::<i32>(1);\n"
+        "    str hidden = b.Hidden(\"no\");\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", generic_methods_lib,
+                  generic_methods_private_client], cwd, env, status=1)
+    check(generic_methods_private_client.name.encode() in result.stderr and
+          b"error[E0404]" in result.stderr,
+          f"E0404: private generic method call was accepted: {result.stderr!r}")
+    generic_enum_private_client = cwd / "generic_methods_private_enum_client.nife"
+    generic_enum_private_client.write_text(
+        "namespace GenericMethodsPrivateClient;\n"
+        "using GenericMethodsLib;\n"
+        "using std;\n"
+        "public i32 Main() {\n"
+        "    Option<i32> o = Option::<i32>.None;\n"
+        "    str hidden = o.Secret(\"no\");\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", generic_methods_lib,
+                  generic_enum_private_client], cwd, env, status=1)
+    check(generic_enum_private_client.name.encode() in result.stderr and
+          b"error[E0404]" in result.stderr,
+          f"E0404: private generic enum method call was accepted: {result.stderr!r}")
+
+    generic_methods_shared_lib = cwd / ("libgenericmethods.so" if target == "linux-x64"
+                                        else "genericmethods.dll")
+    generic_methods_shared_client = cwd / ("generic_methods_shared" + suffix)
+    generic_methods_shared_lib_source = cwd / "generic_methods_shared_lib.nife"
+    generic_methods_shared_client_source = cwd / "generic_methods_shared_client.nife"
+    generic_methods_shared_lib_source.write_text(
+        "namespace GenericMethodsShared;\n"
+        "using std;\n"
+        "public struct Pair<A, B> { public A First; public B Second; }\n"
+        "public struct Box<T> {\n"
+        "    public T Value;\n"
+        "    public T Get() => Value;\n"
+        "    public U Convert<U>(U seed, T next) => seed;\n"
+        "    public Pair<T, U> PairWith<U>(U other) => Pair::<T, U>(Value, other);\n"
+        "}\n"
+        "public enum Option<T> {\n"
+        "    None, Some(T),\n"
+        "    public T UnwrapOr(T fallback) => match (this) {\n"
+        "        Option.None => fallback,\n"
+        "        Option.Some(v) => v,\n"
+        "    };\n"
+        "    public Option<U> Map<U>(U value) => match (this) {\n"
+        "        Option.None => Option::<U>.None,\n"
+        "        Option.Some(v) => Option::<U>.Some(value),\n"
+        "    };\n"
+        "}\n"
+        "export i32 GenericMethodApi(i32 start, i32 delta) {\n"
+        "    Box<i32> b = Box::<i32>(start);\n"
+        "    i32 seed = b.Convert::<i32>(delta, start);\n"
+        "    Option<i32> o = Option::<i32>.Some(seed);\n"
+        "    Option<i64> mappedWide = o.Map::<i64>(seed as i64);\n"
+        "    i64 wide = mappedWide.UnwrapOr(0);\n"
+        "    Option<str> mappedText = o.Map(\"tag\");\n"
+        "    str text = mappedText.UnwrapOr(\"\");\n"
+        "    Pair<i32, str> pair = b.PairWith(\"api\");\n"
+        "    if (pair.Second != \"api\") { return 0; }\n"
+        "    return (wide as i32) + Str.Length(text) + pair.First;\n"
+        "}\n", encoding="utf-8")
+    generic_methods_shared_client_source.write_text(
+        "namespace GenericMethodsSharedClient;\n"
+        "using std;\n"
+        "extern(\"libgenericmethods.so\", \"genericmethods.dll\") "
+        "i32 GenericMethodApi(i32 start, i32 delta);\n"
+        "public i32 Main() {\n"
+        "    unsafe {\n"
+        "        if (GenericMethodApi(10, 3) != 16) { return 1; }\n"
+        "        if (GenericMethodApi(0, 4) != 7) { return 2; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", encoding="utf-8")
+    run([*compiler, "--shared", "-o", generic_methods_shared_lib,
+         generic_methods_shared_lib_source], cwd, env)
+    run([*compiler, "-o", generic_methods_shared_client,
+         generic_methods_shared_client_source], cwd, env)
+    generic_methods_exported = shared_export_names(generic_methods_shared_lib.read_bytes(), target)
+    check(generic_methods_exported == {"GenericMethodApi"},
+          f"{target}: expected only GenericMethodApi generic-method export, got "
+          f"{sorted(generic_methods_exported)}")
+
     interfaces_lib = cwd / "interfaces_lib.nife"
     interfaces_types = cwd / "interfaces_types.nife"
     interfaces_trait_impl = cwd / "interfaces_trait_impl.nife"
@@ -1064,6 +1210,7 @@ def suite(nifec, target, cwd, env, runner):
     app("generics_app")
     app("payload_multi")
     app("enum_methods_multi")
+    app("generic_methods_multi")
     shared_env = env.copy()
     if target == "linux-x64":
         shared_env["LD_LIBRARY_PATH"] = str(cwd) + (
@@ -1071,6 +1218,7 @@ def suite(nifec, target, cwd, env, runner):
     run([*runner, shared_client], cwd, shared_env)
     run([*runner, generic_shared_client], cwd, shared_env)
     run([*runner, enum_methods_shared_client], cwd, shared_env)
+    run([*runner, generic_methods_shared_client], cwd, shared_env)
     run([*runner, interfaces_shared_client], cwd, shared_env)
     if target == "linux-x64" and sys.platform == "linux":
         check_cleanup(cwd, env)

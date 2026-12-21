@@ -1,0 +1,11 @@
+// expect-error: E0405
+namespace Bad;
+public struct S {
+    public i32 X;
+    public mut void Set<U>(U v) { X = X + 1; }
+}
+public i32 Main() {
+    S s = S(0);
+    s.Set(1);
+    return 0;
+}

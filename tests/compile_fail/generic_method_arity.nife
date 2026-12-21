@@ -1,0 +1,11 @@
+// expect-error: E0331
+namespace Bad;
+public struct S {
+    public i32 X;
+    public U Pick<U>(U a, i32 n) => a;
+}
+public i32 Main() {
+    S s = S(0);
+    s.Pick(1, 2, 3);
+    return 0;
+}

@@ -1246,26 +1246,29 @@ void testDiagnostics() {
                "namespace Bad; public enum Option<T> { None, Some(T), "
                "public T UnwrapOr(T f) => f; } public i32 Main() { Option<i32> o = Option::<i32>.None; "
                "return o.UnwrapOr::<i32>(0); }", "E0502");
-    expectCode("concrete enum method own type parameter E0508",
-               "namespace Bad; public enum Color { Red, public T Id<T>(T x) => x; } "
-               "public i32 Main() => 0;", "E0508");
-    expectCode("generic enum method own type parameter E0508",
-               "namespace Bad; public enum Option<T> { None, Some(T), "
-               "public U Id<U>(U x) => x; } public i32 Main() => 0;", "E0508");
+    expectClean("concrete enum method own type parameter",
+                "namespace Good; public enum Color { Red, public T Id<T>(T x) => x; } "
+                "public i32 Main() { Color c = Color.Red; return c.Id(1); }");
+    expectClean("generic enum method own type parameter",
+                "namespace Good; public enum Option<T> { None, Some(T), "
+                "public U Id<U>(U x) => x; } public i32 Main() { Option<i32> o = Option::<i32>.None; "
+                "return o.Id(1); }");
     {
         Diagnostics ownDiags;
-        analyze("namespace Bad; public enum Color { Red, public T Id<T>(T x) => x; } "
+        analyze("namespace Good; public enum Color { Red, public T Id<T>(T x) => x; } "
                 "public i32 Main() { Color c = Color.Red; return c.Id(1); }", ownDiags);
-        check(hasCode(ownDiags, "E0508"), "concrete own-type-param call reports E0508");
-        check(!hasCode(ownDiags, "E0403"), "concrete own-type-param call has no E0403 cascade");
+        check(!ownDiags.hasErrors(), "concrete own-type-param call analyzes cleanly");
+        check(!hasCode(ownDiags, "E0403"),
+              "concrete own-type-param call has no E0403 cascade");
     }
     {
         Diagnostics ownDiags;
-        analyze("namespace Bad; public enum Option<T> { None, Some(T), "
+        analyze("namespace Good; public enum Option<T> { None, Some(T), "
                 "public U Id<U>(U x) => x; } public i32 Main() { Option<i32> o = Option::<i32>.None; "
                 "return o.Id(1); }", ownDiags);
-        check(hasCode(ownDiags, "E0508"), "generic own-type-param call reports E0508");
-        check(!hasCode(ownDiags, "E0403"), "generic own-type-param call has no E0403 cascade");
+        check(!ownDiags.hasErrors(), "generic own-type-param call analyzes cleanly");
+        check(!hasCode(ownDiags, "E0403"),
+              "generic own-type-param call has no E0403 cascade");
     }
     expectCode("growing generic enum method recursion E0506",
                "namespace Bad; public struct Box<T> { public T V; } "
