@@ -1,12 +1,12 @@
 # Generic Methods with Independent Type Parameters (Issue #7)
 
-Status: implemented/verified-pending-docs (review-fix focused checks passed; post-fix full CTest/Wine not run). Depends on issue #6's bounded-generics core (`06a6d5a:plans/traits-interfaces.md` M1).
+Status: implemented and merged (issue #7, merge `4171474`; implementation `1d0608d`, review fix `f111036`). Targeted post-fix checks passed; no post-fix full CTest was run, and native Windows remains unverified. Depends on issue #6's bounded-generics core (`06a6d5a:plans/traits-interfaces.md` M1).
 
 ## Goal
 
 Let methods declared inside concrete or generic structs and enums declare their own type parameters, in addition to using their owner's type parameters. A method call must instantiate one concrete method clone from the owner's concrete arguments plus the method's own arguments, check it with the existing concrete method rules, and lower through existing method/codegen/ABI paths.
 
-This closes the deferred generic-method limit in `plans/generics.md` and permits patterns such as `Box<T>.Convert<U>(U seed)`, `Player.Describe<U>(U value)`, and `Option<T>.Zip<U>(...)`. It does not add traits, vtables, arrays, or const generics.
+This closes the deferred generic-method limit in `plans/generics.md` and permits patterns such as `Box<T>.Convert<U>(U seed)`, `Player.Describe<U>(U value)`, and `Option<T>.Zip<U>(...)`. It does not add traits, vtables, arrays, or const generics; const generics for arrays are tracked separately in issue #19.
 
 ## Findings and dependency on #6
 
@@ -75,9 +75,9 @@ Because #6 and #7 both edit `ast.h`, `parser.cpp`, `generics.*`, and `sema.*`, #
 
 ## Explicit follow-on: const generics for arrays
 
-Const generics and arrays are **out of scope** here. This plan does not add const parameter syntax (`N: ...`/`const N`), array types `[T; N]`, array literals or indexing, const expressions or evaluation, const bounds, array layout/codegen, or generic array storage. None should be accepted as a placeholder.
+Const generics and arrays are **out of scope** here and tracked separately in issue #19. This plan does not add const parameter syntax (`N: ...`/`const N`), array types `[T; N]`, array literals or indexing, const expressions or evaluation, const bounds, array layout/codegen, or generic array storage. None should be accepted as a placeholder.
 
-They need a separate plan after arrays/slices and compile-time constant evaluation exist: array element layout/copy/drop/index checks, a const value/key representation with overflow and invalid-expression diagnostics, inference for const arguments, ABI treatment of array-containing aggregates, and codegen. Keep #7's cache key, concrete-argument encoding, and link-name helpers centralized so a later design can add distinct kind-tagged const arguments to both owner and method tuples without ambiguous concatenation. That follow-on also decides whether const parameters may appear on owners, free functions, and method own parameter lists and how they interact with type-parameter bounds; no speculative const machinery is added now.
+They are tracked in issue #19 and need a separate plan after arrays/slices and compile-time constant evaluation exist: array element layout/copy/drop/index checks, a const value/key representation with overflow and invalid-expression diagnostics, inference for const arguments, ABI treatment of array-containing aggregates, and codegen. Keep #7's cache key, concrete-argument encoding, and link-name helpers centralized so a later design can add distinct kind-tagged const arguments to both owner and method tuples without ambiguous concatenation. That follow-on also decides whether const parameters may appear on owners, free functions, and method own parameter lists and how they interact with type-parameter bounds; no speculative const machinery is added now.
 
 ## Work packages and dependency waves
 
@@ -172,7 +172,7 @@ Acceptance criteria:
 5. Link names are deterministic, collision-free, and unchanged for methods without own parameters. Every specialization is an internal method, emitted at most once only when reachable; no method specialization is an entry point/export/shared export, and generic C ABI rejection (`E0507`) remains.
 6. Layout, discriminants, copies, C ABI eligibility, ownership, views, guards, receiver modes, argument evaluation order, and Linux/Windows aggregate ABI are unchanged. No vtable, runtime metadata, heap allocation, or new generic backend path is introduced.
 7. Unit, positive, compile-fail, multi-file/application, shared-symbol, and ABI tests covering all acceptance points pass on Linux and Windows/Wine, the full suite is green, and documentation has no stale unsupported claim. Native Windows hardware remains unverified unless run separately.
-8. No const-generic or array syntax/behavior is added; const generics for arrays remain an explicit separately planned follow-on.
+8. No const-generic or array syntax/behavior is added; const generics for arrays remain an explicit follow-on tracked in issue #19.
 
 ## Assumptions and risks
 
@@ -183,7 +183,7 @@ Acceptance criteria:
 - **Risk — cache/recursion bugs:** reusing the old owner-only cache key would conflate specializations or recurse incorrectly. Mitigation: composite keys with owner kind, method-argument tuple, in-progress insertion before checking, and focused recursion/mutual-call tests.
 - **Risk — symbol or ABI assumptions:** appending method arguments may collide with existing mangling or accidentally export clones. Mitigation: dedicated helper + collision unit tests, reachability/export checks on both object formats, and a codegen audit that prefers no changes.
 - **Risk — old rejection fallout:** `E0508` tests and docs describe the old limit. Mitigation: repurpose fixtures only in the implementation change, keep interface rejection tests owned by #6, and run the stale-claim search.
-- **Risk — scope creep into const generics/arrays:** adding compile-time values or arrays here would expand parser, types, layout, const evaluation, codegen, and ABI. Mitigation: explicit non-goal and a separate gated follow-on; keep argument-key/mangle helpers centralized for later extension only.
+- **Risk — scope creep into const generics/arrays:** adding compile-time values or arrays here would expand parser, types, layout, const evaluation, codegen, and ABI. Mitigation: explicit non-goal and issue #19 as the separately gated follow-on; keep argument-key/mangle helpers centralized for later extension only.
 
 ## WP-GM3 codegen, ABI, reachability, and ownership/view audit addendum
 
@@ -201,8 +201,8 @@ Reproduced on `dev/generic-methods-fixes` at `1d0608d` with `/tmp/opencode/gm-se
 
 - **View local provenance loss:** `checkViewDecl` creates `LocalInfo` for a view without copying `s.provenance` or merging the aliased owner's `provenance`. A generic method body is cloned with `Stmt::provenance` populated from the original bounded declared type (`generics.cpp` `cloneStmt`), and parameters/locals carry bound origins, but `in U v`/`in T v`/`ref U v` views start empty. `viewbound.nife` therefore printed `1007/1009/1007` (concrete `Tricky.Score`) instead of `8/10/8` (declared `I.Score`), while plain bounded locals already dispatched correctly. Fix: initialize the view `LocalInfo::provenance` from `s.provenance` and merge the owner local's provenance so a concrete-spelled alias of a bounded parameter also keeps its origin, while truly concrete owners remain origin-free.
 - **Constructed generic enum provenance loss:** `checkGenericEnumVariantCall` rewrites explicit and inferred constructions to `Expr::Kind::EnumConstruct` and sets `e.type` but never populates `e.provenance`. `constructmatch.nife` exited `100` (`1007*100 + 1007`), and the inferred probe printed `1007` for both `Option.Some(u)` and nested `Option::<Box<U>>.Some(Box::<U>(u))`, because neither the enum construction nor the nested generic struct construction records the concrete argument provenance needed to build `BoundProvenance::typeArgs` aligned with the result type arguments; `composePatternBindingProvenance` therefore derives empty binding provenance. Fix: compose constructed generic enum/struct result provenance from template payload/field patterns and checked argument provenance, preserving type-argument nesting without adding origins to concrete arguments that have none; existing template bound origins still flow through pattern-binding/field provenance composition. Cover explicit/inferred match bindings, guards, nested wrappers/payloads, declared locals, and same-named concrete inherent dispatch.
-- **Scope:** source change stays in owned `src/frontend/sema.cpp`; runtime regression in new `tests/cases/generic_methods_provenance.nife` and focused unit coverage if useful. No codegen/ABI/schema changes. Verification is focused only (not full CTest/Wine).
+- **Scope:** source change stays in owned `src/frontend/sema.cpp`; runtime regression in new `tests/cases/generic_methods_provenance.nife` and focused unit coverage if useful. No codegen/ABI/schema changes. Verification is targeted only; no post-fix full CTest or native Windows run is claimed.
 
-### Focused verification after review fix
+### Targeted verification after review fix
 
-Built Release `/tmp/opencode/gm-fix-build` (`BUILD_TESTING=ON`): `nifec` plus the 16 existing unit targets. Focused results only (no post-fix full CTest/Wine): targeted CTest units 16/16 passed; `run_tests.py --filter generic_method --no-windows` passed=88 failures=0 windows_runtime=no windows_skipped=5; `--filter generic_enum_method --no-windows` passed=55 failures=0 windows_runtime=no; new `generic_methods_provenance.nife` compiles and exits 42 on Linux (Windows cross-compile via harness, runtime skipped). Review/bug probes: `viewbound.nife` prints `8`, `10`, `8`, `1007` (exit 0); `constructmatch.nife` exits 40 (`808 mod 256`); `directconstruct_explicit.nife` prints `1`; nested/inferred probe prints `8`, `8`, `8`; `deepbound.nife` prints `8`, `8`, `8`; `bound_indirect.nife` prints `8`. Deferred: full CTest, Wine/native Windows runtime, docs-sync and remaining WP-GM6 stale-comment cleanup.
+Built Release `/tmp/opencode/gm-fix-build` (`BUILD_TESTING=ON`): `nifec` plus the targeted unit tests. Post-fix targeted results only (no post-fix full CTest): 11/11 targeted CTest units passed; `run_tests.py --require-windows` filters `generic_method` 93/0, `generic_enum_method` 55/0, `generic` 307/0, `enum` 329/0, `method` 255/0, and `ownership` 63/0; `--filter memory_view --no-windows` 123/0; `applications.py` and `struct_abi.py` passed Linux and Wine. The new `generic_methods_provenance.nife` compiles and exits 42 on Linux (Windows cross-compile via harness). Review/bug probes: `viewbound.nife` prints `8`, `10`, `8`, `1007` (exit 0); `constructmatch.nife` exits 40 (`808 mod 256`); `directconstruct_explicit.nife` prints `1`; nested/inferred probe prints `8`, `8`, `8`; `deepbound.nife` prints `8`, `8`, `8`; `bound_indirect.nife` prints `8`. Remaining limits: no post-fix full CTest run; native Windows execution unverified.
