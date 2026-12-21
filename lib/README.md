@@ -280,7 +280,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### WebFrame
 
-`lib/WebFrame.nife` wraps the phase 1 Nife.WebFrame native helper (ABI version 1) and its fixed event-frame decoder. The library catalog has 46 modules in 9 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkit2gtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The phase 1 Windows helper `share/nife/native/windows-x64/nifeweb.dll` exports the same eight `nifeweb_*` symbols but is an unsupported stub: it never links WebView2 and returns unsupported errors until a later WebView2 implementation. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
+`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 46 modules in 9 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkit2gtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` exports the same ten `nifeweb_*` symbols but is an unsupported stub: it never links WebView2 and returns unsupported errors until a later WebView2 implementation. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
 
 `nifeweb-pack` creates the scaffold, packs assets, and inspects packs:
 
@@ -296,17 +296,42 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 | Function | Notes |
 | --- | --- |
-| `Open(str title, i32 width, i32 height, str packPath) -> u64` | Validates dimensions, requires helper ABI version 1, and creates the host/window/WebView and mapped pack. Returns `0` on failure; startup text is available from `LastError(0, ...)`. |
+| `Open(str title, i32 width, i32 height, str packPath) -> u64` | Validates dimensions, requires helper ABI version 2, and creates the host/window/WebView and mapped pack. Returns `0` on failure; startup text is available from `LastError(0, ...)`. |
 | `Load(u64 host, str assetPath) -> i32` | Loads a canonical relative asset path as `nife://app/<assetPath>`. Returns `0` on success, negative on invalid host/path or helper error. |
-| `Wait(u64 host, i32 timeoutMs) -> i32` | Blocking event-driven wait: `1` when activity/events are pending, `0` on timeout, negative on error/policy rejection; no sleep-poll loop. |
+| `Wait(u64 host, i32 timeoutMs) -> i32` | Blocking event-driven wait: `1` when events or messages are pending, `0` on timeout, negative on error/policy rejection; no sleep-poll loop. |
 | `Poll(u64 host, ref buffer out, i32 capacity) -> i32` | Pops one event frame into caller memory. Returns bytes written (`> 0`), `0` when empty, or negative (`-5` when the frame does not fit and stays queued). `capacity` must be between 16 and the buffer length. |
+| `PollMessage(u64 host, ref buffer out, i32 capacity) -> i32` | Reads one NUL-terminated UTF-8 message. Returns bytes excluding the terminator, `0` if empty, or `-5` if too small (retry the same message). Capacity must be positive and no larger than the buffer. |
+| `SendBuffer(u64 host, in buffer message, i32 length) -> i32` | Queues the first `length` bytes for the loaded page. Returns `0` on acceptance, not delivery, or a negative error. Length must be `0..65536` and fit the buffer. Do not include a terminator. |
 | `LastError(u64 host, ref buffer out, i32 capacity) -> i32` | Writes NUL-terminated UTF-8 error text and returns bytes excluding the NUL, or negative. `host == 0` reads the thread-local startup error. |
 | `Close(u64 host)` | Destroys the host/window/view and releases the pack mapping. Repeated or invalid handles are ignored. |
 | `Run(str title, i32 width, i32 height, str packPath) -> i32` | Convenience `Open`/`Load("index.html")`/`Wait`/`Poll`/`Close` loop returning `0` on `CLOSE_REQUESTED`, `2` on synchronous default-entry `Load` failure or `LOAD_FAILED`, `4` if `Open` fails, or `5` on host/error frames. It closes the host before returning `2` on a synchronous `Load` failure. Use `Open` and `Load` directly for a custom entry path; the helper does not auto-load the manifest entry. |
 
 Event frames are little-endian with a 16-byte header: `u32 total_size` (`16..1024`, includes header), `u16 kind`, `u16 flags` (must be `0`), and `u64 request_id` (reserved; phase 1 helpers emit `0`), followed by payload bytes. Asset bytes never travel in event frames. Constants are `EventHeaderSize() == 16`, `EventMaxSize() == 1024`, kinds `EventLoadStarted() == 1`, `EventLoadFinished() == 2`, `EventLoadFailed() == 3` (payload: little-endian `i32` error + UTF-8 message), `EventCloseRequested() == 4`, and `EventHostError() == 5`. `EventValid`, `EventSize`, `EventKind`, `EventFlags`, `EventRequestId`, `EventPayloadSize`, and `EventPayloadByte` decode validated frames; invalid headers return `-1`/`false`/`0` as documented in `lib/WebFrame.nife`. Helper error codes are `0` success, `-1` invalid argument/handle, `-2` unsupported, `-3` pack/I/O/format error, `-4` policy/security rejection, `-5` buffer too small/overflow, and `-6` internal/display error.
 
-Limitations in phase 1: there is no JS↔Nife command/event IPC or callback ABI (the ported [`examples/webframe/tauri-vanilla`](../examples/webframe/tauri-vanilla/README.md) example computes its greet message in local JavaScript); assets are an external `.nwap` file with no compression or embedded resource blob; CSP/navigation and the MIME allowlist are fixed; there is no dev reload, multi-window, tray, dialog, or updater support; Windows WebView2 is not implemented and the stub returns unsupported results under Wine; real native Windows execution is unverified. No Chromium, Node, or WebView2 runtime is bundled.
+#### WebFrame messaging
+
+Use `Open` and `Load` for a message loop. `Run` drains and discards messages. Put this example in a packed `app.js` loaded with `<script src="app.js" defer></script>`; the CSP blocks inline scripts and network fetches.
+
+```js
+window.nife.onmessage = text => { document.title = text; };
+window.addEventListener("load", () => window.nife.send("hello"));
+```
+
+`Wait` wakes for either queue. Drain lifecycle events with `Poll` and handle close and failure before processing messages. Once `EventLoadFinished()` arrives, this fragment echoes one message. Repeat until `PollMessage` returns `0` before waiting again; handle negative results as errors.
+
+```nife
+i32 capacity = WebFrame.MessageMaxSize() + 1;
+mut buffer message = Buffer.New(capacity);
+i32 count = WebFrame.PollMessage(host, ref message, capacity);
+if (count > 0) {
+    i32 status = WebFrame.SendBuffer(host, in message, count);
+    if (status < 0) { WebFrame.Close(host); return 5; }
+}
+```
+
+Both directions accept UTF-8 without embedded NUL, up to `MessageMaxSize()` (65,536 bytes). Allocate 65,537 bytes for polling. Each direction allows at most 64 pending messages and 2 MiB of payload per host. The helper drops empty, invalid, oversized or excess page messages. Host sends may be empty; invalid data returns `-1`, and a full send queue or unavailable page returns `-6`. Register `onmessage` before expecting a reply. The bridge provides no typed commands or authorization; validate requests in the host.
+
+The [vanilla example](../examples/webframe/tauri-vanilla/README.md) still computes its greeting locally. Packs remain external and uncompressed. There is no dev reload, multi-window, tray, dialog or updater support. The Windows stub does not run WebView2; native Windows execution is unverified.
 
 ### OpenGL
 
