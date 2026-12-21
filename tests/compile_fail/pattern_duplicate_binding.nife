@@ -1,0 +1,9 @@
+// expect-error: E0430
+namespace Bad;
+public struct Point { public i32 X; }
+public enum Item { Pair(Point, i32), None }
+private i32 Read(Item item) => match (item) {
+    Item.Pair(Point { X: x }, x) => 1,
+    Item.None => 0,
+};
+public i32 Main() { return 0; }

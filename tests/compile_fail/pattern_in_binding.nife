@@ -1,0 +1,8 @@
+// expect-error: E0431
+namespace Bad;
+public enum Item { Some(i32), None }
+private i32 Read(Item item) => match (item) {
+    Item.Some(in x) => 1,
+    Item.None => 0,
+};
+public i32 Main() { return 0; }

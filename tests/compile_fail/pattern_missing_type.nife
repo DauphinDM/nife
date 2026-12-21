@@ -1,0 +1,8 @@
+// expect-error: E0440
+namespace Bad;
+public enum Item { Some(i32), None }
+private i32 Read(Item item) => match (item) {
+    Item.Some(x:) => 1,
+    _ => 0,
+};
+public i32 Main() { return 0; }

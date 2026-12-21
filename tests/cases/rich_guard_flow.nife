@@ -1,0 +1,42 @@
+// expect-exit: 42
+namespace RichGuardFlow;
+
+public enum Item { Empty, Value(i32) }
+public enum Message { Pair(Item, Item), End }
+public struct Row { public Item First; public Item Second; }
+
+private bool Record(ref i32 trace, i32 n) {
+    trace = trace * 10 + n;
+    return n == 7;
+}
+
+private i32 Score(Message m, ref i32 trace) {
+    return match (m) {
+        Message.Pair(Item.Empty, Item.Empty) if Record(ref trace, 9) => -1,
+        Message.Pair(Item.Value(n), _) | Message.Pair(_, Item.Value(n))
+            if Record(ref trace, n) => n,
+        Message.Pair(Item.Value(n), Item.Value(k)) => n + k,
+        else => 0,
+    };
+}
+
+public i32 Main() {
+    mut i32 trace = 0;
+    Message both = Message.Pair(Item.Value(3), Item.Value(7));
+    if (Score(both, ref trace) != 10 || trace != 3) { return 1; }
+    trace = 0;
+    Message second = Message.Pair(Item.Empty, Item.Value(7));
+    if (Score(second, ref trace) != 7 || trace != 7) { return 2; }
+
+    trace = 0;
+    Row row = Row(Item.Value(4), Item.Value(7));
+    match (row) {
+        Row { First: Item.Empty } if Record(ref trace, 9) => return 3;
+        Row { First: Item.Value(n) } | Row { Second: Item.Value(n) }
+            if Record(ref trace, n) => return 4;
+        Row { Second: Item.Value(n) } => { if (n != 7) { return 5; } }
+        else => return 6;
+    }
+    if (trace != 4) { return 7; }
+    return 42;
+}

@@ -1,0 +1,13 @@
+// expect-error: E0373
+namespace Bad;
+using std;
+public struct Row { public i32 Count; }
+private bool Take(buffer b, i32 n) => Buffer.Length(b) == n;
+public i32 Main() {
+    Row row = Row(3);
+    buffer b = Buffer.New(4);
+    return match (row) {
+        Row { Count: n } if Take(b, n) => 0,
+        Row {} => Buffer.Length(b),
+    };
+}
