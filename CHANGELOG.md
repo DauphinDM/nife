@@ -461,8 +461,9 @@ extracted by `packaging/release_notes.py`.
   Full integrated CTest is still running; native Windows is unverified.
 - Installation Manager verification: Linux helper fixture suite passes;
   stable GitHub downloads installed compiler plus `Ppm` and dependency `Graphics`
-  in an isolated root. Linux manager AppImage launched under private Xvfb for a
-  10-second smoke. Windows manager/setup lifecycle tests passed under Wine,
+  in an isolated root. The Linux manager AppImage displayed its window and
+  fetched releases/catalog through WebFrame IPC under private Xvfb. Windows
+  manager/setup lifecycle tests passed under Wine,
   including per-user and machine-wide setup, checksum/path rejection, and
   uninstall preserving toolchains. Windows GUI remained alive under private
   Xvfb; no click-through GUI automation or native Windows run is claimed. New
