@@ -38,9 +38,12 @@ extracted by `packaging/release_notes.py`.
   metadata, layout/discriminant/field-offset, ownership/view, or runtime ABI
   changes are added; concrete receiver/argument/aggregate/payload-enum ABI
   paths are reused unchanged on Linux and Windows. Const generics and arrays
-  remain an explicit follow-on. Integrated review findings for bound provenance
-  through local views and constructed enum values are being fixed separately;
-  the verification counts below are a pre-fix preview.
+  remain an explicit follow-on. Integrated review fixes for bound provenance
+  through local views and constructed generic enum/struct values landed in
+  `f111036`, adding the runtime regression
+  `tests/cases/generic_methods_provenance.nife` (exit 42); full merged
+  verification on `1d0608d` (before those fixes) and post-fix focused Linux
+  checks are recorded under Tests.
 - Opt-in `Option` and `Result` library modules (issue #16,
   `plans/language-expressiveness.md` M1): `lib/Option.nife` and
   `lib/Result.nife` in a new `core` catalog group (46 modules, 9 groups)
@@ -250,9 +253,13 @@ extracted by `packaging/release_notes.py`.
 
 - Generic-method coverage (issue #7): new `generic_method_unit` CTest target
   and 16 C++ unit targets total (26 default CTest targets: 16 unit plus 10
-  Python-driven); four positive cases (`tests/cases/generic_methods_basic.nife`,
-  `generic_methods_enums.nife`, `generic_methods_bounds.nife`, and
-  `generic_methods_abi.nife`); 40 new compile-fail fixtures (29 new
+  Python-driven); four positive cases on `1d0608d`
+  (`tests/cases/generic_methods_basic.nife`, `generic_methods_enums.nife`,
+  `generic_methods_bounds.nife`, and `generic_methods_abi.nife`), with review
+  fix `f111036` adding the fifth positive case
+  `tests/cases/generic_methods_provenance.nife` (exit 42, view-local and
+  constructed generic enum/struct bound provenance); 40 new compile-fail
+  fixtures (29 new
   `generic_method_*`, 10 new `generic_enum_method_*`, and the reworked
   `generic_method_own_shadow_owner.nife`) with four old rejection fixtures
   removed (`enum_method_own_type_param.nife`,
@@ -271,17 +278,18 @@ extracted by `packaging/release_notes.py`.
   audit at `c1fe533` found no codegen, ABI, or ownership source changes
   needed; its composite-link, export/reachability, ABI/disassembly, and
   ownership/view/bound probes are recorded in `plans/generic-methods.md`.
-  GM4 scratch preview on `c1fe533`+`9f1c3c2` (preview counts, before review
-  source fixes) reported focused `generic_method` 87 passed/0 failures,
-  `generic_enum_method` 55 passed/0 failures, Windows `generic_methods_`
-  31/0, `applications.py --require-windows` Linux+Windows pass,
-  `struct_abi.py --require-windows` PASS Linux+Windows, and
-  `examples/generics.nife` printing `generics: ok` on Linux and Wine. Known
-  integrated review findings for bound provenance through local views and
-  constructed enum values are being fixed separately; these counts cover code
-  `c1fe533`+`9f1c3c2` before those fixes, no post-fix results are claimed, the
-  full integrated 26-target CTest is pending/not claimed (running separately),
-  and native Windows execution remains unverified.
+  Full merged verification on code `1d0608d` (before review source fixes)
+  observed full default CTest 26/26 passed (1236.49 s, Wine + isolated Xvfb),
+  `integration` 1219 passed/0 failures with `windows_runtime=yes`, targeted
+  `--require-windows` filters `generic_method` 91/0, `generic_enum_method`
+  55/0, `generic` 305/0, `enum` 329/0, `method` 253/0, and `ownership` 63/0,
+  and `applications.py`, `struct_abi.py`, and `libraries.py` passing
+  Linux+Wine. Review fixes landed in `f111036` for view-local and constructed
+  generic enum/struct bound provenance; post-fix focused Linux checks passed
+  16/16 unit targets, `generic_method` 88/0, and `generic_enum_method` 55/0
+  (`--no-windows`, including the new `generic_methods_provenance.nife`
+  case). No post-fix Wine run or post-fix full CTest is claimed, and native
+  Windows execution remains unverified.
 - Option/Result library coverage (issue #16): `tests/libraries/core.nife`
   group program and `tests/cases/option_result_lib.nife` positive case
   (explicit/inferred construction, matching, all methods, nested
