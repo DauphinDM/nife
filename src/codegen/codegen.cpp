@@ -753,27 +753,18 @@ private:
         }
     }
 
-    void emitPatternTest(const MatchExprArm& arm, std::uint32_t matchedLabel,
-                         std::uint32_t fallbackLabel) {
-        emitPatternTest(arm.patterns, matchedLabel, fallbackLabel);
-    }
-
-    void emitPatternTest(const MatchArm& arm, std::uint32_t matchedLabel,
-                         std::uint32_t fallbackLabel) {
-        emitPatternTest(arm.patterns, matchedLabel, fallbackLabel);
-    }
-
-    void emitPatternTest(const std::vector<Pattern>& patterns, std::uint32_t matchedLabel,
-                         std::uint32_t fallbackLabel) {
-        if (patterns.empty()) throw std::logic_error("match arm without pattern");
-        for (const Pattern& pattern : patterns) {
-            if (pattern.malformed || pattern.enumId < 0 || pattern.variant < 0) {
-                throw std::logic_error("unlowered match pattern");
+    template <typename Arm>
+    static bool useTagDispatch(const Type& type, const std::vector<Arm>& arms) {
+        if (type.kind != Type::Kind::Enum) return false;
+        for (const auto& arm : arms) {
+            if (arm.guard) return false;
+            for (const auto& pattern : arm.patterns) {
+                if (pattern.kind != Pattern::Kind::Path || !pattern.subpatterns.empty()) {
+                    return false;
+                }
             }
-            asm_.cmpImm(x64::Reg::RAX, pattern.discriminant, false);
-            asm_.jccLabel(x64::Cond::E, matchedLabel);
         }
-        asm_.jmpLabel(fallbackLabel);
+        return true;
     }
 
     void stageMatchScrutinee(Expr& scrutinee, const Type& type, int& slotOut, int& slotsOut) {
@@ -804,56 +795,121 @@ private:
         asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, disp, false);
     }
 
-    void emitPatternBindings(const Type& scrutineeType, int scrutineeSlot,
-                             const std::vector<Pattern>& patterns) {
-        const Pattern* bindingPattern = nullptr;
-        for (const Pattern& pattern : patterns) {
-            if (!pattern.bindings.empty()) {
-                bindingPattern = &pattern;
-                break;
-            }
+    template <typename PatternAt>
+    void emitAlternatives(std::size_t count, PatternAt patternAt, std::int32_t disp,
+                          std::uint32_t failure) {
+        if (count == 0) throw std::logic_error("empty pattern alternatives");
+        const auto matched = count > 1 ? asm_.newLabel() : 0;
+        for (std::size_t i = 0; i + 1 < count; ++i) {
+            const auto next = asm_.newLabel();
+            emitPattern(patternAt(i), disp, next);
+            asm_.jmpLabel(matched);
+            asm_.bind(next);
         }
-        if (!bindingPattern) return;
-        if (scrutineeType.kind != Type::Kind::PayloadEnum) {
-            throw std::logic_error("binding pattern on non-payload enum");
+        emitPattern(patternAt(count - 1), disp, failure);
+        if (count > 1) asm_.bind(matched);
+    }
+
+    void emitPattern(const Pattern& pattern, std::int64_t address, std::uint32_t failure) {
+        if (pattern.malformed || !std::in_range<std::int32_t>(address)) {
+            throw std::logic_error("invalid match pattern or offset");
         }
-        const EnumDef* def = enumDefOf(scrutineeType);
-        if (!def) throw std::logic_error("binding pattern on invalid payload enum");
-        if (bindingPattern->variant < 0 ||
-            static_cast<std::size_t>(bindingPattern->variant) >= def->variants.size()) {
-            throw std::logic_error("binding pattern has invalid variant");
+        const auto disp = static_cast<std::int32_t>(address);
+        const Type& type = pattern.resolvedType;
+        switch (pattern.kind) {
+            case Pattern::Kind::Wildcard:
+                return;
+            case Pattern::Kind::Binding: {
+                const int slot = pattern.bindingSlot;
+                if (slot < 0 || type == Type::Error || type == Type::Void || type == Type::Buffer) {
+                    throw std::logic_error("invalid pattern binding");
+                }
+                if (type.isAggregate()) {
+                    asm_.lea(x64::Reg::R10, x64::Reg::RBP, disp);
+                    asm_.lea(x64::Reg::R11, x64::Reg::RBP, structBaseDisp(slot, type));
+                    emitCopyBytes(x64::Reg::R11, x64::Reg::R10, sizeOf(type));
+                } else {
+                    loadField(x64::Reg::RAX, x64::Reg::RBP, disp, type);
+                    storeSlotTyped(x64::Reg::RAX, slot, type);
+                }
+                invalidateSlot(slot);
+                return;
+            }
+            case Pattern::Kind::Path: {
+                if (pattern.enumId < 0 || pattern.variant < 0) {
+                    throw std::logic_error("unlowered match pattern");
+                }
+                asm_.movLoad(x64::Reg::RAX, x64::Reg::RBP, disp, false);
+                asm_.cmpImm(x64::Reg::RAX, pattern.discriminant, false);
+                asm_.jccLabel(x64::Cond::NE, failure);
+                if (pattern.subpatterns.empty()) return;
+                const auto& def = *program_.enums.at(static_cast<std::size_t>(pattern.enumId));
+                const auto& variant = def.variants.at(static_cast<std::size_t>(pattern.variant));
+                for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
+                    emitPattern(*pattern.subpatterns[i],
+                                address + def.payloadOffset + variant.payloadOffsets.at(i), failure);
+                }
+                return;
+            }
+            case Pattern::Kind::Struct: {
+                const auto& def = *program_.structs.at(static_cast<std::size_t>(pattern.structId));
+                for (const auto& field : pattern.fields) {
+                    const auto& layout = def.fields.at(static_cast<std::size_t>(field.fieldIndex));
+                    emitPattern(*field.pattern, address + layout.offset, failure);
+                }
+                return;
+            }
+            case Pattern::Kind::Or:
+                emitAlternatives(pattern.alternatives.size(),
+                    [&](std::size_t i) -> const Pattern& { return *pattern.alternatives[i]; },
+                    disp, failure);
+                return;
         }
-        const EnumVariant& variant =
-            def->variants[static_cast<std::size_t>(bindingPattern->variant)];
-        const std::int32_t stagedDisp = structBaseDisp(scrutineeSlot, scrutineeType);
-        for (std::size_t i = 0; i < bindingPattern->bindings.size(); ++i) {
-            const PatternBinding& binding = bindingPattern->bindings[i];
-            if (binding.slot < 0) throw std::logic_error("unlowered pattern binding slot");
-            if (binding.type == Type::Error || binding.type == Type::Void ||
-                binding.type == Type::Buffer) {
-                throw std::logic_error("invalid pattern binding type");
-            }
-            if (i >= variant.payloadTypes.size() || i >= variant.payloadOffsets.size()) {
-                throw std::logic_error("pattern binding arity exceeds payload");
-            }
-            const std::uint32_t offset64 = def->payloadOffset + variant.payloadOffsets[i];
-            if (offset64 > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
-                throw std::logic_error("pattern binding offset overflow");
-            }
-            const std::int32_t offset = static_cast<std::int32_t>(offset64);
-            if (binding.type.isAggregate()) {
-                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
-                if (offset != 0) asm_.lea(x64::Reg::R10, x64::Reg::R10, offset);
-                asm_.lea(x64::Reg::R11, x64::Reg::RBP,
-                         structBaseDisp(binding.slot, binding.type));
-                emitCopyBytes(x64::Reg::R11, x64::Reg::R10, sizeOf(binding.type));
-            } else {
-                asm_.lea(x64::Reg::R10, x64::Reg::RBP, stagedDisp);
-                loadField(x64::Reg::RAX, x64::Reg::R10, offset, binding.type);
-                storeSlotTyped(x64::Reg::RAX, binding.slot, binding.type);
-            }
-            invalidateSlot(binding.slot);
+    }
+
+    template <typename Arm>
+    void emitArmCondition(const Arm& arm, const Type& type, int slot, std::uint32_t failure) {
+        if (arm.isElse) {
+            if (arm.guard) throw std::logic_error("match else arm cannot have a guard");
+            return;
         }
+        const auto disp = type.isAggregate() ? structBaseDisp(slot, type) : slotDisp(slot);
+        emitAlternatives(arm.patterns.size(),
+            [&](std::size_t i) -> const Pattern& { return arm.patterns[i]; }, disp, failure);
+        clearCodegenState();
+        if (arm.guard) {
+            const int base = nextSlot_;
+            emitConditionJumpFalse(*arm.guard, failure);
+            clearCodegenState();
+            nextSlot_ = base;
+        }
+    }
+
+    template <typename Arm, typename EmitBody>
+    void emitMatchArms(const std::vector<Arm>& arms, const Type& type, int slot, EmitBody emitBody) {
+        const int armBase = nextSlot_;
+        clearCodegenState();
+        std::vector<std::uint32_t> labels(arms.size());
+        for (auto& label : labels) label = asm_.newLabel();
+        const auto endLabel = asm_.newLabel();
+        const bool dispatch = useTagDispatch(type, arms);
+        if (dispatch) {
+            loadMatchTag(type, slot);
+            int elseIndex = -1;
+            emitMatchArmTests(arms, labels, elseIndex);
+            asm_.jmpLabel(elseIndex >= 0 ? labels[static_cast<std::size_t>(elseIndex)] : endLabel);
+        }
+        for (std::size_t i = 0; i < arms.size(); ++i) {
+            asm_.bind(labels[i]);
+            if (!dispatch) {
+                emitArmCondition(arms[i], type, slot, i + 1 < arms.size() ? labels[i + 1] : endLabel);
+            }
+            emitBody(arms[i]);
+            clearCodegenState();
+            nextSlot_ = armBase;
+            asm_.jmpLabel(endLabel);
+        }
+        asm_.bind(endLabel);
     }
 
     void emitMatchExpression(Expr& e) {
@@ -875,109 +931,19 @@ private:
         int scrutineeSlot = -1;
         int scrutineeSlots = 0;
         stageMatchScrutinee(*e.a, scrutineeType, scrutineeSlot, scrutineeSlots);
-        const int armBase = nextSlot_;
-
-        bool hasGuard = false;
-        for (const auto& arm : e.matchArms) {
-            if (arm.isElse && arm.guard) {
-                throw std::logic_error("match expression else arm cannot have a guard");
-            }
-            if (arm.guard) hasGuard = true;
-        }
-        std::uint32_t endLabel = 0;
-        if (!hasGuard) {
-            clearCodegenState();
-            loadMatchTag(scrutineeType, scrutineeSlot);
-            std::vector<std::uint32_t> armLabels;
-            armLabels.reserve(e.matchArms.size());
-            for (std::size_t i = 0; i < e.matchArms.size(); ++i) armLabels.push_back(asm_.newLabel());
-            int elseIndex = -1;
-            emitMatchArmTests(e.matchArms, armLabels, elseIndex);
-            endLabel = asm_.newLabel();
-            if (elseIndex >= 0) {
-                asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
+        emitMatchArms(e.matchArms, scrutineeType, scrutineeSlot, [&](const MatchExprArm& arm) {
+            if (!arm.body) throw std::logic_error("match expression arm without body");
+            if (aggregateResult) {
+                emitStructValue(*arm.body);
+                asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP,
+                         structBaseDisp(resultSlot, resultType));
+                emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(resultType));
             } else {
-                asm_.jmpLabel(endLabel);
+                genExpr(*arm.body);
+                storeSlotTyped(x64::Reg::RAX, resultSlot, resultType);
             }
-            for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
-                const MatchExprArm& arm = e.matchArms[i];
-                asm_.bind(armLabels[i]);
-                clearCodegenState();
-                nextSlot_ = armBase;
-                if (!arm.isElse) emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
-                if (!arm.body) throw std::logic_error("match expression arm without body");
-                if (aggregateResult) {
-                    emitStructValue(*arm.body);
-                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
-                    asm_.lea(x64::Reg::R10, x64::Reg::RBP,
-                             structBaseDisp(resultSlot, resultType));
-                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(resultType));
-                } else {
-                    genExpr(*arm.body);
-                    storeSlotTyped(x64::Reg::RAX, resultSlot, resultType);
-                }
-                clearCodegenState();
-                nextSlot_ = armBase;
-                asm_.jmpLabel(endLabel);
-            }
-        } else {
-            clearCodegenState();
-            nextSlot_ = armBase;
-            endLabel = asm_.newLabel();
-            std::vector<std::uint32_t> armEntryLabels(e.matchArms.size());
-            std::vector<std::uint32_t> armMatchedLabels(e.matchArms.size());
-            for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
-                armEntryLabels[i] = asm_.newLabel();
-                armMatchedLabels[i] =
-                    e.matchArms[i].isElse ? armEntryLabels[i] : asm_.newLabel();
-            }
-            auto fallbackLabel = [&](std::size_t i) {
-                return i + 1 < e.matchArms.size() ? armEntryLabels[i + 1] : endLabel;
-            };
-            if (!e.matchArms.empty()) asm_.jmpLabel(armEntryLabels[0]);
-            else asm_.jmpLabel(endLabel);
-            for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
-                const MatchExprArm& arm = e.matchArms[i];
-                asm_.bind(armEntryLabels[i]);
-                clearCodegenState();
-                nextSlot_ = armBase;
-                if (arm.isElse) {
-                    if (arm.guard) {
-                        throw std::logic_error("match expression else arm cannot have a guard");
-                    }
-                } else {
-                    loadMatchTag(scrutineeType, scrutineeSlot);
-                    emitPatternTest(arm, armMatchedLabels[i], fallbackLabel(i));
-                    asm_.bind(armMatchedLabels[i]);
-                    clearCodegenState();
-                    nextSlot_ = armBase;
-                    emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
-                    if (arm.guard) {
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                        emitConditionJumpFalse(*arm.guard, fallbackLabel(i));
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                    }
-                }
-                if (!arm.body) throw std::logic_error("match expression arm without body");
-                if (aggregateResult) {
-                    emitStructValue(*arm.body);
-                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
-                    asm_.lea(x64::Reg::R10, x64::Reg::RBP,
-                             structBaseDisp(resultSlot, resultType));
-                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(resultType));
-                } else {
-                    genExpr(*arm.body);
-                    storeSlotTyped(x64::Reg::RAX, resultSlot, resultType);
-                }
-                clearCodegenState();
-                nextSlot_ = armBase;
-                asm_.jmpLabel(endLabel);
-            }
-        }
-        asm_.bind(endLabel);
-        clearCodegenState();
+        });
         if (aggregateResult) {
             asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(resultSlot, resultType));
             nextSlot_ = resultEnd;
@@ -1030,14 +996,17 @@ private:
         }
     }
 
+    static void collectBindingSlots(const Pattern& pattern, std::unordered_set<int>& out) {
+        if (pattern.bindingSlot >= 0) out.insert(pattern.bindingSlot);
+        for (const auto& child : pattern.subpatterns) collectBindingSlots(*child, out);
+        for (const auto& field : pattern.fields) collectBindingSlots(*field.pattern, out);
+        for (const auto& alt : pattern.alternatives) collectBindingSlots(*alt, out);
+    }
+
     static void collectBindingSlots(const Expr& e, std::unordered_set<int>& out) {
         if (e.kind == Expr::Kind::Match) {
             for (const auto& arm : e.matchArms) {
-                for (const auto& pattern : arm.patterns) {
-                    for (const auto& binding : pattern.bindings) {
-                        if (binding.slot >= 0) out.insert(binding.slot);
-                    }
-                }
+                for (const auto& pattern : arm.patterns) collectBindingSlots(pattern, out);
                 if (arm.guard) collectBindingSlots(*arm.guard, out);
                 if (arm.body) collectBindingSlots(*arm.body, out);
             }
@@ -1059,11 +1028,7 @@ private:
             if (child) collectBindingSlots(*child, out);
         }
         for (const auto& arm : s.arms) {
-            for (const auto& pattern : arm.patterns) {
-                for (const auto& binding : pattern.bindings) {
-                    if (binding.slot >= 0) out.insert(binding.slot);
-                }
-            }
+            for (const auto& pattern : arm.patterns) collectBindingSlots(pattern, out);
             if (arm.guard) collectBindingSlots(*arm.guard, out);
             if (arm.body) collectBindingSlots(*arm.body, out);
         }
@@ -6456,96 +6421,9 @@ private:
                 int scrutineeSlot = -1;
                 int scrutineeSlots = 0;
                 stageMatchScrutinee(*s.expr, scrutineeType, scrutineeSlot, scrutineeSlots);
-                const int armBase = nextSlot_;
-                bool hasGuard = false;
-                for (const auto& arm : s.arms) {
-                    if (arm.isElse && arm.guard) {
-                        throw std::logic_error("match else arm cannot have a guard");
-                    }
-                    if (arm.guard) hasGuard = true;
-                }
-                if (!hasGuard) {
-                    // Arm bodies start from no proof facts: any arm may mutate a
-                    // local, return, or break/continue out of an enclosing loop.
-                    clearCodegenState();
-                    loadMatchTag(scrutineeType, scrutineeSlot);
-                    std::vector<std::uint32_t> armLabels;
-                    armLabels.reserve(s.arms.size());
-                    for (std::size_t i = 0; i < s.arms.size(); ++i) {
-                        armLabels.push_back(asm_.newLabel());
-                    }
-                    int elseIndex = -1;
-                    emitMatchArmTests(s.arms, armLabels, elseIndex);
-                    const std::uint32_t endLabel = asm_.newLabel();
-                    if (elseIndex >= 0) {
-                        asm_.jmpLabel(armLabels[static_cast<std::size_t>(elseIndex)]);
-                    } else {
-                        asm_.jmpLabel(endLabel);
-                    }
-                    for (std::size_t i = 0; i < s.arms.size(); ++i) {
-                        const MatchArm& arm = s.arms[i];
-                        asm_.bind(armLabels[i]);
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                        if (!arm.isElse) {
-                            emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
-                        }
-                        if (arm.body) genScope(*arm.body);
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                        asm_.jmpLabel(endLabel);
-                    }
-                    asm_.bind(endLabel);
-                } else {
-                    // Arm tests and guards start from no proof facts: any arm may
-                    // mutate a local, return, or break/continue out of an enclosing loop.
-                    clearCodegenState();
-                    nextSlot_ = armBase;
-                    const std::uint32_t endLabel = asm_.newLabel();
-                    std::vector<std::uint32_t> armEntryLabels(s.arms.size());
-                    std::vector<std::uint32_t> armMatchedLabels(s.arms.size());
-                    for (std::size_t i = 0; i < s.arms.size(); ++i) {
-                        armEntryLabels[i] = asm_.newLabel();
-                        armMatchedLabels[i] =
-                            s.arms[i].isElse ? armEntryLabels[i] : asm_.newLabel();
-                    }
-                    auto fallbackLabel = [&](std::size_t i) {
-                        return i + 1 < s.arms.size() ? armEntryLabels[i + 1] : endLabel;
-                    };
-                    if (!s.arms.empty()) asm_.jmpLabel(armEntryLabels[0]);
-                    else asm_.jmpLabel(endLabel);
-                    for (std::size_t i = 0; i < s.arms.size(); ++i) {
-                        const MatchArm& arm = s.arms[i];
-                        asm_.bind(armEntryLabels[i]);
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                        if (arm.isElse) {
-                            if (arm.guard) {
-                                throw std::logic_error("match else arm cannot have a guard");
-                            }
-                        } else {
-                            loadMatchTag(scrutineeType, scrutineeSlot);
-                            emitPatternTest(arm, armMatchedLabels[i], fallbackLabel(i));
-                            asm_.bind(armMatchedLabels[i]);
-                            clearCodegenState();
-                            nextSlot_ = armBase;
-                            emitPatternBindings(scrutineeType, scrutineeSlot, arm.patterns);
-                            if (arm.guard) {
-                                clearCodegenState();
-                                nextSlot_ = armBase;
-                                emitConditionJumpFalse(*arm.guard, fallbackLabel(i));
-                                clearCodegenState();
-                                nextSlot_ = armBase;
-                            }
-                        }
-                        if (arm.body) genScope(*arm.body);
-                        clearCodegenState();
-                        nextSlot_ = armBase;
-                        asm_.jmpLabel(endLabel);
-                    }
-                    asm_.bind(endLabel);
-                }
-                clearCodegenState();
+                emitMatchArms(s.arms, scrutineeType, scrutineeSlot, [&](const MatchArm& arm) {
+                    if (arm.body) genScope(*arm.body);
+                });
                 nextSlot_ = base;
                 break;
             }

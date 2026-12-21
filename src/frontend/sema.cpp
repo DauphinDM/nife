@@ -248,38 +248,21 @@ BoundProvenance constructedProvenance(const std::vector<TypeParam>& params,
     return out;
 }
 
-template <typename UpdateLocal>
-void composePatternBindingProvenance(const Program& program, const EnumDef* def,
-                                     const BoundProvenance& scrutineeProvenance,
-                                     std::vector<Pattern>& patterns, UpdateLocal&& updateLocal) {
-    if (!def || def->templateOrigin < 0 ||
-        static_cast<std::size_t>(def->templateOrigin) >= program.enumTemplates.size()) {
-        return;
+bool irrefutablePattern(const Pattern& pattern) {
+    switch (pattern.kind) {
+        case Pattern::Kind::Binding:
+        case Pattern::Kind::Wildcard:
+            return true;
+        case Pattern::Kind::Struct:
+            return std::all_of(pattern.fields.begin(), pattern.fields.end(),
+                               [](const auto& field) { return irrefutablePattern(*field.pattern); });
+        case Pattern::Kind::Or:
+            return std::any_of(pattern.alternatives.begin(), pattern.alternatives.end(),
+                               [](const auto& alt) { return irrefutablePattern(*alt); });
+        case Pattern::Kind::Path:
+            return false;
     }
-    const EnumDef& tmpl =
-        *program.enumTemplates[static_cast<std::size_t>(def->templateOrigin)];
-    const ProvenanceContext context =
-        templateProvenanceContext(tmpl.typeParams, &scrutineeProvenance);
-    for (auto& pattern : patterns) {
-        if (pattern.variant < 0 ||
-            static_cast<std::size_t>(pattern.variant) >= tmpl.variants.size() ||
-            static_cast<std::size_t>(pattern.variant) >= def->variants.size()) {
-            continue;
-        }
-        const EnumVariant& tmplVariant =
-            tmpl.variants[static_cast<std::size_t>(pattern.variant)];
-        for (std::size_t i = 0; i < pattern.bindings.size() && i < tmplVariant.payloadTypes.size();
-             ++i) {
-            PatternBinding& binding = pattern.bindings[i];
-            BoundProvenance composed =
-                provenanceForTemplateType(tmplVariant.payloadTypes[i], context);
-            mergeProvenance(composed, binding.provenance);
-            binding.provenance = composed;
-            if (!binding.name.empty() && binding.name != "_") {
-                updateLocal(binding.name, composed);
-            }
-        }
-    }
+    return false;
 }
 
 }
@@ -5835,388 +5818,332 @@ Type Sema::checkExpr(Expr& e, Type expected) {
     return finishType(e, actual, expected, e.loc);
 }
 
-void Sema::checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
-                                 const Type& scrutineeType, std::vector<char>& covered,
-                                 bool seenElse, bool guarded) {
-    std::vector<char> armSeen(covered.size(), 0);
-    const auto applyCoverage = [&](const Pattern& pattern, int variantIndex,
-                                   const std::string& variantName) {
-        if (seenElse) return;
-        const std::size_t index = static_cast<std::size_t>(variantIndex);
-        if (guarded) {
-            if (covered[index]) {
-                reportError(pattern.loc, "E0422",
-                            "unreachable guarded match pattern variant '" + variantName + "'");
-            } else if (armSeen[index]) {
-                reportError(pattern.loc, "E0422",
-                            "duplicate match pattern variant '" + variantName + "'");
-            } else {
-                armSeen[index] = 1;
-            }
-        } else {
-            if (covered[index] || armSeen[index]) {
-                reportError(pattern.loc, "E0422",
-                            "duplicate match pattern variant '" + variantName + "'");
-            }
-            covered[index] = 1;
-            armSeen[index] = 1;
-        }
-    };
-    if (patterns.size() > 1) {
-        for (const auto& pattern : patterns) {
-            if (pattern.hasBindingList) {
-                reportError(pattern.loc, "E0430",
-                             "a binding pattern cannot be combined with other patterns in one match arm");
-            }
-        }
+void Sema::joinPatternOrigins(BoundProvenance& into, const BoundProvenance& other) const {
+    if (into.hasOrigin && other.hasOrigin) {
+        into.interfaces = expandBoundClosure(into);
+        const auto bounds = expandBoundClosure(other);
+        std::erase_if(into.interfaces, [&](int id) {
+            return std::find(bounds.begin(), bounds.end(), id) == bounds.end();
+        });
+    } else if (other.hasOrigin) {
+        into.hasOrigin = true;
+        into.interfaces = other.interfaces;
     }
-    for (auto& pattern : patterns) {
-        if (seenElse) {
-            reportError(pattern.loc, "E0422", "match pattern after 'else' is unreachable");
+    if (other.typeArgs.size() > into.typeArgs.size()) into.typeArgs.resize(other.typeArgs.size());
+    for (std::size_t i = 0; i < other.typeArgs.size(); ++i) {
+        joinPatternOrigins(into.typeArgs[i], other.typeArgs[i]);
+    }
+}
+
+void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProvenance& provenance,
+                        PatternNames& names) {
+    pattern.resolvedType = expected;
+    mergeProvenance(pattern.provenance, provenance);
+    if (pattern.malformed) return;
+    const auto& ns = currentFunction_->namespaceName;
+    const auto& usings = currentFunction_->usings;
+    const auto addName = [&](const std::string& name) {
+        if (!names.insert(name).second) {
+            reportError(pattern.loc, "E0430", "duplicate binding '" + name + "' in match pattern");
+            return false;
         }
-        if (pattern.malformed || pattern.path.empty()) {
-            if (def) {
-                reportError(pattern.loc, "E0421",
-                             "match pattern must be a variant constant of enum '" + def->name + "'");
-            } else {
-                reportError(pattern.loc, "E0421", "match pattern must be a variant constant");
+        return true;
+    };
+    if (pattern.kind == Pattern::Kind::Or) {
+        PatternNames first;
+        for (const auto& alt : pattern.alternatives) {
+            PatternNames bound;
+            checkPattern(*alt, expected, pattern.provenance, bound);
+            if (alt == pattern.alternatives.front()) {
+                first = std::move(bound);
+            } else if (first != bound) {
+                reportError(alt->loc, "E0441", "match alternatives must bind the same names");
             }
-            continue;
         }
-        if (!def || !currentFunction_) continue;
-        int resolvedVariant = -1;
-        if (def->templateOrigin >= 0) {
-            const std::size_t dot = pattern.path.rfind('.');
-            if (dot == std::string::npos) {
-                reportError(pattern.loc, "E0421",
-                            "match pattern must be a variant constant of enum '" +
-                                typeName(scrutineeType) + "'");
-                continue;
+        for (const auto& name : first) addName(name);
+        return;
+    }
+    if (pattern.kind == Pattern::Kind::Binding || pattern.kind == Pattern::Kind::Wildcard) {
+        if (pattern.hasTypeAscription) {
+            pattern.ascriptionType = resolveType(pattern.ascriptionType, ns, usings, pattern.ascriptionLoc);
+            if (pattern.ascriptionType != expected || !isValidTypeArgument(pattern.ascriptionType)) {
+                reportError(pattern.ascriptionLoc, "E0443", "pattern type must exactly match '" +
+                                                               typeName(expected) + "'");
             }
-            const std::string prefix = pattern.path.substr(0, dot);
-            const std::string last = pattern.path.substr(dot + 1);
-            const EnumLookup el = lookupEnumName(prefix, currentFunction_->namespaceName,
-                                                 currentFunction_->usings);
-            if (el.status == EnumLookup::Status::TemplateFound) {
-                if (el.templateId != def->templateOrigin) {
-                    reportError(pattern.loc, "E0421",
-                                "match pattern is not a variant of enum '" +
-                                    typeName(scrutineeType) + "'");
-                    continue;
-                }
-                int variantIndex = -1;
-                for (std::size_t i = 0; i < def->variants.size(); ++i) {
-                    if (def->variants[i].name == last) {
-                        variantIndex = static_cast<int>(i);
-                        break;
-                    }
-                }
-                if (variantIndex < 0) {
-                    reportError(pattern.loc, "E0412", "enum '" + def->name +
-                                                             "' has no variant '" + last + "'");
-                    reportError(pattern.loc, "E0421",
-                                "match pattern must be a variant constant of enum '" +
-                                    typeName(scrutineeType) + "'");
-                    continue;
-                }
-                pattern.enumId = scrutineeType.enumId;
-                pattern.variant = variantIndex;
-                pattern.discriminant = def->variants[static_cast<std::size_t>(variantIndex)].value;
-                applyCoverage(pattern, variantIndex, last);
-                resolvedVariant = variantIndex;
-            } else if (el.status == EnumLookup::Status::Found) {
-                reportError(pattern.loc, "E0421",
-                            "match pattern is not a variant of enum '" +
-                                typeName(scrutineeType) + "'");
-                continue;
-            } else if (el.status == EnumLookup::Status::Private) {
-                reportError(pattern.loc, "E0413", "enum '" + prefix + "' is private");
-                continue;
-            } else if (el.status == EnumLookup::Status::Ambiguous) {
-                reportError(pattern.loc, "E0332", "ambiguous enum type '" + prefix + "'");
-                continue;
-            } else {
-                reportError(pattern.loc, "E0421",
-                            "match pattern must be a variant constant of enum '" +
-                                typeName(scrutineeType) + "'");
-                continue;
-            }
-        } else {
-            const EnumValueLookup value = lookupEnumPath(pattern.path,
-                                                         currentFunction_->namespaceName,
-                                                         currentFunction_->usings);
-            switch (value.status) {
-                case EnumValueLookup::Status::Found: {
-                    if (value.enumId != scrutineeType.enumId) {
-                        reportError(pattern.loc, "E0421",
-                                     "match pattern is not a variant of enum '" + def->name + "'");
-                        break;
-                    }
-                    pattern.enumId = value.enumId;
-                    pattern.variant = value.variant;
-                    pattern.discriminant = value.discriminant;
-                    applyCoverage(pattern, value.variant, value.variantName);
-                    resolvedVariant = value.variant;
-                    break;
-                }
-                case EnumValueLookup::Status::TemplateFound:
-                case EnumValueLookup::Status::TemplateUnknownVariant:
-                case EnumValueLookup::Status::UnknownVariant:
-                    reportError(pattern.loc, "E0412", "enum '" + value.enumName +
-                                                             "' has no variant '" + value.variantName + "'");
-                    reportError(pattern.loc, "E0421",
-                                "match pattern must be a variant constant of enum '" + def->name + "'");
-                    break;
-                case EnumValueLookup::Status::Private:
-                    reportError(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
-                    break;
-                case EnumValueLookup::Status::Ambiguous:
-                    reportError(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
-                    break;
-                case EnumValueLookup::Status::EnumType:
-                case EnumValueLookup::Status::NotEnumPath:
-                    reportError(pattern.loc, "E0421",
-                                 "match pattern must be a variant constant of enum '" + def->name + "'");
-                    break;
-            }
-            if (resolvedVariant < 0) continue;
         }
-        const EnumVariant& variant = def->variants[static_cast<std::size_t>(resolvedVariant)];
-        const bool payloadVariant = !variant.payloadTypes.empty();
-        if (payloadVariant) {
-            if (!pattern.hasBindingList) {
-                reportError(pattern.loc, "E0429",
-                             "payload variant '" + def->name + "." + variant.name +
-                                 "' requires " + std::to_string(variant.payloadTypes.size()) +
-                                 " binding(s)");
-            } else if (pattern.bindings.size() != variant.payloadTypes.size()) {
-                reportError(pattern.loc, "E0429",
-                             "variant '" + def->name + "." + variant.name + "' expects " +
-                                 std::to_string(variant.payloadTypes.size()) + " binding(s), got " +
-                                 std::to_string(pattern.bindings.size()));
-            }
-        } else if (pattern.hasBindingList) {
-            reportError(pattern.loc, "E0429",
-                         "unit variant '" + def->name + "." + variant.name +
-                             "' cannot have binding patterns");
+        if (pattern.kind == Pattern::Kind::Wildcard) return;
+        const bool unique = addName(pattern.name);
+        auto [it, inserted] = scopes_.back().try_emplace(pattern.name);
+        LocalInfo& info = it->second;
+        if (inserted) {
+            info.type = expected;
+            info.slot = currentLocalCount_;
+            currentLocalCount_ += valueSlots(expected);
+            info.kind = LocalKind::Binding;
+            ownerPlaces_[info.slot] = {expected, false, LocalKind::Binding, Mode::Value};
+        } else if (unique && info.type != expected) {
+            reportError(pattern.loc, "E0441", "match alternatives bind '" + pattern.name +
+                                                 "' with different types");
         }
-        std::unordered_map<std::string, int> bindingNames;
-        for (std::size_t i = 0; i < pattern.bindings.size(); ++i) {
+        joinPatternOrigins(info.provenance, pattern.provenance);
+        pattern.bindingSlot = info.slot;
+        return;
+    }
+    for (auto& arg : pattern.typeArgs) arg = resolveType(arg, ns, usings, pattern.loc);
+    if (pattern.kind == Pattern::Kind::Struct) {
+        Type target = Type::structType(-1, pattern.path);
+        target.typeArgs = pattern.hasExplicitTypeArgs ? pattern.typeArgs : expected.typeArgs;
+        target.hasExplicitTypeArgs = pattern.hasExplicitTypeArgs;
+        target = resolveType(target, ns, usings, pattern.loc);
+        if (target.kind != Type::Kind::Struct) {
+            reportError(pattern.loc, "E0442", "pattern target '" + pattern.path + "' is not a struct");
+            return;
+        }
+        if (target != expected) {
+            reportError(pattern.loc, "E0310", "expected '" + typeName(expected) +
+                                                 "', got struct pattern '" + typeName(target) + "'");
+            return;
+        }
+        pattern.structId = target.structId;
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(target.structId)];
+        const StructDef* tmpl = def.templateOrigin < 0 ? nullptr :
+            program_.structTemplates[static_cast<std::size_t>(def.templateOrigin)].get();
+        ProvenanceContext context;
+        if (tmpl) context = templateProvenanceContext(tmpl->typeParams, &pattern.provenance);
+        PatternNames seen;
+        for (auto& field : pattern.fields) {
+            const auto found = std::find_if(def.fields.begin(), def.fields.end(),
+                                            [&](const auto& f) { return f.name == field.name; });
+            if (found == def.fields.end() || (!found->isPublic && ns != def.namespaceName) ||
+                !seen.insert(field.name).second) {
+                reportError(field.loc, "E0442", "unknown, private or duplicate field '" + field.name +
+                                                   "' in pattern for '" + pattern.path + "'");
+                continue;
+            }
+            const auto index = static_cast<std::size_t>(found - def.fields.begin());
+            field.fieldIndex = static_cast<int>(index);
+            BoundProvenance origin = found->provenance;
+            if (tmpl) mergeProvenance(origin, provenanceForTemplateType(tmpl->fields[index].type, context));
+            checkPattern(*field.pattern, found->type, origin, names);
+        }
+        return;
+    }
+    const auto value = lookupEnumPath(pattern.path, ns, usings);
+    using Status = EnumValueLookup::Status;
+    if (value.status == Status::Private) {
+        reportError(pattern.loc, "E0413", "enum '" + value.enumName + "' is private");
+        return;
+    }
+    if (value.status == Status::Ambiguous) {
+        reportError(pattern.loc, "E0332", "ambiguous enum type '" + value.enumName + "'");
+        return;
+    }
+    if (value.status == Status::UnknownVariant || value.status == Status::TemplateUnknownVariant) {
+        reportError(pattern.loc, "E0412", "enum '" + value.enumName + "' has no variant '" +
+                                             value.variantName + "'");
+    }
+    if (!expected.isEnum() || !isValidTypeArgument(expected)) {
+        reportError(pattern.loc, "E0310", "expected '" + typeName(expected) +
+                                             "', got enum pattern '" + pattern.path + "'");
+        return;
+    }
+    const EnumDef* def = program_.enums[static_cast<std::size_t>(expected.enumId)].get();
+    const bool sameEnum = value.status == Status::Found && value.enumId == expected.enumId;
+    const bool sameTemplate = value.status == Status::TemplateFound && value.templateId == def->templateOrigin;
+    if (!sameEnum && !sameTemplate) {
+        reportError(pattern.loc, "E0421", "match pattern is not a variant of '" + typeName(expected) + "'");
+        return;
+    }
+    if (pattern.hasExplicitTypeArgs && (def->templateOrigin < 0 || pattern.typeArgs != def->typeArgs)) {
+        reportError(pattern.loc, "E0310", "pattern type arguments do not match '" + typeName(expected) + "'");
+    }
+    const auto index = static_cast<std::size_t>(value.variant);
+    const EnumVariant& variant = def->variants[index];
+    pattern.enumId = expected.enumId;
+    pattern.variant = value.variant;
+    pattern.discriminant = variant.value;
+    if (variant.payloadTypes.empty() && pattern.hasBindingList) {
+        reportError(pattern.loc, "E0429", "unit variant '" + pattern.path + "' cannot have binding patterns");
+    } else if (pattern.subpatterns.size() != variant.payloadTypes.size()) {
+        reportError(pattern.loc, "E0429", "variant '" + pattern.path + "' expects " +
+                                             std::to_string(variant.payloadTypes.size()) +
+                                             " binding(s), got " + std::to_string(pattern.subpatterns.size()));
+    }
+    const EnumDef* tmpl = def->templateOrigin < 0 ? nullptr :
+        program_.enumTemplates[static_cast<std::size_t>(def->templateOrigin)].get();
+    ProvenanceContext context;
+    if (tmpl) context = templateProvenanceContext(tmpl->typeParams, &pattern.provenance);
+    for (std::size_t i = 0; i < pattern.subpatterns.size() && i < variant.payloadTypes.size(); ++i) {
+        Pattern& child = *pattern.subpatterns[i];
+        BoundProvenance origin;
+        if (i < variant.payloadProvenance.size()) origin = variant.payloadProvenance[i];
+        if (tmpl) mergeProvenance(origin, provenanceForTemplateType(tmpl->variants[index].payloadTypes[i], context));
+        checkPattern(child, variant.payloadTypes[i], origin, names);
+        if (i < pattern.bindings.size()) {
             PatternBinding& binding = pattern.bindings[i];
-            if (binding.name.empty() || binding.name == "_") {
-                reportError(binding.loc, "E0431", "unsupported match pattern binding");
-            } else if (!bindingNames.emplace(binding.name, 1).second) {
-                reportError(binding.loc, "E0430",
-                             "duplicate binding '" + binding.name + "' in match pattern");
-            }
-            Type bindingType = Type::Error;
-            BoundProvenance bindingProvenance;
-            if (payloadVariant && i < variant.payloadTypes.size()) {
-                bindingType = variant.payloadTypes[i];
-                if (i < variant.payloadProvenance.size()) {
-                    bindingProvenance = variant.payloadProvenance[i];
-                }
-            }
-            binding.type = bindingType;
-            binding.provenance = bindingProvenance;
-            const int slots = valueSlots(bindingType);
-            const int slot = currentLocalCount_;
-            currentLocalCount_ += slots;
-            binding.slot = slot;
-            if (!binding.name.empty() && binding.name != "_") {
-                LocalInfo info;
-                info.type = bindingType;
-                info.isMutable = false;
-                info.slot = slot;
-                info.mode = Mode::Value;
-                info.kind = LocalKind::Binding;
-                info.provenance = bindingProvenance;
-                scopes_.back()[binding.name] = info;
-                PlaceInfo place;
-                place.type = bindingType;
-                place.isMutable = false;
-                place.kind = LocalKind::Binding;
-                place.mode = Mode::Value;
-                ownerPlaces_[slot] = place;
-            }
+            binding.type = child.resolvedType;
+            binding.slot = child.bindingSlot;
+            binding.provenance = child.provenance;
+            binding.ascriptionType = child.ascriptionType;
         }
     }
 }
 
-void Sema::checkMatch(Stmt& s, Function& fn) {
-    const bool defaultThisScrutinee =
-        currentFunction_ && currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
-        s.expr && exprRootedAtThis(s.expr.get());
+template <typename Arm, typename CheckBody>
+bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms, CheckBody checkBody) {
+    const bool defaultThis = currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
+                             scrutinee && exprRootedAtThis(scrutinee);
     const bool savedAllowThis = allowSyntheticThisValue_;
-    if (defaultThisScrutinee && s.expr && s.expr->kind == Expr::Kind::Var &&
-        s.expr->name == "this") {
+    if (defaultThis && scrutinee->kind == Expr::Kind::Var && scrutinee->name == "this") {
         allowSyntheticThisValue_ = true;
     }
-    const Type scrutineeType = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
-    const BoundProvenance scrutineeProvenance =
-        s.expr ? s.expr->provenance : BoundProvenance{};
+    const Type type = scrutinee ? checkExpr(*scrutinee, Type::Error) : Type::Error;
     allowSyntheticThisValue_ = savedAllowThis;
-    const EnumDef* def = nullptr;
-    if (defaultThisScrutinee) {
-        reportError(s.expr ? s.expr->loc : s.loc, "E0403",
-                    "match on 'this' is not allowed in a default interface method");
-    } else if (scrutineeType != Type::Error) {
-        if (scrutineeType.isEnum() && scrutineeType.enumId >= 0 &&
-            static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
-            def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
-        } else {
-            reportError(s.expr ? s.expr->loc : s.loc, "E0420", "match scrutinee must be an enum type");
-        }
+    const bool valid = !defaultThis && (type.isEnum() || type.kind == Type::Kind::Struct) &&
+                       isValidTypeArgument(type);
+    if (defaultThis) {
+        reportError(scrutinee->loc, "E0403", "match on 'this' is not allowed in a default interface method");
+    } else if (!valid && type != Type::Error) {
+        reportError(scrutinee->loc, "E0420", "match scrutinee must be an enum or struct type");
     }
-    std::vector<char> covered(def ? def->variants.size() : 0, 0);
+    const EnumDef* def = valid && type.isEnum() ? program_.enums[static_cast<std::size_t>(type.enumId)].get()
+                                                : nullptr;
+    std::vector<char> covered(def ? def->variants.size() : 1, 0);
     bool seenElse = false;
-    bool anyElse = false;
-    for (std::size_t i = 0; i < s.arms.size(); ++i) {
-        MatchArm& arm = s.arms[i];
-        if (arm.isElse) {
-            if (arm.guard) {
-                reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
-            }
-            anyElse = true;
-            if (seenElse) {
-                reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
-            }
-            if (i + 1 < s.arms.size()) {
-                reportError(arm.loc, "E0424", "'else' arm must be the last match arm");
-            }
-            seenElse = true;
-        } else if (seenElse && arm.patterns.empty()) {
-            reportError(arm.loc, "E0422", "unreachable match arm after 'else'");
-        }
+    bool catchAll = false;
+    for (auto& arm : arms) {
         scopes_.emplace_back();
-        if (!arm.isElse) {
-            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
-                                  arm.guard != nullptr);
-            composePatternBindingProvenance(
-                program_, def, scrutineeProvenance, arm.patterns,
-                [&](const std::string& name, const BoundProvenance& provenance) {
-                    const auto found = scopes_.back().find(name);
-                    if (found != scopes_.back().end()) found->second.provenance = provenance;
-                });
-            if (arm.guard) checkExpr(*arm.guard, Type::Bool);
+        if (arm.isElse) {
+            if (arm.guard) reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
+            if (seenElse) reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
+            if (&arm != &arms.back()) reportError(arm.loc, "E0424", "'else' arm must be the last match arm");
+            if (catchAll) reportError(arm.loc, "E0422", "unreachable 'else' after catch-all pattern");
+            seenElse = true;
+        } else if (valid) {
+            auto armCovered = covered;
+            bool armCatchAll = catchAll;
+            const auto cover = [&](const Pattern& pattern) {
+                if (pattern.kind == Pattern::Kind::Path) {
+                    if (pattern.variant < 0) return;
+                    auto& hit = armCovered[static_cast<std::size_t>(pattern.variant)];
+                    if (hit || seenElse) {
+                        reportError(pattern.loc, "E0422", "unreachable match pattern '" + pattern.path + "'");
+                    }
+                    if (std::all_of(pattern.subpatterns.begin(), pattern.subpatterns.end(),
+                                    [](const auto& child) { return irrefutablePattern(*child); })) hit = 1;
+                } else {
+                    if (seenElse || std::all_of(armCovered.begin(), armCovered.end(), [](char c) { return c; })) {
+                        reportError(pattern.loc, "E0422", "unreachable match pattern");
+                    }
+                    if (irrefutablePattern(pattern)) {
+                        armCatchAll = true;
+                        std::fill(armCovered.begin(), armCovered.end(), 1);
+                    }
+                }
+            };
+            const auto reportUnreachable = [&](const Pattern& pattern) {
+                if (pattern.kind == Pattern::Kind::Path && !pattern.path.empty()) {
+                    reportError(pattern.loc, "E0422",
+                                "unreachable match pattern '" + pattern.path + "'");
+                } else {
+                    reportError(pattern.loc, "E0422", "unreachable match pattern");
+                }
+            };
+            const auto checkNestedReachability = [&](auto&& self, const Pattern& pattern,
+                                                     bool checkAlternatives) -> void {
+                if (pattern.kind == Pattern::Kind::Or) {
+                    bool coveredByIrrefutable = false;
+                    for (const auto& alt : pattern.alternatives) {
+                        if (!alt) continue;
+                        if (checkAlternatives) {
+                            if (coveredByIrrefutable) {
+                                if (alt->kind != Pattern::Kind::Path || alt->variant >= 0) {
+                                    reportUnreachable(*alt);
+                                }
+                            } else if (irrefutablePattern(*alt)) {
+                                coveredByIrrefutable = true;
+                            }
+                        }
+                        self(self, *alt, true);
+                    }
+                    return;
+                }
+                for (const auto& child : pattern.subpatterns) {
+                    if (child) self(self, *child, true);
+                }
+                for (const auto& field : pattern.fields) {
+                    if (field.pattern) self(self, *field.pattern, true);
+                }
+            };
+            PatternNames first;
+            for (auto& pattern : arm.patterns) {
+                PatternNames bound;
+                checkPattern(pattern, type, scrutinee->provenance, bound);
+                if (&pattern == &arm.patterns.front()) {
+                    first = std::move(bound);
+                } else if (bound != first) {
+                    reportError(pattern.loc, "E0441", "match alternatives must bind the same names");
+                }
+                // Top-level or-pattern alternatives are checked by cover(); recurse
+                // into nested patterns without promoting nested variants to coverage.
+                checkNestedReachability(checkNestedReachability, pattern,
+                                        pattern.kind != Pattern::Kind::Or);
+                if (pattern.kind == Pattern::Kind::Or) {
+                    for (const auto& alt : pattern.alternatives) cover(*alt);
+                } else {
+                    cover(pattern);
+                }
+            }
+            if (arm.guard) {
+                checkExpr(*arm.guard, Type::Bool);
+            } else {
+                covered = std::move(armCovered);
+                catchAll = armCatchAll;
+            }
         }
-        if (arm.body) checkStmt(*arm.body, fn);
+        if (arm.body) checkBody(*arm.body);
         scopes_.pop_back();
     }
-    bool allCovered = def != nullptr;
+    if (!valid || seenElse || std::all_of(covered.begin(), covered.end(), [](char c) { return c; })) return true;
     if (def) {
-        for (char value : covered) {
-            if (!value) allCovered = false;
-        }
-    }
-    s.exhaustive = (def == nullptr) ? true : (anyElse || allCovered);
-    if (def && !anyElse && !allCovered) {
         std::string missing;
         for (std::size_t i = 0; i < def->variants.size(); ++i) {
             if (covered[i]) continue;
             if (!missing.empty()) missing += ", ";
             missing += def->variants[i].name;
         }
-        reportError(s.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
-                                         (missing.empty() ? std::string() : "; missing " + missing));
+        reportError(loc, "E0423", "non-exhaustive match on enum '" + def->name + "'; missing " + missing);
+    } else {
+        reportError(loc, "E0423", "non-exhaustive match on struct '" + typeName(type) + "'");
     }
+    return false;
+}
+
+void Sema::checkMatch(Stmt& s, Function& fn) {
+    s.exhaustive = checkMatchArms(s.expr.get(), s.loc, s.arms, [&](Stmt& body) { checkStmt(body, fn); });
 }
 
 Type Sema::checkMatchExpr(Expr& e, Type expected) {
-    const bool defaultThisScrutinee =
-        currentFunction_ && currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
-        e.a && exprRootedAtThis(e.a.get());
-    const bool savedAllowThis = allowSyntheticThisValue_;
-    if (defaultThisScrutinee && e.a && e.a->kind == Expr::Kind::Var && e.a->name == "this") {
-        allowSyntheticThisValue_ = true;
-    }
-    const Type scrutineeType = e.a ? checkExpr(*e.a, Type::Error) : Type::Error;
-    const BoundProvenance scrutineeProvenance = e.a ? e.a->provenance : BoundProvenance{};
-    allowSyntheticThisValue_ = savedAllowThis;
-    const EnumDef* def = nullptr;
-    if (defaultThisScrutinee) {
-        reportError(e.a ? e.a->loc : e.loc, "E0403",
-                    "match on 'this' is not allowed in a default interface method");
-    } else if (scrutineeType != Type::Error) {
-        if (scrutineeType.isEnum() && scrutineeType.enumId >= 0 &&
-            static_cast<std::size_t>(scrutineeType.enumId) < program_.enums.size()) {
-            def = program_.enums[static_cast<std::size_t>(scrutineeType.enumId)].get();
-        } else {
-            reportError(e.a ? e.a->loc : e.loc, "E0420", "match scrutinee must be an enum type");
-        }
-    }
-    std::vector<char> covered(def ? def->variants.size() : 0, 0);
-    bool seenElse = false;
-    bool anyElse = false;
     bool invalidResult = false;
     bool directViewArm = false;
     const bool expectedSupplied = expected != Type::Error;
     Type common = Type::Error;
     bool haveCommon = false;
-    for (std::size_t i = 0; i < e.matchArms.size(); ++i) {
-        MatchExprArm& arm = e.matchArms[i];
-        if (arm.isElse) {
-            if (arm.guard) {
-                reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
-            }
-            anyElse = true;
-            if (seenElse) {
-                reportError(arm.loc, "E0424", "duplicate 'else' arm in match");
-            }
-            if (i + 1 < e.matchArms.size()) {
-                reportError(arm.loc, "E0424", "'else' arm must be the last match arm");
-            }
-            seenElse = true;
-        } else if (seenElse && arm.patterns.empty()) {
-            reportError(arm.loc, "E0422", "unreachable match arm after 'else'");
+    e.exhaustive = checkMatchArms(e.a.get(), e.loc, e.matchArms, [&](Expr& body) {
+        const bool viewArm = directView(body) != nullptr;
+        if (viewArm) {
+            reportError(body.loc, "E0608", "view '" + body.name +
+                                              "' cannot be used where an owned value is required");
+            directViewArm = true;
         }
-        scopes_.emplace_back();
-        if (!arm.isElse) {
-            checkMatchArmPatterns(arm.patterns, def, scrutineeType, covered, seenElse,
-                                  arm.guard != nullptr);
-            composePatternBindingProvenance(
-                program_, def, scrutineeProvenance, arm.patterns,
-                [&](const std::string& name, const BoundProvenance& provenance) {
-                    const auto found = scopes_.back().find(name);
-                    if (found != scopes_.back().end()) found->second.provenance = provenance;
-                });
-            if (arm.guard) checkExpr(*arm.guard, Type::Bool);
+        Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
+        const Type actual = checkExpr(body, armExpected);
+        if (actual == Type::Void || (actual == Type::Buffer && !viewArm)) invalidResult = true;
+        if (!expectedSupplied && !haveCommon && actual != Type::Error) {
+            common = actual;
+            haveCommon = true;
         }
-        if (arm.body) {
-            const bool viewArm = directView(*arm.body) != nullptr;
-            if (viewArm) {
-                reportError(arm.body->loc, "E0608",
-                            "view '" + arm.body->name +
-                                "' cannot be used where an owned value is required");
-                directViewArm = true;
-            }
-            Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
-            const Type actual = checkExpr(*arm.body, armExpected);
-            if (actual == Type::Void || (actual == Type::Buffer && !viewArm)) invalidResult = true;
-            if (!expectedSupplied && !haveCommon && actual != Type::Error) {
-                common = actual;
-                haveCommon = true;
-            }
-        }
-        scopes_.pop_back();
-    }
-    bool allCovered = def != nullptr;
-    if (def) {
-        for (char value : covered) {
-            if (!value) allCovered = false;
-        }
-    }
-    e.exhaustive = (def == nullptr) ? true : (anyElse || allCovered);
-    if (def && !anyElse && !allCovered) {
-        std::string missing;
-        for (std::size_t i = 0; i < def->variants.size(); ++i) {
-            if (covered[i]) continue;
-            if (!missing.empty()) missing += ", ";
-            missing += def->variants[i].name;
-        }
-        reportError(e.loc, "E0423", "non-exhaustive match on enum '" + def->name + "'" +
-                                         (missing.empty() ? std::string() : "; missing " + missing));
-    }
+    });
     Type result = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
     if (result == Type::Void || (result == Type::Buffer && !directViewArm)) invalidResult = true;
     if (invalidResult) {

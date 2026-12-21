@@ -78,22 +78,45 @@ BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceCont
     return provenance;
 }
 
-std::unique_ptr<Pattern> clonePattern(const Pattern& src) {
+std::unique_ptr<Pattern> clonePattern(const Pattern& src,
+                                      const std::unordered_map<std::string, Type>& bindings,
+                                      const ProvenanceContext& boundMap) {
     auto out = std::make_unique<Pattern>();
+    out->kind = src.kind;
+    out->name = src.name;
     out->loc = src.loc;
     out->path = src.path;
     out->hasBindingList = src.hasBindingList;
     out->malformed = src.malformed;
-    out->enumId = -1;
-    out->variant = -1;
-    out->discriminant = 0;
+    out->hasTypeAscription = src.hasTypeAscription;
+    out->ascriptionLoc = src.ascriptionLoc;
+    out->ascriptionType = substituteTypeParams(src.ascriptionType, bindings);
+    out->hasExplicitTypeArgs = src.hasExplicitTypeArgs;
+    for (const auto& arg : src.typeArgs) {
+        out->typeArgs.push_back(substituteTypeParams(arg, bindings));
+        out->provenance.typeArgs.push_back(provenanceForTemplateType(arg, boundMap));
+    }
+    mergeProvenance(out->provenance, src.provenance);
+    for (const auto& child : src.subpatterns)
+        out->subpatterns.push_back(clonePattern(*child, bindings, boundMap));
+    for (const auto& field : src.fields) {
+        PatternField copy;
+        copy.name = field.name;
+        copy.loc = field.loc;
+        copy.shorthand = field.shorthand;
+        copy.pattern = clonePattern(*field.pattern, bindings, boundMap);
+        out->fields.push_back(std::move(copy));
+    }
+    for (const auto& alt : src.alternatives)
+        out->alternatives.push_back(clonePattern(*alt, bindings, boundMap));
     out->bindings.reserve(src.bindings.size());
     for (const auto& binding : src.bindings) {
         PatternBinding copy;
         copy.name = binding.name;
         copy.loc = binding.loc;
-        copy.type = Type::Error;
-        copy.slot = -1;
+        copy.hasTypeAscription = binding.hasTypeAscription;
+        copy.ascriptionLoc = binding.ascriptionLoc;
+        copy.ascriptionType = substituteTypeParams(binding.ascriptionType, bindings);
         copy.provenance = binding.provenance;
         out->bindings.push_back(std::move(copy));
     }
@@ -101,10 +124,8 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src) {
 }
 
 std::unique_ptr<Expr> cloneExpr(const Expr& src,
-                                const std::unordered_map<std::string, Type>& bindings);
-
-std::unique_ptr<Expr> cloneExpr(const Expr& src,
-                                const std::unordered_map<std::string, Type>& bindings) {
+                                const std::unordered_map<std::string, Type>& bindings,
+                                const ProvenanceContext& boundMap) {
     auto out = std::make_unique<Expr>();
     out->kind = src.kind;
     out->loc = src.loc;
@@ -119,12 +140,12 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     out->boolValue = src.boolValue;
     out->op = src.op;
     out->name = src.name;
-    if (src.a) out->a = cloneExpr(*src.a, bindings);
-    if (src.b) out->b = cloneExpr(*src.b, bindings);
-    if (src.c) out->c = cloneExpr(*src.c, bindings);
+    if (src.a) out->a = cloneExpr(*src.a, bindings, boundMap);
+    if (src.b) out->b = cloneExpr(*src.b, bindings, boundMap);
+    if (src.c) out->c = cloneExpr(*src.c, bindings, boundMap);
     out->args.reserve(src.args.size());
     for (const auto& arg : src.args) {
-        if (arg) out->args.push_back(cloneExpr(*arg, bindings));
+        if (arg) out->args.push_back(cloneExpr(*arg, bindings, boundMap));
     }
     out->typeArgs.reserve(src.typeArgs.size());
     for (const auto& arg : src.typeArgs) {
@@ -141,9 +162,10 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     out->matchArms.reserve(src.matchArms.size());
     for (const auto& arm : src.matchArms) {
         MatchExprArm copy;
-        for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
-        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings);
-        if (arm.body) copy.body = cloneExpr(*arm.body, bindings);
+        for (const auto& pattern : arm.patterns)
+            copy.patterns.push_back(std::move(*clonePattern(pattern, bindings, boundMap)));
+        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings, boundMap);
+        if (arm.body) copy.body = cloneExpr(*arm.body, bindings, boundMap);
         copy.isElse = arm.isElse;
         copy.loc = arm.loc;
         out->matchArms.push_back(std::move(copy));
@@ -167,7 +189,7 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     mergeProvenance(out->provenance, src.provenance);
     out->name = src.name;
     out->localSlot = -1;
-    if (src.expr) out->expr = cloneExpr(*src.expr, bindings);
+    if (src.expr) out->expr = cloneExpr(*src.expr, bindings, boundMap);
     if (src.thenBranch) out->thenBranch = cloneStmt(*src.thenBranch, bindings, boundMap);
     if (src.elseBranch) out->elseBranch = cloneStmt(*src.elseBranch, bindings, boundMap);
     out->stmts.reserve(src.stmts.size());
@@ -177,8 +199,9 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     out->arms.reserve(src.arms.size());
     for (const auto& arm : src.arms) {
         MatchArm copy;
-        for (const auto& pattern : arm.patterns) copy.patterns.push_back(std::move(*clonePattern(pattern)));
-        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings);
+        for (const auto& pattern : arm.patterns)
+            copy.patterns.push_back(std::move(*clonePattern(pattern, bindings, boundMap)));
+        if (arm.guard) copy.guard = cloneExpr(*arm.guard, bindings, boundMap);
         if (arm.body) copy.body = cloneStmt(*arm.body, bindings, boundMap);
         copy.isElse = arm.isElse;
         copy.loc = arm.loc;

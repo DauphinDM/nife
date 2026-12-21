@@ -1,0 +1,134 @@
+// expect-exit: 42
+namespace TestsPatternStruct;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+
+public struct Inner {
+    public i64 A;
+    public i32 B;
+    public bool C;
+}
+
+public struct Layout {
+    public bool Flag;
+    public i32 Count;
+    public i64 Wide;
+    public str Text;
+    public bool Tail;
+}
+
+public struct Outer {
+    public bool Lead;
+    public Inner In;
+    public str Label;
+    public i64 Tail;
+}
+
+public enum State { Idle, Busy(i32) }
+public struct Node {
+    public State S;
+    public i32 N;
+}
+
+public struct Box<T> { public T Value; }
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+private i32 ScorePoint(Point p) => match (p) {
+    Point { X: x, Y: _ } if x > 10 => x,
+    Point { X, Y: y } => X + y,
+};
+
+private i32 WholePoint(Point p) => match (p) {
+    whole: Point => whole.X * 10 + whole.Y,
+};
+
+private i32 TypedWildPoint(Point p) => match (p) {
+    _: Point => p.X + p.Y + 100,
+};
+
+private i32 EmptyLayout(Layout l) => match (l) {
+    Layout {} => l.Count,
+};
+
+private i32 ScoreLayout(Layout l) => match (l) {
+    Layout { Count: c, Text: t } if c > 5 => c + Str.Length(t),
+    Layout { Flag: _, Count: c, Wide: _, Text: t, Tail: _ } => c + Str.Length(t) + 100,
+};
+
+private i64 ReadWide(Layout l) => match (l) {
+    Layout { Count: c, Wide: w } if c > 0 => w,
+    Layout { Wide: w } => w + 1,
+};
+
+private i32 ScoreOuter(Outer o) => match (o) {
+    Outer { In: Inner { A: a, B: b, C: _ }, Label: label, Tail: _ } if b > 0 =>
+        b + Str.Length(label),
+    Outer { Lead: _, In: Inner { B: b, C: _ }, Label: label, Tail: _ } =>
+        b * 10 + Str.Length(label),
+};
+
+private i32 ScoreNode(Node n) => match (n) {
+    Node { S: State.Busy(v), N: count } => v + count,
+    Node { S: State.Idle, N: count } => count,
+    Node {} => -1,
+};
+
+private i32 ScoreBoxedPair(Box<Pair<i32, str>> b) => match (b) {
+    Box { Value: Pair { First: n, Second: s } } => n + Str.Length(s),
+};
+
+private i32 StatementStruct(Layout l) {
+    mut i32 out = 0;
+    match (l) {
+        Layout { Count: c, Text: t } if c > 10 => { out = c + Str.Length(t); }
+        Layout { Count: c, Text: t } => { out = c - Str.Length(t); }
+    }
+    return out;
+}
+
+private Point MovePoint(Point p) => match (p) {
+    Point { X: x, Y: y } if x > y => Point(x + 1, y + 2),
+    Point { X: x, Y: y } => Point(y - 1, x + 2),
+};
+
+public i32 Main() {
+    Layout l1 = Layout(true, 6, 700, "ab", false);
+    Layout l2 = Layout(false, 2, 800, "xyz", true);
+    Layout l3 = Layout(false, 12, 900, "ab", false);
+    Layout l4 = Layout(false, 0, 1000, "ab", false);
+
+    if (ScorePoint(Point(3, 4)) != 7 || ScorePoint(Point(12, 4)) != 12) { return 1; }
+    if (WholePoint(Point(3, 4)) != 34) { return 2; }
+    if (TypedWildPoint(Point(3, 4)) != 107) { return 3; }
+    if (EmptyLayout(l1) != 6) { return 4; }
+    if (ScoreLayout(l1) != 8 || ScoreLayout(l2) != 105) { return 5; }
+    if (ReadWide(l1) != 700 || ReadWide(l2) != 800 ||
+        ReadWide(l3) != 900 || ReadWide(l4) != 1001) { return 6; }
+
+    Outer o1 = Outer(true, Inner(500, 4, true), "ab", 9);
+    Outer o2 = Outer(false, Inner(600, -2, false), "xyz", 10);
+    if (ScoreOuter(o1) != 6 || ScoreOuter(o2) != -17) { return 7; }
+
+    Node busy = Node(State.Busy(5), 3);
+    Node idle = Node(State.Idle, 4);
+    if (ScoreNode(busy) != 8 || ScoreNode(idle) != 4) { return 8; }
+
+    Pair<i32, str> pair = Pair(7, "abc");
+    Box<Pair<i32, str>> boxed = Box::<Pair<i32, str>>(pair);
+    if (ScoreBoxedPair(boxed) != 10) { return 9; }
+
+    if (StatementStruct(l1) != 4 || StatementStruct(l3) != 14) { return 10; }
+
+    Point movedA = MovePoint(Point(5, 2));
+    Point movedB = MovePoint(Point(1, 4));
+    if (movedA.X != 6 || movedA.Y != 4) { return 11; }
+    if (movedB.X != 3 || movedB.Y != 3) { return 12; }
+    return 42;
+}

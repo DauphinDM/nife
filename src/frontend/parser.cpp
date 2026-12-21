@@ -260,7 +260,8 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                 errorHere("E0203", "expected type name");
                 while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
                        !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
-                       !at(TokenKind::RBrace) && !at(TokenKind::LBrace)) {
+                       !at(TokenKind::RBrace) && !at(TokenKind::LBrace) &&
+                       !at(TokenKind::Pipe) && !at(TokenKind::If) && !at(TokenKind::Arrow)) {
                     advance();
                 }
             } else {
@@ -1348,117 +1349,157 @@ void Parser::skipGuardToArrow() {
     }
 }
 
-Pattern Parser::parsePattern() {
-    Pattern pattern;
-    pattern.loc = peek().loc;
-    if ((at(TokenKind::Identifier) && peek().text == "_") ||
-        at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref)) {
-        errorAt(peek(), "E0431", "unsupported match pattern form");
-        pattern.malformed = true;
-        while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
-               !at(TokenKind::If) && !at(TokenKind::RBrace)) {
-            advance();
-        }
-        return pattern;
+bool Parser::atPatternEnd() const {
+    return atEnd() || at(TokenKind::Arrow) || at(TokenKind::If) || at(TokenKind::Comma) ||
+           at(TokenKind::Pipe) || at(TokenKind::RParen) || at(TokenKind::RBrace);
+}
+
+void Parser::recoverMalformedPattern() {
+    int depth = 0;
+    while (!atEnd() && !at(TokenKind::Arrow) && !at(TokenKind::If)) {
+        if (depth == 0 && atPatternEnd()) break;
+        if (at(TokenKind::LParen) || at(TokenKind::LBrace)) ++depth;
+        if (at(TokenKind::RParen) || at(TokenKind::RBrace)) --depth;
+        advance();
     }
+}
+
+void Parser::parsePatternTypeAscription(Pattern& pattern) {
+    advance();
+    pattern.hasTypeAscription = true;
+    pattern.ascriptionLoc = peek().loc;
     if (!at(TokenKind::Identifier)) {
-        pattern.malformed = true;
-        while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
-               !at(TokenKind::If) && !at(TokenKind::RBrace)) {
-            advance();
-        }
-        return pattern;
+        errorHere("E0440", "expected type after ':' in match pattern");
+        recoverMalformedPattern();
+        return;
     }
-    pattern.path = advance().text;
-    while (at(TokenKind::Dot)) {
-        const Token dot = advance();
-        if (!at(TokenKind::Identifier)) {
-            errorAt(dot, "E0202", "expected identifier after '.' in match pattern");
-            pattern.malformed = true;
-            while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::Arrow) &&
-                   !at(TokenKind::If) && !at(TokenKind::RBrace)) {
-                advance();
-            }
-            return pattern;
-        }
-        pattern.path += ".";
-        pattern.path += advance().text;
-    }
-    if (!match(TokenKind::LParen)) return pattern;
+    pattern.ascriptionType = parseType();
+}
+
+void Parser::parsePatternTypeArgs(Pattern& pattern) {
+    pattern.hasExplicitTypeArgs = true;
+    if (atTurbofish()) advance();
+    parseTypeArgumentList(pattern.typeArgs);
+    if (pattern.typeArgs.empty()) errorHere("E0440", "expected pattern type argument");
+}
+
+void Parser::parsePatternPayload(Pattern& pattern) {
+    advance();
     pattern.hasBindingList = true;
-    if (match(TokenKind::RParen)) return pattern;
-    const auto skipBindingJunk = [&]() {
-        int depth = 0;
-        while (!atEnd()) {
-            const TokenKind kind = peek().kind;
-            if (kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace) {
-                ++depth;
-                advance();
-                continue;
-            }
-            if (kind == TokenKind::RParen) {
-                if (depth == 0) break;
-                --depth;
-                advance();
-                continue;
-            }
-            if (kind == TokenKind::RBracket || kind == TokenKind::RBrace) {
-                if (depth == 0) break;
-                --depth;
-                advance();
-                continue;
-            }
-            if (depth == 0 && (kind == TokenKind::Comma || kind == TokenKind::Arrow ||
-                               kind == TokenKind::If || kind == TokenKind::RBrace)) {
-                break;
-            }
-            advance();
-        }
-    };
-    for (;;) {
-        if (at(TokenKind::RParen)) {
-            advance();
-            break;
-        }
-        bool bad = false;
-        if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref)) {
-            bad = true;
-        } else if (at(TokenKind::Identifier)) {
-            if (peek().text == "_") {
-                bad = true;
-            } else {
-                const TokenKind nextKind = peek(1).kind;
-                if (nextKind != TokenKind::Comma && nextKind != TokenKind::RParen) bad = true;
-            }
-        } else {
-            bad = true;
-        }
-        if (bad) {
-            errorAt(peek(), "E0431", "unsupported pattern form; bindings must be plain identifiers");
-            skipBindingJunk();
-        } else {
-            const Token id = advance();
+    while (!at(TokenKind::RParen)) {
+        auto child = std::make_unique<Pattern>(parsePattern());
+        if (child->kind == Pattern::Kind::Binding) {
             PatternBinding binding;
-            binding.name = id.text;
-            binding.loc = id.loc;
+            binding.name = child->name;
+            binding.loc = child->loc;
+            binding.hasTypeAscription = child->hasTypeAscription;
+            binding.ascriptionType = child->ascriptionType;
+            binding.ascriptionLoc = child->ascriptionLoc;
             pattern.bindings.push_back(std::move(binding));
         }
-        if (match(TokenKind::Comma)) {
-            if (at(TokenKind::RParen)) {
-                advance();
-                break;
+        pattern.subpatterns.push_back(std::move(child));
+        if (!match(TokenKind::Comma)) break;
+    }
+    if (pattern.bindings.size() != pattern.subpatterns.size()) pattern.bindings.clear();
+    if (!match(TokenKind::RParen)) errorHere("E0440", "expected ')' after payload patterns");
+}
+
+void Parser::parsePatternStruct(Pattern& pattern) {
+    advance();
+    pattern.kind = Pattern::Kind::Struct;
+    while (!at(TokenKind::RBrace)) {
+        if (!at(TokenKind::Identifier)) {
+            if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref))
+                errorHere("E0431", "unsupported modifier in match pattern");
+            else
+                errorHere("E0440", "expected field name in struct pattern");
+            recoverMalformedPattern();
+        } else {
+            PatternField field;
+            field.loc = peek().loc;
+            field.name = advance().text;
+            if (match(TokenKind::Colon)) {
+                field.pattern = std::make_unique<Pattern>(parsePattern());
+            } else {
+                field.shorthand = true;
+                field.pattern = std::make_unique<Pattern>();
+                field.pattern->kind = field.name == "_" ? Pattern::Kind::Wildcard : Pattern::Kind::Binding;
+                field.pattern->loc = field.loc;
+                field.pattern->name = field.name;
+                if (!at(TokenKind::Comma) && !at(TokenKind::RBrace)) {
+                    errorHere("E0440", "expected ':', ',' or '}' after field name");
+                    recoverMalformedPattern();
+                }
             }
-            if (atEnd() || at(TokenKind::Arrow) || at(TokenKind::If) || at(TokenKind::RBrace)) {
-                errorAt(peek(), "E0200", "expected ')' after pattern bindings");
-                break;
+            pattern.fields.push_back(std::move(field));
+        }
+        while (match(TokenKind::Pipe)) recoverMalformedPattern();
+        if (!match(TokenKind::Comma)) break;
+    }
+    if (!match(TokenKind::RBrace)) errorHere("E0440", "expected '}' after struct pattern");
+}
+
+Pattern Parser::parsePatternPrimary() {
+    Pattern pattern;
+    pattern.loc = peek().loc;
+    const int errors = diags_.errorCount();
+    if (!at(TokenKind::Identifier)) {
+        if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref))
+            errorHere("E0431", "unsupported modifier in match pattern");
+        else
+            errorHere("E0440", "expected match pattern");
+        recoverMalformedPattern();
+    } else {
+        const Token id = advance();
+        if (id.text == "_" || (!at(TokenKind::Dot) && !at(TokenKind::LParen) &&
+                               !at(TokenKind::LBrace) && !at(TokenKind::Lt) && !atTurbofish())) {
+            pattern.kind = id.text == "_" ? Pattern::Kind::Wildcard : Pattern::Kind::Binding;
+            pattern.name = id.text;
+            if (at(TokenKind::Colon)) parsePatternTypeAscription(pattern);
+        } else {
+            pattern.path = id.text;
+            while (match(TokenKind::Dot)) {
+                if (!at(TokenKind::Identifier)) {
+                    errorHere("E0440", "expected identifier after '.' in match pattern");
+                    break;
+                }
+                pattern.path += "." + advance().text;
             }
-            continue;
+            if (at(TokenKind::Lt) || atTurbofish()) {
+                parsePatternTypeArgs(pattern);
+                if (match(TokenKind::Dot)) {
+                    if (at(TokenKind::Identifier)) pattern.path += "." + advance().text;
+                    else errorHere("E0440", "expected variant name after '.'");
+                    if (at(TokenKind::LBrace)) errorHere("E0440", "unexpected struct fields after variant");
+                } else if (!at(TokenKind::LBrace)) {
+                    errorHere("E0440", "expected variant or struct pattern after type arguments");
+                }
+            }
+            if (at(TokenKind::LParen)) parsePatternPayload(pattern);
+            else if (at(TokenKind::LBrace)) parsePatternStruct(pattern);
         }
-        if (match(TokenKind::RParen)) break;
-        if (atEnd() || at(TokenKind::Arrow) || at(TokenKind::If) || at(TokenKind::RBrace)) {
-            break;
+        if (!atPatternEnd()) {
+            errorHere("E0440", at(TokenKind::Colon)
+                ? "only bindings and wildcards accept type ascriptions"
+                : "unexpected token in match pattern");
+            recoverMalformedPattern();
         }
-        break;
+    }
+    pattern.malformed = diags_.errorCount() != errors;
+    return pattern;
+}
+
+Pattern Parser::parsePattern() {
+    Pattern first = parsePatternPrimary();
+    if (!at(TokenKind::Pipe)) return first;
+    Pattern pattern;
+    pattern.kind = Pattern::Kind::Or;
+    pattern.loc = first.loc;
+    pattern.malformed = first.malformed;
+    pattern.alternatives.push_back(std::make_unique<Pattern>(std::move(first)));
+    while (match(TokenKind::Pipe)) {
+        pattern.alternatives.push_back(std::make_unique<Pattern>(parsePatternPrimary()));
+        pattern.malformed |= pattern.alternatives.back()->malformed;
     }
     return pattern;
 }

@@ -152,10 +152,28 @@ struct PatternBinding {
     Type type = Type::Error;
     int slot = -1;
     BoundProvenance provenance;
+    // Typed pattern ascription carried on legacy flat bindings too.
+    bool hasTypeAscription = false;
+    Type ascriptionType = Type::Error;
+    SourceLoc ascriptionLoc;
+};
+
+struct Pattern;
+struct PatternField {
+    std::string name;
+    SourceLoc loc;
+    bool shorthand = false;
+    int fieldIndex = -1;
+    std::unique_ptr<Pattern> pattern;
 };
 
 struct Pattern {
+    enum class Kind { Path, Wildcard, Binding, Struct, Or };
+
+    Kind kind = Kind::Path;
     SourceLoc loc;
+
+    // Legacy / resolved path fields kept compatible with current sema and codegen.
     std::string path;
     int enumId = -1;
     int variant = -1;
@@ -163,6 +181,21 @@ struct Pattern {
     bool hasBindingList = false;
     bool malformed = false;
     std::vector<PatternBinding> bindings;
+
+    // M2 recursive pattern representation.
+    std::string name;  // Binding name; "_" for wildcard.
+    bool hasTypeAscription = false;
+    Type ascriptionType = Type::Error;
+    SourceLoc ascriptionLoc;
+    Type resolvedType = Type::Error;  // sema-only expected/resolved type.
+    int bindingSlot = -1;             // sema-only slot for Binding/Wildcard.
+    BoundProvenance provenance;
+    std::vector<Type> typeArgs;  // explicit generic args on Path/Struct pattern paths.
+    bool hasExplicitTypeArgs = false;
+    int structId = -1;  // sema-only resolved struct target.
+    std::vector<std::unique_ptr<Pattern>> subpatterns;  // Path payload positional patterns.
+    std::vector<PatternField> fields;                   // Struct pattern fields.
+    std::vector<std::unique_ptr<Pattern>> alternatives; // Or-pattern alternatives.
 };
 
 struct Expr {

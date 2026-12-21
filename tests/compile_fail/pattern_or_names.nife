@@ -1,0 +1,9 @@
+// expect-error: E0441
+namespace Bad;
+public enum Item { Left(i32), Right(i32) }
+public enum Wrap { Some(Item), None }
+private i32 Read(Wrap w) => match (w) {
+    Wrap.Some(Item.Left(x) | Item.Right(y)) => 1,
+    _ => 0,
+};
+public i32 Main() { return 0; }

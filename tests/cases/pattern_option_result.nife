@@ -1,0 +1,187 @@
+// expect-exit: 42
+namespace TestsPatternOptionResult;
+using std;
+using Option;
+using Result;
+
+private bool TraceBool(ref i32 trace, i32 tag, bool value) {
+    trace = trace * 10 + tag;
+    return value;
+}
+
+private i32 WholeInner(Option.Option<i32> value) => match (value) {
+    Option.Option.Some(v) => v,
+    Option.Option.None => -1,
+};
+
+private i32 SumWhole(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.Some(Option.Option.Some(v)) => v,
+    Option.Option.Some(Option.Option.None) => -1,
+    Option.Option.None => -2,
+    _ => -3,
+};
+
+private i32 NestedDepth(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.Some(Option.Option.Some(v)) => v,
+    Option.Option.Some(Option.Option.None) => -1,
+    Option.Option.None => -2,
+    _ => -3,
+};
+
+private i32 TypedBinding(Option.Option<i32> value) => match (value) {
+    Option.Option.Some(v: i32) => v,
+    Option.Option.None => -1,
+};
+
+private i32 NestedWholeTyped(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.Some(inner: Option.Option<i32>) => WholeInner(inner),
+    Option.Option.None => 100,
+};
+
+private i32 WholeTop(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.None => 0,
+    whole => SumWhole(whole),
+};
+
+private i32 Wildcard(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.Some(Option.Option.Some(v)) => v,
+    _ => -10,
+};
+
+private i32 TypedWildcard(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.Some(Option.Option.Some(v: i32)) => v,
+    _: Option.Option<Option.Option<i32>> => -20,
+};
+
+private i32 NestedTypedWildcard(Option.Option<Option.Option<i32>> value) => match (value) {
+    Option.Option.None => -1,
+    Option.Option.Some(_: Option.Option<i32>) if true => 7,
+    _ => 9,
+};
+
+private i32 GuardedNested(Option.Option<Option.Option<i32>> value, ref i32 trace) => match (value) {
+    Option.Option.Some(Option.Option.Some(v)) if TraceBool(ref trace, 1, v > 5) => v + 100,
+    Option.Option.Some(Option.Option.Some(v)) => v,
+    Option.Option.Some(Option.Option.None) => -1,
+    Option.Option.None => -2,
+    _ => -3,
+};
+
+private i32 ScoreResult(Result.Result<Option.Option<i32>, str> value) => match (value) {
+    Result.Result.Ok(Option.Option.Some(v)) => v,
+    Result.Result.Ok(Option.Option.None) => -1,
+    Result.Result.Err(s) => 0 - Str.Length(s),
+    _ => -2,
+};
+
+private i32 DeepResult(Result.Result<Option.Option<Result.Result<i32, str>>, str> value) => match (value) {
+    Result.Result.Ok(Option.Option.Some(Result.Result.Ok(v))) => v,
+    Result.Result.Ok(Option.Option.Some(Result.Result.Err(s))) => 0 - Str.Length(s),
+    Result.Result.Ok(Option.Option.None) => -1,
+    Result.Result.Err(s) => 100 + Str.Length(s),
+    _ => -2,
+};
+
+private Option.Option<Option.Option<i32>> Observe(ref i32 count, i32 which) {
+    count = count + 1;
+    if (which == 0) {
+        return Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.Some(11));
+    }
+    if (which == 1) {
+        return Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.None);
+    }
+    return Option.Option::<Option.Option<i32>>.None;
+}
+
+private i32 SingleScrutineeExpr(ref i32 count) {
+    i32 out = match (Observe(ref count, 0)) {
+        Option.Option.Some(Option.Option.Some(v)) => v,
+        _ => -1,
+    };
+    if (count != 1 || out != 11) { return 1; }
+    return 0;
+}
+
+private i32 SingleScrutineeStmt(ref i32 count) {
+    mut i32 out = 0;
+    match (Observe(ref count, 1)) {
+        Option.Option.Some(Option.Option.Some(v)) => { out = v; }
+        Option.Option.Some(Option.Option.None) => { out = -3; }
+        Option.Option.None => { out = -1; }
+        _ => { out = -2; }
+    }
+    if (count != 1 || out != -3) { return 1; }
+    return 0;
+}
+
+public i32 Main() {
+    Option.Option<Option.Option<i32>> nestedSome =
+        Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.Some(4));
+    Option.Option<Option.Option<i32>> nestedNone =
+        Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.None);
+    Option.Option<Option.Option<i32>> outerNone =
+        Option.Option::<Option.Option<i32>>.None;
+
+    if (NestedDepth(nestedSome) != 4 || NestedDepth(nestedNone) != -1 ||
+        NestedDepth(outerNone) != -2) { return 1; }
+
+    Option.Option<i32> someNine = Option.Option.Some(9);
+    Option.Option<i32> none = Option.Option::<i32>.None;
+    if (TypedBinding(someNine) != 9 || TypedBinding(none) != -1) { return 2; }
+
+    if (NestedWholeTyped(nestedSome) != 4 || NestedWholeTyped(nestedNone) != -1 ||
+        NestedWholeTyped(outerNone) != 100) { return 3; }
+
+    if (WholeTop(nestedSome) != 4 || WholeTop(nestedNone) != -1 ||
+        WholeTop(outerNone) != 0) { return 4; }
+
+    if (Wildcard(nestedSome) != 4 || Wildcard(nestedNone) != -10 ||
+        Wildcard(outerNone) != -10) { return 5; }
+    if (TypedWildcard(nestedSome) != 4 || TypedWildcard(nestedNone) != -20 ||
+        TypedWildcard(outerNone) != -20) { return 6; }
+    if (NestedTypedWildcard(nestedSome) != 7 || NestedTypedWildcard(nestedNone) != 7 ||
+        NestedTypedWildcard(outerNone) != -1) { return 7; }
+
+    Option.Option<Option.Option<i32>> nestedSix =
+        Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.Some(6));
+    Option.Option<Option.Option<i32>> nestedTwo =
+        Option.Option::<Option.Option<i32>>.Some(Option.Option::<i32>.Some(2));
+    mut i32 trace = 0;
+    if (GuardedNested(nestedSix, ref trace) != 106 || trace != 1) { return 8; }
+    trace = 0;
+    if (GuardedNested(nestedTwo, ref trace) != 2 || trace != 1) { return 9; }
+    trace = 0;
+    if (GuardedNested(nestedNone, ref trace) != -1 || trace != 0) { return 10; }
+    if (GuardedNested(outerNone, ref trace) != -2 || trace != 0) { return 11; }
+
+    Result.Result<Option.Option<i32>, str> okSome =
+        Result.Result::<Option.Option<i32>, str>.Ok(Option.Option::<i32>.Some(5));
+    Result.Result<Option.Option<i32>, str> okNone =
+        Result.Result::<Option.Option<i32>, str>.Ok(Option.Option::<i32>.None);
+    Result.Result<Option.Option<i32>, str> fail =
+        Result.Result::<Option.Option<i32>, str>.Err("abc");
+    if (ScoreResult(okSome) != 5 || ScoreResult(okNone) != -1 ||
+        ScoreResult(fail) != -3) { return 12; }
+
+    Result.Result<i32, str> innerOk = Result.Result::<i32, str>.Ok(8);
+    Result.Result<i32, str> innerErr = Result.Result::<i32, str>.Err("xyz");
+    Result.Result<Option.Option<Result.Result<i32, str>>, str> deepOk =
+        Result.Result::<Option.Option<Result.Result<i32, str>>, str>.Ok(
+            Option.Option::<Result.Result<i32, str>>.Some(innerOk));
+    Result.Result<Option.Option<Result.Result<i32, str>>, str> deepInnerErr =
+        Result.Result::<Option.Option<Result.Result<i32, str>>, str>.Ok(
+            Option.Option::<Result.Result<i32, str>>.Some(innerErr));
+    Result.Result<Option.Option<Result.Result<i32, str>>, str> deepNone =
+        Result.Result::<Option.Option<Result.Result<i32, str>>, str>.Ok(
+            Option.Option::<Result.Result<i32, str>>.None);
+    Result.Result<Option.Option<Result.Result<i32, str>>, str> deepErr =
+        Result.Result::<Option.Option<Result.Result<i32, str>>, str>.Err("bad");
+    if (DeepResult(deepOk) != 8 || DeepResult(deepInnerErr) != -3 ||
+        DeepResult(deepNone) != -1 || DeepResult(deepErr) != 103) { return 13; }
+
+    mut i32 count = 0;
+    if (SingleScrutineeExpr(ref count) != 0) { return 14; }
+    count = 0;
+    if (SingleScrutineeStmt(ref count) != 0) { return 15; }
+    return 42;
+}

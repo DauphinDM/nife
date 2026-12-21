@@ -52,6 +52,13 @@ private:
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseMatch();
     Pattern parsePattern();
+    Pattern parsePatternPrimary();
+    void parsePatternPayload(Pattern& pattern);
+    void parsePatternStruct(Pattern& pattern);
+    void parsePatternTypeArgs(Pattern& pattern);
+    void parsePatternTypeAscription(Pattern& pattern);
+    void recoverMalformedPattern();
+    bool atPatternEnd() const;
     void parsePatternList(std::vector<Pattern>& patterns, std::unique_ptr<Expr>& guard);
     void skipGuardToArrow();
     std::unique_ptr<Expr> parseMatchExpr();

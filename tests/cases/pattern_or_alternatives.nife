@@ -1,0 +1,119 @@
+// expect-exit: 42
+namespace TestsPatternOr;
+using std;
+
+// Variants bind the same names and types in different field orders.
+public enum Choice {
+    Left(i32, str, i64),
+    Right(str, i64, i32),
+    Single(i32),
+}
+
+public enum Inner { A(i32), B(i32) }
+public enum Outer { One(Inner), Two(Inner), Empty }
+public struct Container {
+    public Inner In;
+    public i32 Tag;
+}
+
+private bool TraceBool(ref i32 trace, i32 tag, bool value) {
+    trace = trace * 10 + tag;
+    return value;
+}
+
+private i32 OrScore(Choice c) => match (c) {
+    Choice.Left(n, s, w) | Choice.Right(s, w, n) => n + (w as i32) + Str.Length(s),
+    Choice.Single(n) => n,
+};
+
+private i32 CommaScore(Choice c) => match (c) {
+    Choice.Left(n, s, w), Choice.Right(s, w, n) => n + (w as i32) + Str.Length(s) + 100,
+    Choice.Single(n) => n,
+};
+
+private i32 NestedOr(Outer o) => match (o) {
+    Outer.One(Inner.A(n) | Inner.B(n)) | Outer.Two(Inner.A(n) | Inner.B(n)) => n + 10,
+    Outer.Empty => -1,
+    _ => -2,
+};
+
+private i32 StructOr(Container c) => match (c) {
+    Container { In: Inner.A(n) | Inner.B(n), Tag: _ } => n + 20,
+    Container {} => -1,
+};
+
+private i32 GuardedOr(Choice c, ref i32 trace) => match (c) {
+    Choice.Left(n, s, w) | Choice.Right(s, w, n) if TraceBool(ref trace, 1, n > 5) =>
+        n + (w as i32) + Str.Length(s),
+    Choice.Left(n, s, w) | Choice.Right(s, w, n) =>
+        n + (w as i32) + Str.Length(s) + 100,
+    Choice.Single(n) => n,
+};
+
+private i32 StatementOr(Choice c) {
+    mut i32 out = 0;
+    match (c) {
+        Choice.Left(n, s, w) | Choice.Right(s, w, n) if n > 4 => {
+            out = n + (w as i32) + Str.Length(s);
+        }
+        Choice.Left(n, s, w) | Choice.Right(s, w, n) => { out = n + 100; }
+        Choice.Single(n) => { out = n; }
+    }
+    return out;
+}
+
+private Choice ObserveChoice(ref i32 count, i32 which) {
+    count = count + 1;
+    if (which == 0) { return Choice.Left(5, "ab", 3); }
+    return Choice.Right("abc", 4, 6);
+}
+
+private i32 EvalChoice(ref i32 count, i32 which) => match (ObserveChoice(ref count, which)) {
+    Choice.Left(n, s, w) | Choice.Right(s, w, n) => n + (w as i32) + Str.Length(s),
+    Choice.Single(n) => n,
+};
+
+public i32 Main() {
+    Choice left6 = Choice.Left(6, "ab", 2);
+    Choice left3 = Choice.Left(3, "ab", 2);
+    Choice right6 = Choice.Right("abc", 4, 6);
+    Choice right3 = Choice.Right("abc", 4, 3);
+    Choice single = Choice.Single(9);
+
+    if (OrScore(left6) != 10 || OrScore(right6) != 13 ||
+        OrScore(left3) != 7 || OrScore(right3) != 10 ||
+        OrScore(single) != 9) { return 1; }
+
+    if (CommaScore(left6) != 110 || CommaScore(right3) != 110 ||
+        CommaScore(single) != 9) { return 2; }
+
+    if (NestedOr(Outer.One(Inner.A(5))) != 15 ||
+        NestedOr(Outer.One(Inner.B(6))) != 16 ||
+        NestedOr(Outer.Two(Inner.A(7))) != 17 ||
+        NestedOr(Outer.Two(Inner.B(8))) != 18 ||
+        NestedOr(Outer.Empty) != -1) { return 3; }
+
+    if (StructOr(Container(Inner.A(3), 1)) != 23 ||
+        StructOr(Container(Inner.B(4), 2)) != 24) { return 4; }
+
+    mut i32 trace = 0;
+    if (GuardedOr(left6, ref trace) != 10 || trace != 1) { return 5; }
+    trace = 0;
+    if (GuardedOr(left3, ref trace) != 107 || trace != 1) { return 6; }
+    trace = 0;
+    if (GuardedOr(right6, ref trace) != 13 || trace != 1) { return 7; }
+    trace = 0;
+    if (GuardedOr(right3, ref trace) != 110 || trace != 1) { return 8; }
+    trace = 0;
+    if (GuardedOr(single, ref trace) != 9 || trace != 0) { return 9; }
+
+    if (StatementOr(left6) != 10 || StatementOr(left3) != 103 ||
+        StatementOr(right6) != 13 || StatementOr(right3) != 103 ||
+        StatementOr(single) != 9) { return 10; }
+
+    mut i32 count = 0;
+    if (EvalChoice(ref count, 0) != 10 || count != 1) { return 11; }
+    count = 0;
+    if (EvalChoice(ref count, 1) != 13 || count != 1) { return 12; }
+    return 42;
+}
