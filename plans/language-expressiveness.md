@@ -1,6 +1,6 @@
 # Language expressiveness plan
 
-Status: proposed. Planning only; this document does not change compiler source, tests, or runtime. Base: `development` at `321aab1` (`dev/expressiveness-plan`).
+Status: M1 verified and documented; M2-M8 proposed. M1 (`Option`/`Result` libraries) landed in `6ef7620`; WP3 verification and WP4 review are complete, and WP5 docs are this follow-up commit. The remaining milestones are planning only and do not change compiler source, tests, or runtime. Base: `development` at `321aab1` (`dev/expressiveness-plan`).
 
 ## Goal
 
@@ -10,8 +10,8 @@ Every milestone must reuse existing generic enums, enum methods, value structs, 
 
 ## Current findings and anchors
 
-- `plans/language-completeness.md` lists the remaining limits: byte slices, returned/generic views, owned fields, arrays/const generics, traits/interfaces, generic methods with own type parameters, generic containers, built-in `Option`/`Result`, classes, limited namespaces/modules, general pattern matching beyond enum variants, limited error handling, closures/delegates, and user-defined operators/conversions.
-- **Option/Result:** generic payload enums, generic enum methods, match guards, and conservative memory-class payload layout have landed (`plans/generics.md`, `plans/enum-methods.md`). User code can already declare `enum Option<T> { None, Some(T) }` and `enum Result<T, E> { Ok(T), Err(E) }`, but no library ships them. Libraries are namespace files loaded by `using Name;` from `lib/`, with the namespace required to match the module name (`src/driver/driver.cpp:440-500`), and are catalogued in `lib/catalog.json`. `cmake/Libraries.cmake` derives staging and install components from the catalog. `tests/libraries.py` currently hard-codes 44 modules, 8 groups, and the group source files (`tests/libraries.py:21,64`).
+- `plans/language-completeness.md` lists the remaining limits: byte slices, returned/generic views, owned fields, arrays/const generics, generic methods with own type parameters, generic containers, classes, limited namespaces/modules, general pattern matching beyond enum variants, limited error handling, closures/delegates, and user-defined operators/conversions. Traits/interfaces landed (`plans/traits-interfaces.md`), and standard `Option`/`Result` types landed as opt-in library modules in M1 (no implicit prelude).
+- **Option/Result (M1 landed):** generic payload enums, generic enum methods, match guards, and conservative memory-class payload layout support the bundled modules `lib/Option.nife` (`namespace Option;` with `public enum Option<T> { None, Some(T) }`) and `lib/Result.nife` (`namespace Result;` with `public enum Result<T, E> { Ok(T), Err(E) }`) in the new `core` catalog group. They load through the existing namespace/library mechanism (`using Option;`/`using Result;`; no implicit prelude); a local user `Option`/`Result` declaration shadows the unqualified module while qualified `Option.Option`/`Result.Result` paths remain available, so no single-module `Core.nife` fallback was needed. Public methods use only owner type parameters: `Option.IsSome()`, `Option.IsNone()`, `Option.UnwrapOr(T fallback)`; `Result.IsOk()`, `Result.IsErr()`, `Result.UnwrapOr(T fallback)`, `Result.ErrOr(E fallback)`. No compiler source, codegen, layout, runtime, diagnostics, or C ABI changes were required, and generic/enum C ABI restrictions remain (`E0507`/`E0391`/`E0393`/`E0385`). `lib/catalog.json` now holds 46 modules in 9 groups; `tests/libraries.py` hard-codes 46 modules, 9 groups, and the nine group source files including `tests/libraries/core.nife` (`tests/libraries.py:21,64-65`).
 - **Patterns:** `Pattern` is a flat enum-path plus positional bindings (`src/frontend/ast.h:105-118`). `Parser::parsePattern` (`src/frontend/parser.cpp:910-1030`) accepts only a dotted path with plain identifier bindings and rejects `_`, nested patterns, and modified bindings with `E0431`. `Sema::checkMatchArmPatterns` (`src/frontend/sema.cpp:3882`) resolves enum variants only; structs/scalars cannot be scrutinees. Codegen matches flatly via tag compares in `emitPatternTest`/`emitMatchArmTests` and payload copies in `emitPatternBindings` (`src/codegen/codegen.cpp:736-857`). Guards and match expressions already exist and must keep their semantics. Generic cloning copies patterns in `clonePattern` (`src/frontend/generics.cpp:13`).
 - **Error handling:** there is no propagation operator or exception mechanism. `?` is already the ternary token, so a postfix `?` would conflict with existing ternary syntax. `Stmt::Kind::Return` stages results and drops owners (`src/codegen/codegen.cpp:6224-6257`, `dropOwners` at `:4482`), which any early-return propagation must reuse.
 - **Constants/modules:** there is no `const` declaration or keyword. Each file may declare one namespace (`Program.namespaceName`); `using` imports a whole namespace as `std::vector<std::string> usings` copied onto functions, structs, enums, and templates (`src/frontend/ast.h:293-352`). Qualified types, functions, enum paths, and library loading all assume that representation. There are no selective imports, aliases, or multiple namespace blocks per file.
@@ -19,7 +19,7 @@ Every milestone must reuse existing generic enums, enum methods, value structs, 
 - **Operators/conversions:** built-in operators and `as` casts are checked directly in sema; there is no overload declaration or dispatch table. Struct/payload-enum equality, ordering, arithmetic, and casts are rejected by existing diagnostics (`E0311`/`E0313`/`E0315`), and `+=`-style operators are lowered directly in codegen.
 - **Sibling plans:** `plans/traits-interfaces.md` covers static interface dispatch and explicitly excludes operators, conversions, callbacks, and interface values. Generic methods with their own type parameters are a separate plan (`E0508` remains until then). Arrays/classes are separate plans. This plan must not duplicate them. Coordinate additions to `Type`, `Expr`, `Pattern`, and `usings`/`UsingDecl` if those plans land first; M1-M5 below do not require them.
 
-No failing evidence exists on this branch. Previous plans record focused suites green and full default CTest pending at `321aab1`; each milestone below includes its own focused Linux and Windows/Wine verification.
+No failing evidence exists on this branch. M1 has verified Linux and Windows/Wine results recorded below with no source bugs found in integrated review; native Windows execution and full default CTest were not claimed for M1. Previous plans record focused suites green and full default CTest pending at `321aab1`; each remaining milestone below includes its own focused Linux and Windows/Wine verification.
 
 ## Shared rules for all milestones
 
@@ -47,7 +47,7 @@ Use `--no-windows` for a quick Linux-only loop; run `--require-windows` when Win
 
 | Milestone | Value | Depends on | Size |
 | --- | --- | --- | --- |
-| M1 Standard `Option`/`Result` library | Immediate ergonomics; zero compiler risk | none | S |
+| M1 Standard `Option`/`Result` library (verified/documented) | Immediate ergonomics; zero compiler risk | none | S |
 | M2 Richer pattern matching | Wildcards, nested/or/struct/typed patterns | none (tests may use M1) | L |
 | M3 Error propagation `try` | Ergonomic early return from `Option`/`Result` | M1; serialize after M2 | M |
 | M4 Compile-time constants | Configuration limits and constant folding | none; serialize after M3 | M |
@@ -86,7 +86,7 @@ i32 Score(Result<i32, str> r) => r.UnwrapOr(0);
 
 ### Diagnostics, codegen, and ABI
 
-No new diagnostics, codegen, layout, runtime, or ABI changes. Library APIs reuse `E0501`-`E0508`, enum/method diagnostics, and existing visibility errors. If namespace/type lookup for `Option.Option` conflicts during implementation, stop and use a single `lib/Core.nife` exporting both types (`namespace Core;`) rather than changing lookup rules; record that fallback as a plan update.
+No new diagnostics, codegen, layout, runtime, or ABI changes. Library APIs reuse `E0501`-`E0508`, enum/method diagnostics, and existing visibility errors. If namespace/type lookup for `Option.Option` conflicts during implementation, stop and use a single `lib/Core.nife` exporting both types (`namespace Core;`) rather than changing lookup rules; record that fallback as a plan update. Outcome: no conflict occurred; `Option.Option`/`Result.Result` qualified lookup and local enum shadowing work with the two modules, so the `Core.nife` fallback was not needed. The methods are public on public enums and use only owner type parameters; `Map`/`AndThen` are absent until generic methods with their own type parameters land (issue #7, `E0508`).
 
 ### Tests and work packages
 
@@ -96,15 +96,17 @@ No new diagnostics, codegen, layout, runtime, or ABI changes. Library APIs reuse
 | M1-WP2 | `orchestra-implementer` (tests) | `tests/libraries/core.nife`, `tests/libraries.py`, `tests/cases/option_result_lib.nife` | none (contract above) | Group test, update catalog counts/groups to 46/9, positive runtime case |
 | M1-WP3 | `orchestra-verifier` | none (read-only) | M1-WP1, M1-WP2 | Run Linux and Windows/Wine library/case checks and report exact commands/results |
 | M1-WP4 | `orchestra-reviewer` | none (read-only) | M1-WP3 | Review library API, catalog, namespace/type lookup, tests, no ABI/diagnostic drift |
-| M1-WP5 | `orchestra-scribe` | `lib/README.md`, `README.md`, `plans/language-completeness.md` | M1-WP4 | Document Option/Result usage and mark the milestone verified |
+| M1-WP5 | `orchestra-scribe` | `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md`, `plans/README.md`, `plans/language-completeness.md`, `plans/language-expressiveness.md`, `CHANGELOG.md` [Unreleased] | M1-WP4 | Document Option/Result usage, counts, verification limits, and mark the milestone verified |
 
 Wave 1: WP1 and WP2 in parallel. Wave 2: WP3. Wave 3: WP4, then WP5.
 
-Verification: `ctest --test-dir build --output-on-failure -R 'libraries|library_driver'`, `python3 tests/libraries.py --nifec build/nifec --require-windows`, `python3 tests/run_tests.py --nifec build/nifec --filter option_result --require-windows`, plus an existing generic/enum regression filter (`--filter generic`, `--filter enum`). Confirm a user-declared local `Option`/`Result` in the same namespace still shadows imports or is diagnosed as ambiguous without changing existing tests.
+Delivery status: M1-WP1/WP2 landed in `6ef7620` (`Option`/`Result` modules, `core` catalog group, `core.nife` group test, `option_result_lib.nife`, 46/9 catalog counts); M1-WP3 verification and M1-WP4 integrated review are complete; M1-WP5 docs are this follow-up commit.
 
-Acceptance: both modules load from the installed/staged `share/nife/lib` layout; catalog/source/group tests pass on Linux and Windows/Wine; positive cases cover explicit and inferred construction, matching, all methods, nested `Option<Result<...>>`, cross-namespace use, and private/public rules; no compiler source changes are required.
+Verification (WP3, Linux and Windows/Wine unless noted): full build 57/57; `ctest --test-dir build --output-on-failure -R 'libraries|library_driver'` 2/2 passed; `python3 tests/libraries.py --nifec build/nifec --require-windows` passed 46 libraries/9 groups; `python3 tests/run_tests.py --nifec build/nifec --filter option_result --require-windows` passed 25 checks/0 failures; regression filters `--filter generic --no-windows` 213/0 and `--filter enum --no-windows` 301/0; the installed/staged `share/nife/lib` layout ran on Linux and Windows/Wine with exit 0. The local-shadowing positive case `tests/cases/option_result_lib.nife` exits 42, confirming user `Option`/`Result` declarations shadow the unqualified import while `Option.Option`/`Result.Result` remain usable without changing existing tests. Integrated review found no Option/Result source bugs. Native Windows execution was not verified, full default CTest was not claimed for M1, and the Windows installer catalog cap fix is in flight under packaging issue #18.
 
-Risks and non-goals: namespace/type same-name resolution is the main unknown; catalog count/group assumptions in `tests/libraries.py` and packaging tests must be updated. Non-goals: implicit prelude imports, `Map`/`AndThen`, error traits, `?`/`try` propagation (M3), buffer/owned payloads, `Option`/`Result` C ABI.
+Acceptance (met): both modules load from the installed/staged `share/nife/lib` layout; catalog/source/group tests pass on Linux and Windows/Wine; positive cases cover explicit and inferred construction, matching, all methods, nested `Option<Result<...>>`, cross-namespace use, and public visibility; no compiler source changes are required.
+
+Risks and non-goals: namespace/type same-name resolution was resolved by qualified `Option.Option`/`Result.Result` paths (no `Core.nife` fallback); catalog count/group assumptions in `tests/libraries.py` were updated to 46/9, while Windows installer catalog cap handling remains in flight under packaging issue #18. Non-goals: implicit prelude imports, `Map`/`AndThen`, error traits, `?`/`try` propagation (M3), buffer/owned payloads, `Option`/`Result` C ABI.
 
 ---
 
