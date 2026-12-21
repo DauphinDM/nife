@@ -15,7 +15,8 @@ shortcut and an Apps & Features uninstall entry; removing the manager does not
 remove installed Nife toolchains.
 
 The manager checks GitHub Releases when opened and offers stable versions plus
-the nightly preview. Select a release and the compiler, libraries, examples,
+the nightly preview. It selects newest stable release by default. Select a
+release and the compiler, libraries, examples,
 engine, or documentation you want. Required library dependencies are selected
 automatically. Downloads are checked against the SHA-256 digest published with
 each release. Install, modify, repair, set the default compiler, and uninstall

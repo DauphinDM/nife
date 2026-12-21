@@ -19,9 +19,10 @@ GLib, and json-c runtime libraries. Build dependencies include
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libcurl4-openssl-dev`,
 `libarchive-dev`, `libglib2.0-dev`, and `libjson-c-dev` on Debian/Ubuntu.
 
-On launch, the manager checks stable and nightly GitHub releases. Choose a
-release, pick components and libraries (dependencies are included), then click
-Install or Modify. Downloads are verified against GitHub's SHA-256 asset digest;
+On launch, the manager checks stable and nightly GitHub releases. On a fresh
+install it selects newest stable release by default; nightly remains available
+as a preview. Choose a release, pick components and libraries (dependencies
+are included), then click Install or Modify. Downloads are verified against GitHub's SHA-256 asset digest;
 repair, default-version switching, and uninstall are also manual actions. The
 default root is `$XDG_DATA_HOME/nife` or `~/.local/share/nife`. The current
 published `v0.8.1` release does not yet include this manager AppImage.
