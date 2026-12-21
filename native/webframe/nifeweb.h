@@ -1,11 +1,14 @@
 /*
- * Nife.WebFrame phase 1 native helper C ABI (version 1).
+ * Nife.WebFrame native helper C ABI (version 2).
  *
  * Frozen contract between Nife extern declarations and the native helper
  * library (libnifeweb.so on Linux, nifeweb.dll on Windows). Only scalar
  * integers, UTF-8 NUL-terminated input strings, and caller-owned byte
  * buffers cross this boundary. No callbacks, aggregates, or helper-owned
  * pointers are returned.
+ *
+ * Version 2 adds the minimal JS <-> host message bridge while keeping all
+ * version 1 entry points and semantics unchanged.
  */
 #ifndef NIFEWEB_H
 #define NIFEWEB_H
@@ -30,7 +33,7 @@
 extern "C" {
 #endif
 
-#define NIFEWEB_ABI_VERSION 1u
+#define NIFEWEB_ABI_VERSION 2u
 
 /* Return codes (non-positive i32 values). */
 #define NIFEWEB_OK 0
@@ -52,13 +55,14 @@ extern "C" {
  */
 #define NIFEWEB_EVENT_HEADER_SIZE 16u
 #define NIFEWEB_EVENT_MAX_SIZE 1024u
+#define NIFEWEB_MESSAGE_MAX_SIZE 65536u
 #define NIFEWEB_EVENT_LOAD_STARTED 1u
 #define NIFEWEB_EVENT_LOAD_FINISHED 2u
 #define NIFEWEB_EVENT_LOAD_FAILED 3u
 #define NIFEWEB_EVENT_CLOSE_REQUESTED 4u
 #define NIFEWEB_EVENT_HOST_ERROR 5u
 
-/* Must equal NIFEWEB_ABI_VERSION (1). */
+/* Must equal NIFEWEB_ABI_VERSION (2). */
 NIFEWEB_API int32_t nifeweb_abi_version(void);
 
 /*
@@ -105,6 +109,30 @@ NIFEWEB_API int32_t nifeweb_last_error(uint64_t host, char *out,
  */
 NIFEWEB_API int32_t nifeweb_metrics(uint64_t host, char *out,
                                     int32_t capacity);
+
+/*
+ * Pop one UTF-8 message sent by page JS via window.nife.send(message) into
+ * caller-owned memory, NUL-terminated. Message length is 1..65536 bytes.
+ * Returns bytes written excluding the NUL (> 0), 0 when no message is
+ * pending, or a negative error. If capacity cannot hold the NUL-terminated
+ * message (-5), the message stays queued. capacity == 0 with a pending
+ * message returns -5. Null out, negative capacity, or invalid host returns
+ * -1. The helper queue is bounded (64 messages / 2 MiB); excess messages are
+ * dropped.
+ */
+NIFEWEB_API int32_t nifeweb_host_poll_message(uint64_t host, char *out,
+                                              int32_t capacity);
+
+/*
+ * Send a UTF-8 string of 0..65536 bytes to page JS as
+ * window.nife.onmessage(message). Returns 0 when queued for evaluation or a
+ * negative error: -1 for null data, invalid length, invalid UTF-8/NUL bytes,
+ * or invalid host; -6 when no loaded page is available or the in-flight
+ * limit (64 messages / 2 MiB) is reached. Messages sent
+ * before a page has finished loading or after close/destroy are rejected.
+ */
+NIFEWEB_API int32_t nifeweb_host_send_buffer(uint64_t host, const void *data,
+                                             int32_t length);
 
 /*
  * Destroy the window/view, unmap the pack, release queues and unregister the

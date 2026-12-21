@@ -1,10 +1,11 @@
 /*
- * Nife.WebFrame phase 1 unsupported helper stub.
+ * Nife.WebFrame unsupported helper stub (ABI version 2).
  *
  * Used for the Windows nifeweb.dll build (no WebView2 SDK/runtime in phase
- * 1) and as the Linux fallback when WebKitGTK 4.1/GTK 3 development files
- * are unavailable. Exports the frozen nifeweb_* C ABI with clean unsupported
- * results; it never links WebView2 or opens a window.
+ * 2) and as the Linux fallback when WebKitGTK 4.1/GTK 3 development files
+ * are unavailable. Exports the frozen nifeweb_* C ABI (including the phase 2
+ * message bridge symbols) with clean unsupported results; it never links
+ * WebView2 or opens a window.
  */
 #ifndef NIFEWEB_BUILDING_LIBRARY
 #define NIFEWEB_BUILDING_LIBRARY 1
@@ -115,6 +116,28 @@ nifeweb_metrics(std::uint64_t host, char *out, std::int32_t capacity) {
         out[0] = '\0';
     }
     if (host == 0) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    return NIFEWEB_ERROR_UNSUPPORTED;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_host_poll_message(std::uint64_t host, char *out,
+                          std::int32_t capacity) {
+    if (host == 0 || out == nullptr || capacity < 0) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    if (capacity > 0) {
+        out[0] = '\0';
+    }
+    return NIFEWEB_ERROR_UNSUPPORTED;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_host_send_buffer(std::uint64_t host, const void *data,
+                         std::int32_t length) {
+    if (host == 0 || data == nullptr || length < 0 ||
+        length > static_cast<std::int32_t>(NIFEWEB_MESSAGE_MAX_SIZE)) {
         return NIFEWEB_ERROR_INVALID_ARGUMENT;
     }
     return NIFEWEB_ERROR_UNSUPPORTED;
