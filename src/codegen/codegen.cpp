@@ -50,6 +50,10 @@ public:
             asm_.bind(*boundsFail_);
             asm_.callSymbol("$Buffer.BoundsFail");
         }
+        if (arrayBoundsFail_) {
+            asm_.bind(*arrayBoundsFail_);
+            asm_.callSymbol("$Array.BoundsFail");
+        }
         asm_.finalizeLabels();
 
         x64::Assembler fast;
@@ -498,28 +502,7 @@ private:
     }
 
     std::uint32_t sizeOf(const Type& t) const {
-        switch (t.kind) {
-            case Type::Kind::Bool: return 1;
-            case Type::Kind::I32:
-            case Type::Kind::U32:
-            case Type::Kind::F32:
-            case Type::Kind::Enum: return 4;
-            case Type::Kind::I64:
-            case Type::Kind::U64:
-            case Type::Kind::F64:
-            case Type::Kind::Str: return 8;
-            case Type::Kind::Struct:
-                if (t.structId >= 0 &&
-                    static_cast<std::size_t>(t.structId) < program_.structs.size()) {
-                    return program_.structs[static_cast<std::size_t>(t.structId)]->size;
-                }
-                return 0;
-            case Type::Kind::PayloadEnum: {
-                const EnumDef* def = enumDefOf(t);
-                return def ? def->size : 0;
-            }
-            default: return 0;
-        }
+        return abi::detail::valueSize(t, program_);
     }
 
     void loadField(x64::Reg dst, x64::Reg base, std::int32_t disp, const Type& t) {
@@ -533,6 +516,22 @@ private:
     }
 
     void emitLvalueAddress(const Expr& e, x64::Reg dst) {
+        if (e.kind == Expr::Kind::Index) {
+            using enum x64::Reg;
+            emitStructValue(*e.a);
+            const int base = spill();
+            genExpr(*e.b);
+            asm_.cmpImm(RAX, static_cast<std::int32_t>(e.a->type.arrayLength), false);
+            if (!arrayBoundsFail_) arrayBoundsFail_ = asm_.newLabel();
+            asm_.jccLabel(x64::Cond::AE, *arrayBoundsFail_);
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            asm_.imulImm(RAX, RAX, static_cast<std::int32_t>(sizeOf(e.type)), false);
+            loadSlot(R11, base, Type::U64);
+            asm_.addRr(RAX, R11, true);
+            if (dst != RAX) asm_.movRr(dst, RAX, true);
+            nextSlot_ = base;
+            return;
+        }
         if (e.kind == Expr::Kind::Var) {
             if (e.indirect) loadSlot(dst, e.symbol, Type::U64);
             else asm_.lea(dst, x64::Reg::RBP, structBaseDisp(e.symbol, e.type));
@@ -638,6 +637,72 @@ private:
             asm_.movStore8(x64::Reg::RAX, base, static_cast<std::int32_t>(offset));
             ++offset;
         }
+    }
+
+    void emitArrayLiteral(Expr& e) {
+        using enum x64::Reg;
+        const auto& element = e.type.arrayElement();
+        const auto stride = sizeOf(element);
+        const auto disp = structBaseDisp(nextSlot_, e.type);
+        nextSlot_ += std::max(1, static_cast<int>((sizeOf(e.type) + 7u) / 8u));
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        const int end = nextSlot_;
+        const auto store = [&](Expr& item, std::int32_t offset) {
+            if (element.isAggregate()) {
+                emitStructValue(item);
+                asm_.movRr(R11, RAX, true);
+                asm_.lea(R10, RBP, disp + offset);
+                emitCopyBytes(R10, R11, stride);
+            } else {
+                genExpr(item);
+                storeField(RAX, RBP, disp + offset, element);
+            }
+            nextSlot_ = end;
+        };
+        if (e.kind == Expr::Kind::ArrayRepeat) {
+            store(*e.a, 0);
+            if (e.type.arrayLength > 1) {
+                asm_.lea(R11, RBP, disp);
+                asm_.movRr(R10, R11, true);
+                asm_.movRi(RCX, e.type.arrayLength - 1, false);
+                const auto loop = asm_.newLabel();
+                asm_.bind(loop);
+                asm_.addImm(R10, static_cast<std::int32_t>(stride), true);
+                emitCopyBytes(R10, R11, stride);
+                asm_.subImm(RCX, 1, false);
+                asm_.jccLabel(x64::Cond::NE, loop);
+            }
+        } else {
+            for (std::size_t i = 0; i < e.args.size(); ++i) {
+                store(*e.args[i], static_cast<std::int32_t>(i * stride));
+            }
+        }
+        asm_.lea(RAX, RBP, disp);
+    }
+
+    static bool indexedPlace(const Expr& e) {
+        const Expr* base = &e;
+        while (base->kind == Expr::Kind::Member) base = base->a.get();
+        return base->kind == Expr::Kind::Index;
+    }
+
+    void emitIndexedAssignment(Expr& e) {
+        using enum x64::Reg;
+        emitLvalueAddress(*e.a, RAX);
+        const int dest = spill();
+        if (e.a->type.isAggregate()) {
+            emitStructValue(*e.b);
+            asm_.movRr(R11, RAX, true);
+            loadSlot(R10, dest, Type::U64);
+            emitCopyBytes(R10, R11, sizeOf(e.a->type));
+            asm_.movRr(RAX, R10, true);
+        } else {
+            genExpr(*e.b);
+            loadSlot(R10, dest, Type::U64);
+            storeField(RAX, R10, 0, e.a->type);
+        }
+        nextSlot_ = dest;
+        invalidateForCall();
     }
 
     void emitConstruct(Expr& e) {
@@ -955,6 +1020,11 @@ private:
 
     void emitStructValue(Expr& e) {
         switch (e.kind) {
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
+                emitArrayLiteral(e);
+                break;
+            case Expr::Kind::Index:
             case Expr::Kind::Var:
             case Expr::Kind::Member:
                 emitLvalueAddress(e, x64::Reg::RAX);
@@ -980,6 +1050,10 @@ private:
                 break;
             case Expr::Kind::Assign: {
                 if (!e.a || !e.b) throw std::logic_error("incomplete struct assignment");
+                if (indexedPlace(*e.a)) {
+                    emitIndexedAssignment(e);
+                    break;
+                }
                 emitStructValue(*e.b);
                 const int srcSlot = nextSlot_++;
                 maxSlots_ = std::max(maxSlots_, nextSlot_);
@@ -1405,6 +1479,8 @@ private:
                 return true;
             case Expr::Kind::Assign:
             case Expr::Kind::MethodCall:
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
             case Expr::Kind::Index:
                 return true;
         }
@@ -1504,6 +1580,7 @@ private:
     }
 
     bool exprHasLoopEffect(const Expr& e) const {
+        if (e.type.isArray() || e.kind == Expr::Kind::Index) return true;
         if (e.take || (e.kind == Expr::Kind::Assign && e.a && e.a->type == Type::Buffer)) return true;
         if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
             e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
@@ -3951,10 +4028,13 @@ private:
             case Expr::Kind::EnumValue:
                 emitLeaf(x64::Reg::RAX, e);
                 break;
-            case Expr::Kind::Index:
-                throw std::logic_error("unlowered index expression");
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
+                emitArrayLiteral(e);
+                break;
             case Expr::Kind::MethodCall:
                 throw std::logic_error("unlowered method call expression");
+            case Expr::Kind::Index:
             case Expr::Kind::Member:
                 if (e.type.isAggregate()) {
                     emitLvalueAddress(e, x64::Reg::RAX);
@@ -4163,6 +4243,10 @@ private:
                 break;
             }
             case Expr::Kind::Assign: {
+                if (e.a && indexedPlace(*e.a)) {
+                    emitIndexedAssignment(e);
+                    break;
+                }
                 if (e.a && e.a->type.isAggregate()) {
                     if (e.op != TokenKind::Eq || !e.b) break;
                     const std::uint32_t size = sizeOf(e.a->type);
@@ -6457,6 +6541,7 @@ private:
     int unsafeDepth_ = 0;
     int proofSuspend_ = 0;
     std::optional<std::uint32_t> boundsFail_;
+    std::optional<std::uint32_t> arrayBoundsFail_;
 };
 
 }

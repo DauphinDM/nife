@@ -2951,6 +2951,9 @@ void boundsFail(x64::Assembler& a, Target target) {
 bool emitMemory(x64::Assembler& a, Target target, std::string_view symbol, bool shared) {
     if (symbol == "$Buffer.BoundsFail") {
         boundsFail(a, target);
+    } else if (symbol == "$Array.BoundsFail") {
+        enterFrame(a, 32);
+        fail(a, target, "array index out of bounds\n");
     } else if (symbol == "$Buffer.New") {
         allocate(a, target, shared, true);
     } else if (symbol == "$Buffer.NewUninitialized") {
