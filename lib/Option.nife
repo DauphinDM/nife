@@ -2,7 +2,7 @@ namespace Option;
 using std;
 
 // Optional value: either missing (None) or present (Some).
-// Methods use match (this) until generic methods with their own type parameters land.
+// Methods use match (this).
 public enum Option<T> {
     None,
     Some(T),

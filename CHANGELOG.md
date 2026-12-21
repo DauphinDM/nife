@@ -8,6 +8,39 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Generic methods with independent own type parameters (issue #7,
+  `plans/generic-methods.md`): methods on concrete and generic structs and on
+  scalar, payload, and generic enums may declare their own type-parameter list
+  (with #6 inline interface bounds `U: A + B`) alongside owner parameters; the
+  hidden receiver/`this` stays owner-only and own parameters flow through
+  return types, explicit parameters, bodies, locals, nested generic types,
+  casts, constructors, enum constructions, patterns, bindings, and guards.
+  Owner+method bindings substitute together in one clone with concrete owner
+  metadata preserved. Calls resolve receiver-first: explicit
+  `value.Method::<A, B>(...)` covers the full own list, while omitted arguments
+  infer own parameters only from explicit value arguments via structural
+  unification (no return/assignment inference), preserving literal adaptation
+  for concrete expected positions. Reused diagnostics cover `E0501`
+  own-parameter validation/shadowing, `E0502` wrong/partial/extra/unexpected
+  method type arguments, `E0503` invalid `void`/`buffer`/unresolved arguments,
+  `E0504`/`E0505` missing/conflicting inference, `E0506` growing recursion,
+  `E0507` generic C ABI boundaries, and `E0230`/`E0231` bound
+  obligations/ambiguity; `E0508` now applies only to interface/impl methods.
+  Composite owner+method specialization caching lazily checks and emits only
+  used clones, same-key recursion reuses the in-progress clone, and boundary
+  provenance survives combined cloning so bounded owner/own calls dispatch
+  through declared interfaces rather than same-named concrete methods. Link
+  names stay unchanged for methods without own parameters and append
+  `$mg<count>$<encodedArgs>` otherwise (`Player$Describe$mg1$L`,
+  `Box$g1$I$Convert$mg1$L`, `N.Option$g1$I$Map$mg1$S`); every specialization
+  is an internal method excluded from `Main`/exports/shared exports/inlining
+  and emitted once only when reachable. No vtables, fat pointers, heap
+  metadata, layout/discriminant/field-offset, ownership/view, or runtime ABI
+  changes are added; concrete receiver/argument/aggregate/payload-enum ABI
+  paths are reused unchanged on Linux and Windows. Const generics and arrays
+  remain an explicit follow-on. Integrated review findings for bound provenance
+  through local views and constructed enum values are being fixed separately;
+  the verification counts below are a pre-fix preview.
 - Opt-in `Option` and `Result` library modules (issue #16,
   `plans/language-expressiveness.md` M1): `lib/Option.nife` and
   `lib/Result.nife` in a new `core` catalog group (46 modules, 9 groups)
@@ -20,10 +53,11 @@ extracted by `packaging/release_notes.py`.
   enum/method and layout paths. No implicit prelude is added; a local
   `Option`/`Result` declaration shadows the imported module unqualified
   while `Option.Option`/`Result.Result` qualified paths stay reachable.
-  `Map`/`AndThen` remain deferred until generic methods with their own type
-  parameters land (issue #7, `E0508`); `void`/`buffer` type arguments
-  (`E0503`) and generic/enum C ABI restrictions (`E0507`/`E0391`/`E0393`/
-  `E0385`) are unchanged. No compiler source, codegen, layout, runtime,
+  `Map`/`AndThen` remain out of scope for issue #16 M1 and are not added;
+  own-parameter generic methods now exist via issue #7 and do not block them,
+  and `E0508` is no longer the reason they are absent. `void`/`buffer` type
+  arguments (`E0503`) and generic/enum C ABI restrictions (`E0507`/`E0391`/
+  `E0393`/`E0385`) are unchanged. No compiler source, codegen, layout, runtime,
   diagnostics, or ABI changes are added.
 - Interfaces, impls, and type-parameter bounds (issue #6,
   `plans/traits-interfaces.md`): top-level `interface` declarations with
@@ -60,8 +94,9 @@ extracted by `packaging/release_notes.py`.
   symbols never appear in ELF `.dynsym` or PE `.edata`. Generic interfaces,
   generic/blanket/conditional impls, impls for builtins/`str`/`buffer`/interfaces,
   static/associated items, operators/conversions, interface-typed values, and
-  bounds on independent method type parameters are rejected/deferred
-  (`E0227`/`E0234`/`E0508`/`E0502`); dynamic trait objects remain gated M2.
+  interface/impl methods with their own type parameters are rejected/deferred
+  (`E0227`/`E0234`/`E0508`/`E0502`); bounds on struct/enum methods' own type
+  parameters are supplied by issue #7, and dynamic trait objects remain gated M2.
 - Memory-model WP1.1: call-site mode elision infers `in`/`ref` from parameter
   declarations for free functions, methods, and builtins while preserving
   explicit mismatch `E0360` and borrow diagnostics; new `ownership_unit` CTest
@@ -119,7 +154,9 @@ extracted by `packaging/release_notes.py`.
   private cross-namespace calls, `E0405`/`E0406`/`E0407` for receiver
   mutability, lvalue, and read-only assignment errors, `E0408` for invalid
   modifiers/field-shaped members, and `E0502`/`E0508` for method type
-  arguments or own type parameters. Methods use internal
+  arguments or own type parameters at that milestone (own-parameter
+  struct/enum methods are now supported by issue #7 and `E0508` is
+  interface/impl-only). Methods use internal
   `Namespace.Enum$Method` symbols (generic:
   `Namespace.Enum$g<argCount>$<encodedArgs>$Method`), are excluded from free
   lookup/entry/export/inlining, and add no enum layout, C ABI, ownership,
@@ -211,6 +248,40 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
+- Generic-method coverage (issue #7): new `generic_method_unit` CTest target
+  and 16 C++ unit targets total (26 default CTest targets: 16 unit plus 10
+  Python-driven); four positive cases (`tests/cases/generic_methods_basic.nife`,
+  `generic_methods_enums.nife`, `generic_methods_bounds.nife`, and
+  `generic_methods_abi.nife`); 40 new compile-fail fixtures (29 new
+  `generic_method_*`, 10 new `generic_enum_method_*`, and the reworked
+  `generic_method_own_shadow_owner.nife`) with four old rejection fixtures
+  removed (`enum_method_own_type_param.nife`,
+  `generic_enum_method_own_type_param.nife`,
+  `generic_method_own_concrete_owner.nife`, and the renamed
+  `generic_method_own_generic_owner.nife`); generated multi-file
+  namespace/private (`E0404`) and shared `GenericMethodApi` export-surface
+  checks in `tests/applications.py`; generic-method ABI export/C-host probes
+  in `tests/struct_abi.py`; and `examples/generics.nife` extended with
+  `Box<T>.Zip<U>`. Unit coverage includes own-parameter retention/validation,
+  `E0501` scope/shadowing and receiver exclusion, combined substitution/deep
+  clones, explicit/inferred calls and argument diagnostics, composite
+  cache/recursion/chain behavior, bounds/provenance dispatch, `$mg`
+  mangling/identity collisions, reachability/export isolation, unchanged
+  layout/ABI classifiers, and interface/impl `E0508` preservation. WP-GM3
+  audit at `c1fe533` found no codegen, ABI, or ownership source changes
+  needed; its composite-link, export/reachability, ABI/disassembly, and
+  ownership/view/bound probes are recorded in `plans/generic-methods.md`.
+  GM4 scratch preview on `c1fe533`+`9f1c3c2` (preview counts, before review
+  source fixes) reported focused `generic_method` 87 passed/0 failures,
+  `generic_enum_method` 55 passed/0 failures, Windows `generic_methods_`
+  31/0, `applications.py --require-windows` Linux+Windows pass,
+  `struct_abi.py --require-windows` PASS Linux+Windows, and
+  `examples/generics.nife` printing `generics: ok` on Linux and Wine. Known
+  integrated review findings for bound provenance through local views and
+  constructed enum values are being fixed separately; these counts cover code
+  `c1fe533`+`9f1c3c2` before those fixes, no post-fix results are claimed, the
+  full integrated 26-target CTest is pending/not claimed (running separately),
+  and native Windows execution remains unverified.
 - Option/Result library coverage (issue #16): `tests/libraries/core.nife`
   group program and `tests/cases/option_result_lib.nife` positive case
   (explicit/inferred construction, matching, all methods, nested
