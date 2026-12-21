@@ -3565,8 +3565,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
         ok = false;
     }
-    const int slot = currentLocalCount_;
-    currentLocalCount_ += 1;
+    const int slot = allocateLocalSlots(1, s.loc);
     s.localSlot = slot;
     const int ownerSlot = (owner && owner->kind != LocalKind::View) ? owner->slot : -1;
     LocalInfo info;
@@ -5908,8 +5907,7 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
         LocalInfo& info = it->second;
         if (inserted) {
             info.type = expected;
-            info.slot = currentLocalCount_;
-            currentLocalCount_ += valueSlots(expected);
+            info.slot = allocateLocalSlots(valueSlots(expected), pattern.loc);
             info.kind = LocalKind::Binding;
             ownerPlaces_[info.slot] = {expected, false, LocalKind::Binding, Mode::Value};
         } else if (unique && info.type != expected) {
@@ -6178,9 +6176,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                     checkExpr(*s.expr, s.declaredType);
                 }
             }
-            const int slots = valueSlots(s.declaredType);
-            const int slot = currentLocalCount_;
-            currentLocalCount_ += slots;
+            const int slot = allocateLocalSlots(valueSlots(s.declaredType), s.loc);
             s.localSlot = slot;
             LocalInfo info;
             info.type = s.declaredType;
@@ -6209,7 +6205,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (type == Type::Buffer && s.expr->kind != Expr::Kind::Assign) {
                 reportError(s.loc, "E0376", "cannot discard a buffer");
             } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
-                reportError(s.loc, "E0336", "cannot discard a struct");
+                reportError(s.loc, "E0336", type.isArray() ? "cannot discard an array" : "cannot discard a struct");
             }
             break;
         }
@@ -6306,6 +6302,16 @@ int Sema::valueSlots(const Type& type) const {
     const std::uint32_t size = valueSize(type);
     if (size == 0) return 1;
     return std::max(1, static_cast<int>((size + 7u) / 8u));
+}
+
+int Sema::allocateLocalSlots(int slots, SourceLoc loc) {
+    const int slot = currentLocalCount_;
+    if (slots > 0x7FFFFFFF / 8 - slot) {
+        reportError(loc, "E0700", "local storage exceeds the supported layout range");
+        return slot;
+    }
+    currentLocalCount_ += slots;
+    return slot;
 }
 
 void Sema::checkFunction(Function& fn) {
@@ -6421,8 +6427,7 @@ void Sema::checkFunction(Function& fn) {
         if (p.type.isAggregate() && p.mode == Mode::Value) {
             slots = valueSlots(p.type);
         }
-        const int slot = currentLocalCount_;
-        currentLocalCount_ += slots;
+        const int slot = allocateLocalSlots(slots, p.loc);
         p.slot = slot;
         const bool mutableBinding = p.isMut || p.mode == Mode::Ref;
         const LocalKind kind = p.mode == Mode::Value ? LocalKind::OwnedParam : LocalKind::BorrowedParam;
@@ -6746,8 +6751,17 @@ bool Sema::analyze() {
         currentChain_.clear();
     }
 
+    std::vector<SourceLoc> reportedArrayOverflows;
     for (const auto& [type, loc] : pendingArraySizes_) {
         if (valueSize(type) > 0x7FFFFFFFu) {
+            const bool duplicate = std::any_of(
+                reportedArrayOverflows.begin(), reportedArrayOverflows.end(),
+                [&](const SourceLoc& seen) {
+                    return seen.line == loc.line && seen.col == loc.col &&
+                           seen.offset == loc.offset && seen.fileIndex == loc.fileIndex;
+                });
+            if (duplicate) continue;
+            reportedArrayOverflows.push_back(loc);
             reportError(loc, "E0700", "array size exceeds the supported layout range");
         }
     }

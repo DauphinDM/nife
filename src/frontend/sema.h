@@ -315,6 +315,7 @@ private:
     void resolveInstanceSignature(Function& clone, const Function& tmpl);
     std::uint32_t valueSize(const Type& type) const;
     int valueSlots(const Type& type) const;
+    int allocateLocalSlots(int slots, SourceLoc loc);
     bool computeStructLayout(StructDef& def);
     bool computeEnumLayout(EnumDef& def);
     void ensureLayoutStates();
