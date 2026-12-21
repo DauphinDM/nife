@@ -157,6 +157,26 @@ public i32 Main() {
     analyze("private [i32; 2] Bad([i32; 2] a) { in [i32; 2] v = a; return v; }" + main, "E0604");
 }
 
+void testLargeFrames() {
+    for (Target target : {Target::LinuxX64, Target::WindowsX64}) {
+        const auto generate = [&](const std::string& source, std::string_view code = {}) {
+            Program p = analyze(source);
+            if (failures) return;
+            Diagnostics diags;
+            const auto module = Codegen(p, diags, target).generate();
+            expectCode(diags, code, source);
+            check(module.text.size() < 4096, "bounded large aggregate code size");
+        };
+        generate("public i32 Main() { [i32; 100000] a = [1; 100000]; return a[1]; }");
+        generate("public enum Packet { Empty, Data([i32; 100000]) } "
+                 "public i32 Main() { Packet p = Packet.Empty; return 0; }");
+        generate("public i32 Main() { [i32; 268435456] a = [1; 268435456]; return a[1]; }", "E0700");
+        generate("public i32 Main() { i32 n = 0; [i32; 268435454] a = [1; 268435454]; return n; }", "E0700");
+        generate("private i32 Read([i32; 200000000] a) => a[0]; "
+                 "public i32 Main() { [i32; 200000000] a = [1; 200000000]; return Read(a); }", "E0700");
+    }
+}
+
 void testUnusedHelper() {
     for (Target target : {Target::LinuxX64, Target::WindowsX64}) {
         Program p = analyze("public i32 Main() => 0;");
@@ -179,6 +199,7 @@ int main(int argc, char** argv) {
     testTypes();
     testLayout();
     testSemantics();
+    testLargeFrames();
     testUnusedHelper();
     return failures != 0;
 }
