@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Nife Installation Manager</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" aria-label="Releases">
+    <div class="brand">
+      <img class="brand-mark" src="icon.svg" width="40" height="40" alt="">
+      <div class="brand-copy">
+        <div class="brand-name">Nife</div>
+        <div class="brand-sub">Installation Manager</div>
+      </div>
+    </div>
+    <div class="sidebar-head">
+      <span class="sidebar-heading">Releases</span>
+      <button type="button" class="text-btn" id="refresh-releases" title="Refresh releases from GitHub">Refresh</button>
+    </div>
+    <div class="release-list" id="release-list" role="listbox" aria-label="Nife releases"></div>
+    <div class="sidebar-foot">
+      <div class="sidebar-foot-label">Install root</div>
+      <div class="sidebar-foot-path" id="sidebar-root">Loading…</div>
+    </div>
+  </aside>
+  <main class="content">
+    <div class="content-scroll" id="content-scroll">
+      <header class="release-header">
+        <div class="eyebrow">NIFE TOOLCHAIN</div>
+        <div class="title-row">
+          <h1 id="release-title">Nife Installation Manager</h1>
+          <div class="badges" id="release-badges"></div>
+        </div>
+        <div class="release-meta" id="release-meta">Choose a release to install or manage</div>
+        <div class="notes" id="release-notes">Loading installed versions and releases…</div>
+      </header>
+      <div class="banner hidden" id="banner" role="alert">
+        <span class="banner-text" id="banner-text"></span>
+        <button type="button" class="text-btn banner-action hidden" id="banner-action"></button>
+      </div>
+      <section class="components" aria-labelledby="components-heading">
+        <div class="section-head">
+          <h2 id="components-heading">Components</h2>
+          <button type="button" class="text-btn" id="select-all">Select all</button>
+        </div>
+        <div class="component-list" id="component-list" aria-live="polite"></div>
+      </section>
+      <section class="location" aria-labelledby="location-heading">
+        <div class="section-head">
+          <h2 id="location-heading">Install location</h2>
+          <div class="location-actions">
+            <button type="button" class="btn btn-quiet" id="open-folder">Open folder</button>
+            <button type="button" class="btn btn-quiet" id="refresh-root">Refresh</button>
+          </div>
+        </div>
+        <div class="path-box" id="root-path">Loading…</div>
+        <div class="location-hint" id="root-hint"></div>
+      </section>
+    </div>
+    <footer class="footer">
+      <div class="status-area">
+        <div class="status-text" id="status-text" aria-live="polite">Starting…</div>
+        <progress class="progress hidden" id="progress" max="1" value="0" aria-label="Operation progress"></progress>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="set-default">Set default</button>
+        <button type="button" class="btn btn-danger" id="uninstall">Uninstall</button>
+        <button type="button" class="btn" id="repair">Repair</button>
+        <button type="button" class="btn btn-primary" id="install">Install</button>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

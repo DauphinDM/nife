@@ -1,0 +1,213 @@
+// Nife Installation Manager: Nife.WebFrame host for the manager UI.
+//
+// The UI sends JSON commands through window.nife.send(...). This host relays
+// each message to the native installer helper and relays helper responses and
+// progress events back to the page. No JSON is parsed here.
+//
+// ABI contracts:
+//   WebFrame ABI v2: Open requires version 2, PollMessage reads JS -> host
+//     messages (max 65536 bytes), SendBuffer writes host -> JS messages.
+//   nifeinstall ABI v1: create/send/poll/last_error/destroy, poll buffer max
+//     262144 bytes. A -5 poll result leaves the message queued for a retry.
+namespace Manager;
+using std;
+using WebFrame;
+
+extern("libnifeinstall.so", "nifeinstall.dll") u32 nifeinstall_abi_version();
+extern("libnifeinstall.so", "nifeinstall.dll") u64 nifeinstall_create(str rootOverride);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_send(u64 handle, in buffer json, i32 length);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_poll(u64 handle, ref buffer out, i32 capacity);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_last_error(u64 handle, ref buffer out, i32 capacity);
+extern("libnifeinstall.so", "nifeinstall.dll") void nifeinstall_destroy(u64 handle);
+
+private i32 WindowWidth() => 1120;
+private i32 WindowHeight() => 760;
+private i32 WaitSliceMs() => 50;
+private i32 HelperMessageCapacity() => 262144;
+private i32 ErrorMessageCapacity() => 1024;
+
+private void PrintHelperError(u64 handle) {
+    mut buffer message = Buffer.New(ErrorMessageCapacity());
+    mut i32 length = 0;
+    unsafe { length = nifeinstall_last_error(handle, ref message, ErrorMessageCapacity()); }
+    if (length > 0) {
+        Console.Error("manager: ");
+        Console.WriteBytes(in message, length);
+        Console.Error("\n");
+    }
+}
+
+private i32 SendReply(u64 host, in buffer reply, i32 length, ref buffer chunk) {
+    i32 limit = WebFrame.MessageMaxSize();
+    if (length <= limit) { return WebFrame.SendBuffer(host, in reply, length); }
+    mut i32 start = 0;
+    while (length - start >= limit) {
+        mut i32 end = start + limit - 1;
+        while (end > start && (Buffer.ReadByte(in reply, end) & 192) == 128) {
+            end = end - 1;
+        }
+        if (end == start) { return -1; }
+        Buffer.WriteByte(ref chunk, 0, 43);
+        Buffer.Copy(in reply, start, ref chunk, 1, end - start);
+        if (WebFrame.SendBuffer(host, in chunk, end - start + 1) < 0) { return -1; }
+        start = end;
+    }
+    Buffer.WriteByte(ref chunk, 0, 46);
+    Buffer.Copy(in reply, start, ref chunk, 1, length - start);
+    return WebFrame.SendBuffer(host, in chunk, length - start + 1);
+}
+
+private i32 RunSession(u64 host, u64 helper) {
+    mut buffer event = Buffer.New(WebFrame.EventMaxSize());
+    i32 jsCapacity = WebFrame.MessageMaxSize() + 1;
+    mut buffer jsMessage = Buffer.New(jsCapacity);
+    mut buffer helperMessage = Buffer.New(HelperMessageCapacity());
+    mut i32 status = 0;
+    mut bool running = true;
+    while (running) {
+        // Wait keeps GTK/WebKit events flowing while the helper works on its
+        // own thread. Helper replies are polled on every slice, including
+        // timeouts, so background progress stays visible.
+        i32 waited = WebFrame.Wait(host, WaitSliceMs());
+        if (waited < 0) {
+            status = 5;
+            break;
+        }
+
+        // Drain lifecycle events first. Close and load failures are terminal.
+        mut bool draining = true;
+        while (draining) {
+            i32 written = WebFrame.Poll(host, ref event, WebFrame.EventMaxSize());
+            if (written < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (written == 0) {
+                draining = false;
+                continue;
+            }
+            i32 size = WebFrame.EventSize(in event);
+            i32 kind = WebFrame.EventKind(in event);
+            if (size < WebFrame.EventHeaderSize() || size > written || kind < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (kind == WebFrame.EventCloseRequested()) {
+                status = 0;
+                draining = false;
+                running = false;
+            } else if (kind == WebFrame.EventLoadFailed()) {
+                status = 2;
+                draining = false;
+                running = false;
+            } else if (kind == WebFrame.EventHostError()) {
+                status = 5;
+                draining = false;
+                running = false;
+            }
+        }
+        if (!running) { continue; }
+
+        // Page -> helper. Every message is a complete JSON request queued by
+        // the UI; the helper owns validation and response correlation.
+        mut bool pumping = true;
+        while (pumping) {
+            i32 length = WebFrame.PollMessage(host, ref jsMessage, jsCapacity);
+            if (length < 0) {
+                status = 5;
+                pumping = false;
+                running = false;
+                continue;
+            }
+            if (length == 0) {
+                pumping = false;
+                continue;
+            }
+            mut i32 queued = 0;
+            unsafe { queued = nifeinstall_send(helper, in jsMessage, length); }
+            if (queued < 0) {
+                status = 5;
+                pumping = false;
+                running = false;
+            }
+        }
+        if (!running) { continue; }
+
+        mut bool forwarding = true;
+        while (forwarding) {
+            mut i32 length = 0;
+            unsafe { length = nifeinstall_poll(helper, ref helperMessage, HelperMessageCapacity()); }
+            if (length == 0) {
+                forwarding = false;
+                continue;
+            }
+            if (length < 0) {
+                status = 5;
+                forwarding = false;
+                running = false;
+                continue;
+            }
+            i32 sent = SendReply(host, in helperMessage, length, ref jsMessage);
+            if (sent < 0) {
+                status = 5;
+                forwarding = false;
+                running = false;
+            }
+        }
+    }
+    if (status == 5) { PrintHelperError(helper); }
+    unsafe { nifeinstall_destroy(helper); }
+    return status;
+}
+
+// Exit codes:
+//   0  window closed cleanly
+//   2  entry asset failed to load
+//   4  window/pack open failed (including a WebFrame ABI older than 2)
+//   5  host, bridge, or helper polling failure
+//   6  installer helper ABI mismatch or create failure
+public i32 Main() {
+    str requestedPack = Args.Get(0);
+    str packPath = Str.Length(requestedPack) == 0 ? "manager.nwap" : requestedPack;
+    str rootOverride = Args.Get(1);
+
+    mut u32 helperAbi = 0;
+    unsafe { helperAbi = nifeinstall_abi_version(); }
+    if (helperAbi != 1) {
+        Console.Error("manager: unsupported nifeinstall ABI\n");
+        return 6;
+    }
+
+    u64 host = WebFrame.Open("Nife Installation Manager", WindowWidth(), WindowHeight(), packPath);
+    if (host == 0) {
+        Console.Error("manager: failed to open the window or load the asset pack\n");
+        return 4;
+    }
+    if (WebFrame.Load(host, "index.html") != 0) {
+        WebFrame.Close(host);
+        Console.Error("manager: failed to load index.html\n");
+        return 2;
+    }
+
+    mut u64 helper = 0;
+    unsafe { helper = nifeinstall_create(rootOverride); }
+    if (helper == 0) {
+        WebFrame.Close(host);
+        Console.Error("manager: failed to create the installer helper\n");
+        PrintHelperError(0);
+        return 6;
+    }
+
+    i32 status = RunSession(host, helper);
+    WebFrame.Close(host);
+    if (status == 2) {
+        Console.Error("manager: the UI failed to load\n");
+    } else if (status == 5) {
+        Console.Error("manager: WebFrame host or installer helper failure\n");
+    }
+    return status;
+}
