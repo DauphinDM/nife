@@ -2,7 +2,7 @@ namespace Result;
 using std;
 
 // Fallible result: either success (Ok) or failure (Err).
-// Methods use match (this) until generic methods with their own type parameters land.
+// Methods use match (this).
 public enum Result<T, E> {
     Ok(T),
     Err(E),
