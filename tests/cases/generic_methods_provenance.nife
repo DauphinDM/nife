@@ -1,0 +1,202 @@
+// expect-exit: 42
+namespace GenericMethodsProvenance;
+using std;
+
+public interface Named {
+    i32 Score();
+}
+
+public struct Tricky {
+    public i32 x;
+    public i32 Score() => this.x + 1000;
+}
+impl Named for Tricky { i32 Score() => this.x + 1; }
+
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+public struct Box<T> {
+    public T V;
+}
+
+public enum Option<T> {
+    None, Some(T),
+}
+
+public enum Outer<T> {
+    Empty, Full(T),
+}
+
+public struct Host {
+    public i32 X;
+
+    public i32 OwnView<U: Named>(in U owner) {
+        in U v = owner;
+        return v.Score();
+    }
+
+    public i32 OwnRefView<U: Named>(mut U owner) {
+        ref U v = owner;
+        return v.Score();
+    }
+
+    public i32 OwnRefViewMutate<U: Named>(mut U owner) {
+        ref U v = owner;
+        v.x = v.x + 1;
+        return v.Score();
+    }
+
+    public i32 ConcreteDeclView<U: Named>(in U owner) {
+        in Tricky v = owner;
+        return v.Score();
+    }
+
+    public i32 ConcreteOwnerView(Tricky owner) {
+        in Tricky v = owner;
+        return v.Score();
+    }
+
+    public i32 ConcreteConstruct<U: Named>(U u) {
+        Tricky t = Tricky(7);
+        Option<Tricky> o = Option::<Tricky>.Some(t);
+        return match (o) {
+            Option.Some(v) => v.Score(),
+            Option.None => 0,
+        };
+    }
+
+    public i32 DirectExplicit<U: Named>(U u) => match (Option::<U>.Some(u)) {
+        Option.Some(v) => v.Score(),
+        Option.None => 0,
+    };
+
+    public i32 DirectExplicitGuard<U: Named>(U u) => match (Option::<U>.Some(u)) {
+        Option.Some(v) if v.Score() == 8 => 1,
+        Option.Some(v) => 2,
+        Option.None => 3,
+    };
+
+    public i32 DirectInferred<U: Named>(U u) => match (Option.Some(u)) {
+        Option.Some(v) => v.Score(),
+        Option.None => 0,
+    };
+
+    public i32 DirectInferredGuard<U: Named>(U u) => match (Option.Some(u)) {
+        Option.Some(v) if v.Score() == 8 => 1,
+        Option.Some(v) => 2,
+        Option.None => 3,
+    };
+
+    public i32 NestedBox<U: Named>(U u) => match (Option::<Box<U>>.Some(Box::<U>(u))) {
+        Option.Some(b) => b.V.Score(),
+        Option.None => 0,
+    };
+
+    public i32 NestedInferred<U: Named>(U u) => match (Option.Some(Box(u))) {
+        Option.Some(b) => b.V.Score(),
+        Option.None => 0,
+    };
+
+    public i32 NestedPair<U: Named>(U u) =>
+        match (Option::<Box<Pair<U, i32>>>.Some(Box::<Pair<U, i32>>(Pair::<U, i32>(u, 1)))) {
+            Option.Some(b) => b.V.First.Score(),
+            Option.None => 0,
+        };
+
+    public i32 NestedEnumsDirect<U: Named>(U u) =>
+        match (Outer::<Option<U>>.Full(Option::<U>.Some(u))) {
+            Outer.Full(inner) => match (inner) {
+                Option.Some(v) => v.Score(),
+                Option.None => 0,
+            },
+            Outer.Empty => 0,
+        };
+
+    public i32 NestedEnumsLocal<U: Named>(U u) {
+        Outer<Option<U>> outer = Outer::<Option<U>>.Full(Option::<U>.Some(u));
+        return match (outer) {
+            Outer.Full(inner) => match (inner) {
+                Option.Some(v) => v.Score(),
+                Option.None => 0,
+            },
+            Outer.Empty => 0,
+        };
+    }
+
+    public i32 DirectField<U: Named>(U u) {
+        Box<U> b = Box::<U>(u);
+        return b.V.Score();
+    }
+
+    public i32 ViewConstruct<U: Named>(in U u) {
+        in U v = u;
+        return v.Score();
+    }
+}
+
+public struct OwnerBox<T: Named> {
+    public T V;
+
+    public i32 OwnerView<U: Named>(U tag) {
+        T owner = this.V;
+        in T v = owner;
+        return v.Score() + tag.Score();
+    }
+
+    public i32 OwnerViewRef<U: Named>(U tag) {
+        mut T owner = this.V;
+        ref T v = owner;
+        v.x = v.x + 1;
+        return v.Score() + tag.Score();
+    }
+
+    public i32 OwnerConcreteView<U: Named>(U tag) {
+        T owner = this.V;
+        in Tricky v = owner;
+        return v.Score();
+    }
+
+    public i32 OwnerDirectField<U: Named>(U tag) => this.V.Score() + tag.Score();
+
+    public i32 OwnerConstruct<U: Named>(U u) =>
+        match (Option::<T>.Some(this.V)) {
+            Option.Some(v) => v.Score() + match (Option::<U>.Some(u)) {
+                Option.Some(w) => w.Score(),
+                Option.None => 0,
+            },
+            Option.None => 0,
+        };
+}
+
+public i32 Main() {
+    Tricky t = Tricky(7);
+    Host h = Host(0);
+    OwnerBox<Tricky> box = OwnerBox::<Tricky>(t);
+
+    if (h.OwnView(in t) != 8) { return 1; }
+    if (h.OwnRefView(t) != 8) { return 2; }
+    if (h.OwnRefViewMutate(t) != 9) { return 3; }
+    if (h.ConcreteDeclView(in t) != 8) { return 4; }
+    if (h.ConcreteOwnerView(t) != 1007) { return 5; }
+    if (h.ConcreteConstruct(t) != 1007) { return 6; }
+    if (h.DirectExplicit(t) != 8) { return 7; }
+    if (h.DirectExplicitGuard(t) != 1) { return 8; }
+    if (h.DirectInferred(t) != 8) { return 9; }
+    if (h.DirectInferredGuard(t) != 1) { return 10; }
+    if (h.NestedBox(t) != 8) { return 11; }
+    if (h.NestedInferred(t) != 8) { return 12; }
+    if (h.NestedPair(t) != 8) { return 13; }
+    if (h.NestedEnumsDirect(t) != 8) { return 14; }
+    if (h.NestedEnumsLocal(t) != 8) { return 15; }
+    if (h.DirectField(t) != 8) { return 16; }
+    if (h.ViewConstruct(in t) != 8) { return 17; }
+    if (box.OwnerView(t) != 16) { return 18; }
+    if (box.OwnerViewRef(t) != 17) { return 19; }
+    if (box.OwnerConcreteView(t) != 8) { return 20; }
+    if (box.OwnerConstruct(t) != 16) { return 21; }
+    if (box.OwnerDirectField(t) != 16) { return 22; }
+    if (t.Score() != 1007) { return 23; }
+    return 42;
+}
