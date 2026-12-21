@@ -198,11 +198,14 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
         helper_bytes = helper_dest.read_bytes()
         if b"WebView2Loader.dll" in helper_bytes:
             raise BuildError("nifeweb.dll unexpectedly links WebView2Loader.dll")
-        for symbol in (
+        symbols = (
             b"nifeweb_abi_version", b"nifeweb_host_create", b"nifeweb_host_load",
             b"nifeweb_host_wait", b"nifeweb_poll_event", b"nifeweb_last_error",
             b"nifeweb_metrics", b"nifeweb_host_destroy",
-        ):
+        )
+        if tree == REPO:
+            symbols += (b"nifeweb_host_poll_message", b"nifeweb_host_send_buffer")
+        for symbol in symbols:
             if symbol not in helper_bytes:
                 raise BuildError(f"nifeweb.dll is missing exported symbol {symbol.decode()}")
         extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest}

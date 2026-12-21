@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nife.WebFrame phase 1 oracles: pack tool, ABI/staging, Linux runtime, bench."""
+"""Nife.WebFrame oracles: pack tool, ABI/staging, Linux runtime bridge, bench."""
 
 from __future__ import annotations
 
@@ -35,6 +35,8 @@ EXPORTS = (
     "nifeweb_host_load",
     "nifeweb_host_wait",
     "nifeweb_poll_event",
+    "nifeweb_host_poll_message",
+    "nifeweb_host_send_buffer",
     "nifeweb_last_error",
     "nifeweb_metrics",
     "nifeweb_host_destroy",
@@ -557,6 +559,8 @@ typedef uint64_t (*create_fn)(const char *, int32_t, int32_t, const char *);
 typedef int32_t (*load_fn)(uint64_t, const char *);
 typedef int32_t (*wait_fn)(uint64_t, int32_t);
 typedef int32_t (*poll_fn)(uint64_t, void *, int32_t);
+typedef int32_t (*poll_message_fn)(uint64_t, char *, int32_t);
+typedef int32_t (*send_buffer_fn)(uint64_t, const void *, int32_t);
 typedef int32_t (*last_fn)(uint64_t, char *, int32_t);
 typedef int32_t (*metrics_fn)(uint64_t, char *, int32_t);
 typedef void (*destroy_fn)(uint64_t);
@@ -572,14 +576,19 @@ int main(void) {
     load_fn load = (load_fn)GetProcAddress(module, "nifeweb_host_load");
     wait_fn wait = (wait_fn)GetProcAddress(module, "nifeweb_host_wait");
     poll_fn poll = (poll_fn)GetProcAddress(module, "nifeweb_poll_event");
+    poll_message_fn poll_message =
+        (poll_message_fn)GetProcAddress(module, "nifeweb_host_poll_message");
+    send_buffer_fn send_buffer =
+        (send_buffer_fn)GetProcAddress(module, "nifeweb_host_send_buffer");
     last_fn last = (last_fn)GetProcAddress(module, "nifeweb_last_error");
     metrics_fn metrics = (metrics_fn)GetProcAddress(module, "nifeweb_metrics");
     destroy_fn destroy = (destroy_fn)GetProcAddress(module, "nifeweb_host_destroy");
-    if (!abi || !create || !load || !wait || !poll || !last || !metrics || !destroy) {
+    if (!abi || !create || !load || !wait || !poll || !poll_message ||
+        !send_buffer || !last || !metrics || !destroy) {
         fprintf(stderr, "missing nifeweb export\n");
         return 2;
     }
-    if (abi() != 1) return 3;
+    if (abi() != 2) return 3;
     char err[512];
     if (create("Stub", 320, 200, "missing.nwap") != 0) return 5;
     int n = last(0, err, (int32_t)sizeof err);
@@ -593,6 +602,15 @@ int main(void) {
     char buf[1024];
     if (poll(0, buf, (int32_t)sizeof buf) != -1 ||
         poll(12345, buf, (int32_t)sizeof buf) != -2) return 10;
+    if (poll_message(0, buf, (int32_t)sizeof buf) != -1 ||
+        poll_message(12345, buf, (int32_t)sizeof buf) != -2) return 22;
+    if (poll_message(12345, NULL, 64) != -1 ||
+        poll_message(12345, buf, -1) != -1) return 23;
+    if (send_buffer(0, "x", 1) != -1 ||
+        send_buffer(12345, "x", 1) != -2) return 24;
+    if (send_buffer(12345, NULL, 0) != -1 ||
+        send_buffer(12345, "x", -1) != -1 ||
+        send_buffer(12345, "x", 65537) != -1) return 25;
     if (last(12345, err, (int32_t)sizeof err) != -1) return 11;
     if (last(0, err, 0) != -5) return 12;
     if (metrics(0, buf, (int32_t)sizeof buf) != -1 ||
@@ -624,7 +642,7 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
 
     exports = elf_defined_exports(linux_helper)
     check(exports == set(EXPORTS), f"Linux helper exports mismatch: {sorted(exports)}")
-    log(f"linux-x64: 8 nifeweb exports verified via nm/readelf: {', '.join(EXPORTS)}")
+    log(f"linux-x64: 10 nifeweb exports verified via nm/readelf: {', '.join(EXPORTS)}")
 
     lib = ctypes.CDLL(str(linux_helper))
     lib.nifeweb_abi_version.restype = ctypes.c_int32
@@ -636,13 +654,17 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
     lib.nifeweb_host_wait.restype = ctypes.c_int32
     lib.nifeweb_poll_event.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
     lib.nifeweb_poll_event.restype = ctypes.c_int32
+    lib.nifeweb_host_poll_message.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+    lib.nifeweb_host_poll_message.restype = ctypes.c_int32
+    lib.nifeweb_host_send_buffer.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+    lib.nifeweb_host_send_buffer.restype = ctypes.c_int32
     lib.nifeweb_last_error.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
     lib.nifeweb_last_error.restype = ctypes.c_int32
     lib.nifeweb_metrics.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
     lib.nifeweb_metrics.restype = ctypes.c_int32
     lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
     lib.nifeweb_host_destroy.restype = None
-    check(lib.nifeweb_abi_version() == 1, "Linux helper ABI version is not 1")
+    check(lib.nifeweb_abi_version() == 2, "Linux helper ABI version is not 2")
     error_buf = ctypes.create_string_buffer(512)
     check(lib.nifeweb_host_create(b"X", 0, 100, b"none.nwap") == 0,
           "invalid width unexpectedly created a host")
@@ -659,6 +681,21 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
     check(lib.nifeweb_poll_event(0, ctypes.cast(small_buf, ctypes.c_void_p), 64) == -1,
           "poll_event(0) must return -1")
     check(lib.nifeweb_metrics(0, small_buf, 64) == -1, "metrics(0) must return -1")
+    check(lib.nifeweb_host_poll_message(0, small_buf, 64) == -1,
+          "host_poll_message(0) must return -1")
+    check(lib.nifeweb_host_poll_message(123456789, small_buf, 64) == -1,
+          "host_poll_message(invalid handle) must return -1")
+    check(lib.nifeweb_host_poll_message(0, None, 64) == -1 and
+          lib.nifeweb_host_poll_message(0, small_buf, -1) == -1,
+          "host_poll_message invalid args must return -1")
+    check(lib.nifeweb_host_send_buffer(0, small_buf, 1) == -1,
+          "host_send_buffer(0) must return -1")
+    check(lib.nifeweb_host_send_buffer(123456789, small_buf, 1) == -1,
+          "host_send_buffer(invalid handle) must return -1")
+    check(lib.nifeweb_host_send_buffer(123456789, None, 0) == -1 and
+          lib.nifeweb_host_send_buffer(123456789, small_buf, -1) == -1 and
+          lib.nifeweb_host_send_buffer(123456789, small_buf, 65537) == -1,
+          "host_send_buffer invalid args must return -1")
     lib.nifeweb_host_destroy(0)
     lib.nifeweb_host_destroy(123456789)
     log("linux-x64: ctypes ABI version/error/invalid-handle checks passed")
@@ -742,7 +779,13 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
         'namespace SharedProbe;\nusing std;\nusing WebFrame;\n'
         'public export i32 Probe() {\n'
         '    u64 host = WebFrame.Open("Shared", 320, 200, "missing.nwap");\n'
-        '    if (host != 0) { WebFrame.Close(host); }\n'
+        '    if (host != 0) {\n'
+        '        i32 capacity = WebFrame.MessageMaxSize() + 1;\n'
+        '        mut buffer message = Buffer.New(capacity);\n'
+        '        i32 size = WebFrame.PollMessage(host, ref message, capacity);\n'
+        '        if (size > 0) { WebFrame.SendBuffer(host, in message, size); }\n'
+        '        WebFrame.Close(host);\n'
+        '    }\n'
         '    return 1;\n'
         '}\n', encoding="utf-8")
     shared_dir = abi_root / "shared-out"
@@ -817,7 +860,7 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
             abi_root, timeout=60)
     proc = run_cmd([wine, "loader.exe"], windows_app_dir, env=wine_env, timeout=120)
     check(b"webframe-stub-loader: ok" in proc.stdout, "Wine stub loader did not report success")
-    log("windows-x64: Win32 loader verified all 8 exports and unsupported returns under Wine")
+    log("windows-x64: Win32 loader verified all 10 exports and unsupported returns under Wine")
 
     proc = run_cmd([wine, "app.exe", str(pack), "--test"], windows_app_dir, env=wine_env,
                    check_status=False, timeout=120)
@@ -868,7 +911,7 @@ lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
 lib.nifeweb_host_destroy.restype = None
 
 abi = lib.nifeweb_abi_version()
-if abi != 1:
+if abi != 2:
     fail(f"ABI version mismatch: {abi}")
 
 
@@ -1296,7 +1339,7 @@ class PrivateXvfb:
 def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.html",
                            expected_entries: int = 3, min_asset_requests: int = 1) -> None:
     check(info.get("ok") is True, f"runtime probe failed: {info}")
-    check(info.get("abi_version") == 1, "runtime helper ABI version mismatch")
+    check(info.get("abi_version") == 2, "runtime helper ABI version mismatch")
     check(info.get("load_finished") is True and info.get("finished_path") == expected_path,
           f"runtime probe missing LOAD_FINISHED {expected_path}: {info}")
     kinds = [event["kind"] for event in info["events"]]
@@ -1317,7 +1360,7 @@ def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.h
     }
     check(info["rejects"] == expected_rejects, f"unexpected reject results: {info['rejects']}")
     metrics = info["metrics"]
-    check(metrics.get("abi_version") == 1, "helper metrics ABI version mismatch")
+    check(metrics.get("abi_version") == 2, "helper metrics ABI version mismatch")
     check(metrics.get("pack_entries") == expected_entries and
           metrics.get("pack_bytes") == pack.stat().st_size,
           f"helper metrics pack counts mismatch: {metrics}")
@@ -1472,6 +1515,330 @@ def write_security_fixture(project: Path, remote_page: str, remote_script: str) 
             encoding="utf-8")
 
 
+BRIDGE_PROBE_SOURCE = r"""import ctypes
+import json
+import struct
+import sys
+import time
+
+helper_path, pack_path = sys.argv[1], sys.argv[2]
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+try:
+    lib = ctypes.CDLL(helper_path)
+except OSError as exc:
+    fail(f"cannot load helper: {exc}")
+
+lib.nifeweb_abi_version.restype = ctypes.c_int32
+lib.nifeweb_host_create.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p]
+lib.nifeweb_host_create.restype = ctypes.c_uint64
+lib.nifeweb_host_load.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+lib.nifeweb_host_load.restype = ctypes.c_int32
+lib.nifeweb_host_wait.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+lib.nifeweb_host_wait.restype = ctypes.c_int32
+lib.nifeweb_poll_event.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+lib.nifeweb_poll_event.restype = ctypes.c_int32
+lib.nifeweb_host_poll_message.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+lib.nifeweb_host_poll_message.restype = ctypes.c_int32
+lib.nifeweb_host_send_buffer.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+lib.nifeweb_host_send_buffer.restype = ctypes.c_int32
+lib.nifeweb_last_error.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+lib.nifeweb_last_error.restype = ctypes.c_int32
+lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
+lib.nifeweb_host_destroy.restype = None
+
+if lib.nifeweb_abi_version() != 2:
+    fail("ABI version mismatch")
+
+
+def last_error(handle):
+    buf = ctypes.create_string_buffer(1024)
+    length = lib.nifeweb_last_error(handle, buf, 1024)
+    if length < 0:
+        return f"<error {length}>"
+    return buf.value.decode("utf-8", errors="replace")
+
+
+def send_bytes(handle, data, length=None):
+    if length is None:
+        length = len(data) if data is not None else 0
+    if data is None:
+        return int(lib.nifeweb_host_send_buffer(handle, None, length))
+    holder = ctypes.create_string_buffer(data)
+    return int(lib.nifeweb_host_send_buffer(
+        handle, ctypes.cast(holder, ctypes.c_void_p), length))
+
+
+def poll_event(handle):
+    buf = ctypes.create_string_buffer(1024)
+    written = lib.nifeweb_poll_event(handle, ctypes.cast(buf, ctypes.c_void_p), 1024)
+    if written <= 0:
+        return int(written), None
+    raw = buf.raw[:written]
+    total, kind, flags, request_id = struct.unpack_from("<IHHQ", raw, 0)
+    if total != written or flags != 0:
+        fail(f"malformed event frame total={total} written={written} flags={flags}")
+    return int(written), {
+        "kind": int(kind),
+        "total": int(total),
+        "flags": int(flags),
+        "request_id": int(request_id),
+        "payload": raw[16:total].decode("utf-8", errors="replace"),
+    }
+
+
+host = lib.nifeweb_host_create(b"WebFrame Bridge Probe", 480, 320, pack_path.encode())
+if host == 0:
+    fail("host_create failed: " + last_error(0))
+
+checks = []
+
+# Bridge send before any page load must fail cleanly; poll has no message.
+early = send_bytes(host, b"early")
+if early >= 0:
+    fail(f"send before load returned {early}")
+checks.append("send-before-load")
+big_buf = ctypes.create_string_buffer(65537)
+if lib.nifeweb_host_poll_message(host, ctypes.cast(big_buf, ctypes.c_void_p), 65537) != 0:
+    fail("poll_message before load did not return 0")
+if lib.nifeweb_host_poll_message(host, None, 64) != -1:
+    fail("poll_message(null out) must return -1")
+if lib.nifeweb_host_poll_message(host, ctypes.cast(big_buf, ctypes.c_void_p), -1) != -1:
+    fail("poll_message(negative capacity) must return -1")
+if lib.nifeweb_host_poll_message(0, ctypes.cast(big_buf, ctypes.c_void_p), 64) != -1:
+    fail("poll_message(0) must return -1")
+for label, result, expected in (
+    ("null-data", send_bytes(host, None, 1), -1),
+    ("negative-length", send_bytes(host, b"x", -1), -1),
+    ("too-long", send_bytes(host, b"x" * 65537), -1),
+    ("invalid-utf8", send_bytes(host, b"\xff", 1), -1),
+    ("embedded-nul", send_bytes(host, b"a\x00b", 3), -1),
+    ("invalid-host", int(lib.nifeweb_host_send_buffer(0, ctypes.cast(big_buf, ctypes.c_void_p), 1)), -1),
+):
+    if result != expected:
+        fail(f"send_buffer {label} returned {result}, expected {expected}")
+checks.append("invalid-args")
+
+if lib.nifeweb_host_load(host, b"index.html") != 0:
+    fail("initial host_load failed: " + last_error(host))
+during = send_bytes(host, b"during-load")
+if during >= 0:
+    fail(f"send during load returned {during}")
+checks.append("send-during-load")
+
+events = []
+messages = []
+
+
+def pump():
+    while True:
+        written, event = poll_event(host)
+        if written == 0:
+            break
+        if written < 0:
+            fail(f"poll_event failed: {written}")
+        events.append(event)
+    while True:
+        written = lib.nifeweb_host_poll_message(
+            host, ctypes.cast(big_buf, ctypes.c_void_p), 65537)
+        if written == 0:
+            break
+        if written < 0:
+            fail(f"poll_message failed: {written}")
+        messages.append(big_buf.raw[:written].decode("utf-8"))
+        if big_buf.raw[written] != 0:
+            fail("poll_message missing NUL terminator")
+
+
+def wait_for(predicate, timeout, label):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        waited = lib.nifeweb_host_wait(host, 100)
+        if waited < 0:
+            fail(f"host_wait failed while waiting for {label}: {waited}")
+        if waited == 0:
+            continue
+        pump()
+    if not predicate():
+        fail(f"timeout waiting for {label}: messages={messages[-4:]!r} events={events[-4:]!r}")
+
+
+wait_for(lambda: any(e["kind"] == 2 and e["payload"] == "index.html" for e in events),
+         15, "LOAD_FINISHED")
+wait_for(lambda: "hello from page" in messages, 10, "page hello")
+checks.append("js-to-host")
+
+
+def send_and_expect(data, expected):
+    messages.clear()
+    result = send_bytes(host, data)
+    if result != 0:
+        fail(f"send_buffer returned {result}: {last_error(host)}")
+    wait_for(lambda: len(messages) >= 1, 10, "host-to-js ack")
+    if messages != [expected]:
+        fail(f"unexpected ack: {messages!r} expected {[expected]!r}")
+
+
+payload_text = 'pong ✓ "quoted" \\line\nnext\ttab\u2028\u2029'
+send_and_expect(payload_text.encode("utf-8"),
+                "ack:reply:" + payload_text + "|status:handled")
+checks.append("escaped-utf8-roundtrip")
+
+# Tiny poll buffer returns -5 and leaves the message queued for a retry.
+messages.clear()
+if send_bytes(host, b"small-buffer-check") != 0:
+    fail("send small-buffer-check failed")
+tiny = ctypes.create_string_buffer(8)
+expected_small = b"ack:reply:small-buffer-check|status:handled"
+got_too_small = False
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    waited = lib.nifeweb_host_wait(host, 100)
+    if waited < 0:
+        fail(f"host_wait failed: {waited}")
+    if waited == 0:
+        continue
+    result = lib.nifeweb_host_poll_message(host, ctypes.cast(tiny, ctypes.c_void_p), 4)
+    if result == 0:
+        continue
+    if result != -5:
+        fail(f"poll_message with tiny buffer returned {result}, expected -5")
+    if tiny.raw[0] != 0:
+        fail("poll_message too-small did not NUL-terminate buffer")
+    got_too_small = True
+    break
+if not got_too_small:
+    fail("never observed -5 for too-small poll_message")
+retry = ctypes.create_string_buffer(65537)
+written = lib.nifeweb_host_poll_message(host, ctypes.cast(retry, ctypes.c_void_p), 65537)
+if written != len(expected_small) or retry.raw[:written] != expected_small:
+    fail(f"queued message lost after -5: written={written} bytes={retry.raw[:max(written, 0)]!r}")
+if lib.nifeweb_host_poll_message(host, ctypes.cast(retry, ctypes.c_void_p), 65537) != 0:
+    fail("message remained queued after successful poll")
+checks.append("poll-too-small-keeps-queued")
+
+send_and_expect(b"", "ack:reply:|status:handled")
+checks.append("empty-host-message")
+
+send_and_expect(b"z" * 65536, "big-len:65536|same:true")
+checks.append("max-host-message")
+
+messages.clear()
+if send_bytes(host, b"__cap__") != 0:
+    fail("send __cap__ failed")
+wait_for(lambda: "cap-sentinel" in messages, 20, "JS cap sentinel")
+expected_cap = ["x" * 65536, "cap-sentinel"]
+if messages != expected_cap:
+    fail(f"unexpected JS message cap behavior: lengths={[len(m) for m in messages]!r}")
+checks.append("js-message-cap")
+
+messages.clear()
+accepted = 0
+for _ in range(33):
+    result = send_bytes(host, b"z" * 65536)
+    if result == -6 and "send queue full" in last_error(host):
+        break
+    if result != 0:
+        fail(f"unexpected burst send result: {result}")
+    accepted += 1
+if not 0 < accepted <= 32:
+    fail(f"unbounded or stalled send queue: {accepted}")
+wait_for(lambda: len(messages) == accepted, 15, "burst acknowledgments")
+send_and_expect(b"resumed", "ack:reply:resumed|status:handled")
+checks.append("bounded-host-queue")
+
+# Reload re-injects the bridge script and keeps the native handler working.
+events.clear()
+messages.clear()
+if lib.nifeweb_host_load(host, b"index.html") != 0:
+    fail("reload host_load failed: " + last_error(host))
+wait_for(lambda: any(e["kind"] == 2 and e["payload"] == "index.html" for e in events),
+         15, "reload LOAD_FINISHED")
+wait_for(lambda: "hello from page" in messages, 10, "reload hello")
+send_and_expect(b"after-reload", "ack:reply:after-reload|status:handled")
+checks.append("reload")
+
+# Close lifecycle: GTK window close queues CLOSE_REQUESTED and wakes waits.
+class GList(ctypes.Structure):
+    pass
+
+GList._fields_ = [
+    ("data", ctypes.c_void_p),
+    ("next", ctypes.POINTER(GList)),
+    ("prev", ctypes.POINTER(GList)),
+]
+
+gtk = ctypes.CDLL("libgtk-3.so.0")
+gtk.gtk_window_list_toplevels.restype = ctypes.POINTER(GList)
+gtk.gtk_window_get_title.argtypes = [ctypes.c_void_p]
+gtk.gtk_window_get_title.restype = ctypes.c_char_p
+gtk.gtk_window_close.argtypes = [ctypes.c_void_p]
+gtk.gtk_window_close.restype = None
+
+window = None
+node = gtk.gtk_window_list_toplevels()
+while node:
+    candidate = node.contents.data
+    if gtk.gtk_window_get_title(candidate) == b"WebFrame Bridge Probe":
+        window = candidate
+        break
+    node = node.contents.next
+if not window:
+    fail("could not find bridge probe GtkWindow")
+
+events.clear()
+started = time.monotonic()
+gtk.gtk_window_close(window)
+waited = lib.nifeweb_host_wait(host, 3000)
+elapsed = time.monotonic() - started
+if waited != 1:
+    fail(f"host_wait after close returned {waited}")
+if elapsed > 2.0:
+    fail(f"host_wait after close blocked too long: {elapsed}")
+found_close = False
+deadline = time.monotonic() + 3.0
+while time.monotonic() < deadline and not found_close:
+    written, event = poll_event(host)
+    if written > 0:
+        events.append(event)
+        if event["kind"] == 4:
+            found_close = True
+        continue
+    if written < 0:
+        fail(f"poll_event failed after close: {written}")
+    again = lib.nifeweb_host_wait(host, 100)
+    if again < 0:
+        fail(f"host_wait failed after close: {again}")
+if not found_close:
+    fail(f"CLOSE_REQUESTED event missing: {events!r}")
+if send_bytes(host, b"after-close") >= 0:
+    fail("send after close unexpectedly succeeded")
+checks.append("close-lifecycle")
+
+# Destroy lifecycle: handle invalidated, repeated destroy ignored.
+lib.nifeweb_host_destroy(host)
+if lib.nifeweb_host_poll_message(host, ctypes.cast(big_buf, ctypes.c_void_p), 65537) != -1:
+    fail("poll_message after destroy must return -1")
+if send_bytes(host, b"after-destroy") != -1:
+    fail("send_buffer after destroy must return -1")
+if lib.nifeweb_host_wait(host, 0) != -1:
+    fail("host_wait after destroy must return -1")
+lib.nifeweb_host_destroy(host)
+if lib.nifeweb_host_wait(host, 0) != -1:
+    fail("host_wait after double destroy must return -1")
+checks.append("destroy-lifecycle")
+
+print("WEBFRAME_BRIDGE_PROBE_JSON:" + json.dumps({"ok": True, "checks": checks}, sort_keys=True))
+"""
+
+
 def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path) -> None:
     log("== webframe Linux runtime smoke ==")
     helper, xvfb, xauth = runtime_prerequisites(build_dir)
@@ -1598,6 +1965,77 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
             "loopback hits=0; local control ok.html loaded)"
         )
 
+        # ABI v2 bridge: JS -> host messages, host -> JS send, bounded caps,
+        # poll-too-small requeue, reload, close lifecycle, destroy.
+        bridge_root = runtime_root / "bridge-probe"
+        bridge_root.mkdir()
+        run_cmd([pack_tool, "create", "bridge-demo", "--name", "Bridge Probe"],
+                bridge_root, timeout=30)
+        bridge_project = bridge_root / "bridge-demo"
+        (bridge_project / "web" / "index.html").write_text(
+            '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            '<title>Bridge Probe</title></head><body>'
+            '<div id="status">booting</div><div id="reply">none</div>'
+            '<script src="app.js"></script></body></html>\n',
+            encoding="utf-8")
+        (bridge_project / "web" / "app.js").write_text(
+            '"use strict";\n'
+            '(function () {\n'
+            '  var status = document.getElementById("status");\n'
+            '  var reply = document.getElementById("reply");\n'
+            '  if (!window.nife || typeof window.nife.send !== "function" ||\n'
+            '      typeof window.__nifeReceive !== "function") {\n'
+            '    status.textContent = "bridge-missing";\n'
+            '    return;\n'
+            '  }\n'
+            '  window.nife.onmessage = function (message) {\n'
+            '    if (message === "__cap__") {\n'
+            '      window.nife.send("x".repeat(65536));\n'
+            '      window.nife.send("y".repeat(65537));\n'
+            '      window.nife.send("✓".repeat(30000));\n'
+            '      window.nife.send("a\\0b");\n'
+            '      window.nife.send("");\n'
+            '      window.nife.send("cap-sentinel");\n'
+            '      return;\n'
+            '    }\n'
+            '    if (typeof message === "string" && message.length === 65536) {\n'
+            '      status.textContent = "handled";\n'
+            '      reply.textContent = "big";\n'
+            '      window.nife.send("big-len:" + message.length + "|same:" + '
+            '(message === "z".repeat(65536)));\n'
+            '      return;\n'
+            '    }\n'
+            '    reply.textContent = "reply:" + message;\n'
+            '    status.textContent = "handled";\n'
+            '    window.nife.send("ack:" + reply.textContent + "|status:" + '
+            'status.textContent);\n'
+            '  };\n'
+            '  status.textContent = "ready";\n'
+            '  window.nife.send("hello from page");\n'
+            '})();\n',
+            encoding="utf-8")
+        bridge_pack = bridge_root / "bridge.nwap"
+        run_cmd([pack_tool, "pack", "bridge-demo", "-o", str(bridge_pack)],
+                bridge_root, timeout=30)
+        bridge_script = runtime_root / "bridge_probe.py"
+        bridge_script.write_text(BRIDGE_PROBE_SOURCE, encoding="utf-8")
+        proc = run_cmd([sys.executable, str(bridge_script), str(helper),
+                        str(bridge_pack)], app_dir, env=env, timeout=120)
+        bridge_info = None
+        for line in proc.stdout.decode(errors="replace").splitlines():
+            if line.startswith("WEBFRAME_BRIDGE_PROBE_JSON:"):
+                bridge_info = json.loads(line[len("WEBFRAME_BRIDGE_PROBE_JSON:"):])
+        check(bridge_info is not None and bridge_info.get("ok") is True,
+              f"bridge probe produced no success JSON: {proc.stdout!r} {proc.stderr!r}")
+        check(bridge_info.get("checks") == [
+            "send-before-load", "invalid-args", "send-during-load",
+            "js-to-host", "escaped-utf8-roundtrip", "poll-too-small-keeps-queued",
+            "empty-host-message", "max-host-message", "js-message-cap",
+            "bounded-host-queue", "reload", "close-lifecycle", "destroy-lifecycle",
+        ], f"unexpected bridge probe checks: {bridge_info}")
+        log("linux-x64: ABI v2 bridge probe passed "
+            f"({len(bridge_info['checks'])} checks: {', '.join(bridge_info['checks'])})")
+
 
 def tool_version(args) -> str:
     try:
@@ -1715,7 +2153,7 @@ def bench_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path
     result["status"]["windows_stub"] = (
         "present" if windows_helper.is_file() else "unverified"
     )
-    result["status"]["windows_runtime"] = "not implemented (phase 1 unsupported stub; no WebView2)"
+    result["status"]["windows_runtime"] = "not implemented (unsupported stub; no WebView2)"
     return result
 
 
@@ -1760,6 +2198,8 @@ def main() -> int:
                         help="run deterministic pack+ABI checks when --mode is omitted")
     parser.add_argument("--require-windows", action="store_true",
                         help="fail instead of skipping Windows checks when prerequisites are missing")
+    parser.add_argument("--no-wine", action="store_true",
+                        help="skip Wine runtime checks even when installed")
     parser.add_argument("--require-runtime", action="store_true",
                         help="fail instead of exiting 77 when runtime prerequisites are missing")
     parser.add_argument("--bench", action="store_true",
@@ -1772,7 +2212,7 @@ def main() -> int:
     build_dir = (args.build_dir or nifec.parent).resolve()
     pack_tool = find_pack_tool(args, build_dir)
     modes = parse_modes(parser, args)
-    wine = shutil.which("wine")
+    wine = None if args.no_wine else shutil.which("wine")
     bench_result = None
     with tempfile.TemporaryDirectory(prefix="nife-webframe-") as directory:
         work = Path(directory).resolve()

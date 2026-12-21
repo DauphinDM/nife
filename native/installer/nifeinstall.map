@@ -1,0 +1,6 @@
+{
+  global:
+    nifeinstall_*;
+  local:
+    *;
+};
