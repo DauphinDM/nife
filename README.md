@@ -2,257 +2,56 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/nife-lockup-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/nife-lockup-light.png">
-    <img src="assets/nife-lockup-light.png" alt="nife, an x86-64 systems language" width="100%">
+    <img src="assets/nife-lockup-light.png" alt="Nife" width="420">
   </picture>
 </p>
 
-# Nife
+<p align="center">A systems programming language and native x86-64 compiler for Linux ELF64 and Windows PE32+.</p>
 
-Nife is a small systems programming language and compiler. `nifec` compiles `.nife` source into x86-64 Linux ELF64 or Windows PE32+ executables, or C-ABI shared libraries with `--shared`, without LLVM, an external linker, or a separate runtime for standalone programs.
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#language">Language</a> · <a href="#libraries">Libraries</a> · <a href="#examples">Examples</a> · <a href="#performance">Performance</a> · <a href="#documentation">Docs</a> · <a href="https://github.com/DauphinDM/nife/releases/tag/v0.8.1">Release v0.8.1</a></p>
 
-This checkout builds **0.8.1** for local development. It includes 44 [Nife libraries](lib/README.md) for tasks ranging from parsing JSON and encoding bytes to generating audio and rendering 3D scenes. The compiler is C++20; the libraries and gameplay plugin are written in Nife.
+| <a href="examples/README.md#landscape"><img src="assets/screenshots/landscape.png" width="190" alt="Software rasterizer"></a> | <a href="examples/README.md#preview"><img src="assets/screenshots/orbit.png" width="190" alt="SDL2 window"></a> | <a href="examples/README.md#crystal"><img src="assets/screenshots/prism.png" width="190" alt="OpenGL"></a> | <a href="examples/README.md#vulkan"><img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan 1.0"></a> |
+|:---:|:---:|:---:|:---:|
+| Software rasterizer | SDL2 window | OpenGL | Vulkan 1.0 |
 
-## Examples
+<p align="center">Click any image for build and run notes.</p>
 
-| Landscape | Preview | Crystal | Vulkan |
-| :---: | :---: | :---: | :---: |
-| [<img src="assets/screenshots/landscape.png" width="190" alt="Procedural landscape rendered by Nife">](examples/README.md#landscape) | [<img src="assets/screenshots/orbit.png" width="190" alt="Orbit demo in an SDL2 window">](examples/README.md#preview) | [<img src="assets/screenshots/prism.png" width="190" alt="Prism OpenGL crystal demo">](examples/README.md#crystal) | [<img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan crystal scene with orbiting shards">](examples/README.md#vulkan) |
-| Software rasterizer | SDL2 window | OpenGL | Vulkan |
+`nifec` compiles `.nife` source to Linux ELF64 and Windows PE32+ executables or C-ABI shared libraries. Version **0.8.1** includes its `.nife` libraries, examples, and a C# engine plugin host. The C++20 compiler lowers the typed AST directly to x86-64 without LLVM, an external linker, or a bundled runtime; Linux programs without native imports are static, syscall-only ELF64 binaries, while native imports link to system glibc and named libraries.
 
-The [ten examples](examples/README.md) include `codec` for Base64, hex and CRC-32, `stats` for integer summaries, `terrain` for procedural maps, and `tone` for WAV synthesis.
+## Install
 
-## Engine plugin
+Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/releases/tag/v0.8.1). Full installs include all `.nife` libraries. Windows binaries are not code-signed.
 
-[`engine/`](engine/README.md) contains a small Unity-style C# host that loads Nife gameplay code as a native plugin. `nifec --shared` emits `libgameplay.so` or `gameplay.dll` with exported C-ABI functions; the .NET 10 host loads that library at runtime, calls the gameplay functions every frame, and renders 12 animated crystal, cube, and octahedron entities with SDL2 + OpenGL. The same DLL can be dropped into Unity as a native plugin and called with P/Invoke.
+| Platform | Downloads |
+|---|---|
+| Linux x64 | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1-linux-x64.tar.gz), [AppImage](https://github.com/DauphinDM/nife/releases/download/v0.8.1/Nife-0.8.1-x86_64.AppImage), [`.deb`](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife_0.8.1-1_amd64.deb), [`.rpm`](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1-1.x86_64.rpm), [Arch package](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1-1-x86_64.pkg.tar.zst) |
+| Windows x64 | [ZIP](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1-windows-x64.zip), [installer](https://github.com/DauphinDM/nife/releases/download/v0.8.1/NifeInstaller.exe) |
+| Source | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.8.1/nife-0.8.1.tar.gz) |
 
-```sh
-cmake --build build --target engine_plugin
-cmake --build build --target engine_host   # when dotnet is found at configure time
-./build/engine/host/NifeEngine --plugin ./build/engine/linux-x64/libgameplay.so --test
-```
+Signed APT, DNF, and pacman repositories: [nife-packages](https://dauphindm.github.io/nife-packages/) (public key `nife-packages.asc`, fingerprint `6956B753A5C1751DA32C42AB6CB270459AF64E01`).
 
-The headless check prints `NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames`. See [`engine/README.md`](engine/README.md) for controls, the plugin ABI, exit codes, and the Unity `DllImport` wrapper.
-
-## Nife.WebFrame (phase 1)
-
-[`lib/WebFrame.nife`](lib/README.md#webframe) is the OS-WebView desktop app library. On Linux the native helper `share/nife/native/linux-x64/libnifeweb.so` embeds system WebKitGTK 4.1 on GTK 3; on Windows phase 1 ships `share/nife/native/windows-x64/nifeweb.dll`, an identical-symbol unsupported stub (no WebView2 SDK or runtime yet). `nifeweb-pack` creates a starter project, packs deterministic read-only `.nwap` asset files, and inspects them. No Chromium, Node, npm, bundler, localhost server, or WebView2 runtime is bundled.
-
-`nifec` stages the helper beside generated executables and emits `DT_RUNPATH=$ORIGIN` on dynamic Linux executables; Windows uses the loader's executable-directory search for `nifeweb.dll`. The helper serves only validated pack entries over `nife://app/` with a fixed CSP/navigation policy and a minimal MIME allowlist, and never serves the manifest. `WebFrame` exposes lifecycle, load, event polling, error text, metrics, and fixed event-frame decoding; typed JS↔Nife command IPC is phase 2.
-
-The real Linux helper requires `pkg-config` with the `webkit2gtk-4.1` and `gtk+-3.0` development packages (Debian/Ubuntu `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`; runtime `libwebkit2gtk-4.1-0`, `libgtk-3-0` or distro equivalents). Without them CMake builds the unsupported stub unless `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON` is passed; Linux release packaging sets it and fails instead of shipping a stub. Installed toolchains place `nifeweb-pack` under `bin/` and the active helper under `share/nife/native/<target>/` in the `compiler` component.
+Homebrew, Scoop, and Nix:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-./build/nifeweb-pack create demo --name Demo
-./build/nifeweb-pack pack demo -o demo.nwap
-./build/nifec --target linux-x64 -o demo-app demo/app.nife
-./demo-app demo.nwap --test   # 0 after LOAD_FINISHED; needs a display
-python3 tests/webframe.py --nifec build/nifec --nifeweb-pack build/nifeweb-pack --build-dir build --bench
+brew tap DauphinDM/nife && brew trust --formula dauphindm/nife/nife && brew install nife
+scoop bucket add nife https://github.com/DauphinDM/scoop-nife && scoop install nife
+nix build github:DauphinDM/nife#nife
 ```
 
-[`examples/webframe/tauri-vanilla`](examples/webframe/tauri-vanilla/README.md) is the Tauri vanilla template ported to WebFrame phase 1 with local JavaScript only (the greet button is computed in the page; there is no JS↔Nife IPC yet). `tests/webframe.py --bench` runs the real helper under an isolated private Xvfb display; missing Xvfb/xauth, WebKitGTK runtime, or a real helper reports skip `77`/unverified instead of a pass. On Windows, Wine loads the stub, calls all eight exports, and confirms unsupported results; native Windows WebView2 execution is not implemented or claimed. Recorded baseline: [`plans/webframe-baseline.json`](plans/webframe-baseline.json) and [`plans/webframe.md`](plans/webframe.md).
-
-## Build
-
-Requirements are CMake 3.20+ and a C++20 compiler. SDL2, OpenGL, and Vulkan are only needed at runtime for the graphical examples; building the compiler and examples doesn't require their headers or libraries. Building the engine host also needs the .NET 10 SDK. Building the real Linux WebFrame helper needs `pkg-config` plus WebKitGTK 4.1 and GTK 3 development packages (`libwebkit2gtk-4.1-dev` and `libgtk-3-dev` on Debian/Ubuntu); without them CMake builds an unsupported stub unless `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON` is set.
+Build with CMake 3.20+ and a C++20 compiler. SDL2, OpenGL, and Vulkan are runtime requirements for graphical examples; the engine host needs the .NET 10 SDK.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 cmake --build build --target examples
-```
-
-The compiler is created at `build/nifec`. The examples are built for both targets under `build/examples/linux-x64/` and `build/examples/windows-x64/`. For a multi-config generator, add `--config Release` to the build commands.
-
-To install the compiler and the Nife libraries:
-
-```sh
 cmake --install build --prefix /usr/local
 ```
 
-This installs `nifec` under `bin/`, copies the `.nife` libraries, examples, shaders, and engine sources under `share/nife/`, and installs the README files under `share/doc/nife/`.
+Install selected parts with CMake `--component` flags or Windows installer `--list` and `--install`. Reusing a version or root replaces the selection and removes omitted components.
 
-## Performance
+## Quick start
 
-Generated machine code uses compact x86-64 encodings (iterative rel32-to-rel8 branch relaxation with dead jump removal), immediate ALU operations, direct leaf and pure operand handling, fused boolean and ternary branches, bounded inlining of small pure single-return user functions, function-wide register placement for up to five hot value-only loop locals (RBX/R12–R15), inline buffer access uses indexed SIB loads/stores (dropping the address add), compile-time elimination of redundant bounds checks for constant-length buffers, repeated same-index accesses in straight-line code, canonical loop-induction guards and buffer-length-relative loop bounds (proofs revalidated after index evaluation), constant folding of `Str.Length`/`Str.ByteAt` for immutable string-literal locals, negative integer/float literal folding, multiply-by-constant strength reduction to xor/neg/shift, exact power-of-two float division lowering to reciprocal multiplication, hardware `F64.Sqrt` (`sqrtsd`) and `F64.Abs` bit clear with inlined float bit builtins and pure ternary `Math.Sqrt` wrapper inlining, one shared cold bounds-failure stub per function and length operations, exact integer and string-length constant propagation, assignment bound reseeding and `Buffer.New(variable)` length aliases with mutation/call invalidation, direct register updates and pure temporary ordering with buffer-write spill avoidance, `test` bitmask comparisons with safe implied `&&` conjuncts, fused division/modulo evaluation with a quotient cache, register placement for pure call arguments, power-of-two and magic-number 32- and 64-bit constant division/modulo, SSE2 16-byte page-safe string length/equality/case-fold scans and first-byte search scanning, SSE2 16-byte `Str.ToBuffer` copies, allocation-free decimal integer parsing, two-digit reciprocal decimal formatting with a direct stdout write helper, and single-write numeric/bool `Console.WriteLine`. A free-list allocator reuses dropped small buffers and retains two medium and two large allocations up to 2.5 MiB, zero-filling every byte exposed by `Buffer.New` reuse; an unsafe-gated `Buffer.NewUninitialized` skips zeroing for internal callers that overwrite every byte before returning, and shared libraries protect cache state with a spinlock. Libraries avoid repeated string rescans, scan `Path` components/extensions with one length read and bounded reverse SSE2 scans instead of buffer copies, specialize `Endian` 16/32/64-bit reads and writes with inlined bounds checks, 32-bit buffer loads/stores, and hardware `bswap` (`U32.Bswap`/`U64.Bswap`), validate JSON literals/numbers/UTF-8 in one pass with word-wise literal checks, native SSE2 `Buffer.JsonStringEnd` for string values/keys with exact escape/UTF-8 validation, SWAR digit-run skipping in number scans, single-pass key validation/matching, and inline scalar member values, inline scalar fast paths inside containers, compact delimiter lookahead with native bounded SSE2 whitespace scan fallback, use page-safe SSE2 16-byte `Str.StartsWith`/`EndsWith` compares, zero-copy `Str.Find` and `Buffer.Find` paths in `Text` (search uses SSE2 first-byte scans), expose buffer-only `Glob.MatchesBytes`, scan CSV field counts and extract fields with native bounded pair-skipping quote/unquote scanners (single word load per short-field pair) and progressive capacity-checked destination writes, scan INI lines with SWAR newline/CR skipping and inline section/key trimming, search strings without length rescans, compare buffers and copy or move ranges with 4x16-byte SSE2 blocks, 8-byte words, and byte tails (reused by `Text.Replace`/`Trim`, `Ini.GetBytes`, and `Wav` payloads while `Text.Replace` scans with zero-copy `Buffer.Find`), and fold/compare strings case-insensitively with SSE2 without copies, add validated/buffer-key JSON lookup entry points, compare 4-byte plain-ASCII JSON keys by word, inline URL hex nibble encode/decode arithmetic, encode large Hex 4 input bytes to 8 characters with a nibble map and two 32-bit stores, encode small Base64 with inline ASCII arithmetic and large payloads with a native bounded stack-map encoder, validate Base64/Hex prefixes with shared bounded SSE2 range-mask scans, decode small Base64 with inline arithmetic and large paths with native bounded stack-map decoders for Base64 and Hex, format decimal integers with power-of-ten digit-count branches and two digits per quotient, size `VarInt` encodings with a 1–10-byte threshold tree, inline pixel bounds checks, axis-aligned line paths, incremental quotient/remainder diagonal line strokes, and 4-pixel unrolled span writes in `Graphics`, scan ASCII UTF-8 runs with a bounded SSE2 helper, compute Adler-32 with a native SSE2 prefix/column accumulator, trim whitespace with bounded native SSE2 forward/backward scans, build eight 256-entry reflected CRC-32 tables for buffers of at least 1024 bytes and consume eight bytes per lookup round, with byte-table/bitwise fallbacks for shorter inputs, inline lattice mixing and floor/smooth step in `Noise.Value2D`, blend `Color` channels without helper calls, write canvas/image pixels with overlapping 32-bit PPM loops, 4-pixel packed PPM encode/decode, row-copy `Image.Crop` via SSE2 `Buffer.Copy`, two-pair `Image.FlipHorizontal` swaps, an exact integer-scale byte-stride path in `Image.Resize`, and copy `Graphics.SaveBmp` canvases with `Buffer.Copy`, use insertion sort for small `Sort` counts and three-pass 11-bit LSD radix sort for large counts with a heapsort fallback near the maximum count, compute Statistics MinMax and Mean with native SSE2 signed-lane MinMax/select and exact i64 lane-sum helpers, and ordered compensated Variance natively with scalar SSE2, replace modulo with wrap arithmetic in `IntMap` probing and `Queue` head/tail updates, inline malformed-header checks in collection `Put`/`Get`/`Remove`/`Enqueue`/`Peek`/`Dequeue`/`Push`/`Pop`/`Add`/`RemoveAt` paths, read heap children once in `Heap.Pop`, and shift `IntList.RemoveAt` tails with SSE2 `Buffer.Move`, sign-extend packed i16 audio samples with arithmetic shifts, scale under 100% with i32 multiply/divide and two samples per 32-bit read/write, mix saturating packed words, and generate packed `Audio.Square` output with a half-period phase compare, and advance image resampling with exact quotient/remainder steps instead of repeated subtraction.
-
-Pass 71 adds canonical pure i32 `while` loop SSE2 vectorization (8 lanes in 2 XMM registers with horizontal reduction, guarded strict/`<=` bounds, signed shifts, power-of-two signed div/mod and fused `(i/C)+(i%C)`, constant multiply shift/add decomposition, conditional mask updates with implied-conjunct handling and exact i32 wrapping) plus byte-buffer `paddb` fill and `psadbw`/`paddq` sum vectorization with runtime guards and scalar tails that preserve failure order and status `101`. Paired against the M2a baseline (11 runs, warmup 2): `loop` 10.267 -> 3.441 ms (-66.5%), `cond` 10.388 -> 2.526 ms (-75.7%), `divpow` 15.977 -> 5.326 ms (-66.7%), and `buffer` 6.453 -> 1.425 ms (-77.9%), all targets met; full 55-fixture suite runtime 438.006 -> 399.451 ms (-8.8%) with all outputs and artifact hashes matching.
-
-Pass 72 also lowers 64-bit magic division with unsigned-multiply sign-mask correction and unsigned power-of-two factoring, treats read-only builtins as non-mutating for index spill avoidance, and emits pure right-hand expressions into scratch temporaries: `magicdiv64` drops 16.614 -> 8.253 ms (-50.3%), `i64fmt` -25.2%, full-suite runtime sum -3.4%, and binaries shrink by ~1.5 KB with all outputs matched.
-
-A repeatable stdlib-only benchmark suite lives in [`tests/bench.py`](tests/bench.py), with deterministic programs in [`tests/bench/`](tests/bench):
-
-```sh
-python3 tests/bench.py --nifec build/nifec --runs 5 --warmup 1 --json build/bench/results.json
-```
-
-Head-to-head Nife vs `rustc -O` measurements (compile time, runtime, binary size, artifact parity) use [`tests/rust_parity.py`](tests/rust_parity.py) and 15 Rust equivalents in `tests/bench/rust/`:
-
-```sh
-python3 tests/rust_parity.py --nifec build/nifec --runs 11 --warmup 2
-```
-
-Pass 72 places eligible direct non-loop parameters and locals used at least twice in otherwise unused callee-saved registers (RBX, R12–R15) after loop allocation, with direct argument-register-to-register parameter setup and register-to-register LEA immediates, and trims `Sort` radix histogram/scatter temporaries. The sort fixture drops 9.438 -> 7.904 ms (-16.3%, 15-run paired), binaries shrink by 840 B across the suite, and there are no regressions over 5%.
-
-Pass 73 reserves spare XMM registers for loop-invariant vector constants, precomputes vector block counts in 64-bit GPRs, adds a pre-prologue fast return for simple scalar guard functions using incoming argument registers, and makes the Rust `bytescopy` oracle keep all 30 rounds fairly: `cond` -13.0%, `divpow` -12.1%, `fib` -24.0%, `loop` -4.0%, full-suite runtime -1.42%, binaries +64 B with all outputs matched.
-
-Current honest baseline on the development host (pass 73 rerun): Nife compiles ~71× faster, emits ~204× smaller binaries (default Rust) and ~155× smaller stripped binaries, and wins 7 of 15 runtime cases with 4 ties while Rust wins 4 (Rust/Nife runtime geomean 1.05×, Nife faster). Remaining gaps and language capabilities are tracked in [`plans/rust-parity.md`](plans/rust-parity.md), [`plans/best-language.md`](plans/best-language.md), and [`plans/language-completeness.md`](plans/language-completeness.md).
-
-Example medians on the development x86-64 Linux machine (Release build, `0328cf6` baseline -> current):
-
-| Case | Baseline | Current | Change |
-| --- | ---: | ---: | ---: |
-| 20M integer loop | 39.16 ms | 15.16 ms | -61% |
-| Recursive `Fib(32)` | 16.70 ms | 14.27 ms | -15% |
-| 4M byte writes + reads | 19.57 ms | 10.27 ms | -48% |
-| JSON array validation | 199.57 ms | 11.87 ms | -94.1% |
-| JSON literal validation | 197.60 ms | 9.20 ms | -95.3% |
-| Base64 encode + 3 decodes | 359.59 ms | 14.04 ms | -96.1% |
-| Hex encode + 3 decodes | 223.87 ms | 10.96 ms | -95.1% |
-| 50k glob matches | 545.59 ms | 5.17 ms | -99.1% |
-| 20M `Str.Length` loop | 417.63 ms | 10.35 ms | -97.5% |
-| Guard-rich 20M loop | 39.23 ms | 11.63 ms | -70% |
-| 20M power-of-two div/mod | 222.82 ms | 24.93 ms | -89% |
-| 5M magic-number 32-bit div/mod | 119.18 ms | 23.66 ms | -80% |
-| 3M magic-number 64-bit div/mod | 118.53 ms | 21.90 ms | -82% |
-| 200k `Numbers.FormatI64` calls | 36.27 ms | 6.54 ms | -82% |
-| 200k long string comparisons | 38.42 ms | 9.06 ms | -76% |
-| 200k `Str.ToBuffer` copies of a 124-byte string | 994.05 ms | 4.33 ms | -99.6% |
-| 400k Text prefix/suffix/find ops | 3782.84 ms | 7.68 ms | -99.8% |
-| 200k CSV count + field calls | 1145.41 ms | 12.34 ms | -98.9% |
-| 50k `DateTime` round trips (11 runs after 3 warmups; `9c667d3`: 11.088 ms) | 25.704 ms | 2.12 ms | -92% |
-| 16x `Text.Trim` on 3x1 MiB mixed whitespace (pass-49 baseline) | 76.92 ms | 4.44 ms | -94% |
-| 200k mixed 16/32/64-bit endian ops | 30.69 ms | 8.95 ms | -71% |
-| 100k long path operations | 729.52 ms | 10.73 ms | -98.5% |
-| 10x string/number JSON validation | 63.67 ms | 2.75 ms | -95.7% |
-| JSON key lookup (`TryGetValidBytes`, pass-45 baseline) | 14.97 ms | 6.88 ms | -54.0% |
-| 200x URL encode + decode of 2 KiB | 19.37 ms | 3.81 ms | -80% |
-| 400x lookup in 6 KiB INI config | 22.55 ms | 4.00 ms | -82% |
-| 200k VarInt write+read cycles | 17.66 ms | 6.58 ms | -63% |
-| 100k 240-byte case-insensitive compares | 1364.44 ms | 3.87 ms | -99.7% |
-| 100 1MB buffer comparisons | 458.57 ms | 6.75 ms | -98.5% |
-| 30x (1 MiB copy + 1 MiB move) | 237.33 ms | 4.32 ms | -98.2% |
-| 300k decimal i64 parses | 56.07 ms | 5.12 ms | -91% |
-| 200k small Base64+Hex decodes | 32.79 ms | 9.35 ms | -71% |
-| 20x `Text.Replace` over 64 KiB | 15.61 ms | 0.57 ms | -96% |
-| 10x 256 KiB WAV encode/decode | 19.91 ms | 1.01 ms | -95% |
-| 200k small Base64 encodes | 1022.66 ms | 4.50 ms | -99.6% |
-| 5x 4MB UTF-8 ASCII validation | 184.49 ms | 8.01 ms | -96% |
-| 4x 4MB Adler-32 checksums | 122.42 ms | 6.20 ms | -95% |
-| 5x 1MB CRC-32 checksums | 248.53 ms | 6.23 ms | -97.5% |
-| PPM encode + decode | 27.76 ms | 7.08 ms | -74.5% |
-| Audio volume + mix | 41.21 ms | 5.79 ms | -86% |
-| 10x sort 50k packed i32s | 107.98 ms | 7.90 ms | -92.7% |
-| 10x MinMax+Mean+Variance on 500k i32s | 99.57 ms | 20.03 ms | -80% |
-| Collection workload (IntMap/Queue/Heap/IntList) | 31.68 ms | 2.09 ms | -93% |
-| 180k formatted integer lines | 100.56 ms | 46.62 ms | -53.6% |
-| 200k small-buffer allocations | 937.11 ms | 1.19 ms | -99.9% |
-| `landscape` example | 29.75 ms | 6.87 ms | -77% |
-| 10x 800x600 `FillRect` | 12.44 ms | 3.22 ms | -74% |
-| 20x 50 diagonal lines | 5.67 ms | 2.82 ms | -50% |
-| 20x Image Crop/Flip/Resize workload | 176.03 ms | 2.61 ms | -98.5% |
-| 50x exact 2x `Image.Resize` downscale | 56.83 ms | 2.24 ms | -96% |
-| `terrain` example | 36.45 ms | 16.93 ms | -54% |
-| `tone` example | 5.04 ms | 1.36 ms | -73% |
-
-Compile times for small programs stay around 1-2 ms. `nifec` statically links its Linux C++ runtime to cut process startup overhead; static ELF runtime state is emitted as NOBITS `.bss`, avoiding page padding when text crosses a 4 KiB boundary (for example the Base64 benchmark shrank from 8488 to 6280 bytes), and iterative branch relaxation shrinks generated binaries broadly (~8.4% across the benchmark suite). Example benchmarks also verify generated artifact sizes and SHA-256 checksums across runs. The full table and follow-up targets are in [`plans/performance.md`](plans/performance.md).
-
-## Install and packages
-
-This checkout and the [packaging scripts](packaging/README.md) target **0.8.1**. The latest published release and assets are listed on the [GitHub releases page](https://github.com/DauphinDM/nife/releases). Local **0.8.1** artifacts are written under the ignored `dist/` directory; the packaging scripts do not upload to AUR.
-
-| Format | Build / artifact |
-| --- | --- |
-| Arch / AUR | `packaging/aur/nife/` and `packaging/aur/nife-git/`; local package `dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst` |
-| Debian / Ubuntu | `packaging/debian/`; `dist/deb/nife_0.8.1-1_amd64.deb` |
-| Fedora / RPM | `packaging/rpm/nife.spec`; `dist/rpm/nife-0.8.1-1.x86_64.rpm` |
-| AppImage | `packaging/appimage/`; `dist/appimage/Nife-0.8.1-x86_64.AppImage` |
-| Nix | root `flake.nix` + `nix/package.nix`; `nix build .#nife` |
-| Portable Linux | `dist/linux/nife-0.8.1-linux-x64.tar.gz` |
-| Windows | `dist/windows/NifeInstaller.exe` with individual libraries for `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0`, and original components for `0.5.0` and `0.4.0` |
-
-```sh
-python3 packaging/build_linux.py --format all --update-aur-checksum
-python3 packaging/windows/build_installer.py
-```
-
-The Linux builder needs Python 3, CMake/C++20, `makepkg`, `podman`, and `curl`; it does not install anything on the host. The Windows component manager is a static Win32 executable built with MinGW-w64, with payloads embedded for offline installs.
-
-### Selecting libraries
-
-Full Linux installs and the portable Windows ZIP include all 44 modules (8 groups; Graphics has 5, including `WebFrame`). For a smaller Linux install, select the compiler and one component per CMake command. For example, `lib-ppm` also installs its dependency `Graphics`:
-
-```sh
-cmake --install build --prefix "$PWD/build/minimal" --component compiler
-cmake --install build --prefix "$PWD/build/minimal" --component lib-ppm
-./build/minimal/bin/nifec --list-libs
-```
-
-On Windows, choose libraries in the installer or use Command Prompt with a fresh install root. **Reusing a version and root replaces its selection and removes omitted components.** Use `compiler,libraries` for the compiler and every module, or `all` for every component.
-
-```bat
-dist\windows\NifeInstaller.exe --list
-dist\windows\NifeInstaller.exe --install "%LOCALAPPDATA%\NifeDev" 0.8.1 compiler,lib-ppm
-"%LOCALAPPDATA%\NifeDev\0.8.1\bin\nifec.exe" --list-libs
-```
-
-### Package repositories and indexes
-
-Signed APT, DNF/RPM, and pacman repositories are hosted on GitHub Pages at
-<https://dauphindm.github.io/nife-packages/> with the public signing key
-`https://dauphindm.github.io/nife-packages/nife-packages.asc` (fingerprint
-`6956B753A5C1751DA32C42AB6CB270459AF64E01`).
-
-Debian / Ubuntu:
-
-```sh
-sudo install -d /etc/apt/keyrings
-curl -fsSL https://dauphindm.github.io/nife-packages/nife-packages.asc | sudo gpg --dearmor -o /etc/apt/keyrings/nife.gpg
-echo "deb [signed-by=/etc/apt/keyrings/nife.gpg] https://dauphindm.github.io/nife-packages/apt stable main" | sudo tee /etc/apt/sources.list.d/nife.list
-sudo apt update && sudo apt install nife
-```
-
-Fedora / RHEL-family:
-
-```sh
-sudo tee /etc/yum.repos.d/nife.repo <<'EOF'
-[nife]
-name=Nife
-baseurl=https://dauphindm.github.io/nife-packages/rpm/x86_64
-enabled=1
-gpgcheck=1
-gpgkey=https://dauphindm.github.io/nife-packages/nife-packages.asc
-EOF
-sudo dnf install nife
-```
-
-Arch Linux:
-
-```sh
-curl -fsSL https://dauphindm.github.io/nife-packages/nife-packages.asc -o /tmp/nife-packages.asc
-sudo pacman-key --add /tmp/nife-packages.asc
-sudo pacman-key --lsign-key 6956B753A5C1751DA32C42AB6CB270459AF64E01
-sudo tee -a /etc/pacman.conf <<'EOF'
-[nife]
-SigLevel = Required DatabaseRequired
-Server = https://dauphindm.github.io/nife-packages/arch/x86_64
-EOF
-sudo pacman -Sy nife
-```
-
-If your keyring was never initialized, run `sudo pacman-key --init && sudo pacman-key --populate archlinux` before adding the key.
-
-Other indexes:
-
-- Homebrew tap: `brew tap DauphinDM/nife && brew trust --formula dauphindm/nife/nife && brew install nife`
-- Scoop bucket: `scoop bucket add nife https://github.com/DauphinDM/scoop-nife && scoop install nife`
-- Nix flake: `nix build github:DauphinDM/nife#nife`
-- winget and Chocolatey manifests live under [`packaging/winget/`](packaging/winget/README.md) and [`packaging/chocolatey/`](packaging/chocolatey/README.md); official submissions depend on account/license acceptance.
-
-## Hello, Nife
-
-Save this as `hello.nife`:
+Create `hello.nife`:
 
 ```nife
 using std;
@@ -262,35 +61,86 @@ public void Main() {
 }
 ```
 
-Compile it for either target:
-
 ```sh
 ./build/nifec --target linux-x64 -o hello hello.nife
-./build/nifec --target windows-x64 -o hello.exe hello.nife
 ./hello
 ```
 
-On Windows, run `nifec.exe` instead (it is under `build\Release\` for a multi-config build) and run `hello.exe`.
+Linux output is `Hello from Nife`. `--target windows-x64 -o hello.exe hello.nife` produces a PE32+ x86-64 console executable.
 
-Here is a slightly larger program that prints `42`:
+## Language
 
-```nife
-namespace Demo;
-using std;
+- Scalar types: `i32`, `i64`, `u32`, `u64`, `f32`, `f64`, `bool`, `str`, and `buffer`. Integers default to `i32`, floats to `f64`; conversions use `as`. Float-to-int truncates toward zero and clamps; NaN becomes `0`.
+- Buffers have one owner. Assignment and return move; use-after-move is a compile error; scope exit drops the buffer. Parameters use `in` (read) or `ref` (mutate), repeated at the call site (`Buffer.Length(in data)`). Borrows last for the call; borrowed buffers cannot be returned or moved; passing the same variable twice is invalid if either argument is `ref`.
+- Structs are values with scalar, `bool`, `str`, enum, or struct fields. Methods live inside the struct with hidden `this`; mutating methods need a mutable receiver. Methods are internal and cannot be `export` or `extern`.
+- Payload-free enums are nominal 4-byte scalars with `i32` discriminants (explicit, incrementing, or negative) and same-type `==`, `!=`, and ternary. Payload enums are tagged aggregates with arm-local scopes; `match` is exhaustive and evaluates the scrutinee once. `Some(v)` copies immutable payload fields.
+- Generic functions, generic value structs with methods, and generic payload enums work. `enum Option<T> { None, Some(T), }` can be defined in user code; no `Option` or `Result` library is built in.
+- `extern` calls and `unsafe` functions require `unsafe`. `export` functions accept and return `void`, numeric scalars, or numeric-only structs. On Windows x64, direct by-value struct passing is limited to 1/2/4/8-byte numeric structs; larger structs use by-reference or sret. Linux follows System V AMD64. `--shared` emits a Linux `.so` or Windows DLL.
 
-private i32 Double(i32 n) => n * 2;
+## Libraries
 
-public i32 Main() {
-    mut buffer data = Buffer.New(4);
-    Buffer.Write32(ref data, 0, Double(21));
-    Console.WriteLine(Buffer.Read32(in data, 0));
-    return 0;
-}
+The compiler installs `.nife` libraries in eight groups. `using Base64;` auto-loads the module and dependencies from the toolchain; `std` is built in, and explicit source files skip auto-loading. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
+
+| Group | Modules |
+|---|---|
+| Math | Math, Random, Statistics, Noise, Easing |
+| Geometry | Vector, Matrix, Quaternion, Geometry, Collision |
+| Text and paths | Ascii, Utf8, Text, Numbers, Path, Glob |
+| Binary | Bytes, Endian, Hex, Base64, Checksum, BitSet |
+| Collections | IntList, IntMap, Queue, Heap, Sort, Arena |
+| Data formats | Json, Csv, Ini, Url, DateTime, VarInt |
+| Media | Color, Image, Ppm, Audio, Wav |
+| Graphics | Graphics, Window, OpenGL, Vulkan |
+
+`Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`.
+
+## Examples
+
+`cmake --build build --target examples` builds all examples for `linux-x64` and `windows-x64` under `build/examples/`. Individual targets are `example_<name>`. Commands use Linux paths.
+
+- `landscape [out.bmp]`: 800x450 sunset-lake software rasterizer (`lib/Graphics.nife`); top-down 32-bit BMP, default `landscape.bmp`; no graphics driver needed.
+- `preview`: 640x360 SDL2 window with an orbiting software-rendered planet; needs SDL2. `--test` renders 3 frames with a dummy driver and checks RGB readback.
+- `crystal`: 800x500 OpenGL compatibility window with crystal, orbit rings, and starfield; needs SDL2 and OpenGL. `--test` verifies 3 frames by RGBA readback.
+- `vulkan_scene`: 800x600 Vulkan 1.0 crystal and shard scene with depth buffer; GLSL sources embed as SPIR-V in `lib/Vulkan.nife`. Interactive use needs SDL2 and a Vulkan loader/device; `--test` verifies 3 offscreen frames at 640x360.
+- `bmp grayscale|invert|rotate in.bmp out.bmp`: uncompressed 24/32-bit `BI_RGB` BMPs, top-down or bottom-up, 64 MiB input cap; writes a top-down 32-bit BMP.
+- `wc`: streaming stdin lines, words, and bytes in 16 KiB chunks; handles NUL bytes and split lines.
+- `codec base64|unbase64|hex|unhex|crc32 <text>`: encodes to stdout or decodes raw bytes with no added newline.
+- `stats <i32 ...>`: prints count, minimum, median, and maximum; an even count averages the two middle values.
+- `terrain [out.ppm]`: 320x180 procedural island map from seeded noise, elevation colors, and slope shading; default `terrain.ppm`.
+- `tone [out.wav]`: 1.5 s mono 44.1 kHz PCM WAV with three triangle waves; default `tone.wav`.
+- `generics`: generic structs, functions, and methods; prints `generics: ok`.
+
+## Engine plugin
+
+`engine/` holds a .NET 10 C# host that loads a Nife gameplay library with `NativeLibrary` and draws 12 entities on three rings in a 960x600 SDL2 and OpenGL window. `engine/gameplay.nife` exports eight C-ABI functions in namespace `Gameplay`: `EntityCount`, `EntityKind`, `EntityX`, `EntityY`, `EntityZ`, `EntityScale`, `EntitySpin`, and `EntityColor`.
+
+```sh
+cmake --build build --target engine_plugin
+./build/engine/host/NifeEngine --plugin ./build/engine/linux-x64/libgameplay.so --test
+# NifeEngine: loaded plugin with 12 entities; verified 120 simulated frames
 ```
 
-Nife keeps the rules small and explicit. Types are `i32`, `i64`, `u32`, `u64`, `f32`, `f64`, `bool`, `str`, `buffer`, user-defined value structs, and C-like enums (including payload-carrying variants). Locals are immutable unless marked `mut`, numbers do not convert implicitly (use `as`), and a `buffer` has one owner. Pass a buffer as `in` to read it or `ref` to change it; it is released when its scope ends. Native calls are declared with `extern` and must be called from an `unsafe` block or an `unsafe` function.
+Building `engine_host` requires the .NET 10 SDK; interactive use needs SDL2 and OpenGL. Space pauses, Left/Right sets time scale 0.125x to 4x, and Esc quits. See [engine/README.md](engine/README.md).
 
-The full API and library reference is in [`lib/README.md`](lib/README.md).
+## Performance
+
+`nifec` emits compact x86-64 directly, with bounded inlining, loop register placement, SSE2 vector paths, and branch relaxation. Development x86-64 Linux Release medians from [plans/performance.md](plans/performance.md); results depend on hardware and version.
+
+| Benchmark | Baseline | Current | Change |
+|---|---:|---:|---:|
+| 20M integer loop | 39.16 ms | 15.16 ms | -61% |
+| 4M byte writes and reads | 19.57 ms | 10.27 ms | -48% |
+| JSON array validation | 199.57 ms | 11.87 ms | -94.1% |
+| Base64 encode and 3 decodes | 359.59 ms | 14.04 ms | -96.1% |
+| 100k 240-byte case-insensitive compares | 1364.44 ms | 3.87 ms | -99.7% |
+| Landscape example | 29.75 ms | 6.87 ms | -77% |
+
+Pass 73 against 15 Rust equivalents (7 runs, 2 warmups): Nife wins 7, Rust 4, ties 4. Rust/Nife geometric mean: compile 71.38x, runtime 1.05x in Nife's favor, binary size 203.81x, stripped 154.85x.
+
+```sh
+python3 tests/bench.py --nifec build/nifec --runs 5 --warmup 1 --json build/bench/results.json
+python3 tests/rust_parity.py --nifec build/nifec --runs 11 --warmup 2
+```
 
 ## Command line
 
@@ -299,47 +149,28 @@ usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir 
        nifec --list-libs [--lib-dir DIR]
 ```
 
-`using Base64;` loads `Base64.nife` from the toolchain. The compiler follows dependencies automatically, skips namespaces supplied by explicit source files, and treats `std` as built in. `--list-libs` lists available names in sorted order. Repeat `--lib Name` to load modules explicitly. `--lib-dir DIR` replaces the default library directory for listing or compilation.
+`--target` and `-o` are required. `--shared` emits a C-ABI shared library. `--lib` loads explicitly; `--lib-dir` overrides the library directory; `--list-libs`, `--version`, and `--help` inspect the toolchain. Args built-ins are unavailable in shared mode; methods cannot be exported or extern. Output never overwrites an input file, including through symlink or hardlink. Exit: 0 success, 1 compile/emission/write error, 2 invalid command line. Diagnostics: `path:line:column: error[Ecode]: message`.
 
-```sh
-./build/nifec --list-libs
-./build/nifec --target linux-x64 -o codec examples/codec.nife
-./codec base64 Nife
-./build/nifec --lib-dir ./lib --target windows-x64 -o codec.exe examples/codec.nife
-```
+## Development and tests
 
-Compilation requires `--target` and `-o`. By default `nifec` emits an executable with a `Main` entry point. Add `--shared` to emit an ELF shared object (`.so`) on Linux or a PE32+ DLL on Windows instead; shared libraries do not need `Main`, and top-level functions marked `export` become plain C-ABI exports. Exported functions take and return value scalars (`void`, `i32`, `i64`, `u32`, `u64`, `f32`, `f64`) or numeric-only structs by value (transitively containing only `i32`, `u32`, `i64`, `u64`, `f32`, and `f64` fields or nested numeric-only structs); C-like enums (including payload enums) and enum-containing structs are rejected at the C ABI boundary, and `Args` built-ins are unavailable in shared mode. `--help` prints usage and `--version` identifies the compiler (`nifec 0.8.1` in this checkout).
+Run `ctest --test-dir build --output-on-failure`. C++ units cover emitters, layout, ABI, matching, ownership, and generics; Python integration covers applications, libraries, struct interop, the engine host, and OpenGL/Vulkan. Optional tests report skip 77 when prerequisites are missing. Window readback uses SDL dummy drivers or offscreen rendering. Windows tests compile both targets and run via Wine; native Windows execution is unverified. Test outputs use temporary directories.
 
-Exit status is `0` on success, `1` for a compile, emission, or file write error, and `2` for an invalid command line. Compiler diagnostics look like `path:line:column: error[Ecode]: message`. The driver will not overwrite an input file, including through a symlink or hard link.
+More commands: [tests/README.md](tests/README.md).
 
-## Status
+## Limits
 
-The current language supports multi-file programs, namespaces and `using`, functions and recursion, `if`/`else`, `while`, `break`, `continue`, fixed-width integers, floating point, UTF-8 strings, owned buffers, value structs (declarations with private/public fields, C-like layout, positional construction, field reads/writes, local value copies and nesting, `in`/`ref` struct parameters, internal by-value struct parameters/returns with copy isolation and `str` field pointer aliasing, numeric-only struct by-value signatures for C-ABI exports and native `extern` calls, and instance methods declared inside structs with explicit or implicit `this`, read-only and `mut` receivers, nested-field receivers, visibility rules, and recursion), C-like enums (payload-free nominal 32-bit scalar enums with explicit or incrementing values, enum-typed locals/parameters/returns/fields, `in`/`ref` enum values, same-type `==`/`!=` and ternary, and namespace/usings visibility; payload enums with positional typed variants `Variant(Type, ...)`, allowed numeric/bool/`str`/scalar-enum/struct/nested-payload-enum fields, an `i32` tag at offset 0 plus a naturally aligned payload union with zeroed padding, by-value `Enum.Variant(args...)` construction, unit variants, and memory-class internal aggregate ABI), statement `match` over enum variants with immutable by-value binding patterns `Variant(name, ...)`, multi-pattern unit arms, optional `else`, exhaustiveness checking, no fallthrough, arm-local scopes and owner drops, and `alwaysReturns`, match expressions (`match (scrutinee) { Pattern => Expr, ... }`) with scalar/`str`/struct/payload-enum results, nested matches, and single scrutinee evaluation, console and file I/O, `export` functions in C-ABI shared libraries, and native calls to Linux and Windows libraries. The libraries under [`lib/`](lib/README.md) add software drawing, BMP loading and saving, SDL2 windows, OpenGL, and a Vulkan 1.0 3D renderer with SPIR-V shaders and depth testing.
+- No optimizing IR, general register allocator, or variadic native calls; no traits/bounds/interfaces, classes, user-defined destructors, general lifetime annotations, or built-in `Option`/`Result`/container library.
+- No owned buffer/array fields in structs; no struct equality/ternary/casts/indexing/rvalue member access, empty or recursive structs. No match guards, wildcard/nested/typed/mut bindings, enum methods, payload-enum equality/ternary/casts, or enum C ABI.
+- Generic limits: generic declarations cannot be `export` or `extern`; no generic C ABI, traits/bounds, generic methods with their own parameters, const generics, buffer/void type arguments, owned fields, or `Stack<T>`. Bool/str/buffer/enum/non-numeric structs cannot cross the C ABI.
+- Native Windows execution is unverified; Windows tests compile both targets and run binaries through Wine.
 
-Not implemented yet: owned buffer or array fields in structs, struct equality/ternary/casts or rvalue member access, non-numeric struct fields across the C ABI (`bool`, `str`, pointers, enums, or nested non-numeric fields), match guards (`E0434`), wildcard/nested/typed/modified binding forms, methods on enums, enum values across the C ABI (including payload enums), `impl`/interfaces, generics, classes, user-defined destructors, general lifetime annotations, variadic native calls, an optimizing IR, and built-in/generic `Result` or `Option`. Methods are internal Nife functions and cannot be exported or declared `extern`. Code generation lowers the typed syntax tree directly to x86-64 with frame slots. Payload-free enum values are 4-byte scalar tags; payload enums are nominal aggregates with a 4-byte `i32` tag at offset 0, a naturally aligned payload union, and zeroed padding. Enum equality uses 32-bit comparisons for scalar enums, and scalar enum struct fields classify as 4-byte `INTEGER` values in the aggregate ABI. Payload enums and structs containing them are always memory-class internally: System V `MEMORY`/stack/sret and Windows by-reference temporaries/sret. `match` statements and expressions evaluate their scrutinee once into temporary storage before dispatching arms without fallthrough; binding patterns copy selected payload fields into immutable arm-local slots, and match-expression results use a temporary slot or aggregate temp. Persistent value locals used in loops may occupy callee-saved registers for the whole function; after loop allocation, unused RBX/R12–R15 registers are filled with eligible direct non-loop parameters and locals used at least twice, while indirect scalar locals and reference-mode scalars stay in memory. Calls follow the target ABI, including aggregate classification in `src/codegen/abi.h`: System V AMD64 passes up to 16-byte structs in independent GPR/XMM registers with atomic rollback (or on the stack and through a hidden return pointer), while Windows x64 passes/returns only exact 1/2/4/8-byte structs directly and uses by-reference temporaries or a hidden return pointer for other sizes; payload enums and structs containing them never use those direct paths. By-value struct arguments and returns are staged through temporaries, hidden sret slots and Windows by-reference/outgoing space are included in frame sizing and stack probes, and exact-width 1–8-byte copies avoid overreads. The compiler also inlines small pure single-return user functions when their value parameters and buffer-free expression fit a bounded budget, preserving left-to-right argument evaluation. Aggregate locals, parameters and returns stay out of loop register placement, inlining, leaf/pure operand handling and bounds proofs. There is no intermediate representation or general register allocator yet.
+## Documentation
 
-Linux output with no native imports is a static syscall-only ELF64 executable. With native imports it uses the system glibc interpreter and the libraries named by `extern`. Shared Linux output is `ET_DYN` with `.dynsym` exports and eager `GLOB_DAT` imports and no interpreter. Windows output is PE32+ executables or DLLs with an export directory and IAT imports. Linux and Windows output, including the Windows x64 aggregate struct ABI and numeric-only C struct interop, are tested on Linux with native execution and Wine; native Windows execution has not been verified yet. The Vulkan example's offscreen readback test passes on both Linux and Wine, and its Linux swapchain window was verified under Xvfb. The engine plugins load with `ctypes` on Linux and with a native test loader under Wine on Windows; the C# host's headless test passes on Linux, and its interactive window was verified under an isolated Xvfb + Mesa setup.
-
-## Repository guide
-
-GitHub renders the README in each directory as you browse it. The main ones are:
-
-| Directory | Contents |
-| --- | --- |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release-by-release changelog; each section feeds the matching GitHub release notes |
-| [`engine/`](engine/README.md) | Unity-style C# engine host, Nife gameplay plugin, plugin ABI, and Unity notes |
-| [`examples/`](examples/README.md) | Commands, controls, and notes for the ten sample programs |
-| [`lib/`](lib/README.md) | Built-ins, buffer rules, native calls, and reusable libraries |
-| [`shaders/`](shaders/README.md) | GLSL shader sources compiled to SPIR-V and embedded in `lib/Vulkan.nife` |
-| [`src/`](src/README.md) | Compiler architecture and source map |
-| [`tests/`](tests/README.md) | Test layout, commands, benchmarks, and optional runtime checks |
-| [`plans/`](plans/README.md) | Milestone notes and design history |
-| [`packaging/`](packaging/README.md) | AUR/Arch, Debian, RPM, AppImage, Nix, and Windows component-manager packaging |
-
-## Tests
-
-```sh
-ctest --test-dir build --output-on-failure
-```
-
-See [`tests/README.md`](tests/README.md) for Wine, SDL2, Vulkan, and optional OpenGL checks.
+- [lib/README.md](lib/README.md): built-ins, ownership, native calls, libraries.
+- [examples/README.md](examples/README.md): commands, controls, outputs.
+- [engine/README.md](engine/README.md): host, exports, build notes.
+- [packaging/README.md](packaging/README.md): packages, repositories, Windows installer.
+- [tests/README.md](tests/README.md): tests, optional checks, benchmarks.
+- [src/README.md](src/README.md): source map; [shaders/README.md](shaders/README.md): Vulkan GLSL.
+- [plans/performance.md](plans/performance.md): performance log.
+- [CHANGELOG.md](CHANGELOG.md): release changes.
