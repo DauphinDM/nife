@@ -1,10 +1,11 @@
 /*
- * Nife.WebFrame phase 1 Linux helper: WebKitGTK 4.1 + GTK 3 backend.
+ * Nife.WebFrame Linux helper: WebKitGTK 4.1 + GTK 3 backend (ABI version 2).
  *
  * Serves a validated NWPK v1 asset pack read-only over a private nife://
- * scheme handler, exposes the frozen nifeweb_* C ABI, and pumps events
- * through a bounded queue driven by a manual GLib main-context iteration
- * (prepare/query/poll/check/dispatch) with no sleep polling.
+ * scheme handler, exposes the frozen nifeweb_* C ABI, pumps events through a
+ * bounded queue driven by a manual GLib main-context iteration
+ * (prepare/query/poll/check/dispatch) with no sleep polling, and provides the
+ * minimal JS <-> host message bridge over WebKit script message handlers.
  */
 #ifndef NIFEWEB_BUILDING_LIBRARY
 #define NIFEWEB_BUILDING_LIBRARY 1
@@ -46,6 +47,25 @@ constexpr std::size_t kEventHeaderBytes = NIFEWEB_EVENT_HEADER_SIZE;
 constexpr std::size_t kEventMaxBytes = NIFEWEB_EVENT_MAX_SIZE;
 constexpr std::size_t kMaxQueuedEvents = 64;
 constexpr std::size_t kMaxQueuedBytes = 64 * 1024;
+constexpr std::size_t kMaxMessageBytes = NIFEWEB_MESSAGE_MAX_SIZE;
+constexpr std::size_t kMaxQueuedMessages = 64;
+constexpr std::size_t kMaxQueuedMessageBytes = 2u * 1024u * 1024u;
+constexpr const char *kBridgeScript =
+    "(function(){"
+    "var nife=window.nife;"
+    "if(nife===null||typeof nife!==\"object\"){nife={};}"
+    "nife.send=function(message){"
+    "if(typeof message!==\"string\"){message=String(message);}"
+    "if(!message.length||message.length>65536){return;}"
+    "window.webkit.messageHandlers.nife.postMessage(message);"
+    "};"
+    "window.nife=nife;"
+    "window.__nifeReceive=function(message){"
+    "if(window.nife&&typeof window.nife.onmessage===\"function\"){"
+    "window.nife.onmessage(message);"
+    "}"
+    "};"
+    "})();";
 
 constexpr const char *kContentSecurityPolicy =
     "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -196,6 +216,87 @@ struct EventQueue {
         bytes = 0;
     }
 };
+
+struct MessageQueue {
+    std::deque<std::string> messages;
+    std::size_t bytes = 0;
+    void push(std::string_view message) {
+        if (message.empty() || message.size() > kMaxMessageBytes ||
+            messages.size() >= kMaxQueuedMessages ||
+            bytes + message.size() > kMaxQueuedMessageBytes) {
+            return;
+        }
+        messages.emplace_back(message);
+        bytes += message.size();
+    }
+
+    bool empty() const noexcept { return messages.empty(); }
+
+    const std::string &front() const noexcept { return messages.front(); }
+
+    void pop() noexcept {
+        bytes -= messages.front().size();
+        messages.pop_front();
+    }
+
+    void clear() noexcept {
+        messages.clear();
+        bytes = 0;
+    }
+};
+
+/* Safely quote |text| as a JavaScript string literal for evaluate_javascript. */
+std::string jsStringLiteral(std::string_view text) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(text.size() + 2);
+    out.push_back('"');
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (c < 0x20) {
+                out += "\\u00";
+                out.push_back(hex[c >> 4]);
+                out.push_back(hex[c & 0x0F]);
+            } else if (c == 0xE2 && i + 2 < text.size() &&
+                       static_cast<unsigned char>(text[i + 1]) == 0x80 &&
+                       (static_cast<unsigned char>(text[i + 2]) == 0xA8 ||
+                        static_cast<unsigned char>(text[i + 2]) == 0xA9)) {
+                out += static_cast<unsigned char>(text[i + 2]) == 0xA8
+                           ? "\\u2028"
+                           : "\\u2029";
+                i += 2;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+            break;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
 
 struct PackMapping {
     void *base = MAP_FAILED;
@@ -397,6 +498,9 @@ struct SchemeData {
 struct Host {
     std::shared_ptr<PackMapping> pack;
     EventQueue queue;
+    MessageQueue messages;
+    std::size_t pending_sends = 0;
+    std::size_t pending_send_bytes = 0;
     std::string last_error;
     std::uint64_t asset_requests = 0;
     std::uint64_t asset_bytes = 0;
@@ -413,6 +517,8 @@ struct Host {
     SchemeData *scheme_data = nullptr;
 
     bool load_active = false;
+    bool page_loaded = false;
+    bool bridge_registered = false;
     bool close_requested = false;
     bool shutting_down = false;
     std::string pending_load_path;
@@ -441,9 +547,22 @@ void Host::shutdown() noexcept {
         return;
     }
     shutting_down = true;
+    page_loaded = false;
     if (scheme_data != nullptr) {
         scheme_data->host = nullptr;
         scheme_data = nullptr;
+    }
+    if (view != nullptr) {
+        WebKitUserContentManager *manager =
+            webkit_web_view_get_user_content_manager(view);
+        if (manager != nullptr) {
+            g_signal_handlers_disconnect_by_data(manager, this);
+            if (bridge_registered) {
+                webkit_user_content_manager_unregister_script_message_handler(
+                    manager, "nife");
+            }
+        }
+        bridge_registered = false;
     }
     GtkWidget *windowToDestroy = window;
     GtkWidget *viewToDestroy =
@@ -474,10 +593,12 @@ void Host::shutdown() noexcept {
     }
     queue.clear();
     queue.bytes = 0;
+    messages.clear();
     pack.reset();
     active_load_path.clear();
     pending_load_path.clear();
     load_active = false;
+    page_loaded = false;
 }
 
 void destroySchemeData(gpointer data) {
@@ -630,12 +751,47 @@ void onSchemeRequest(WebKitURISchemeRequest *request, gpointer user_data) {
     }
 }
 
+void onScriptMessage(WebKitUserContentManager *manager,
+                     WebKitJavascriptResult *result, gpointer user_data) {
+    (void)manager;
+    Host *host = static_cast<Host *>(user_data);
+    if (host == nullptr || host->shutting_down || host->close_requested ||
+        result == nullptr) {
+        return;
+    }
+    try {
+        JSCValue *value = webkit_javascript_result_get_js_value(result);
+        if (value == nullptr || !jsc_value_is_string(value)) {
+            return;
+        }
+        GBytes *bytes = jsc_value_to_string_as_bytes(value);
+        if (bytes == nullptr) {
+            return;
+        }
+        struct BytesGuard {
+            GBytes *bytes;
+            ~BytesGuard() { g_bytes_unref(bytes); }
+        } guard{bytes};
+        gsize size = 0;
+        const void *data = g_bytes_get_data(bytes, &size);
+        if (data != nullptr && size > 0 && size <= kMaxMessageBytes &&
+            nifeweb::isValidUtf8NoNul(
+                {static_cast<const std::uint8_t *>(data),
+                 static_cast<std::size_t>(size)})) {
+            host->messages.push({static_cast<const char *>(data), size});
+        }
+    } catch (...) {
+        host->setError("failed to queue WebFrame message");
+    }
+}
+
 gboolean onWindowDelete(GtkWidget *widget, GdkEvent *event,
                         gpointer user_data) {
     (void)widget;
     (void)event;
     Host *host = static_cast<Host *>(user_data);
     if (host != nullptr) {
+        host->page_loaded = false;
         try {
             if (!host->close_requested) {
                 host->close_requested = true;
@@ -656,6 +812,7 @@ void onWindowDestroy(GtkWidget *widget, gpointer user_data) {
     if (host->window == widget) {
         host->window = nullptr;
         host->view = nullptr;
+        host->page_loaded = false;
     }
 }
 
@@ -667,6 +824,7 @@ void onLoadChanged(WebKitWebView *view, WebKitLoadEvent loadEvent,
     }
     try {
         if (loadEvent == WEBKIT_LOAD_STARTED) {
+            host->page_loaded = false;
             std::string path = host->pending_load_path;
             host->pending_load_path.clear();
             if (path.empty()) {
@@ -687,6 +845,8 @@ void onLoadChanged(WebKitWebView *view, WebKitLoadEvent loadEvent,
             if (host->load_active) {
                 host->load_active = false;
                 host->load_finish_ns = host->offsetNowNs();
+                host->page_loaded = !host->shutting_down &&
+                                    !host->active_load_path.empty();
                 host->queue.push(makePathEvent(
                     NIFEWEB_EVENT_LOAD_FINISHED, host->active_load_path));
             }
@@ -707,6 +867,7 @@ gboolean onLoadFailed(WebKitWebView *view, WebKitLoadEvent loadEvent,
         try {
             if (host->load_active) {
                 host->load_active = false;
+                host->page_loaded = false;
                 host->load_finish_ns = host->offsetNowNs();
                 std::string message = "load failed";
                 if (error != nullptr && error->message != nullptr) {
@@ -802,6 +963,7 @@ void onViewClose(WebKitWebView *view, gpointer user_data) {
     if (host == nullptr) {
         return;
     }
+    host->page_loaded = false;
     try {
         if (!host->close_requested) {
             host->close_requested = true;
@@ -823,6 +985,7 @@ void onWebProcessTerminated(WebKitWebView *view,
     if (host == nullptr) {
         return;
     }
+    host->page_loaded = false;
     try {
         const char *message = "web process crashed";
         if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT) {
@@ -869,11 +1032,15 @@ std::shared_ptr<Host> lookupHost(std::uint64_t handle) {
     return it->second;
 }
 
+bool hasPendingActivity(const Host &host) noexcept {
+    return !host.queue.empty() || !host.messages.empty();
+}
+
 std::int32_t waitForActivity(Host &host, std::int32_t timeoutMs) {
     if (timeoutMs < 0) {
         return NIFEWEB_ERROR_INVALID_ARGUMENT;
     }
-    if (!host.queue.empty()) {
+    if (hasPendingActivity(host)) {
         return 1;
     }
     GMainContext *context = g_main_context_default();
@@ -891,7 +1058,7 @@ std::int32_t waitForActivity(Host &host, std::int32_t timeoutMs) {
     std::vector<GPollFD> fds(16);
 
     for (;;) {
-        if (!host.queue.empty()) {
+        if (hasPendingActivity(host)) {
             return 1;
         }
         const std::int64_t now = g_get_monotonic_time();
@@ -943,7 +1110,7 @@ std::int32_t waitForActivity(Host &host, std::int32_t timeoutMs) {
         if (ready) {
             g_main_context_dispatch(context);
         }
-        if (!host.queue.empty()) {
+        if (hasPendingActivity(host)) {
             return 1;
         }
         if (timeoutMs == 0) {
@@ -1046,6 +1213,29 @@ nifeweb_host_create(const char *title, std::int32_t width, std::int32_t height,
             webkit_settings_set_hardware_acceleration_policy(
                 settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
         }
+        WebKitUserContentManager *contentManager =
+            webkit_web_view_get_user_content_manager(view);
+        if (contentManager == nullptr) {
+            setTlsError("failed to get WebKit user content manager");
+            return 0;
+        }
+        g_signal_connect(contentManager, "script-message-received::nife",
+                         G_CALLBACK(onScriptMessage), host.get());
+        if (!webkit_user_content_manager_register_script_message_handler(
+                contentManager, "nife")) {
+            setTlsError("failed to register WebKit script message handler");
+            return 0;
+        }
+        host->bridge_registered = true;
+        WebKitUserScript *bridgeScript = webkit_user_script_new(
+            kBridgeScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+        if (bridgeScript == nullptr) {
+            setTlsError("failed to create WebFrame bridge user script");
+            return 0;
+        }
+        webkit_user_content_manager_add_script(contentManager, bridgeScript);
+        webkit_user_script_unref(bridgeScript);
         g_signal_connect(view, "load-changed", G_CALLBACK(onLoadChanged),
                          host.get());
         g_signal_connect(view, "load-failed", G_CALLBACK(onLoadFailed),
@@ -1120,6 +1310,7 @@ nifeweb_host_load(std::uint64_t handle, const char *asset_path) {
         }
         host->pending_load_path.assign(asset);
         host->load_finish_ns = 0;
+        host->page_loaded = false;
         std::string uri = "nife://app/";
         uri.append(asset);
         webkit_web_view_load_uri(host->view, uri.c_str());
@@ -1210,7 +1401,7 @@ nifeweb_metrics(std::uint64_t handle, char *out, std::int32_t capacity) {
         const std::uint64_t packBytes =
             host->pack != nullptr ? host->pack->size : 0;
         const std::string json =
-            "{\"abi_version\":1,\"asset_requests\":" +
+            "{\"abi_version\":2,\"asset_requests\":" +
             std::to_string(host->asset_requests) +
             ",\"asset_bytes\":" + std::to_string(host->asset_bytes) +
             ",\"asset_rejects\":" + std::to_string(host->asset_rejects) +
@@ -1228,6 +1419,95 @@ nifeweb_metrics(std::uint64_t handle, char *out, std::int32_t capacity) {
         if (out != nullptr && capacity > 0) {
             out[0] = '\0';
         }
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_host_poll_message(std::uint64_t handle, char *out,
+                          std::int32_t capacity) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr || out == nullptr || capacity < 0) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        if (capacity > 0) {
+            out[0] = '\0';
+        }
+        if (host->messages.empty()) {
+            return 0;
+        }
+        const auto written = writeText(host->messages.front(), out, capacity);
+        if (written > 0) {
+            host->messages.pop();
+        }
+        return written;
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_host_send_buffer(std::uint64_t handle, const void *data,
+                         std::int32_t length) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr || data == nullptr || length < 0 ||
+            static_cast<std::uint32_t>(length) > NIFEWEB_MESSAGE_MAX_SIZE) {
+            if (host != nullptr) {
+                host->setError(
+                    "nifeweb_host_send_buffer: invalid data or length");
+            }
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        const std::string_view message(static_cast<const char *>(data),
+                                       static_cast<std::size_t>(length));
+        if (length > 0 &&
+            !nifeweb::isValidUtf8NoNul(
+                {reinterpret_cast<const std::uint8_t *>(data),
+                 static_cast<std::size_t>(length)})) {
+            host->setError(
+                "nifeweb_host_send_buffer: message is not valid UTF-8 without NUL");
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        if (host->shutting_down || host->close_requested || host->view == nullptr ||
+            host->window == nullptr || !host->page_loaded) {
+            host->setError(
+                "nifeweb_host_send_buffer: no loaded page is available");
+            return NIFEWEB_ERROR_INTERNAL;
+        }
+        if (host->pending_sends >= kMaxQueuedMessages ||
+            host->pending_send_bytes + message.size() > kMaxQueuedMessageBytes) {
+            host->setError("nifeweb_host_send_buffer: send queue full");
+            return NIFEWEB_ERROR_INTERNAL;
+        }
+        std::string script =
+            "(function(){if(typeof window.__nifeReceive===\"function\")"
+            "{window.__nifeReceive(";
+        script += jsStringLiteral(message);
+        script += ");}})();";
+        struct PendingSend {
+            std::weak_ptr<Host> owner;
+            std::size_t bytes;
+        };
+        auto *pending = new PendingSend{host, message.size()};
+        ++host->pending_sends;
+        host->pending_send_bytes += message.size();
+        webkit_web_view_evaluate_javascript(
+            host->view, script.c_str(), static_cast<gssize>(script.size()),
+            nullptr, nullptr, nullptr,
+            [](GObject *, GAsyncResult *, gpointer user_data) {
+                std::unique_ptr<PendingSend> send(static_cast<PendingSend *>(user_data));
+                if (auto owner = send->owner.lock()) {
+                    --owner->pending_sends;
+                    owner->pending_send_bytes -= send->bytes;
+                }
+            }, pending);
+        return NIFEWEB_OK;
+    } catch (const std::exception &error) {
+        setTlsError(std::string("nifeweb_host_send_buffer: ") + error.what());
+        return NIFEWEB_ERROR_INTERNAL;
+    } catch (...) {
         return NIFEWEB_ERROR_INTERNAL;
     }
 }
