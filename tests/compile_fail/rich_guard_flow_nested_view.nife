@@ -1,0 +1,16 @@
+// expect-error: E0605
+namespace Bad;
+using std;
+public enum Item { Empty, Value(i32) }
+public enum Message { Data(Item), End }
+private bool Bump(ref buffer b) { b[0] = b[0] + 1; return false; }
+public i32 Main() {
+    Message m = Message.Data(Item.Value(3));
+    mut buffer b = Buffer.New(4);
+    in buffer v = b;
+    return match (m) {
+        Message.Data(Item.Value(n)) if Bump(b) => n,
+        Message.Data(Item.Value(n)) => n + Buffer.Length(in v),
+        else => 0,
+    };
+}
