@@ -261,6 +261,8 @@ std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
         case Type::Kind::F32: return "F";
         case Type::Kind::F64: return "D";
         case Type::Kind::Str: return "S";
+        case Type::Kind::Array:
+            return "A" + std::to_string(type.arrayLength) + ":" + encodeConcreteTypeMangle(type.arrayElement(), program);
         case Type::Kind::Struct: {
             if (type.structId >= 0 && static_cast<std::size_t>(type.structId) < program.structs.size()) {
                 const StructDef& def = *program.structs[static_cast<std::size_t>(type.structId)];

@@ -1,0 +1,18 @@
+// expect-exit: 42
+using std;
+
+private i32 Read(in [i32; 2] data) => data[1];
+private void Set(ref [i32; 2] data) { data[1] = 42; }
+
+public i32 Main() {
+    mut [i32; 2] data = [1, 2];
+    in [i32; 2] before = data;
+    if (before[0] != 1 || Read(in before) != 2) { return 1; }
+    ref [i32; 2] edit = data;
+    edit[0] = 9;
+    Set(ref edit);
+    if (data[0] != 9) { return 2; }
+    i32 saved = Read(in data);
+    data = [0; 2];
+    return saved + data[1];
+}

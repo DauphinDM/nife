@@ -1,0 +1,6 @@
+// expect-error: E0606
+public void Main() {
+    [i32; 2] data = [1, 2];
+    in [i32; 2] first = data;
+    in [i32; 2] second = first;
+}

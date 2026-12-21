@@ -1,0 +1,4 @@
+// expect-error: E0385
+public struct Row { public [i32; 2] Items; }
+extern("libc.so.6", "msvcrt.dll") Row Get();
+public void Main() {}

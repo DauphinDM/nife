@@ -1,0 +1,7 @@
+// expect-error: E0230
+public interface Score { i32 Points(); }
+private i32 Read<T: Score>(T value) => value.Points();
+public i32 Main() {
+    [i32; 2] data = [1, 2];
+    return Read::<[i32; 2]>(data);
+}

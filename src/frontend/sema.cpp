@@ -12,6 +12,14 @@ namespace nife {
 
 namespace {
 
+bool isArrayLiteral(const Expr& expr) {
+    return expr.kind == Expr::Kind::ArrayLit || expr.kind == Expr::Kind::ArrayRepeat;
+}
+
+const Type& arrayLeaf(const Type& type) {
+    return type.isArray() ? arrayLeaf(type.arrayElement()) : type;
+}
+
 bool isOutput(std::string_view name) {
     return name == "Console.Write" || name == "Console.WriteLine";
 }
@@ -299,6 +307,7 @@ Type Sema::enumTypeFor(int enumId) const {
 }
 
 bool Sema::isValidTypeArgument(const Type& type) const {
+    if (type.isArray()) return isValidTypeArgument(type.arrayElement());
     if (type == Type::Error || type == Type::Void || type == Type::Buffer || type.isTypeParam()) {
         return false;
     }
@@ -322,7 +331,7 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::
     resolved.reserve(rawArgs.size());
     bool ok = true;
     for (const auto& raw : rawArgs) {
-        Type arg = resolveType(raw, namespaceName, usings, loc);
+        Type arg = resolveType(raw, namespaceName, usings, loc, true);
         if (arg == Type::Error) {
             ok = false;
             resolved.push_back(Type::Error);
@@ -492,11 +501,16 @@ bool Sema::isTargetTypeAccessible(const Type& type, const std::string& namespace
     return false;
 }
 
+const Expr* Sema::placeRoot(const Expr* expr) {
+    while (expr && (expr->kind == Expr::Kind::Member || expr->kind == Expr::Kind::Index)) {
+        expr = expr->a.get();
+    }
+    return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
+}
+
 bool Sema::exprRootedAtThis(const Expr* expr) const {
-    if (!expr) return false;
-    if (expr->kind == Expr::Kind::Var) return expr->name == "this";
-    if (expr->kind == Expr::Kind::Member) return exprRootedAtThis(expr->a.get());
-    return false;
+    const Expr* root = placeRoot(expr);
+    return root && root->name == "this";
 }
 
 std::string Sema::implCanonicalKey(int interfaceId, const Type& self) const {
@@ -1270,7 +1284,24 @@ void Sema::checkImplContracts() {
 }
 
 Type Sema::resolveType(Type type, const std::string& namespaceName,
-                       const std::vector<std::string>& usings, SourceLoc loc) {
+                       const std::vector<std::string>& usings, SourceLoc loc, bool typeArgument) {
+    if (type.isArray()) {
+        Type& element = type.arrayElement();
+        element = resolveType(element, namespaceName, usings, loc, typeArgument);
+        if (element == Type::Error) return Type::Error;
+        if (!isValidTypeArgument(element)) {
+            reportError(loc, typeArgument ? "E0503" : "E0703",
+                        "array element '" + typeName(element) + "' must be a Copy value type");
+            return Type::Error;
+        }
+        const auto size = valueSize(type);
+        if (type.arrayLength == 0 || type.arrayLength > 0x7FFFFFFFu || size > 0x7FFFFFFFu) {
+            reportError(loc, "E0700", "array length or size exceeds the supported layout range");
+            return Type::Error;
+        }
+        if (size == 0) pendingArraySizes_.emplace_back(type, loc);
+        return type;
+    }
     if (type.isTypeParam()) {
         reportError(loc, "E0503", "type parameter '" + type.name +
                                       "' cannot be used as a concrete type");
@@ -1522,10 +1553,10 @@ bool Sema::computeStructLayout(StructDef& def) {
             ok = false;
             continue;
         }
-        std::uint64_t size = 0;
         std::uint32_t align = 1;
-        if (field.type.kind == Type::Kind::Struct) {
-            const int nestedId = field.type.structId;
+        const Type& leaf = arrayLeaf(field.type);
+        if (leaf.kind == Type::Kind::Struct) {
+            const int nestedId = leaf.structId;
             ensureLayoutStates();
             if (nestedId < 0 || static_cast<std::size_t>(nestedId) >= program_.structs.size()) {
                 ok = false;
@@ -1558,10 +1589,9 @@ bool Sema::computeStructLayout(StructDef& def) {
                 ok = false;
                 continue;
             }
-            size = nested.size;
             align = nested.align;
-        } else if (field.type.kind == Type::Kind::PayloadEnum) {
-            const int enumId = field.type.enumId;
+        } else if (leaf.kind == Type::Kind::PayloadEnum) {
+            const int enumId = leaf.enumId;
             ensureLayoutStates();
             if (enumId < 0 || static_cast<std::size_t>(enumId) >= program_.enums.size()) {
                 ok = false;
@@ -1591,24 +1621,12 @@ bool Sema::computeStructLayout(StructDef& def) {
                 ok = false;
                 continue;
             }
-            size = nested.size;
             align = nested.align;
-        } else if (field.type == Type::Bool) {
-            size = 1;
-            align = 1;
-        } else if (field.type == Type::I32 || field.type == Type::U32 || field.type == Type::F32 ||
-                   field.type.kind == Type::Kind::Enum) {
-            size = 4;
-            align = 4;
-        } else if (field.type == Type::I64 || field.type == Type::U64 ||
-                   field.type == Type::F64 || field.type == Type::Str) {
-            size = 8;
-            align = 8;
         } else {
-            ok = false;
-            continue;
+            align = valueSize(leaf);
         }
-        if (align == 0) {
+        const auto size = valueSize(field.type);
+        if (align == 0 || size > 0x7FFFFFFFu) {
             ok = false;
             continue;
         }
@@ -1674,14 +1692,14 @@ bool Sema::computeEnumLayout(EnumDef& def) {
         std::uint64_t relative = 0;
         for (std::size_t i = 0; i < variant.payloadTypes.size(); ++i) {
             Type& payloadType = variant.payloadTypes[i];
-            std::uint64_t size = 0;
             std::uint32_t align = 1;
             if (payloadType == Type::Error) {
                 ok = false;
                 continue;
             }
-            if (payloadType.kind == Type::Kind::Struct) {
-                const int fieldStructId = payloadType.structId;
+            const Type& leaf = arrayLeaf(payloadType);
+            if (leaf.kind == Type::Kind::Struct) {
+                const int fieldStructId = leaf.structId;
                 ensureLayoutStates();
                 if (fieldStructId < 0 || static_cast<std::size_t>(fieldStructId) >= program_.structs.size()) {
                     ok = false;
@@ -1714,10 +1732,9 @@ bool Sema::computeEnumLayout(EnumDef& def) {
                     ok = false;
                     continue;
                 }
-                size = nested.size;
                 align = nested.align;
-            } else if (payloadType.kind == Type::Kind::PayloadEnum) {
-                const int fieldEnumId = payloadType.enumId;
+            } else if (leaf.kind == Type::Kind::PayloadEnum) {
+                const int fieldEnumId = leaf.enumId;
                 ensureLayoutStates();
                 if (fieldEnumId < 0 || static_cast<std::size_t>(fieldEnumId) >= program_.enums.size()) {
                     ok = false;
@@ -1746,24 +1763,12 @@ bool Sema::computeEnumLayout(EnumDef& def) {
                     ok = false;
                     continue;
                 }
-                size = nested.size;
                 align = nested.align;
-            } else if (payloadType == Type::Bool) {
-                size = 1;
-                align = 1;
-            } else if (payloadType == Type::I32 || payloadType == Type::U32 ||
-                       payloadType == Type::F32 || payloadType.kind == Type::Kind::Enum) {
-                size = 4;
-                align = 4;
-            } else if (payloadType == Type::I64 || payloadType == Type::U64 ||
-                       payloadType == Type::F64 || payloadType == Type::Str) {
-                size = 8;
-                align = 8;
             } else {
-                ok = false;
-                continue;
+                align = valueSize(leaf);
             }
-            if (align == 0) {
+            const auto size = valueSize(payloadType);
+            if (align == 0 || size > 0x7FFFFFFFu) {
                 ok = false;
                 continue;
             }
@@ -1852,7 +1857,7 @@ bool Sema::checkNumericStructFields(int structId, const std::string& prefix,
             active.pop_back();
             return false;
         }
-        if (field.type.isAggregate()) {
+        if (field.type.kind == Type::Kind::Struct) {
             if (!checkNumericStructFields(field.type.structId, path, active, valid, reason)) {
                 active.pop_back();
                 return false;
@@ -1875,7 +1880,7 @@ bool Sema::checkNumericStruct(const Type& type, std::string& reason) const {
         reason = "enum type '" + typeName(type) + "' is not supported in the C ABI";
         return false;
     }
-    if (!type.isAggregate()) {
+    if (type.kind != Type::Kind::Struct) {
         reason = "type '" + typeName(type) + "' is not an allowed C ABI type";
         return false;
     }
@@ -2962,6 +2967,7 @@ int Sema::instantiateEnumMethodTemplate(int ownerEnumId, const std::string& meth
 }
 
 bool Sema::containsGenericDerived(const Type& type, std::vector<int>& active) const {
+    if (type.isArray()) return containsGenericDerived(type.arrayElement(), active);
     if (type == Type::Error || isNumeric(type) || type == Type::Bool || type == Type::Str) {
         return false;
     }
@@ -3044,6 +3050,10 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         return true;
     }
     if (!typeContainsTypeParam(pattern)) return true;
+    if (pattern.isArray() && actual.isArray() && pattern.arrayLength == actual.arrayLength) {
+        return unifyGenericPattern(pattern.arrayElement(), actual.arrayElement(), namespaceName,
+                                   usings, loc, bindings, conflict);
+    }
     if (pattern.kind == Type::Kind::Struct) {
         if (actual.kind == Type::Kind::Struct && actual.structId >= 0 &&
             static_cast<std::size_t>(actual.structId) < program_.structs.size()) {
@@ -3456,7 +3466,7 @@ void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMod
                          std::unordered_map<int, Mode>& borrows, bool nativeBoundary) {
     const LocalInfo* viewArg = directView(arg);
     const bool ownedParam = hasParam && paramMode == Mode::Value &&
-                            (paramType == Type::Buffer || paramType.kind == Type::Kind::Struct);
+                            (paramType == Type::Buffer || paramType.kind == Type::Kind::Struct || paramType.isArray());
     if (viewArg && (ownedParam || nativeBoundary)) {
         reportError(arg.loc, "E0608",
                     "view '" + arg.name + "' cannot be used where an owned value is required");
@@ -3514,18 +3524,18 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     const bool declaredStr = declaredType == Type::Str;
     std::vector<int> activeDeclared;
     const bool declaredGeneric = declaredType != Type::Error &&
-                                 declaredType.kind == Type::Kind::Struct &&
+                                 (declaredType.kind == Type::Kind::Struct || declaredType.isArray()) &&
                                  containsGenericDerived(declaredType, activeDeclared);
     const LocalInfo* owner = initNowVar ? findLocal(init->name) : nullptr;
     bool ownerGeneric = false;
     if (owner && owner->kind != LocalKind::View && owner->type != Type::Error &&
-        owner->type.kind == Type::Kind::Struct) {
+        (owner->type.kind == Type::Kind::Struct || owner->type.isArray())) {
         std::vector<int> activeOwner;
         ownerGeneric = containsGenericDerived(owner->type, activeOwner);
     }
     const bool deferred = deferredInitializer || declaredStr || declaredGeneric || ownerGeneric;
     const bool declaredError = declaredType == Type::Error && !declaredTypeParam;
-    const bool declaredSupported = declaredType == Type::Buffer ||
+    const bool declaredSupported = declaredType == Type::Buffer || declaredType.isArray() ||
                                    (declaredType.kind == Type::Kind::Struct &&
                                     declaredType.structId >= 0);
     const bool declaredUnsupported = declaredTypeParam || (!declaredSupported && !declaredError);
@@ -3539,7 +3549,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         ok = false;
     } else if (declaredUnsupported) {
         reportError(s.loc, "E0606",
-                    "view type must be 'buffer' or a non-generic concrete struct");
+                    "view type must be 'buffer', a non-generic concrete struct or a concrete Copy array");
         ok = false;
     } else if (declaredError) {
         ok = false;
@@ -3559,8 +3569,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
         ok = false;
     }
-    const int slot = currentLocalCount_;
-    currentLocalCount_ += 1;
+    const int slot = allocateLocalSlots(1, s.loc);
     s.localSlot = slot;
     const int ownerSlot = (owner && owner->kind != LocalKind::View) ? owner->slot : -1;
     LocalInfo info;
@@ -3587,6 +3596,12 @@ Type Sema::checkIndex(Expr& e) {
     Expr& index = write ? *e.a : e;
     Expr& base = *index.a;
     const Type type = checkExpr(base, Type::Error);
+    if (type.isArray()) {
+        checkExpr(*index.b, Type::I32);
+        if (!base.provenance.typeArgs.empty()) index.provenance = base.provenance.typeArgs.front();
+        index.type = type.arrayElement();
+        return index.type;
+    }
     if (type == Type::Buffer) {
         base.mode = write ? Mode::Ref : Mode::In;
         checkBorrow(base);
@@ -3594,8 +3609,8 @@ Type Sema::checkIndex(Expr& e) {
     } else if (type == Type::Str && !write) {
         e.builtin = "$Str.ByteAt";
     } else {
-        reportError(e.loc, "E0324", write ? "indexed assignment requires a mutable buffer" :
-                                          "indexing requires a buffer or str");
+        reportError(e.loc, "E0324", write ? "indexed assignment requires a mutable buffer or array" :
+                                          "indexing requires a buffer, array or str");
         return Type::Error;
     }
     checkExpr(*index.b, Type::I32);
@@ -3780,6 +3795,7 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
         } else {
+            if (hasParam && isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
             if (hasParam) {
@@ -3826,6 +3842,10 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < fn.params.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkArgument(arg, true, fn.params[i].type, fn.params[i].mode, e.name, borrows);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == fn.params[i].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(fn.params[i].type) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -3900,6 +3920,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
                 checkExpr(arg, expected == Type::Error ? Type::Error : expected);
                 hadExpected[i] = 1;
             } else {
+                if (isArrayLiteral(arg)) continue;
                 checkExpr(arg, Type::Error);
                 if (arg.type != Type::Error) {
                     unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
@@ -3938,6 +3959,10 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < def.fields.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkExpr(arg, def.fields[i].type);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == def.fields[i].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(def.fields[i].type) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -4070,6 +4095,7 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
             checkExpr(arg, expected == Type::Error ? Type::Error : expected);
             hadExpected[i] = 1;
         } else {
+            if (isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type != Type::Error) {
                 unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
@@ -4107,6 +4133,10 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
     for (std::size_t i = 0; i < e.args.size() && i < variant.payloadTypes.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            checkExpr(arg, variant.payloadTypes[i]);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == variant.payloadTypes[i]) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" + typeName(variant.payloadTypes[i]) +
                                           "', found '" + typeName(arg.type) + "'");
@@ -4330,10 +4360,8 @@ bool Sema::prepareMethodReceiver(Expr& e, const Function& method, const std::str
         reportError(e.loc, "E0404", "method '" + e.name + "' of " + ownerKind + " '" +
                                          ownerName + "' is private");
     }
-    const Expr* root = e.a.get();
-    while (root && root->kind == Expr::Kind::Member) root = root->a.get();
-    const LocalInfo* rootInfo =
-        (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
+    const Expr* root = placeRoot(e.a.get());
+    const LocalInfo* rootInfo = root ? findLocal(root->name) : nullptr;
     if (!root || !rootInfo) {
         reportError(e.loc, "E0406",
                     "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
@@ -4463,6 +4491,7 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
         } else {
+            if (isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
             if (directView(arg) && param.mode == Mode::Value) {
@@ -4509,6 +4538,11 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
     for (std::size_t i = 0; i < e.args.size() && i + 1 < fn.params.size(); ++i) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            const Param& param = fn.params[i + 1];
+            checkArgument(arg, true, param.type, param.mode, e.name, borrows);
+            continue;
+        }
         if (arg.type == Type::Error || arg.type == fn.params[i + 1].type) continue;
         reportError(arg.loc, "E0310", "type mismatch: expected '" +
                                            typeName(fn.params[i + 1].type) + "', found '" +
@@ -4713,9 +4747,7 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
     e.a = std::move(e.args.front());
     e.args.erase(e.args.begin());
     if (!e.a) return failMethodCall(e);
-    const Expr* chain = e.a.get();
-    while (chain && chain->kind == Expr::Kind::Member) chain = chain->a.get();
-    if (!chain || chain->kind != Expr::Kind::Var) {
+    if (!placeRoot(e.a.get())) {
         reportError(e.loc, "E0406",
                     "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
         return failMethodCall(e);
@@ -4985,9 +5017,7 @@ Type Sema::checkMethodCall(Expr& e) {
             }
         }
     }
-    const Expr* chain = e.a.get();
-    while (chain && chain->kind == Expr::Kind::Member) chain = chain->a.get();
-    if (!chain || chain->kind != Expr::Kind::Var) {
+    if (!placeRoot(e.a.get())) {
         reportError(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
         return finishWithError();
     }
@@ -5088,7 +5118,7 @@ Type Sema::checkMethodCall(Expr& e) {
         }
         return resolveMethodTarget(e, methodIndex, "enum", enumName, enumNamespace);
     }
-    if (!receiverType.isAggregate()) {
+    if (receiverType.kind != Type::Kind::Struct) {
         if (e.hasExplicitTypeArgs) {
             reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
         }
@@ -5223,6 +5253,30 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             } else {
                 actual = e.castType;
             }
+            break;
+        }
+        case Expr::Kind::ArrayLit:
+        case Expr::Kind::ArrayRepeat: {
+            const auto count = e.kind == Expr::Kind::ArrayRepeat ? e.intValue : e.args.size();
+            if (!expected.isArray() || count != expected.arrayLength) {
+                reportError(e.loc, "E0701", expected.isArray()
+                                ? "array literal length does not match '" + typeName(expected) + "'"
+                                : "array literal requires an expected array type");
+                break;
+            }
+            const auto checkElement = [&](Expr& item) {
+                if (directView(item)) {
+                    reportError(item.loc, "E0604", "view '" + item.name + "' cannot escape into an array");
+                }
+                checkExpr(item, expected.arrayElement());
+                if (provenanceHasInfo(item.provenance)) {
+                    e.provenance.typeArgs.resize(1);
+                    mergeProvenance(e.provenance.typeArgs.front(), item.provenance);
+                }
+            };
+            if (e.kind == Expr::Kind::ArrayRepeat) checkElement(*e.a);
+            else for (auto& item : e.args) checkElement(*item);
+            actual = expected;
             break;
         }
         case Expr::Kind::Index:
@@ -5410,7 +5464,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 }
                 break;
             }
-            const bool lvalueBase = e.a->kind == Expr::Kind::Var || e.a->kind == Expr::Kind::Member;
+            const bool lvalueBase = placeRoot(e.a.get()) != nullptr;
             const Type baseType = checkExpr(*e.a, Type::Error);
             if (baseType == Type::Error) {
                 actual = Type::Error;
@@ -5422,8 +5476,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
-            if (!baseType.isAggregate() || !lvalueBase) {
-                reportError(e.loc, "E0328", !baseType.isAggregate()
+            if (baseType.kind != Type::Kind::Struct || !lvalueBase) {
+                reportError(e.loc, "E0328", baseType.kind != Type::Kind::Struct
                                                 ? "member access requires a struct"
                                                 : "cannot access a field of an rvalue");
                 actual = Type::Error;
@@ -5664,15 +5718,15 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
-            if (e.a && e.a->kind == Expr::Kind::Index) {
-                actual = checkIndex(e);
-                break;
-            }
-            if (e.a && e.a->kind == Expr::Kind::Member) {
-                const Type lhsType = checkExpr(*e.a, Type::Error);
-                Expr* root = e.a->a.get();
-                while (root && root->kind == Expr::Kind::Member) root = root->a.get();
-                const LocalInfo* info = (root && root->kind == Expr::Kind::Var) ? findLocal(root->name) : nullptr;
+            if (e.a && (e.a->kind == Expr::Kind::Member || e.a->kind == Expr::Kind::Index)) {
+                const bool indexed = e.a->kind == Expr::Kind::Index;
+                const Type lhsType = indexed ? checkIndex(e) : checkExpr(*e.a, Type::Error);
+                if (indexed && (e.kind == Expr::Kind::Call || lhsType == Type::Error)) {
+                    actual = lhsType;
+                    break;
+                }
+                const Expr* root = placeRoot(e.a.get());
+                const LocalInfo* info = root ? findLocal(root->name) : nullptr;
                 if (!info) {
                     if (lhsType != Type::Error) {
                         reportError(e.loc, "E0322", "left side of assignment must be a variable");
@@ -5692,7 +5746,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     }
                 }
                 if (e.op != TokenKind::Eq) {
-                    reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+                    if (indexed) reportError(e.loc, "E0325", "compound indexed assignment is not supported");
+                    else reportError(e.loc, "E0323", "compound assignment is not supported on fields");
                 }
                 if (e.b) {
                     if (directView(*e.b)) {
@@ -5703,7 +5758,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                         checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
                     }
                 }
-                actual = lhsType;
+                actual = indexed ? Type::Void : lhsType;
                 break;
             }
             if (!e.a || e.a->kind != Expr::Kind::Var) {
@@ -5877,8 +5932,7 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
         LocalInfo& info = it->second;
         if (inserted) {
             info.type = expected;
-            info.slot = currentLocalCount_;
-            currentLocalCount_ += valueSlots(expected);
+            info.slot = allocateLocalSlots(valueSlots(expected), pattern.loc);
             info.kind = LocalKind::Binding;
             ownerPlaces_[info.slot] = {expected, false, LocalKind::Binding, Mode::Value};
         } else if (unique && info.type != expected) {
@@ -6185,9 +6239,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                     checkExpr(*s.expr, s.declaredType);
                 }
             }
-            const int slots = valueSlots(s.declaredType);
-            const int slot = currentLocalCount_;
-            currentLocalCount_ += slots;
+            const int slot = allocateLocalSlots(valueSlots(s.declaredType), s.loc);
             s.localSlot = slot;
             LocalInfo info;
             info.type = s.declaredType;
@@ -6216,7 +6268,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (type == Type::Buffer && s.expr->kind != Expr::Kind::Assign) {
                 reportError(s.loc, "E0376", "cannot discard a buffer");
             } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
-                reportError(s.loc, "E0336", "cannot discard a struct");
+                reportError(s.loc, "E0336", type.isArray() ? "cannot discard an array" : "cannot discard a struct");
             }
             break;
         }
@@ -6291,6 +6343,13 @@ bool Sema::alwaysReturns(const Stmt& s) const {
 }
 
 std::uint32_t Sema::valueSize(const Type& type) const {
+    if (type.isArray()) {
+        const std::uint64_t stride = valueSize(type.arrayElement());
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(stride * type.arrayLength, 0x80000000u));
+    }
+    if (type == Type::Bool) return 1;
+    if (type.kind == Type::Kind::Enum) return 4;
+    if (isNumeric(type) || type == Type::Str) return is64Bit(type) ? 8 : 4;
     if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
         static_cast<std::size_t>(type.structId) < program_.structs.size()) {
         return program_.structs[static_cast<std::size_t>(type.structId)]->size;
@@ -6306,6 +6365,16 @@ int Sema::valueSlots(const Type& type) const {
     const std::uint32_t size = valueSize(type);
     if (size == 0) return 1;
     return std::max(1, static_cast<int>((size + 7u) / 8u));
+}
+
+int Sema::allocateLocalSlots(int slots, SourceLoc loc) {
+    const int slot = currentLocalCount_;
+    if (slots > 0x7FFFFFFF / 8 - slot) {
+        reportError(loc, "E0700", "local storage exceeds the supported layout range");
+        return slot;
+    }
+    currentLocalCount_ += slots;
+    return slot;
 }
 
 void Sema::checkFunction(Function& fn) {
@@ -6421,8 +6490,7 @@ void Sema::checkFunction(Function& fn) {
         if (p.type.isAggregate() && p.mode == Mode::Value) {
             slots = valueSlots(p.type);
         }
-        const int slot = currentLocalCount_;
-        currentLocalCount_ += slots;
+        const int slot = allocateLocalSlots(slots, p.loc);
         p.slot = slot;
         const bool mutableBinding = p.isMut || p.mode == Mode::Ref;
         const LocalKind kind = p.mode == Mode::Value ? LocalKind::OwnedParam : LocalKind::BorrowedParam;
@@ -6454,6 +6522,7 @@ void Sema::checkFunction(Function& fn) {
 }
 
 bool Sema::analyze() {
+    pendingArraySizes_.clear();
     structs_.clear();
     enums_.clear();
     interfaces_.clear();
@@ -6745,6 +6814,20 @@ bool Sema::analyze() {
         currentChain_.clear();
     }
 
+    std::vector<SourceLoc> reportedArrayOverflows;
+    for (const auto& [type, loc] : pendingArraySizes_) {
+        if (valueSize(type) > 0x7FFFFFFFu) {
+            const bool duplicate = std::any_of(
+                reportedArrayOverflows.begin(), reportedArrayOverflows.end(),
+                [&](const SourceLoc& seen) {
+                    return seen.line == loc.line && seen.col == loc.col &&
+                           seen.offset == loc.offset && seen.fileIndex == loc.fileIndex;
+                });
+            if (duplicate) continue;
+            reportedArrayOverflows.push_back(loc);
+            reportError(loc, "E0700", "array size exceeds the supported layout range");
+        }
+    }
     return !diags_.hasErrors();
 }
 

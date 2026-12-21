@@ -21,12 +21,15 @@ namespace nife {
 
 namespace {
 
+struct FrameTooLarge {};
+
 class FunctionEmitter {
 public:
     FunctionEmitter(const Program& program, const Function& fn, Target target)
         : program_(program), fn_(fn), target_(target), maxSlots_(fn.localCount) {}
 
     x64::Assembler emit() {
+        if (fn_.localCount > std::numeric_limits<std::int32_t>::max() / 8) throw FrameTooLarge{};
         const FastReturnPlan fastReturn = analyzeFastReturn();
         if (fn_.body) collectBindingSlots(*fn_.body, bindingSlots_);
         allocateLoopSlots();
@@ -50,6 +53,10 @@ public:
             asm_.bind(*boundsFail_);
             asm_.callSymbol("$Buffer.BoundsFail");
         }
+        if (arrayBoundsFail_) {
+            asm_.bind(*arrayBoundsFail_);
+            asm_.callSymbol("$Array.BoundsFail");
+        }
         asm_.finalizeLabels();
 
         x64::Assembler fast;
@@ -66,9 +73,22 @@ public:
         }
 
         x64::Assembler prologue;
-        const auto bytes = (static_cast<std::uint32_t>(maxSlots_) * 8u + maxOutgoing_ + 15u) & ~15u;
+        const auto aligned = (std::int64_t{maxSlots_} * 8 + maxOutgoing_ + 15) & ~15LL;
+        if (aligned > std::numeric_limits<std::int32_t>::max()) throw FrameTooLarge{};
+        const auto bytes = static_cast<std::uint32_t>(aligned);
         enterFrame(prologue, 0);
-        if (target_ == Target::WindowsX64) {
+        if (target_ == Target::WindowsX64 && bytes >= 65536) {
+            using enum x64::Reg;
+            prologue.movRr(R11, RBP, true);
+            prologue.movRi(R10, bytes / 4096, false);
+            const auto probe = prologue.newLabel();
+            prologue.bind(probe);
+            prologue.subImm(R11, 4096, true);
+            prologue.movLoad(RAX, R11, 0, false);
+            prologue.subImm(R10, 1, false);
+            prologue.jccLabel(x64::Cond::NE, probe);
+            prologue.finalizeLabels();
+        } else if (target_ == Target::WindowsX64) {
             for (std::uint32_t page = 4096; page <= bytes; page += 4096) {
                 prologue.movLoad(x64::Reg::RAX, x64::Reg::RBP, -static_cast<std::int32_t>(page), false);
             }
@@ -138,6 +158,14 @@ private:
             if (hiddenSret) gpr = 1;
         }
 
+        int reserve(std::uint32_t size) {
+            if (std::int64_t{outgoing} + size + 16 > std::numeric_limits<std::int32_t>::max())
+                throw FrameTooLarge{};
+            const int offset = outgoing;
+            outgoing += static_cast<int>(size);
+            return offset;
+        }
+
         ArgLocation next(Type type, Mode mode) {
             if (mode != Mode::Value) type = Type::U64;
             const bool win = target == Target::WindowsX64;
@@ -161,8 +189,7 @@ private:
                 loc.reg = reg;
                 return loc;
             }
-            outgoing += 8;
-            loc.stackOffset = outgoing - 8;
+            loc.stackOffset = reserve(8);
             return loc;
         }
 
@@ -177,8 +204,7 @@ private:
                 if (slot < abi::kWindowsPositionalSlotCount) {
                     loc.reg = slot;
                 } else {
-                    outgoing += 8;
-                    loc.stackOffset = outgoing - 8;
+                    loc.stackOffset = reserve(8);
                 }
                 return loc;
             }
@@ -200,8 +226,7 @@ private:
             }
             loc.kind = ArgKind::SysVStackAggregate;
             const std::uint32_t rounded = abi::roundUpTo8(sysv.size);
-            outgoing += static_cast<int>(rounded);
-            loc.stackOffset = outgoing - static_cast<int>(rounded);
+            loc.stackOffset = reserve(rounded);
             return loc;
         }
     };
@@ -480,7 +505,16 @@ private:
 
     int shadowSpace() const { return target_ == Target::WindowsX64 ? 32 : 0; }
 
-    std::int32_t slotDisp(int slot) const { return static_cast<std::int32_t>(-8 * (slot + 1)); }
+    void reserveSlots(int slots) {
+        if (slots > std::numeric_limits<std::int32_t>::max() / 8 - nextSlot_) throw FrameTooLarge{};
+        nextSlot_ += slots;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+    }
+
+    std::int32_t slotDisp(int slot) const {
+        if (slot >= std::numeric_limits<std::int32_t>::max() / 8) throw FrameTooLarge{};
+        return -8 * (slot + 1);
+    }
     std::int32_t structBaseDisp(int slot, const Type& t) const {
         const int slots = std::max(1, static_cast<int>((sizeOf(t) + 7u) / 8u));
         return slotDisp(slot + slots - 1);
@@ -498,28 +532,7 @@ private:
     }
 
     std::uint32_t sizeOf(const Type& t) const {
-        switch (t.kind) {
-            case Type::Kind::Bool: return 1;
-            case Type::Kind::I32:
-            case Type::Kind::U32:
-            case Type::Kind::F32:
-            case Type::Kind::Enum: return 4;
-            case Type::Kind::I64:
-            case Type::Kind::U64:
-            case Type::Kind::F64:
-            case Type::Kind::Str: return 8;
-            case Type::Kind::Struct:
-                if (t.structId >= 0 &&
-                    static_cast<std::size_t>(t.structId) < program_.structs.size()) {
-                    return program_.structs[static_cast<std::size_t>(t.structId)]->size;
-                }
-                return 0;
-            case Type::Kind::PayloadEnum: {
-                const EnumDef* def = enumDefOf(t);
-                return def ? def->size : 0;
-            }
-            default: return 0;
-        }
+        return abi::detail::valueSize(t, program_);
     }
 
     void loadField(x64::Reg dst, x64::Reg base, std::int32_t disp, const Type& t) {
@@ -533,6 +546,22 @@ private:
     }
 
     void emitLvalueAddress(const Expr& e, x64::Reg dst) {
+        if (e.kind == Expr::Kind::Index) {
+            using enum x64::Reg;
+            emitStructValue(*e.a);
+            const int base = spill();
+            genExpr(*e.b);
+            asm_.cmpImm(RAX, static_cast<std::int32_t>(e.a->type.arrayLength), false);
+            if (!arrayBoundsFail_) arrayBoundsFail_ = asm_.newLabel();
+            asm_.jccLabel(x64::Cond::AE, *arrayBoundsFail_);
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            asm_.imulImm(RAX, RAX, static_cast<std::int32_t>(sizeOf(e.type)), false);
+            loadSlot(R11, base, Type::U64);
+            asm_.addRr(RAX, R11, true);
+            if (dst != RAX) asm_.movRr(dst, RAX, true);
+            nextSlot_ = base;
+            return;
+        }
         if (e.kind == Expr::Kind::Var) {
             if (e.indirect) loadSlot(dst, e.symbol, Type::U64);
             else asm_.lea(dst, x64::Reg::RBP, structBaseDisp(e.symbol, e.type));
@@ -553,6 +582,34 @@ private:
     }
 
     void emitCopyBytes(x64::Reg dst, x64::Reg src, std::uint32_t size) {
+        if (size > 64) {
+            using enum x64::Reg;
+            const auto forward = asm_.newLabel();
+            const auto backward = asm_.newLabel();
+            const auto next = asm_.newLabel();
+            const auto done = asm_.newLabel();
+            asm_.pushReg(RCX);
+            asm_.cmpRr(dst, src, true);
+            asm_.jccLabel(x64::Cond::BE, forward);
+            asm_.movRi(RCX, size, false);
+            asm_.bind(backward);
+            asm_.subImm(RCX, 1, false);
+            asm_.movLoad8Indexed(RAX, src, RCX, 0);
+            asm_.movStore8Indexed(RAX, dst, RCX, 0);
+            asm_.jccLabel(x64::Cond::NE, backward);
+            asm_.jmpLabel(done);
+            asm_.bind(forward);
+            asm_.xorRr(RCX, RCX, false);
+            asm_.bind(next);
+            asm_.movLoad8Indexed(RAX, src, RCX, 0);
+            asm_.movStore8Indexed(RAX, dst, RCX, 0);
+            asm_.addImm(RCX, 1, false);
+            asm_.cmpImm(RCX, static_cast<std::int32_t>(size), false);
+            asm_.jccLabel(x64::Cond::B, next);
+            asm_.bind(done);
+            asm_.popReg(RCX);
+            return;
+        }
         std::uint32_t offset = 0;
         while (size - offset >= 8) {
             asm_.movLoad(x64::Reg::RAX, src, static_cast<std::int32_t>(offset), true);
@@ -621,6 +678,18 @@ private:
 
     void emitZeroBytes(x64::Reg base, std::uint32_t size) {
         asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, true);
+        if (size > 64) {
+            using enum x64::Reg;
+            asm_.pushReg(RCX);
+            asm_.movRi(RCX, size, false);
+            const auto loop = asm_.newLabel();
+            asm_.bind(loop);
+            asm_.subImm(RCX, 1, false);
+            asm_.movStore8Indexed(RAX, base, RCX, 0);
+            asm_.jccLabel(x64::Cond::NE, loop);
+            asm_.popReg(RCX);
+            return;
+        }
         std::uint32_t offset = 0;
         while (size - offset >= 8) {
             asm_.movStore(x64::Reg::RAX, base, static_cast<std::int32_t>(offset), true);
@@ -640,6 +709,71 @@ private:
         }
     }
 
+    void emitArrayLiteral(Expr& e) {
+        using enum x64::Reg;
+        const auto& element = e.type.arrayElement();
+        const auto stride = sizeOf(element);
+        const auto disp = structBaseDisp(nextSlot_, e.type);
+        reserveSlots(std::max(1, static_cast<int>((sizeOf(e.type) + 7u) / 8u)));
+        const int end = nextSlot_;
+        const auto store = [&](Expr& item, std::int32_t offset) {
+            if (element.isAggregate()) {
+                emitStructValue(item);
+                asm_.movRr(R11, RAX, true);
+                asm_.lea(R10, RBP, disp + offset);
+                emitCopyBytes(R10, R11, stride);
+            } else {
+                genExpr(item);
+                storeField(RAX, RBP, disp + offset, element);
+            }
+            nextSlot_ = end;
+        };
+        if (e.kind == Expr::Kind::ArrayRepeat) {
+            store(*e.a, 0);
+            if (e.type.arrayLength > 1) {
+                asm_.lea(R11, RBP, disp);
+                asm_.movRr(R10, R11, true);
+                asm_.movRi(RCX, e.type.arrayLength - 1, false);
+                const auto loop = asm_.newLabel();
+                asm_.bind(loop);
+                asm_.addImm(R10, static_cast<std::int32_t>(stride), true);
+                emitCopyBytes(R10, R11, stride);
+                asm_.subImm(RCX, 1, false);
+                asm_.jccLabel(x64::Cond::NE, loop);
+            }
+        } else {
+            for (std::size_t i = 0; i < e.args.size(); ++i) {
+                store(*e.args[i], static_cast<std::int32_t>(i * stride));
+            }
+        }
+        asm_.lea(RAX, RBP, disp);
+    }
+
+    static bool indexedPlace(const Expr& e) {
+        const Expr* base = &e;
+        while (base->kind == Expr::Kind::Member) base = base->a.get();
+        return base->kind == Expr::Kind::Index;
+    }
+
+    void emitIndexedAssignment(Expr& e) {
+        using enum x64::Reg;
+        emitLvalueAddress(*e.a, RAX);
+        const int dest = spill();
+        if (e.a->type.isAggregate()) {
+            emitStructValue(*e.b);
+            asm_.movRr(R11, RAX, true);
+            loadSlot(R10, dest, Type::U64);
+            emitCopyBytes(R10, R11, sizeOf(e.a->type));
+            asm_.movRr(RAX, R10, true);
+        } else {
+            genExpr(*e.b);
+            loadSlot(R10, dest, Type::U64);
+            storeField(RAX, R10, 0, e.a->type);
+        }
+        nextSlot_ = dest;
+        invalidateForCall();
+    }
+
     void emitConstruct(Expr& e) {
         if (e.symbol < 0 || static_cast<std::size_t>(e.symbol) >= program_.structs.size()) {
             throw std::logic_error("invalid constructor struct");
@@ -648,8 +782,7 @@ private:
         const std::uint32_t size = def.size;
         const int slots = std::max(1, static_cast<int>((size + 7u) / 8u));
         const int tempSlot = nextSlot_;
-        nextSlot_ += slots;
-        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        reserveSlots(slots);
         const int tempEnd = nextSlot_;
         const std::int32_t tempDisp = slotDisp(tempSlot + slots - 1);
         if (size != 0) {
@@ -691,8 +824,7 @@ private:
         const std::uint32_t size = def->size;
         const int slots = std::max(1, static_cast<int>((size + 7u) / 8u));
         const int tempSlot = nextSlot_;
-        nextSlot_ += slots;
-        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        reserveSlots(slots);
         const int tempEnd = nextSlot_;
         const std::int32_t tempDisp = slotDisp(tempSlot + slots - 1);
         if (size != 0) {
@@ -771,8 +903,7 @@ private:
         if (type.isAggregate()) {
             slotsOut = std::max(1, static_cast<int>((sizeOf(type) + 7u) / 8u));
             slotOut = nextSlot_;
-            nextSlot_ += slotsOut;
-            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            reserveSlots(slotsOut);
             const int end = nextSlot_;
             const std::uint32_t size = sizeOf(type);
             emitStructValue(scrutinee);
@@ -924,8 +1055,7 @@ private:
         const int resultSlots =
             aggregateResult ? std::max(1, static_cast<int>((sizeOf(resultType) + 7u) / 8u)) : 1;
         const int resultSlot = nextSlot_;
-        nextSlot_ += resultSlots;
-        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        reserveSlots(resultSlots);
         const int resultEnd = nextSlot_;
         const Type scrutineeType = e.a->type;
         int scrutineeSlot = -1;
@@ -955,6 +1085,11 @@ private:
 
     void emitStructValue(Expr& e) {
         switch (e.kind) {
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
+                emitArrayLiteral(e);
+                break;
+            case Expr::Kind::Index:
             case Expr::Kind::Var:
             case Expr::Kind::Member:
                 emitLvalueAddress(e, x64::Reg::RAX);
@@ -980,6 +1115,10 @@ private:
                 break;
             case Expr::Kind::Assign: {
                 if (!e.a || !e.b) throw std::logic_error("incomplete struct assignment");
+                if (indexedPlace(*e.a)) {
+                    emitIndexedAssignment(e);
+                    break;
+                }
                 emitStructValue(*e.b);
                 const int srcSlot = nextSlot_++;
                 maxSlots_ = std::max(maxSlots_, nextSlot_);
@@ -1073,7 +1212,7 @@ private:
     void allocateLoopSlots() {
         const std::array<x64::Reg, 5> pool = {
             x64::Reg::RBX, x64::Reg::R12, x64::Reg::R13, x64::Reg::R14, x64::Reg::R15};
-        if (fn_.localCount) {
+        if (fn_.localCount && fn_.localCount <= 65536) {
             std::vector<int> uses(fn_.localCount);
             countLoopUses(*fn_.body, false, uses, false, bindingSlots_);
             for (auto reg : pool) {
@@ -1405,6 +1544,8 @@ private:
                 return true;
             case Expr::Kind::Assign:
             case Expr::Kind::MethodCall:
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
             case Expr::Kind::Index:
                 return true;
         }
@@ -1504,6 +1645,7 @@ private:
     }
 
     bool exprHasLoopEffect(const Expr& e) const {
+        if (e.type.isArray() || e.kind == Expr::Kind::Index) return true;
         if (e.take || (e.kind == Expr::Kind::Assign && e.a && e.a->type == Type::Buffer)) return true;
         if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
             e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
@@ -2635,26 +2777,23 @@ private:
                 locations.push_back(layout.next(arg->type, arg->mode));
             }
         }
-        int outgoing = layout.outgoing;
         if (target_ == Target::WindowsX64) {
             // Windows by-reference caller copies live after all outgoing
             // positional stack slots and are created only after argument evaluation.
             for (auto& loc : locations) {
                 if (loc.kind == ArgKind::WindowsByRefAggregate) {
-                    loc.byRefOffset = outgoing;
-                    outgoing += static_cast<int>(roundUpSize8(sizeOf(loc.type)));
+                    loc.byRefOffset = layout.reserve(roundUpSize8(sizeOf(loc.type)));
                 }
             }
         }
-        maxOutgoing_ = std::max(maxOutgoing_, outgoing);
+        maxOutgoing_ = std::max(maxOutgoing_, layout.outgoing);
 
         int resultSlot = -1;
         int resultSlots = 0;
         if (returnsAggregate) {
             resultSlots = std::max(1, static_cast<int>((retSize + 7u) / 8u));
             resultSlot = nextSlot_;
-            nextSlot_ += resultSlots;
-            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            reserveSlots(resultSlots);
         }
 
         struct StagedArg {
@@ -2668,8 +2807,7 @@ private:
                 slots = std::max(1, static_cast<int>((sizeOf(arg.type) + 7u) / 8u));
             }
             staged[i] = {nextSlot_};
-            nextSlot_ += slots;
-            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            reserveSlots(slots);
         }
         const int argBlockEnd = nextSlot_;
 
@@ -3951,10 +4089,13 @@ private:
             case Expr::Kind::EnumValue:
                 emitLeaf(x64::Reg::RAX, e);
                 break;
-            case Expr::Kind::Index:
-                throw std::logic_error("unlowered index expression");
+            case Expr::Kind::ArrayLit:
+            case Expr::Kind::ArrayRepeat:
+                emitArrayLiteral(e);
+                break;
             case Expr::Kind::MethodCall:
                 throw std::logic_error("unlowered method call expression");
+            case Expr::Kind::Index:
             case Expr::Kind::Member:
                 if (e.type.isAggregate()) {
                     emitLvalueAddress(e, x64::Reg::RAX);
@@ -4163,6 +4304,10 @@ private:
                 break;
             }
             case Expr::Kind::Assign: {
+                if (e.a && indexedPlace(*e.a)) {
+                    emitIndexedAssignment(e);
+                    break;
+                }
                 if (e.a && e.a->type.isAggregate()) {
                     if (e.op != TokenKind::Eq || !e.b) break;
                     const std::uint32_t size = sizeOf(e.a->type);
@@ -6197,8 +6342,7 @@ private:
                         const int slots = std::max(
                             1, static_cast<int>((sizeOf(fn_.returnType) + 7u) / 8u));
                         tempSlot = nextSlot_;
-                        nextSlot_ += slots;
-                        maxSlots_ = std::max(maxSlots_, nextSlot_);
+                        reserveSlots(slots);
                         asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
                         asm_.lea(x64::Reg::R10, x64::Reg::RBP,
                                  structBaseDisp(tempSlot, fn_.returnType));
@@ -6457,6 +6601,7 @@ private:
     int unsafeDepth_ = 0;
     int proofSuspend_ = 0;
     std::optional<std::uint32_t> boundsFail_;
+    std::optional<std::uint32_t> arrayBoundsFail_;
 };
 
 }
@@ -6508,7 +6653,12 @@ MachineModule Codegen::generate() {
         const auto name = pending[i];
         x64::Assembler a;
         if (const auto it = functions.find(name); it != functions.end()) {
-            a = FunctionEmitter(program_, *it->second, target_).emit();
+            try {
+                a = FunctionEmitter(program_, *it->second, target_).emit();
+            } catch (const FrameTooLarge&) {
+                diags_.error(it->second->loc, "E0700", "stack frame exceeds the supported layout range");
+                return module;
+            }
         } else {
             if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMath(a, target_, name) && !emitMemory(a, target_, name, shared_)) {
                 diags_.error(SourceLoc{}, "E9001", "internal error: unresolved call target '" + name + "'");

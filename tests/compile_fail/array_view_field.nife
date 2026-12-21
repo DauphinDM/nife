@@ -1,0 +1,6 @@
+// expect-error: E0609
+public struct Row { public [i32; 2] Items; }
+public void Main() {
+    Row row = Row([1, 2]);
+    in [i32; 2] view = row.Items;
+}

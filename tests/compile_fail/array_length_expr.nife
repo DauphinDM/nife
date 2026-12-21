@@ -1,0 +1,4 @@
+// expect-error: E0700
+public void Main() {
+    [i32; 1 + 1] data = [1, 2];
+}

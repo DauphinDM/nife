@@ -1,0 +1,7 @@
+// expect-error: E0608
+private void Take([i32; 2] data) {}
+public void Main() {
+    [i32; 2] data = [1, 2];
+    in [i32; 2] view = data;
+    Take(view);
+}

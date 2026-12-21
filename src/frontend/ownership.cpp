@@ -96,7 +96,8 @@ struct Sema::OwnershipFlow {
     bool trackedPlace(int slot) const {
         const auto it = places.find(slot);
         if (it == places.end()) return false;
-        return it->second.type == Type::Buffer || it->second.type.kind == Type::Kind::Struct;
+        const Type& type = it->second.type;
+        return type == Type::Buffer || type.kind == Type::Kind::Struct || type.isArray();
     }
 
     int addBlock() {
@@ -175,17 +176,14 @@ struct Sema::OwnershipFlow {
     }
 
     std::string rootName(const Expr* expr) const {
-        const Expr* cur = expr;
-        while (cur && cur->kind == Expr::Kind::Member) cur = cur->a.get();
-        if (cur && cur->kind == Expr::Kind::Var) return cur->name;
+        if (const Expr* root = placeRoot(expr)) return root->name;
         return {};
     }
 
     ArgPlace rootPlace(const Expr* expr) const {
         ArgPlace result;
-        const Expr* root = expr;
-        while (root && root->kind == Expr::Kind::Member) root = root->a.get();
-        if (!root || root->kind != Expr::Kind::Var || root->symbol < 0) return result;
+        const Expr* root = placeRoot(expr);
+        if (!root || root->symbol < 0) return result;
         const auto vit = views.find(root->symbol);
         if (vit != views.end() && vit->second.valid && vit->second.ownerSlot >= 0) {
             result.slot = vit->second.ownerSlot;
@@ -304,11 +302,17 @@ struct Sema::OwnershipFlow {
         current = blocks[static_cast<std::size_t>(end)].preds.empty() ? -1 : end;
     }
 
-    void handleMemberAssign(const Expr& e) {
+    void visitIndices(const Expr& place) {
+        if (place.kind != Expr::Kind::Index && place.kind != Expr::Kind::Member) return;
+        if (place.a) visitIndices(*place.a);
+        if (place.kind == Expr::Kind::Index && place.b) expression(*place.b);
+    }
+
+    void handlePlaceAssign(const Expr& e) {
+        visitIndices(*e.a);
         if (e.b) expression(*e.b);
-        const Expr* root = e.a.get();
-        while (root && root->kind == Expr::Kind::Member) root = root->a.get();
-        if (!root || root->kind != Expr::Kind::Var || root->symbol < 0) return;
+        const Expr* root = placeRoot(e.a.get());
+        if (!root || root->symbol < 0) return;
         const auto vit = views.find(root->symbol);
         if (vit != views.end() && vit->second.valid && vit->second.ownerSlot >= 0) {
             Event use;
@@ -351,8 +355,8 @@ struct Sema::OwnershipFlow {
             if (e.b) expression(*e.b);
             return;
         }
-        if (e.a->kind == Expr::Kind::Member) {
-            handleMemberAssign(e);
+        if (e.a->kind == Expr::Kind::Member || e.a->kind == Expr::Kind::Index) {
+            handlePlaceAssign(e);
             return;
         }
         if (e.a->kind != Expr::Kind::Var || e.a->symbol < 0) {
@@ -372,7 +376,7 @@ struct Sema::OwnershipFlow {
             return;
         }
         if (e.b) expression(*e.b);
-        if (pit->second.type != Type::Buffer && pit->second.type.kind != Type::Kind::Struct) return;
+        if (!trackedPlace(lhsSlot)) return;
         if (!pit->second.isMutable ||
             (pit->second.kind == LocalKind::BorrowedParam && pit->second.type == Type::Buffer)) {
             return;
@@ -468,6 +472,14 @@ struct Sema::OwnershipFlow {
                                           activeBorrows.end();
                     addEvent(std::move(access));
                 }
+                if (e.type.isArray() && e.mode == Mode::Value && trackedPlace(e.symbol)) {
+                    Event access;
+                    access.kind = EventKind::OwnerAccess;
+                    access.loc = e.loc;
+                    access.slot = e.symbol;
+                    access.name = e.name;
+                    addEvent(std::move(access));
+                }
                 return;
             }
             case Expr::Kind::Assign:
@@ -476,6 +488,19 @@ struct Sema::OwnershipFlow {
             case Expr::Kind::Call:
                 handleCall(e);
                 return;
+            case Expr::Kind::Member:
+                if (e.type.isArray() && e.a) {
+                    const ArgPlace place = rootPlace(e.a.get());
+                    if (place.slot >= 0 && place.viewSlot < 0 && trackedPlace(place.slot)) {
+                        Event access;
+                        access.kind = EventKind::OwnerAccess;
+                        access.loc = e.loc;
+                        access.slot = place.slot;
+                        access.name = rootName(e.a.get());
+                        addEvent(std::move(access));
+                    }
+                }
+                break;
             case Expr::Kind::Match:
                 if (e.a) {
                     matchFlow(*e.a, e.matchArms, [&](const Expr& body, SourceLoc) {
@@ -605,7 +630,7 @@ struct Sema::OwnershipFlow {
                 if (s.localSlot < 0) break;
                 const auto vit = views.find(s.localSlot);
                 if (vit == views.end() || !vit->second.valid) break;
-                if (s.expr) expression(*s.expr);
+                if (s.expr && vit->second.type == Type::Buffer) expression(*s.expr);
                 Event decl;
                 decl.kind = EventKind::ViewDecl;
                 decl.loc = s.loc;
@@ -817,6 +842,12 @@ struct Sema::OwnershipFlow {
             }
             switch (ev.kind) {
                 case EventKind::OwnerAccess: {
+                    if (!bufferPlace(ev.slot)) {
+                        if (findConflict(ev, ev.slot, Mode::In, -1, -1)) {
+                            addDiag(ev.loc, "E0605", "cannot read owner while a ref view is live", ev.seq);
+                        }
+                        break;
+                    }
                     if (ev.stateBefore == State::Moved) {
                         addDiag(ev.loc, "E0373", "use of moved buffer '" + ev.name + "'", ev.seq);
                     } else if (ev.stateBefore == State::MaybeMoved) {

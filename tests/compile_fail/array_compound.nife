@@ -1,0 +1,5 @@
+// expect-error: E0325
+public void Main() {
+    mut [i32; 2] data = [1, 2];
+    data[0] += 1;
+}
