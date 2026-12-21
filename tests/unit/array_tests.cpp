@@ -1,0 +1,184 @@
+#include "codegen/abi.h"
+#include "codegen/codegen.h"
+#include "frontend/generics.h"
+#include "frontend/lexer.h"
+#include "frontend/parser.h"
+#include "frontend/sema.h"
+#include "machine/module.h"
+
+#include <iostream>
+#include <string>
+#include <string_view>
+
+using namespace nife;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const std::string& label) {
+    if (!ok) {
+        std::cerr << "FAIL: " << label << '\n';
+        ++failures;
+    }
+}
+
+Program parse(const std::string& source, Diagnostics& diags) {
+    Lexer lexer(source, diags);
+    Parser parser(lexer.lex(), diags);
+    return parser.parse();
+}
+
+void expectCode(const Diagnostics& diags, std::string_view code, const std::string& source) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code) return;
+    }
+    if (code.empty() && !diags.hasErrors()) return;
+    check(false, "expected " + (code.empty() ? "clean analysis" : std::string(code)) + ": " + source);
+    for (const auto& d : diags.items()) std::cerr << d.code << ": " << d.message << '\n';
+}
+
+void testParser() {
+    Diagnostics diags;
+    Program p = parse("private [[i32; 2]; 2] Make() { return [[1, 2], [3; 2]]; }", diags);
+    check(!diags.hasErrors() && p.functions.size() == 1, "parse nested array function");
+    if (p.functions.size() == 1) {
+        const auto& fn = *p.functions.front();
+        check(fn.returnType == Type::arrayType(Type::arrayType(Type::I32, 2), 2), "nested return type");
+        const auto* lit = fn.body && fn.body->stmts.size() == 1 ? fn.body->stmts[0]->expr.get() : nullptr;
+        check(lit && lit->kind == Expr::Kind::ArrayLit && lit->args.size() == 2 &&
+              lit->args[0]->kind == Expr::Kind::ArrayLit && lit->args[0]->args.size() == 2 &&
+              lit->args[1]->kind == Expr::Kind::ArrayRepeat && lit->args[1]->intValue == 2 &&
+              lit->args[1]->a && lit->args[1]->a->intValue == 3, "list and repeat AST");
+    }
+    for (const std::string length : {"", "0", "-1", "N", "1.5", "1 + 1", "2147483648"}) {
+        for (const auto& source : {"private [i32; " + length + "] F() => [1];",
+                                   "private [i32; 1] F() => [1; " + length + "];"}) {
+            Diagnostics bad;
+            parse(source, bad);
+            expectCode(bad, "E0700", source);
+        }
+    }
+}
+
+void testTypes() {
+    Program p;
+    const Type row = Type::arrayType(Type::I32, 4);
+    const Type matrix = Type::arrayType(row, 2);
+    const Type other = Type::arrayType(Type::I32, 3);
+    check(row.isArray() && row.isAggregate() && !row.hasTypeArgs() && row.arrayElement() == Type::I32 &&
+          row.arrayLength == 4 && row != other && row != Type::arrayType(Type::Bool, 4), "array identity");
+    check(typeName(matrix) == "[[i32; 4]; 2]", "nested type name");
+    const Type generic = Type::arrayType(Type::arrayType(Type::typeParam("T"), 4), 2);
+    const Type concrete = substituteTypeParams(generic, {{"T", Type::I32}});
+    check(typeContainsTypeParam(generic) && concrete == matrix && !typeContainsTypeParam(concrete),
+          "recursive array substitution");
+    check(encodeConcreteTypeMangle(matrix, p) == "A2:A4:I", "nested array encoding");
+    check(genericArgsKey({row}, p) != genericArgsKey({other}, p), "length in cache key");
+    check(genericMethodArgsKey({row}, {other}, p) != genericMethodArgsKey({other}, {row}, p),
+          "distinct owner and method array keys");
+}
+
+Program analyze(const std::string& source, std::string_view code = {}) {
+    Diagnostics diags;
+    Program p = parse(source, diags);
+    if (!diags.hasErrors()) {
+        Sema sema(p, diags, false);
+        sema.analyze();
+    }
+    expectCode(diags, code, source);
+    return p;
+}
+
+void testLayout() {
+    Program p = analyze(R"(
+public struct Small { public [i32; 2] Values; }
+public struct Outer { public Small Inner; }
+public struct Mixed { public [bool; 3] Flags; public [[i32; 2]; 2] Grid; public [str; 2] Names; }
+public enum Packet { Empty, Data([Small; 2]) }
+public struct Batch { public [Packet; 2] Items; }
+public i32 Main() => 0;
+)");
+    if (failures) return;
+    check(p.structs.size() == 4 && p.enums.size() == 1, "layout definitions");
+    if (failures) return;
+    const auto& small = *p.structs[0];
+    const auto& mixed = *p.structs[2];
+    check(small.size == 8 && small.align == 4, "i32 pair layout");
+    check(mixed.size == 40 && mixed.align == 8 && mixed.fields.size() == 3 &&
+          mixed.fields[1].offset == 4 && mixed.fields[2].offset == 24, "nested array stride and padding");
+    check(p.enums[0]->payloadSize == 16 && p.enums[0]->size == 20 && p.structs[3]->size == 40,
+          "Copy array payload and array of payload enums");
+    for (const Type& type : {Type::arrayType(Type::I32, 2), Type::structType(small.id),
+                             Type::structType(p.structs[1]->id)}) {
+        const auto sysv = abi::classifySysV(type, p);
+        const auto win = abi::classifyWindows(type, p);
+        check(sysv.size == 8 && sysv.inMemory(), "small array forces System V memory");
+        check(win.size == 8 && !win.direct && win.byReference && win.sret, "small array forces Windows indirect");
+    }
+}
+
+void testSemantics() {
+    analyze(R"(
+private T Copy<T>(T value) => value;
+private [i32; 2] Pair() => [1, 2];
+private i32 First(in [i32; 2] a) => a[0];
+private void Set(ref [i32; 2] a) { a[0] = 4; }
+public i32 Main() {
+    mut [i32; 2] a = Pair();
+    [i32; 2] b = a;
+    [[i32; 2]; 2] grid = [b, [3; 2]];
+    ref [i32; 2] w = a;
+    w[1] = grid[0][0];
+    Set(ref a);
+    in [i32; 2] r = a;
+    i32 n = r[1];
+    a = Copy::<[i32; 2]>([5, 6]);
+    return First(in a) + n + b[0];
+}
+)");
+    const std::string main = " public i32 Main() => 0;";
+    analyze("public struct Huge { public [[i32; 1024]; 524288] Data; }" + main, "E0700");
+    analyze("private void Bad([[buffer; 1]; 2] a) {}" + main, "E0703");
+    for (const std::string literal : {"[]", "[1]", "[1, 2, 3]", "[1; 3]"}) {
+        analyze("private [i32; 2] Bad() => " + literal + ";" + main, "E0701");
+    }
+    analyze("public void Main() { [1, 2]; }", "E0701");
+    analyze("export public [i32; 2] Make() => [0; 2];" + main, "E0391");
+    analyze("public struct S { public [i32; 2] X; } export public i32 Read(S s) => 0;" + main, "E0393");
+    analyze("extern(\"libc.so.6\", \"ucrtbase.dll\") void Take([i32; 2] a);" + main, "E0385");
+    const std::string head = "public void Main() { mut [i32; 2] a = [0; 2]; ";
+    analyze(head + "a[0] += 1; }", "E0325");
+    analyze(head + "a; }", "E0336");
+    analyze(head + "in i32 v = a[0]; }", "E0609");
+    analyze(head + "in [i32; 2] v = a; a = [1; 2]; i32 x = v[0]; }", "E0603");
+    analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; }", "E0606");
+    analyze(head + "in [i32; 2] v = a; [i32; 2] b = v; }", "E0608");
+    analyze("private [i32; 2] Bad([i32; 2] a) { in [i32; 2] v = a; return v; }" + main, "E0604");
+}
+
+void testUnusedHelper() {
+    for (Target target : {Target::LinuxX64, Target::WindowsX64}) {
+        Program p = analyze("public i32 Main() => 0;");
+        if (failures) return;
+        Diagnostics diags;
+        Codegen codegen(p, diags, target, false);
+        const MachineModule module = codegen.generate();
+        check(!diags.hasErrors(), "scalar program codegen");
+        for (const auto& symbol : module.symbols) {
+            check(symbol.name.find("$Array") == std::string::npos, "unused array helper omitted");
+        }
+    }
+}
+
+}
+
+int main(int argc, char** argv) {
+    testParser();
+    if (argc == 2 && std::string_view(argv[1]) == "--parser-only") return failures != 0;
+    testTypes();
+    testLayout();
+    testSemantics();
+    testUnusedHelper();
+    return failures != 0;
+}
