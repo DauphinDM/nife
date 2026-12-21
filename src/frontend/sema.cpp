@@ -215,6 +215,39 @@ BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceCont
     return provenance;
 }
 
+void collectPatternProvenance(const Type& pattern, const BoundProvenance& value,
+                              ProvenanceContext& context) {
+    if (pattern.isTypeParam()) {
+        mergeProvenance(context[pattern.name], value);
+        return;
+    }
+    for (std::size_t i = 0; i < pattern.typeArgs.size() && i < value.typeArgs.size(); ++i) {
+        collectPatternProvenance(pattern.typeArgs[i], value.typeArgs[i], context);
+    }
+}
+
+BoundProvenance constructedProvenance(const std::vector<TypeParam>& params,
+                                      const std::vector<Type>& patterns,
+                                      const std::vector<std::unique_ptr<Expr>>& args) {
+    ProvenanceContext context;
+    for (std::size_t i = 0; i < patterns.size() && i < args.size(); ++i) {
+        if (!args[i]) continue;
+        collectPatternProvenance(patterns[i], args[i]->provenance, context);
+    }
+    BoundProvenance out;
+    out.typeArgs.resize(params.size());
+    bool any = false;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const auto it = context.find(params[i].name);
+        if (it != context.end()) {
+            out.typeArgs[i] = it->second;
+            if (provenanceHasInfo(out.typeArgs[i])) any = true;
+        }
+    }
+    if (!any) out.typeArgs.clear();
+    return out;
+}
+
 template <typename UpdateLocal>
 void composePatternBindingProvenance(const Program& program, const EnumDef* def,
                                      const BoundProvenance& scrutineeProvenance,
@@ -3554,6 +3587,8 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     info.mode = viewMode;
     info.kind = LocalKind::View;
     info.ownerSlot = ownerSlot;
+    info.provenance = s.provenance;
+    if (owner) mergeProvenance(info.provenance, owner->provenance);
     scopes_.back()[s.name] = info;
     ViewInfo view;
     view.slot = slot;
@@ -3818,6 +3853,12 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
 Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     const Function& caller = *currentFunction_;
     const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(templateIndex)];
+    auto composeProvenance = [&]() {
+        std::vector<Type> patterns;
+        patterns.reserve(tmpl.fields.size());
+        for (const auto& field : tmpl.fields) patterns.push_back(field.type);
+        return constructedProvenance(tmpl.typeParams, patterns, e.args);
+    };
     auto checkArgsUnchecked = [&]() {
         for (auto& arg : e.args) {
             if (arg) checkExpr(*arg, Type::Error);
@@ -3845,7 +3886,9 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
         }
         e.kind = Expr::Kind::Construct;
         e.symbol = id;
-        return checkConstruct(e);
+        const Type result = checkConstruct(e);
+        e.provenance = composeProvenance();
+        return result;
     }
 
     if (e.args.size() != tmpl.fields.size()) {
@@ -3919,6 +3962,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     e.kind = Expr::Kind::Construct;
     e.symbol = id;
     e.type = concreteStructType(id);
+    e.provenance = composeProvenance();
     return e.type;
 }
 
@@ -4010,6 +4054,7 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         e.indirect = false;
         e.take = false;
         e.type = enumTypeFor(enumId);
+        e.provenance = constructedProvenance(tmpl.typeParams, tmplVariant.payloadTypes, e.args);
         return e.type;
     }
 
@@ -4100,6 +4145,7 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
     e.indirect = false;
     e.take = false;
     e.type = enumTypeFor(enumId);
+    e.provenance = constructedProvenance(tmpl.typeParams, tmplVariant.payloadTypes, e.args);
     return e.type;
 }
 
