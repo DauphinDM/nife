@@ -139,8 +139,17 @@ inline std::uint32_t payloadEnumSize(const Type& type, const Program& program) {
     return program.enums[static_cast<std::size_t>(type.enumId)]->size;
 }
 
-inline bool structContainsPayloadEnum(const StructDef& def, const Program& program,
-                                      std::vector<const StructDef*>& active) {
+inline std::uint32_t valueSize(const Type& type, const Program& program) {
+    if (type.isArray()) return type.arrayLength * valueSize(type.arrayElement(), program);
+    if (type.kind == Type::Kind::PayloadEnum) return payloadEnumSize(type, program);
+    if (type.kind == Type::Kind::Struct && validStruct(program, type.structId)) {
+        return program.structs[static_cast<std::size_t>(type.structId)]->size;
+    }
+    return scalarSize(type);
+}
+
+inline bool requiresMemory(const StructDef& def, const Program& program,
+                           std::vector<const StructDef*>& active) {
     if (std::find(active.begin(), active.end(), &def) != active.end()) {
         // A recursive struct layout is unsupported in every ABI; be conservative.
         return true;
@@ -149,6 +158,7 @@ inline bool structContainsPayloadEnum(const StructDef& def, const Program& progr
     bool contains = false;
     for (const StructField& field : def.fields) {
         switch (field.type.kind) {
+            case Type::Kind::Array:
             case Type::Kind::PayloadEnum:
                 contains = true;
                 break;
@@ -157,7 +167,7 @@ inline bool structContainsPayloadEnum(const StructDef& def, const Program& progr
                     contains = true;
                     break;
                 }
-                contains = structContainsPayloadEnum(
+                contains = requiresMemory(
                     *program.structs[static_cast<std::size_t>(field.type.structId)],
                     program, active);
                 break;
@@ -210,9 +220,7 @@ inline void markSysVFields(const StructDef& def, const Program& program,
         }
     };
     for (const StructField& field : def.fields) {
-        if (field.type.kind == Type::Kind::PayloadEnum) {
-            // Payload enums are always MEMORY-class; never field-classify
-            // their tag/payload union or recursively inline them.
+        if (field.type.isArray() || field.type.kind == Type::Kind::PayloadEnum) {
             unsupported = true;
             break;
         }
@@ -278,9 +286,9 @@ inline SysVClassification classifySysVAggregate(const StructDef& def, const Prog
 }
 
 inline SysVClassification classifySysVAggregate(const Type& type, const Program& program) {
-    if (type.kind == Type::Kind::PayloadEnum) {
+    if (type.isArray() || type.kind == Type::Kind::PayloadEnum) {
         SysVClassification result;
-        result.size = detail::payloadEnumSize(type, program);
+        result.size = detail::valueSize(type, program);
         result.memory = true;
         return result;
     }
@@ -305,17 +313,16 @@ inline WindowsClassification classifyWindowsAggregate(const StructDef& def, cons
     WindowsClassification result;
     result.size = def.size;
     std::vector<const StructDef*> active;
-    const bool containsPayloadEnum = detail::structContainsPayloadEnum(def, program, active);
-    result.direct = !containsPayloadEnum && windowsDirectAggregateSize(def.size);
+    result.direct = !detail::requiresMemory(def, program, active) && windowsDirectAggregateSize(def.size);
     result.byReference = !result.direct;
     result.sret = !result.direct;
     return result;
 }
 
 inline WindowsClassification classifyWindowsAggregate(const Type& type, const Program& program) {
-    if (type.kind == Type::Kind::PayloadEnum) {
+    if (type.isArray() || type.kind == Type::Kind::PayloadEnum) {
         WindowsClassification result;
-        result.size = detail::payloadEnumSize(type, program);
+        result.size = detail::valueSize(type, program);
         result.direct = false;
         result.byReference = true;
         result.sret = true;
