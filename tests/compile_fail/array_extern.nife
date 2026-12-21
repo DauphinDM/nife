@@ -1,0 +1,3 @@
+// expect-error: E0385
+extern("libc.so.6", "msvcrt.dll") void Take([i32; 2] data);
+public void Main() {}

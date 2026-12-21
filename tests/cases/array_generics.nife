@@ -1,0 +1,22 @@
+// expect-exit: 42
+using std;
+
+public struct Pair<T> {
+    public [T; 2] Items;
+    public T Last() => Items[1];
+    public U Pass<U>(U value) => value;
+}
+
+private T Identity<T>(T value) => value;
+
+public i32 Main() {
+    mut [[i32; 2]; 2] matrix = [[1, 2], [3, 42]];
+    Pair<[i32; 2]> pair = Pair::<[i32; 2]>(matrix);
+    matrix[1][1] = 9;
+    if (matrix[1][1] != 9 || matrix[0][1] != 2) { return 1; }
+    [i32; 2] last = pair.Last();
+    [i32; 2] shortRow = pair.Pass::<[i32; 2]>(last);
+    [i32; 3] longRow = pair.Pass::<[i32; 3]>([4, 5, 6]);
+    if (Identity(longRow)[2] != 6) { return 2; }
+    return Identity::<[i32; 2]>(shortRow)[1];
+}

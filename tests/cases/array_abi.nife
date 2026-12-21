@@ -1,0 +1,32 @@
+// expect-exit: 42
+using std;
+
+public struct Row { public [i32; 2] Items; }
+public enum Color { Red, Blue }
+public enum Packet { Empty, Data([i32; 2]) }
+
+private Row Change(i32 bias, mut Row row, [i32; 2] extra, i32 scale) {
+    row.Items[1] = bias + extra[0] * scale;
+    return row;
+}
+
+private [Row; 3] Fill(Row row) => [row; 3];
+private i32 Decode(Packet packet) => match (packet) {
+    Packet.Empty => 0,
+    Packet.Data(items) => items[1],
+};
+
+public i32 Main() {
+    Row original = Row([5, 6]);
+    Row changed = Change(2, original, [8, 9], 5);
+    if (original.Items[1] != 6 || changed.Items[1] != 42) { return 1; }
+    mut [Row; 3] rows = Fill(changed);
+    rows[0] = original;
+    if (rows[0].Items[1] != 6 || rows[2].Items[1] != 42) { return 2; }
+    [Color; 2] colors = [Color.Red, Color.Blue];
+    [bool; 3] flags = [false, true, false];
+    [str; 2] names = ["red", "blue"];
+    if (colors[1] != Color.Blue || !flags[1] || flags[2] || names[1] != "blue") { return 3; }
+    [Packet; 2] packets = [Packet.Empty, Packet.Data(changed.Items)];
+    return Decode(packets[1]);
+}

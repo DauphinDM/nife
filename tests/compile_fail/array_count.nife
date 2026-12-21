@@ -1,0 +1,4 @@
+// expect-error: E0701
+public void Main() {
+    [i32; 2] data = [1];
+}

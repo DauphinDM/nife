@@ -1,0 +1,6 @@
+// expect-error: E0609
+public struct Box<T> { public T Item; }
+public void Main() {
+    [Box<i32>; 2] data = [Box::<i32>(1); 2];
+    in [Box<i32>; 2] view = data;
+}

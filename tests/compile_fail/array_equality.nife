@@ -1,0 +1,5 @@
+// expect-error: E0313
+public void Main() {
+    [i32; 2] data = [1, 2];
+    bool same = data == data;
+}

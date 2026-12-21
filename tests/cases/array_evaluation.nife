@@ -1,0 +1,27 @@
+// expect-exit: 42
+using std;
+
+private i32 Next(ref i32 count) {
+    count += 1;
+    return count;
+}
+
+private [i32; 2] Make(ref i32 count) {
+    count += 1;
+    return [count, count + 10];
+}
+
+public i32 Main() {
+    mut i32 count = 0;
+    mut [i32; 3] values = [Next(ref count), Next(ref count), Next(ref count)];
+    if (count != 3 || values[0] != 1 || values[1] != 2 || values[2] != 3) { return 1; }
+    values = [Next(ref count); 3];
+    if (count != 4 || values[0] != 4 || values[1] != 4 || values[2] != 4) { return 2; }
+    count = 0;
+    i32 result = Make(ref count)[Next(ref count) - 1];
+    if (count != 2 || result != 11) { return 3; }
+    count = 0;
+    values[Next(ref count)] = Next(ref count);
+    if (count != 2 || values[1] != 2) { return 4; }
+    return 42;
+}
