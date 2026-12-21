@@ -298,9 +298,12 @@ private:
     void validateEnums();
     void resolveEnumPayloads();
     void checkMatch(Stmt& stmt, Function& fn);
-    void checkMatchArmPatterns(std::vector<Pattern>& patterns, const EnumDef* def,
-                               const Type& scrutineeType, std::vector<char>& covered,
-                               bool seenElse, bool guarded);
+    using PatternNames = std::unordered_set<std::string>;
+    void joinPatternOrigins(BoundProvenance& into, const BoundProvenance& other) const;
+    void checkPattern(Pattern& pattern, const Type& expected, const BoundProvenance& provenance,
+                      PatternNames& names);
+    template <typename Arm, typename CheckBody>
+    bool checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms, CheckBody checkBody);
     Type checkMatchExpr(Expr& expr, Type expected);
     Type checkIndex(Expr& expr);
     bool rewriteImplicitField(Expr& expr);

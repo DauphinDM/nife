@@ -1262,21 +1262,21 @@ public i32 Main() => 0;
     expectCode("binding pattern combined with another pattern",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(a, s), Result.Err(e) => return a; "
-                   "Result.None => return 0; } } public i32 Main() => 0;", "E0430");
+                   "Result.None => return 0; } } public i32 Main() => 0;", "E0441");
     expectCode("binding pattern combined with unit pattern in expression match",
                prelude + colorResult +
                    "private i32 F(Result r) => match (r) { Result.Ok(a, s), Result.None => a, "
-                   "Result.Err(e) => e }; public i32 Main() => 0;", "E0430");
+                   "Result.Err(e) => e }; public i32 Main() => 0;", "E0441");
     expectCode("duplicate binding name in expression match",
                prelude + colorResult +
                    "private i32 F(Result r) => match (r) { Result.Ok(a, a) => 1, "
                    "Result.Err(e) => e, Result.None => 0 }; public i32 Main() => 0;", "E0430");
 
-    expectCode("wildcard binding",
+    expectClean("wildcard binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(_, s) => return 1; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0431");
+                   "public i32 Main() => 0;");
     expectCode("mut binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(mut a, s) => return a; "
@@ -1292,21 +1292,21 @@ public i32 Main() => 0;
                    "private i32 F(Result r) { match (r) { Result.Ok(ref a, s) => return a; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
                    "public i32 Main() => 0;", "E0431");
-    expectCode("nested binding",
+    expectCode("nested enum pattern on i32",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(Result.Ok(a, b), s) => return 1; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0431");
+                   "public i32 Main() => 0;", "E0310");
     expectCode("literal binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(1, s) => return 1; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0431");
-    expectCode("typed binding",
+                   "public i32 Main() => 0;", "E0440");
+    expectClean("typed binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(a: i32, s) => return a; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0431");
+                   "public i32 Main() => 0;");
 
     expectCode("void match expression result",
                prelude + colorResult +
@@ -1457,7 +1457,7 @@ public i32 Main() => 0;
     expectCode("non-variant pattern on payload enum",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { 1 => return 1; else => return 0; } } "
-                   "public i32 Main() => 0;", "E0421");
+                   "public i32 Main() => 0;", "E0440");
     expectCode("duplicate payload variant pattern",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(a, s) => return a; "

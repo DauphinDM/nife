@@ -1,0 +1,197 @@
+// expect-exit: 42
+namespace TestsPatternFlow;
+using std;
+
+public enum Event { First(i32, str), Second(str, i32), Idle }
+public enum Speed { Fast, Slow, Idle }
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+
+public struct Wide {
+    public i64 A;
+    public i64 B;
+    public i32 C;
+}
+
+public enum Shape { Dot(Point), Line(i32, Point), Empty }
+public enum Wrapped { Wrap(Point), None }
+
+private bool TraceBool(ref i32 trace, i32 tag, bool value) {
+    trace = trace * 10 + tag;
+    return value;
+}
+
+private Event ObserveEvent(ref i32 count, i32 which) {
+    count = count + 1;
+    if (which == 0) { return Event.First(7, "ab"); }
+    if (which == 1) { return Event.Second("xyz", 9); }
+    return Event.Idle;
+}
+
+private i32 EvalEvent(ref i32 count, i32 which) => match (ObserveEvent(ref count, which)) {
+    Event.First(n, s) | Event.Second(s, n) if n > 5 => n + Str.Length(s),
+    Event.First(n, s) | Event.Second(s, n) => n + 100,
+    Event.Idle => -1,
+};
+
+private Event ObserveFirst(ref i32 count, i32 n, str s) {
+    count = count + 1;
+    return Event.First(n, s);
+}
+
+private i32 GuardedScrutinee(ref i32 count, ref i32 trace, i32 n, str s) =>
+    match (ObserveFirst(ref count, n, s)) {
+        Event.First(n, s) | Event.Second(s, n) if TraceBool(ref trace, 1, n > 5) =>
+            n + Str.Length(s),
+        Event.First(n, s) | Event.Second(s, n) => n + 100,
+        Event.Idle => -1,
+    };
+
+private i32 StatementScrutinee(ref i32 count, ref i32 trace, i32 which) {
+    mut i32 out = 0;
+    match (ObserveEvent(ref count, which)) {
+        Event.First(n, s) | Event.Second(s, n) if TraceBool(ref trace, 5, n > 6) => {
+            out = n * 2;
+        }
+        Event.First(n, s) | Event.Second(s, n) => { out = n + 50; }
+        Event.Idle => { out = -1; }
+    }
+    return out;
+}
+
+private i32 StatementGuardFalse(ref i32 count, ref i32 trace, i32 n, str s) {
+    mut i32 out = 0;
+    match (ObserveFirst(ref count, n, s)) {
+        Event.First(n, s) if TraceBool(ref trace, 6, n > 5) => { out = 999; }
+        Event.First(n, s) => { out = n + 60; }
+        Event.Idle => { out = -1; }
+    }
+    return out;
+}
+
+private Point ObservePoint(ref i32 count, i32 x, i32 y) {
+    count = count + 1;
+    return Point(x, y);
+}
+
+private Point ToPoint(Shape s) => match (s) {
+    Shape.Dot(Point { X: x, Y: y }) => Point(x + 1, y + 2),
+    Shape.Line(_, Point { X: x, Y: y }) => Point(y, x),
+    Shape.Empty => Point(-1, -1),
+};
+
+private Point StatementPoint(Shape s) {
+    mut Point result = Point(0, 0);
+    match (s) {
+        Shape.Dot(Point { X: x, Y: y }) => { result = Point(x + 5, y + 6); }
+        Shape.Line(_, Point { X: x, Y: y }) => { result = Point(x - 1, y - 2); }
+        Shape.Empty => { result = Point(-5, -6); }
+    }
+    return result;
+}
+
+private Wrapped WrapIt(Point p) => match (p) {
+    Point { X: x, Y: y } if x > y => Wrapped.Wrap(Point(x - y, y)),
+    Point { X: x, Y: y } => Wrapped.Wrap(Point(y, x)),
+};
+
+private i32 UnwrapIt(Wrapped w) => match (w) {
+    Wrapped.Wrap(Point { X: x, Y: y }) => x * 10 + y,
+    Wrapped.None => -1,
+};
+
+private Wide Widen(Speed s) => match (s) {
+    Speed.Fast => Wide(10, 20, 3),
+    Speed.Slow => Wide(40, 50, 6),
+    Speed.Idle => Wide(-1, -2, -3),
+};
+
+private Point GuardedPoint(Point p, ref i32 trace) => match (p) {
+    Point { X: x, Y: y } if TraceBool(ref trace, 7, x > y) => Point(x, y),
+    Point { X: x, Y: y } if TraceBool(ref trace, 8, x == y) => Point(x + 1, y + 1),
+    Point { X: x, Y: y } => Point(y, x),
+};
+
+public i32 Main() {
+    mut i32 count = 0;
+    if (EvalEvent(ref count, 0) != 9 || count != 1) { return 1; }
+    count = 0;
+    if (EvalEvent(ref count, 1) != 12 || count != 1) { return 2; }
+    count = 0;
+    if (EvalEvent(ref count, 2) != -1 || count != 1) { return 3; }
+
+    mut i32 trace = 0;
+    count = 0;
+    if (GuardedScrutinee(ref count, ref trace, 8, "ab") != 10 ||
+        count != 1 || trace != 1) { return 4; }
+    count = 0;
+    trace = 0;
+    if (GuardedScrutinee(ref count, ref trace, 2, "ab") != 102 ||
+        count != 1 || trace != 1) { return 5; }
+
+    count = 0;
+    trace = 0;
+    if (StatementScrutinee(ref count, ref trace, 0) != 14 ||
+        count != 1 || trace != 5) { return 6; }
+    count = 0;
+    trace = 0;
+    if (StatementScrutinee(ref count, ref trace, 1) != 18 ||
+        count != 1 || trace != 5) { return 7; }
+    count = 0;
+    trace = 0;
+    if (StatementScrutinee(ref count, ref trace, 2) != -1 ||
+        count != 1 || trace != 0) { return 8; }
+
+    count = 0;
+    trace = 0;
+    if (StatementGuardFalse(ref count, ref trace, 2, "ab") != 62 ||
+        count != 1 || trace != 6) { return 9; }
+    count = 0;
+    trace = 0;
+    if (StatementGuardFalse(ref count, ref trace, 7, "ab") != 999 ||
+        count != 1 || trace != 6) { return 10; }
+
+    Point dot = ToPoint(Shape.Dot(Point(3, 4)));
+    Point line = ToPoint(Shape.Line(9, Point(3, 4)));
+    Point empty = ToPoint(Shape.Empty);
+    if (dot.X != 4 || dot.Y != 6 || line.X != 4 || line.Y != 3 ||
+        empty.X != -1 || empty.Y != -1) { return 11; }
+
+    Point sdot = StatementPoint(Shape.Dot(Point(3, 4)));
+    Point sline = StatementPoint(Shape.Line(9, Point(3, 4)));
+    Point sempty = StatementPoint(Shape.Empty);
+    if (sdot.X != 8 || sdot.Y != 10 || sline.X != 2 || sline.Y != 2 ||
+        sempty.X != -5 || sempty.Y != -6) { return 12; }
+
+    Wrapped w1 = WrapIt(Point(5, 2));
+    Wrapped w2 = WrapIt(Point(1, 4));
+    if (UnwrapIt(w1) != 32 || UnwrapIt(w2) != 41) { return 13; }
+
+    Wide wf = Widen(Speed.Fast);
+    Wide ws = Widen(Speed.Slow);
+    Wide wi = Widen(Speed.Idle);
+    if (wf.A != 10 || wf.B != 20 || wf.C != 3 ||
+        ws.A != 40 || ws.B != 50 || ws.C != 6 ||
+        wi.A != -1 || wi.B != -2 || wi.C != -3) { return 14; }
+
+    trace = 0;
+    Point gp1 = GuardedPoint(Point(5, 2), ref trace);
+    if (gp1.X != 5 || gp1.Y != 2 || trace != 7) { return 15; }
+    trace = 0;
+    Point gp2 = GuardedPoint(Point(3, 3), ref trace);
+    if (gp2.X != 4 || gp2.Y != 4 || trace != 78) { return 16; }
+    trace = 0;
+    Point gp3 = GuardedPoint(Point(1, 4), ref trace);
+    if (gp3.X != 4 || gp3.Y != 1 || trace != 78) { return 17; }
+
+    count = 0;
+    Point observed = match (ObservePoint(ref count, 5, 2)) {
+        Point { X: x, Y: y } if x > y => Point(x, y),
+        Point { X: x, Y: y } => Point(y, x),
+    };
+    if (observed.X != 5 || observed.Y != 2 || count != 1) { return 18; }
+    return 42;
+}

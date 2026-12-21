@@ -1,0 +1,136 @@
+// expect-exit: 42
+namespace TestsPatternGenerics;
+using std;
+
+public enum Option<T> { None, Some(T) }
+public enum Result<T, E> { Ok(T), Err(E) }
+
+public struct Box<T> { public T Value; }
+public struct Pair<A, B> {
+    public A First;
+    public B Second;
+}
+
+public struct Note {
+    public i32 Value;
+    public str Text;
+}
+
+public struct Tagged<T> {
+    public Option<T> Item;
+    public i64 Stamp;
+}
+
+public enum Holder<T> {
+    Held(Box<T>),
+    Paired(Pair<T, str>),
+    Nested(Option<Box<T>>),
+    Empty,
+}
+
+private i32 ScoreOptionPair(Option<Option<i32>> value) => match (value) {
+    Option.Some(Option.Some(v)) => v,
+    Option.Some(Option.None) => -1,
+    Option.None => -2,
+    _ => -3,
+};
+
+private T UnwrapNested<T>(Box<Box<T>> input) => match (input) {
+    Box { Value: Box { Value: value } } => value,
+};
+
+private i32 ScoreHolder(Holder<i32> h) => match (h) {
+    Holder.Held(Box { Value: v }) => v + 1,
+    Holder.Paired(Pair { First: n, Second: s }) => n + Str.Length(s),
+    Holder.Nested(Option.Some(Box { Value: v })) => v * 2,
+    Holder.Nested(Option.None) => -1,
+    Holder.Empty => 0,
+    _ => -10,
+};
+
+private i32 ScoreTagged(Tagged<str> t) => match (t) {
+    Tagged { Item: Option.Some(text), Stamp: stamp } => Str.Length(text) + (stamp as i32),
+    Tagged { Item: Option.None, Stamp: stamp } => 0 - (stamp as i32),
+    Tagged {} => -1,
+};
+
+private Option<T> WrapIfSome<T>(Option<Box<T>> input) => match (input) {
+    Option.Some(Box { Value: value }) => Option::<T>.Some(value),
+    Option.None => Option::<T>.None,
+};
+
+private Option<Box<T>> EchoBox<T>(Option<Box<T>> input) => match (input) {
+    Option.Some(Box { Value: value }) => Option::<Box<T>>.Some(Box::<T>(value)),
+    Option.None => Option::<Box<T>>.None,
+};
+
+private i32 ScoreResult(Result<Option<Note>, str> value) => match (value) {
+    Result.Ok(Option.Some(Note { Value: v, Text: t })) => v + Str.Length(t),
+    Result.Ok(Option.None) => -1,
+    Result.Err(s) => 0 - Str.Length(s),
+    _ => -2,
+};
+
+public i32 Main() {
+    Option<Option<i32>> optSome = Option::<Option<i32>>.Some(Option::<i32>.Some(4));
+    Option<Option<i32>> optInnerNone = Option::<Option<i32>>.Some(Option::<i32>.None);
+    Option<Option<i32>> optNone = Option::<Option<i32>>.None;
+    if (ScoreOptionPair(optSome) != 4 || ScoreOptionPair(optInnerNone) != -1 ||
+        ScoreOptionPair(optNone) != -2) { return 1; }
+
+    Box<i32> innerBox = Box::<i32>(42);
+    Box<Box<i32>> outerBox = Box::<Box<i32>>(innerBox);
+    if (UnwrapNested(outerBox) != 42) { return 2; }
+    Box<str> innerText = Box::<str>("nife");
+    Box<Box<str>> outerText = Box::<Box<str>>(innerText);
+    if (UnwrapNested(outerText) != "nife") { return 3; }
+
+    Holder<i32> held = Holder::<i32>.Held(Box::<i32>(5));
+    Holder<i32> paired = Holder::<i32>.Paired(Pair::<i32, str>(7, "abc"));
+    Holder<i32> nestedSome = Holder::<i32>.Nested(Option::<Box<i32>>.Some(Box::<i32>(4)));
+    Holder<i32> nestedNone = Holder::<i32>.Nested(Option::<Box<i32>>.None);
+    Holder<i32> empty = Holder::<i32>.Empty;
+    if (ScoreHolder(held) != 6 || ScoreHolder(paired) != 10 ||
+        ScoreHolder(nestedSome) != 8 || ScoreHolder(nestedNone) != -1 ||
+        ScoreHolder(empty) != 0) { return 4; }
+
+    Option<str> someText = Option::<str>.Some("nife");
+    Option<str> noText = Option::<str>.None;
+    Tagged<str> taggedSome = Tagged::<str>(someText, 7);
+    Tagged<str> taggedNone = Tagged::<str>(noText, 9);
+    if (ScoreTagged(taggedSome) != 11 || ScoreTagged(taggedNone) != -9) { return 5; }
+
+    Box<i32> box13 = Box::<i32>(13);
+    Option<Box<i32>> someBox = Option::<Box<i32>>.Some(box13);
+    Option<i32> wrapped = WrapIfSome(someBox);
+    i32 wrappedValue = match (wrapped) {
+        Option.Some(v) => v,
+        Option.None => -1,
+    };
+    if (wrappedValue != 13) { return 6; }
+
+    Option<Box<i32>> noBox = Option::<Box<i32>>.None;
+    Option<i32> wrappedNone = WrapIfSome(noBox);
+    i32 wrappedNoneValue = match (wrappedNone) {
+        Option.Some(v) => v,
+        Option.None => -1,
+    };
+    if (wrappedNoneValue != -1) { return 7; }
+
+    Option<Box<i32>> copied = EchoBox::<i32>(someBox);
+    i32 copiedValue = match (copied) {
+        Option.Some(Box { Value: v }) => v,
+        Option.None => -1,
+    };
+    if (copiedValue != 13) { return 8; }
+
+    Result<Option<Note>, str> resultSome =
+        Result::<Option<Note>, str>.Ok(Option::<Note>.Some(Note(7, "abc")));
+    Result<Option<Note>, str> resultNone =
+        Result::<Option<Note>, str>.Ok(Option::<Note>.None);
+    Result<Option<Note>, str> resultErr =
+        Result::<Option<Note>, str>.Err("bad");
+    if (ScoreResult(resultSome) != 10 || ScoreResult(resultNone) != -1 ||
+        ScoreResult(resultErr) != -3) { return 9; }
+    return 42;
+}
