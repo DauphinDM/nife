@@ -9,6 +9,7 @@
 #include "frontend/sema.h"
 #include "support/diagnostics.h"
 
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <exception>
@@ -216,18 +217,29 @@ fs::path executableDir(const fs::path& command) {
     return {};
 }
 
+std::optional<std::string> defaultMarkerVersion(const fs::path& root) {
+    if (!fs::is_regular_file(root / ".default")) return std::nullopt;
+    const auto text = readFile(root / ".default");
+    if (!text) return std::nullopt;
+    std::size_t first = 0;
+    std::size_t last = text->size();
+    while (first < last && std::isspace(static_cast<unsigned char>((*text)[first]))) ++first;
+    while (last > first && std::isspace(static_cast<unsigned char>((*text)[last - 1]))) --last;
+    if (first == last) return std::nullopt;
+    std::string version = text->substr(first, last - first);
+    if (version != NIFE_VERSION && version != "nightly") return std::nullopt;
+    return version;
+}
+
 fs::path libraryDir(const char* command) {
     const auto dir = executableDir(command);
     if (dir.empty()) return {};
     const fs::path libraries = "share/nife/lib";
     if (dir.filename() != "bin" || fs::is_directory(dir / libraries)) return dir / libraries;
     const auto root = dir.parent_path();
-    const auto marker = root / ".default";
-    if (fs::is_regular_file(marker)) {
-        const auto version = readFile(marker);
-        if (version == NIFE_VERSION || version == NIFE_VERSION "\n" || version == NIFE_VERSION "\r\n") {
-            return root / NIFE_VERSION / libraries;
-        }
+    if (const auto version = defaultMarkerVersion(root)) {
+        if (*version == NIFE_VERSION) return root / NIFE_VERSION / libraries;
+        if (fs::is_directory(root / *version / libraries)) return root / *version / libraries;
     }
     return root / libraries;
 }
@@ -238,12 +250,9 @@ fs::path nativeDir(const char* command, Target target) {
     const fs::path natives = fs::path("share/nife/native") / (target == Target::LinuxX64 ? "linux-x64" : "windows-x64");
     if (dir.filename() != "bin" || fs::is_directory(dir / natives)) return dir / natives;
     const auto root = dir.parent_path();
-    const auto marker = root / ".default";
-    if (fs::is_regular_file(marker)) {
-        const auto version = readFile(marker);
-        if (version == NIFE_VERSION || version == NIFE_VERSION "\n" || version == NIFE_VERSION "\r\n") {
-            return root / NIFE_VERSION / natives;
-        }
+    if (const auto version = defaultMarkerVersion(root)) {
+        if (*version == NIFE_VERSION) return root / NIFE_VERSION / natives;
+        if (fs::is_directory(root / *version / natives)) return root / *version / natives;
     }
     return root / natives;
 }

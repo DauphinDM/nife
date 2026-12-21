@@ -65,6 +65,7 @@ target_compile_options(nife_core PRIVATE ${nife_warning_flags})
 target_compile_options(nifec PRIVATE ${nife_warning_flags})
 
 include(cmake/WebFrame.cmake)
+include(cmake/InstallationManager.cmake)
 
 add_executable(nifeweb-pack
     tools/webframe/main.cpp
