@@ -38,6 +38,11 @@ Program analyzeFiles(std::initializer_list<std::string> files, std::string_view 
         for (auto& def : part.structs) program.structs.push_back(std::move(def));
         for (auto& def : part.enums) program.enums.push_back(std::move(def));
         for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
+        for (auto& def : part.interfaces) program.interfaces.push_back(std::move(def));
+        for (auto& def : part.impls) program.impls.push_back(std::move(def));
+        for (auto& def : part.structTemplates) program.structTemplates.push_back(std::move(def));
+        for (auto& def : part.enumTemplates) program.enumTemplates.push_back(std::move(def));
+        for (auto& fn : part.functionTemplates) program.functionTemplates.push_back(std::move(fn));
     }
     if (!diags.hasErrors()) {
         Sema sema(program, diags, false);
@@ -148,6 +153,10 @@ void testCoverage() {
     match("W.Some(_) if true => 1, W.None => 0", "E0423");
     match("W.Some(S {}) => 1, W.Some(_) => 2, W.None => 0", "E0422");
     match("_ => 1, W.None => 0", "E0422");
+    match("W.Some(S { Item: _ | E.A(_) }) => 1, W.None => 0", "E0422");
+    match("W.Some(_ | S {}) => 1, W.None => 0", "E0422");
+    match("W.Some(S { Item: E.A(_) | _ }) => 1, W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.B(_) }) => 1, W.None => 0", "E0423");
     match("W.Some(S { N }) if N => N, _ => 0", "E0310");
     match("W.Some(S { N }) => N, W.None => N", "E0321");
     match("W.Some(S { Item: E.A(x), N: x }) => 1, _ => 0", "E0430");
@@ -171,12 +180,39 @@ void testPrivacy() {
     analyzeFiles({def, "namespace App; using Lib; " + use}, "E0442");
 }
 
+void testProvenance() {
+    const std::string defs = R"(
+        namespace Prov;
+        public interface I { i32 F(); }
+        public interface J { i32 G(); }
+        public struct S { public i32 X; }
+        impl I for S { i32 F() => this.X; }
+        impl J for S { i32 G() => 2; }
+    )";
+    analyzeFiles({defs + R"(
+        private i32 FromT<T: I, U: J>(T e, U u) => match (e) {
+            x: T => x.F(),
+        };
+        private i32 FromU<T: I, U: J>(T e, U u) => match (e) {
+            x: U => x.F(),
+        };
+        public i32 Main() { S s = S(1); return FromT::<S, S>(s, s) + FromU::<S, S>(s, s); }
+    )"});
+    analyzeFiles({defs + R"(
+        private i32 Bad<T: I, U: J>(T e, U u) => match (e) {
+            x: U => x.G(),
+        };
+        public i32 Main() { S s = S(1); return Bad::<S, S>(s, s); }
+    )"}, "E0403");
+}
+
 }
 
 int main() {
     testClone();
     testSlots();
     testCoverage();
+    testProvenance();
     testPrivacy();
     return failures == 0 ? 0 : 1;
 }

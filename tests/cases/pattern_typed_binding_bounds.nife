@@ -1,0 +1,43 @@
+// expect-exit: 42
+namespace TestsPatternTypedBounds;
+using std;
+
+public interface I {
+    i32 Pick();
+}
+
+public interface J {
+    i32 Pick();
+}
+
+public struct S {
+    public i32 X;
+}
+
+impl I for S {
+    i32 Pick() => this.X + 10;
+}
+
+impl J for S {
+    i32 Pick() => 2000;
+}
+
+private i32 TypedFromT<T: I, U: J>(T e, U u) => match (e) {
+    x: T => x.Pick(),
+};
+
+private i32 TypedFromU<T: I, U: J>(T e, U u) => match (e) {
+    x: U => x.Pick(),
+};
+
+private i32 Untyped<T: I, U: J>(T e, U u) => match (e) {
+    x => x.Pick(),
+};
+
+public i32 Main() {
+    S s = S(7);
+    if (TypedFromT::<S, S>(s, s) != 17) { return 1; }
+    if (TypedFromU::<S, S>(s, s) != 17) { return 2; }
+    if (Untyped::<S, S>(s, s) != 17) { return 3; }
+    return 42;
+}

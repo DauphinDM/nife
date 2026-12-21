@@ -91,7 +91,6 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     out->hasTypeAscription = src.hasTypeAscription;
     out->ascriptionLoc = src.ascriptionLoc;
     out->ascriptionType = substituteTypeParams(src.ascriptionType, bindings);
-    out->provenance = provenanceForTemplateType(src.ascriptionType, boundMap);
     out->hasExplicitTypeArgs = src.hasExplicitTypeArgs;
     for (const auto& arg : src.typeArgs) {
         out->typeArgs.push_back(substituteTypeParams(arg, bindings));
@@ -118,8 +117,7 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
         copy.hasTypeAscription = binding.hasTypeAscription;
         copy.ascriptionLoc = binding.ascriptionLoc;
         copy.ascriptionType = substituteTypeParams(binding.ascriptionType, bindings);
-        copy.provenance = provenanceForTemplateType(binding.ascriptionType, boundMap);
-        mergeProvenance(copy.provenance, binding.provenance);
+        copy.provenance = binding.provenance;
         out->bindings.push_back(std::move(copy));
     }
     return out;
