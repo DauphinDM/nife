@@ -1,0 +1,11 @@
+// expect-error: E0504
+namespace Bad;
+public enum Option<T> {
+    None, Some(T),
+    public U Make<U>(i32 seed) => seed as U;
+}
+public i32 Main() {
+    Option<i32> o = Option::<i32>.None;
+    o.Make(1);
+    return 0;
+}

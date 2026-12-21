@@ -1,7 +1,0 @@
-// expect-error: E0508
-namespace Bad;
-public struct Point {
-    public i32 X;
-    public T Convert<T>() => X as T;
-}
-public i32 Main() => 0;

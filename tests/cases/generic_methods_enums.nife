@@ -1,0 +1,179 @@
+// expect-exit: 42
+namespace GenericMethodsEnums;
+using std;
+
+public struct Box<T> {
+    public T Value;
+    public T Get() => Value;
+}
+
+public enum Color {
+    Red, Green, Blue,
+    public U Pick<U>(U a, U b) => this == Color.Red ? a : b;
+    public i32 Score<U>(U tag) => match (this) {
+        Color.Red => 1,
+        Color.Green => 2,
+        else => 3,
+    };
+    public mut void Rotate<U>(U tag) {
+        this = match (this) {
+            Color.Red => Color.Green,
+            Color.Green => Color.Blue,
+            Color.Blue => Color.Red,
+        };
+    }
+    public mut void SwapWith<U>(ref Color other, U tag) {
+        Color tmp = this;
+        this = other;
+        other = tmp;
+    }
+    public Color Pass<U>(U tag) => this;
+}
+
+public enum Shape {
+    Dot(i32), Pair(i32, str), Empty,
+    public U PickPayload<U>(U first, U fallback) => match (this) {
+        Shape.Dot(n) if n > 0 => first,
+        Shape.Dot(n) => fallback,
+        Shape.Pair(n, s) if n > Str.Length(s) => first,
+        Shape.Pair(n, s) => fallback,
+        Shape.Empty => fallback,
+    };
+    public i32 ScoreWith<U>(i32 base, U tag) => match (this) {
+        Shape.Dot(n) => base + n,
+        Shape.Pair(n, s) if n > 0 => base + n + Str.Length(s),
+        Shape.Pair(n, s) => base + Str.Length(s),
+        Shape.Empty => base - 1,
+    };
+    public Shape Rebuild<U>(i32 delta, U tag) => match (this) {
+        Shape.Dot(n) => Shape.Dot(n + delta),
+        Shape.Pair(n, s) => Shape.Pair(n + delta, s),
+        Shape.Empty => Shape.Dot(delta),
+    };
+    public i32 MatchExpr<U>(U tag, i32 base) => match (this) {
+        Shape.Dot(n) => n + base,
+        Shape.Pair(n, s) => n + Str.Length(s) + base,
+        Shape.Empty => -1,
+    };
+    public mut void ResetWith<U>(i32 n, U tag) { this = Shape.Dot(n); }
+    public Shape Pass<U>(U tag) => this;
+}
+
+public enum Option<T> {
+    None, Some(T),
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.None => fallback,
+        Option.Some(v) => v,
+    };
+    public Option<U> Map<U>(U value) => match (this) {
+        Option.None => Option::<U>.None,
+        Option.Some(v) => Option::<U>.Some(value),
+    };
+    public i32 Score<U>(i32 bonus, U tag) => match (this) {
+        Option.Some(v) => v + bonus,
+        Option.None => 0 - bonus,
+    };
+    public i32 TextScore<U>(U tag) => match (this) {
+        Option.Some(v) => Str.Length(v),
+        Option.None => -1,
+    };
+    public mut void Replace<U>(T next, U tag) { this = Option::<T>.Some(next); }
+    public mut void ClearWith<U>(U tag) { this = Option::<T>.None; }
+}
+
+public enum Result<T, E> {
+    Ok(T), Err(E),
+    public Result<U, E> MapOk<U>(U value) => match (this) {
+        Result.Ok(v) => Result::<U, E>.Ok(value),
+        Result.Err(e) => Result::<U, E>.Err(e),
+    };
+}
+
+public struct Holder<T> {
+    public Option<T> Entry;
+    public Option<U> MapEntry<U>(U value) => Entry.Map(value);
+    public i32 EntryScore<U>(i32 bonus, U tag) => Entry.Score(bonus, tag);
+}
+
+public i32 Main() {
+    Color c = Color.Green;
+    if (c.Score("tag") != 2) { return 1; }
+    if (c.Pick::<str>("a", "b") != "b") { return 2; }
+    if (c.Pick(1, 2) != 2) { return 3; }
+    mut Color mc = Color.Blue;
+    mc.Rotate(true);
+    if (mc != Color.Red) { return 4; }
+    mut Color other = Color.Green;
+    mc.SwapWith(ref other, "swap");
+    if (mc != Color.Green || other != Color.Red) { return 5; }
+    Color cp = mc.Pass::<i64>(9 as i64);
+    if (cp != Color.Green) { return 6; }
+
+    Shape s = Shape.Pair(5, "abc");
+    if (s.ScoreWith(10, "tag") != 18) { return 7; }
+    Shape dot = Shape.Dot(2);
+    if (dot.ScoreWith::<i64>(10, 3 as i64) != 12) { return 8; }
+    Shape empty = Shape.Empty;
+    if (empty.ScoreWith(10, true) != 9) { return 9; }
+    if (s.PickPayload("first", "fallback") != "first") { return 10; }
+    Shape pairLong = Shape.Pair(2, "abcd");
+    if (pairLong.PickPayload("first", "fallback") != "fallback") { return 11; }
+    if (dot.PickPayload(1, 2) != 1) { return 12; }
+    Shape rebuilt = s.Rebuild(2, "tag");
+    if (rebuilt.ScoreWith(0, true) != 10) { return 13; }
+    mut Shape ms = Shape.Dot(1);
+    ms.ResetWith(4, "reset");
+    if (ms.ScoreWith(0, "t") != 4) { return 14; }
+    if (ms.MatchExpr("tag", 3) != 7) { return 15; }
+    i32 passedValue = match (ms.Pass::<i64>(1 as i64)) {
+        Shape.Dot(n) => n,
+        Shape.Pair(n, s) => n,
+        Shape.Empty => -1,
+    };
+    if (passedValue != 4) { return 16; }
+
+    Option<i32> some = Option::<i32>.Some(7);
+    Option<i32> none = Option::<i32>.None;
+    Option<str> mapped = some.Map("mapped");
+    if (mapped.UnwrapOr("no") != "mapped") { return 17; }
+    Option<str> mappedNone = none.Map("empty");
+    if (mappedNone.UnwrapOr("fallback") != "fallback") { return 18; }
+    if (some.Score(10, "tag") != 17 || none.Score(10, "tag") != -10) { return 19; }
+    Option<str> text = Option::<str>.Some("hello");
+    if (text.TextScore(0) != 5) { return 20; }
+    if (text.UnwrapOr("x") != "hello") { return 21; }
+    mut Option<i32> mob = Option::<i32>.None;
+    mob.Replace(11, "tag");
+    if (mob.UnwrapOr(0) != 11) { return 22; }
+    mob.ClearWith(true);
+    if (mob.Score(2, "t") != -2) { return 23; }
+
+    Result<i32, str> ok = Result::<i32, str>.Ok(5);
+    Result<str, str> mappedOk = ok.MapOk("v");
+    str got = match (mappedOk) {
+        Result.Ok(v) => v,
+        Result.Err(e) => e,
+    };
+    if (got != "v") { return 24; }
+    Result<i32, str> err = Result::<i32, str>.Err("bad");
+    Result<str, str> mappedErr = err.MapOk("v");
+    str gotErr = match (mappedErr) {
+        Result.Ok(v) => v,
+        Result.Err(e) => e,
+    };
+    if (gotErr != "bad") { return 25; }
+
+    mut Holder<i32> h = Holder::<i32>(Option::<i32>.Some(20));
+    Option<i32> mappedEntry = h.MapEntry(5);
+    if (mappedEntry.UnwrapOr(0) != 5) { return 26; }
+    if (h.Entry.Score(1, "tag") != 21) { return 27; }
+    h.Entry.Replace(9, "tag");
+    if (h.Entry.UnwrapOr(0) != 9) { return 28; }
+    if (h.EntryScore(1, "tag") != 10) { return 29; }
+
+    Option<Option<i32>> nestedOpt = Option::<Option<i32>>.Some(Option::<i32>.Some(3));
+    Option<Option<str>> nestedMapped = nestedOpt.Map(Option::<str>.Some("deep"));
+    Option<str> nestedInner = nestedMapped.UnwrapOr(Option::<str>.None);
+    if (nestedInner.UnwrapOr("x") != "deep") { return 30; }
+    return 42;
+}

@@ -1,0 +1,8 @@
+// expect-error: E0507
+namespace Bad;
+public struct Box<T> {
+    public T Value;
+    public U Convert<U>(U seed) => seed;
+}
+export public Box<i32> Make() => Box::<i32>(1);
+public i32 Main() => 0;

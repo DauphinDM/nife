@@ -1,0 +1,11 @@
+// expect-error: E0406
+namespace Bad;
+public enum Color {
+    Red,
+    public U Pick<U>(U x) => x;
+}
+private Color Make() => Color.Red;
+public i32 Main() {
+    Make().Pick(1);
+    return 0;
+}

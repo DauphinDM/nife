@@ -1,0 +1,7 @@
+// expect-error: E0501
+namespace Bad;
+public struct S {
+    public i32 X;
+    public T Make<Make>(Make x) => x;
+}
+public i32 Main() => 0;

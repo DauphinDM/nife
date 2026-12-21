@@ -1,0 +1,12 @@
+// expect-error: E0503
+namespace Bad;
+private void Noop() {}
+public struct S {
+    public i32 X;
+    public U Pick<U>(U a) => a;
+}
+public i32 Main() {
+    S s = S(0);
+    s.Pick(Noop());
+    return 0;
+}
