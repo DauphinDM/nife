@@ -216,25 +216,36 @@ struct Sema::OwnershipFlow {
         }
     }
 
-    template<typename Arms, typename Visit>
-    void matchFlowFallback(int start, const Arms& arms, Visit& visit) {
-        const int end = addBlock();
-        for (const auto& arm : arms) {
-            current = start;
-            const int body = addBlock();
-            if (arm.guard) {
-                const int armPath = addBlock();
-                connect(armPath);
-                current = armPath;
-                condition(*arm.guard, body, end);
-            } else {
-                connect(body);
+    enum class Coverage { None, Partial, Full };
+
+    static Coverage patternCoverage(const Pattern& pattern, int outerVariant = -1) {
+        switch (pattern.kind) {
+            case Pattern::Kind::Binding:
+            case Pattern::Kind::Wildcard:
+                return Coverage::Full;
+            case Pattern::Kind::Path:
+                if (outerVariant < 0 || pattern.variant < 0) return Coverage::Partial;
+                if (pattern.variant != outerVariant) return Coverage::None;
+                for (const auto& child : pattern.subpatterns) {
+                    if (!child || patternCoverage(*child) != Coverage::Full) return Coverage::Partial;
+                }
+                return Coverage::Full;
+            case Pattern::Kind::Struct:
+                for (const auto& field : pattern.fields) {
+                    if (!field.pattern || patternCoverage(*field.pattern) != Coverage::Full) {
+                        return Coverage::Partial;
+                    }
+                }
+                return Coverage::Full;
+            case Pattern::Kind::Or: {
+                Coverage coverage = Coverage::None;
+                for (const auto& alt : pattern.alternatives) {
+                    if (alt) coverage = std::max(coverage, patternCoverage(*alt, outerVariant));
+                }
+                return coverage;
             }
-            current = body;
-            if (arm.body) visit(*arm.body, arm.loc);
-            connect(end);
         }
-        current = blocks[static_cast<std::size_t>(end)].preds.empty() ? -1 : end;
+        return Coverage::Partial;
     }
 
     template<typename Arms, typename Visit>
@@ -248,30 +259,8 @@ struct Sema::OwnershipFlow {
             static_cast<std::size_t>(enumId) < program.enums.size()) {
             def = program.enums[static_cast<std::size_t>(enumId)].get();
         }
-        bool resolved = def != nullptr && !def->variants.empty();
-        if (resolved) {
-            for (const auto& arm : arms) {
-                if (arm.isElse) continue;
-                if (arm.patterns.empty()) {
-                    resolved = false;
-                    break;
-                }
-                for (const auto& pattern : arm.patterns) {
-                    if (pattern.enumId != enumId || pattern.variant < 0 ||
-                        static_cast<std::size_t>(pattern.variant) >= def->variants.size()) {
-                        resolved = false;
-                        break;
-                    }
-                }
-                if (!resolved) break;
-            }
-        }
-        if (!resolved) {
-            matchFlowFallback(start, arms, visit);
-            return;
-        }
         const int end = addBlock();
-        const std::size_t variantCount = def->variants.size();
+        const std::size_t variantCount = def && !def->variants.empty() ? def->variants.size() : 1;
         std::vector<int> dispatch(variantCount, -1);
         for (std::size_t v = 0; v < variantCount; ++v) {
             dispatch[v] = addBlock();
@@ -279,49 +268,30 @@ struct Sema::OwnershipFlow {
             connect(dispatch[v]);
         }
         for (const auto& arm : arms) {
-            std::vector<int> matched;
-            if (arm.isElse) {
-                for (std::size_t v = 0; v < variantCount; ++v) {
-                    if (dispatch[v] >= 0) matched.push_back(static_cast<int>(v));
-                }
-                if (matched.empty()) break;
-            } else {
-                for (const auto& pattern : arm.patterns) {
-                    if (pattern.variant < 0 ||
-                        static_cast<std::size_t>(pattern.variant) >= variantCount) {
-                        continue;
-                    }
-                    if (std::find(matched.begin(), matched.end(), pattern.variant) == matched.end()) {
-                        matched.push_back(pattern.variant);
-                    }
-                }
-            }
             const int body = addBlock();
-            if (arm.isElse) {
-                for (const int v : matched) {
-                    current = dispatch[static_cast<std::size_t>(v)];
+            for (std::size_t v = 0; v < variantCount; ++v) {
+                const int from = dispatch[v];
+                if (from < 0) continue;
+                Coverage coverage = arm.isElse ? Coverage::Full : Coverage::None;
+                for (const auto& pattern : arm.patterns) {
+                    coverage = std::max(coverage, patternCoverage(pattern, static_cast<int>(v)));
+                }
+                if (coverage == Coverage::None) continue;
+                current = from;
+                if (!arm.guard) {
                     connect(body);
-                    dispatch[static_cast<std::size_t>(v)] = -1;
+                    if (coverage == Coverage::Full) dispatch[v] = -1;
+                    continue;
                 }
-            } else {
-                for (const int v : matched) {
-                    const int from = dispatch[static_cast<std::size_t>(v)];
-                    if (from < 0) continue;
-                    const int armPath = addBlock();
-                    current = from;
-                    connect(armPath);
-                    if (arm.guard) {
-                        const int next = addBlock();
-                        current = armPath;
-                        condition(*arm.guard, body, next);
-                        dispatch[static_cast<std::size_t>(v)] = next;
-                    } else {
-                        current = armPath;
-                        connect(body);
-                        dispatch[static_cast<std::size_t>(v)] = -1;
-                    }
-                }
+                const int guard = addBlock();
+                const int next = addBlock();
+                connect(guard);
+                if (coverage == Coverage::Partial) connect(next);
+                current = guard;
+                condition(*arm.guard, body, next);
+                dispatch[v] = next;
             }
+            if (blocks[static_cast<std::size_t>(body)].preds.empty()) continue;
             current = body;
             if (arm.body) visit(*arm.body, arm.loc);
             connect(end);
