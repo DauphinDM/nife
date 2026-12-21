@@ -1,0 +1,21 @@
+namespace Option;
+using std;
+
+// Optional value: either missing (None) or present (Some).
+// Methods use match (this) until generic methods with their own type parameters land.
+public enum Option<T> {
+    None,
+    Some(T),
+    public bool IsSome() => match (this) {
+        Option.Some(v) => true,
+        Option.None => false,
+    };
+    public bool IsNone() => match (this) {
+        Option.Some(v) => false,
+        Option.None => true,
+    };
+    public T UnwrapOr(T fallback) => match (this) {
+        Option.Some(v) => v,
+        Option.None => fallback,
+    };
+}

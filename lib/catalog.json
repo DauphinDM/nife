@@ -1,4 +1,6 @@
 [
+  {"name":"Option",     "group":"core",         "description":"Optional values with presence checks and fallbacks", "requires":[]},
+  {"name":"Result",     "group":"core",         "description":"Success or failure values with checks and fallbacks", "requires":[]},
   {"name":"Math",       "group":"Math",         "description":"Scalar math, square roots and trigonometry", "requires":[]},
   {"name":"Random",     "group":"Math",         "description":"Repeatable random numbers from a seed", "requires":[]},
   {"name":"Statistics", "group":"Math",         "description":"Mean, variance and ranges of samples", "requires":[]},

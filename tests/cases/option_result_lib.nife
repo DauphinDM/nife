@@ -1,0 +1,120 @@
+// expect-exit: 42
+namespace TestsOptionResult;
+using std;
+using Option;
+using Result;
+
+// Local user enums with the library names still shadow the imported modules
+// unqualified; the library types stay reachable with their qualified paths.
+public enum Option { LocalOff, LocalOn }
+public enum Result { LocalBad, LocalGood }
+
+private Option.Option<T> SomeOf<T>(T value) => Option.Option::<T>.Some(value);
+
+private Result.Result<T, E> OkOf<T, E>(T value) => Result.Result::<T, E>.Ok(value);
+
+private i32 UnwrapNested(Option.Option<Result.Result<i32, str>> value, i32 fallback) =>
+    match (value) {
+        Option.Option.Some(r) => match (r) {
+            Result.Result.Ok(v) => v,
+            Result.Result.Err(e) => fallback + Str.Length(e),
+        },
+        Option.Option.None => fallback,
+    };
+
+public i32 Main() {
+    Option localOption = Option.LocalOn;
+    Result localResult = Result.LocalGood;
+    if (localOption != Option.LocalOn || localOption == Option.LocalOff ||
+        localResult != Result.LocalGood || localResult == Result.LocalBad) { return 1; }
+    i32 localMatch = match (localOption) {
+        Option.LocalOn => 10,
+        Option.LocalOff => 0,
+    };
+    if (localMatch != 10) { return 2; }
+
+    Option.Option<i32> some = Option.Option.Some(7);
+    Option.Option<i32> explicitSome = Option.Option::<i32>.Some(8);
+    Option.Option<i32> none = Option.Option::<i32>.None;
+    if (!some.IsSome() || some.IsNone() || some.UnwrapOr(0) != 7) { return 3; }
+    if (!explicitSome.IsSome() || explicitSome.UnwrapOr(0) != 8) { return 4; }
+    if (none.IsSome() || !none.IsNone() || none.UnwrapOr(5) != 5) { return 5; }
+
+    Option.Option<i32> made = SomeOf(12);
+    if (!made.IsSome() || made.UnwrapOr(0) != 12) { return 6; }
+    i32 matched = match (made) {
+        Option.Option.Some(v) => v,
+        Option.Option.None => -1,
+    };
+    if (matched != 12) { return 7; }
+
+    Option.Option<str> text = Option.Option.Some("nife");
+    Option.Option<str> noText = Option.Option::<str>.None;
+    if (text.UnwrapOr("x") != "nife" || !text.IsSome() ||
+        noText.UnwrapOr("fallback") != "fallback" || !noText.IsNone()) { return 8; }
+    Option.Option<bool> flag = Option.Option.Some(true);
+    Option.Option<bool> noFlag = Option.Option::<bool>.None;
+    if (!flag.UnwrapOr(false) || noFlag.UnwrapOr(false)) { return 9; }
+
+    Result.Result<i32, str> ok = Result.Result::<i32, str>.Ok(11);
+    Result.Result<i32, str> err = Result.Result::<i32, str>.Err("oops");
+    Result.Result<i32, str> madeOk = OkOf::<i32, str>(13);
+    if (!ok.IsOk() || ok.IsErr() || ok.UnwrapOr(0) != 11 || ok.ErrOr("none") != "none") { return 10; }
+    if (err.IsOk() || !err.IsErr() || err.UnwrapOr(4) != 4 || err.ErrOr("none") != "oops") { return 11; }
+    if (!madeOk.IsOk() || madeOk.UnwrapOr(0) != 13 || madeOk.ErrOr("none") != "none") { return 12; }
+
+    Result.Result<str, i32> textOk = Result.Result::<str, i32>.Ok("yes");
+    Result.Result<str, i32> codeErr = Result.Result::<str, i32>.Err(404);
+    if (!textOk.IsOk() || textOk.UnwrapOr("no") != "yes" || textOk.ErrOr(0) != 0) { return 13; }
+    if (codeErr.IsOk() || codeErr.UnwrapOr("no") != "no" || codeErr.ErrOr(0) != 404) { return 14; }
+
+    i32 okValue = match (ok) {
+        Result.Result.Ok(v) => v,
+        Result.Result.Err(e) => -1,
+    };
+    i32 errLength = match (err) {
+        Result.Result.Ok(v) => 0,
+        Result.Result.Err(e) => Str.Length(e),
+    };
+    if (okValue != 11 || errLength != 4) { return 15; }
+
+    Option.Option<Result.Result<i32, str>> nestedOk =
+        Option.Option.Some(Result.Result::<i32, str>.Ok(42));
+    Option.Option<Result.Result<i32, str>> nestedErr =
+        Option.Option.Some(Result.Result::<i32, str>.Err("no"));
+    Option.Option<Result.Result<i32, str>> nestedNone =
+        Option.Option::<Result.Result<i32, str>>.None;
+    Result.Result<i32, str> recovered =
+        nestedOk.UnwrapOr(Result.Result::<i32, str>.Err("missing"));
+    if (!nestedOk.IsSome() || !nestedErr.IsSome() || !nestedNone.IsNone()) { return 16; }
+    if (!recovered.IsOk() || recovered.UnwrapOr(0) != 42 || recovered.ErrOr("x") != "x") { return 17; }
+    if (UnwrapNested(nestedOk, 0) != 42 || UnwrapNested(nestedErr, 10) != 12 ||
+        UnwrapNested(nestedNone, 20) != 20) { return 18; }
+
+    i32 nestedValue = match (nestedErr) {
+        Option.Option.Some(r) => match (r) {
+            Result.Result.Ok(v) => v,
+            Result.Result.Err(e) => Str.Length(e),
+        },
+        Option.Option.None => -1,
+    };
+    if (nestedValue != 2) { return 19; }
+
+    Result.Result<Option.Option<i32>, str> resultOfOption =
+        Result.Result::<Option.Option<i32>, str>.Ok(Option.Option.Some(3));
+    i32 deep = match (resultOfOption) {
+        Result.Result.Ok(o) => match (o) {
+            Option.Option.Some(v) => v,
+            Option.Option.None => -1,
+        },
+        Result.Result.Err(e) => -2,
+    };
+    if (deep != 3) { return 20; }
+
+    // Explicit width payload construction and method return.
+    Option.Option<i64> wide = Option.Option::<i64>.Some(5);
+    if (wide.UnwrapOr(0) != 5) { return 21; }
+    Result.Result<i64, i32> wideErr = Result.Result::<i64, i32>.Err(-7);
+    if (wideErr.UnwrapOr(9) != 9 || wideErr.ErrOr(0) != -7) { return 22; }
+    return 42;
+}

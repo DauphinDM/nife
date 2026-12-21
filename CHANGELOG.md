@@ -8,6 +8,23 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Opt-in `Option` and `Result` library modules (issue #16,
+  `plans/language-expressiveness.md` M1): `lib/Option.nife` and
+  `lib/Result.nife` in a new `core` catalog group (46 modules, 9 groups)
+  provide public generic payload enums `Option<T> { None, Some(T) }` and
+  `Result<T, E> { Ok(T), Err(E) }`. Public methods use only owner type
+  parameters: `IsSome()`, `IsNone()`, `UnwrapOr(T fallback)`; `IsOk()`,
+  `IsErr()`, `UnwrapOr(T fallback)`, `ErrOr(E fallback)`. Explicit `::<...>`
+  and inferred construction, `match` binding, nested
+  `Option<Result<...>>`, and cross-namespace use reuse existing generic
+  enum/method and layout paths. No implicit prelude is added; a local
+  `Option`/`Result` declaration shadows the imported module unqualified
+  while `Option.Option`/`Result.Result` qualified paths stay reachable.
+  `Map`/`AndThen` remain deferred until generic methods with their own type
+  parameters land (issue #7, `E0508`); `void`/`buffer` type arguments
+  (`E0503`) and generic/enum C ABI restrictions (`E0507`/`E0391`/`E0393`/
+  `E0385`) are unchanged. No compiler source, codegen, layout, runtime,
+  diagnostics, or ABI changes are added.
 - Interfaces, impls, and type-parameter bounds (issue #6,
   `plans/traits-interfaces.md`): top-level `interface` declarations with
   required/default instance methods, optional redundant `public`, optional
@@ -194,6 +211,22 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
+- Option/Result library coverage (issue #16): `tests/libraries/core.nife`
+  group program and `tests/cases/option_result_lib.nife` positive case
+  (explicit/inferred construction, matching, all methods, nested
+  `Option<Result<...>>`, cross-namespace use, and local `Option`/`Result`
+  shadowing with qualified `Option.Option`/`Result.Result`; exit 42);
+  `tests/libraries.py` catalog/group checks updated to 46 modules and 9
+  groups. Verified on Linux and Windows/Wine (native Windows unverified):
+  full build 57/57; `tests/libraries.py --nifec build/nifec
+  --require-windows` passed 46 libraries/9 groups;
+  `tests/run_tests.py --nifec build/nifec --filter option_result
+  --require-windows` 25 passed/0 failures; `--filter generic --no-windows`
+  213/0 and `--filter enum --no-windows` 301/0; CTest
+  `libraries|library_driver` 2/2; installed/staged `share/nife/lib` layout
+  Linux and Windows/Wine exit 0. Integrated review found no Option/Result
+  source bugs. Full default CTest was not claimed; the Windows installer
+  catalog cap update is tracked in issue #18.
 - Interface/impl/bound coverage (issue #6): new `interface_unit` CTest target
   and 15 C++ unit targets total (25 default CTest targets: 15 unit plus 10
   Python-driven); four positive cases (`tests/cases/interfaces_basic.nife`,

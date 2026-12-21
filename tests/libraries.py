@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "lib"
 TESTS = ROOT / "tests" / "libraries"
 EXAMPLES = ROOT / "examples"
-GROUPS = ("math", "geometry", "text", "binary", "collections", "formats", "media", "arena")
+GROUPS = ("core", "math", "geometry", "text", "binary", "collections", "formats", "media", "arena")
 
 
 def check(condition, message):
@@ -61,8 +61,8 @@ def check_catalog():
         graph[name] = set(requires)
         check(len(graph[name]) == len(requires), f"{name}: duplicate dependency")
 
-    check(len(catalog) == 44, f"expected 44 catalog modules, got {len(catalog)}")
-    check(len(groups) == 8, f"expected 8 catalog groups, got {sorted(groups)}")
+    check(len(catalog) == 46, f"expected 46 catalog modules, got {len(catalog)}")
+    check(len(groups) == 9, f"expected 9 catalog groups, got {sorted(groups)}")
     check(max(len(names) for names in groups.values()) <= 6,
           f"catalog group exceeds 6 modules: {groups}")
     check(len(groups.get("Graphics", [])) == 5,
