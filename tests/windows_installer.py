@@ -614,6 +614,79 @@ def verify_nifec_help(harness: Harness, exe: Path) -> None:
 # CLI lifecycle tests
 # ---------------------------------------------------------------------------
 
+def verify_catalog_builder() -> None:
+    import importlib.util
+
+    script = REPO / "packaging" / "windows" / "build_installer.py"
+    spec = importlib.util.spec_from_file_location("nife_build_installer", script)
+    if spec is None or spec.loader is None:
+        raise Failure(f"could not load {script}")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+
+    def write_tree(root: Path, entries: list[dict],
+                   overrides: dict[str, str] | None = None) -> None:
+        lib = root / "lib"
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+        for entry in entries:
+            source = f'namespace {entry["name"]};\n' + "".join(
+                f'using {dep};\n' for dep in entry.get("requires", []))
+            (lib / f'{entry["name"]}.nife').write_text(source, encoding="utf-8")
+        for name, source in (overrides or {}).items():
+            (lib / name).write_text(source, encoding="utf-8")
+
+    base = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="nife-builder-",
+                                     dir=str(base) if base else None) as temp:
+        root = Path(temp)
+        nine = [{"name": f"M{group}_{module}", "group": f"Group {group}",
+                 "description": "module", "requires": []}
+                for group in range(9)
+                for module in range(6 if group == 0 else 5)]
+        write_tree(root / "nine", nine)
+        components = builder.library_components(root / "nine")
+        check(len(components) == 46, f"expected 46 modules, got {len(components)}")
+        check(len({c["group"] for c in components}) == 9,
+              "expected nine library groups")
+        check(max(sum(1 for c in components if c["group"] == g["group"])
+                  for g in components) == 6, "expected a six-module group")
+
+        wide = [{"name": f"W{group}_{module}", "group": f"Wide {group}",
+                 "description": "module", "requires": []}
+                for group in range(10)
+                for module in range(7 if group == 0 else 1)]
+        write_tree(root / "wide", wide)
+        components = builder.library_components(root / "wide")
+        check(len(components) == 16, f"expected 16 modules, got {len(components)}")
+        check(len({c["group"] for c in components}) == 10,
+              "expected ten library groups")
+        check(sum(1 for c in components if c["group"] == "Wide 0") == 7,
+              "expected a seven-module group")
+
+        invalid = (
+            ("duplicate", [
+                {"name": "A", "group": "G", "description": "d", "requires": []},
+                {"name": "A", "group": "G", "description": "d", "requires": []}], None),
+            ("unknown dependency", [
+                {"name": "A", "group": "G", "description": "d", "requires": ["B"]}], None),
+            ("cycle", [
+                {"name": "A", "group": "G", "description": "d", "requires": ["B"]},
+                {"name": "B", "group": "G", "description": "d", "requires": ["A"]}], None),
+            ("namespace", [
+                {"name": "A", "group": "G", "description": "d", "requires": []}],
+             {"A.nife": "namespace B;\n"}),
+        )
+        for index, (label, entries, overrides) in enumerate(invalid):
+            tree = root / f"invalid-{index}"
+            write_tree(tree, entries, overrides)
+            try:
+                builder.library_components(tree)
+            except builder.BuildError:
+                continue
+            raise Failure(f"expected invalid catalog rejection: {label}")
+
+
 def verify_catalog(listing: str) -> None:
     lines = [line.strip() for line in listing.splitlines() if line.strip()]
     headers = [f"{LATEST_VERSION} (Latest)", "0.8.0", "0.7.0", "0.6.2", "0.6.1",
@@ -1695,6 +1768,8 @@ def main() -> int:
     screenshots_dir = Path(args.screenshots_dir) if args.screenshots_dir else None
     harness: Harness | None = None
     try:
+        verify_catalog_builder()
+        ok("library catalog builder accepts dynamic groups and rejects invalid entries")
         harness = Harness(args)
         harness.prepare()
         run_cli_tests(harness, installer)

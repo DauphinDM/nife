@@ -238,7 +238,6 @@ def library_components(tree: Path) -> list[dict]:
         raise BuildError("expected a nonempty library catalog array")
     files = {Path(path).stem: (path, data) for path, data in component_libraries(tree)}
     components = []
-    groups: dict[str, int] = {}
     graph: dict[str, list[str]] = {}
     ids = set()
     for entry in catalog:
@@ -250,9 +249,6 @@ def library_components(tree: Path) -> list[dict]:
             raise BuildError(f"invalid, missing or duplicate library: {name!r}")
         if not all(isinstance(s, str) and s.strip() and s.isprintable() for s in (group, desc)):
             raise BuildError(f"invalid group or description for {name}")
-        groups[group] = groups.get(group, 0) + 1
-        if len(groups) > 8 or groups[group] > 6:
-            raise BuildError("library picker supports eight groups of up to six modules each")
         if (not isinstance(deps, list) or not all(isinstance(d, str) and d in files for d in deps)
                 or len(set(deps)) != len(deps)):
             raise BuildError(f"invalid dependencies for {name}: {deps!r}")

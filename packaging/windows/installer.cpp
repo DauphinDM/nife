@@ -1489,7 +1489,15 @@ struct Layout {
     RECT sidebarFooterLine{};
     RECT sidebarFooterTitle{};
     RECT sidebarFooterSub{};
+    RECT sidebarViewport{};
+    RECT sidebarScrollTrack{};
+    RECT contentViewport{};
+    RECT contentScrollTrack{};
     bool denseSidebar = false;
+    int sidebarFirst = 0;
+    int sidebarVisible = 0;
+    int contentFirst = 0;
+    int contentVisible = 0;
     int contentX = 0;
     int contentW = 0;
     int contentRight = 0;
@@ -1500,7 +1508,7 @@ struct Layout {
 };
 
 Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t row_count,
-                      bool picking) {
+                      bool picking, int sidebar_scroll, int content_scroll) {
     Layout L;
     L.w = w;
     L.h = h;
@@ -1510,14 +1518,32 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     L.brandIcon = {P(24), P(26), P(58), P(60)};
     L.brandText = {P(68), P(22), P(236), P(64)};
     L.releasesLabel = {P(24), P(110), P(228), P(128)};
+    const int sidebarTop = P(144);
+    const int sidebarBottom = h - P(72);
+    const int sidebarAvail = std::max(0, sidebarBottom - sidebarTop);
     const bool denseSidebar = !picking && sidebar_count > 7;
     L.denseSidebar = denseSidebar;
     const bool compactSidebar = !picking && sidebar_count > 6;
-    const int sidebarPitch = picking ? 50 : (denseSidebar ? 60 : (compactSidebar ? 68 : 78));
-    const int sidebarHeight = picking ? 44 : (denseSidebar ? 52 : (compactSidebar ? 58 : 68));
+    int sidebarPitch = P(picking ? 50 : (denseSidebar ? 60 : (compactSidebar ? 68 : 78)));
+    int sidebarHeight = P(picking ? 44 : (denseSidebar ? 52 : (compactSidebar ? 58 : 68)));
+    if (picking && sidebar_count > 0) {
+        const int gap = P(6);
+        const int fit = (sidebarAvail + gap) / static_cast<int>(sidebar_count);
+        sidebarPitch = std::clamp(fit, P(28), P(50));
+        sidebarHeight = std::max(P(22), sidebarPitch - gap);
+    }
+    L.sidebarVisible = sidebar_count > 0
+        ? std::max(1, std::min<int>(static_cast<int>(sidebar_count),
+              (sidebarAvail - sidebarHeight) / std::max(1, sidebarPitch) + 1))
+        : 0;
+    const int sidebarMaxFirst = std::max(0, static_cast<int>(sidebar_count) - L.sidebarVisible);
+    L.sidebarFirst = std::clamp(sidebar_scroll, 0, sidebarMaxFirst);
+    L.sidebarViewport = {0, sidebarTop - P(4), P(252), sidebarBottom};
+    L.sidebarScrollTrack = {P(240), sidebarTop, P(245), sidebarBottom};
     for (size_t i = 0; i < sidebar_count; ++i) {
-        const int top = P(144) + static_cast<int>(i) * P(sidebarPitch);
-        L.sidebarRows.push_back({P(16), top, P(236), top + P(sidebarHeight)});
+        const int top = sidebarTop +
+            (static_cast<int>(i) - L.sidebarFirst) * sidebarPitch;
+        L.sidebarRows.push_back({P(16), top, P(236), top + sidebarHeight});
     }
     L.contentX = P(252) + P(32);
     L.contentRight = w - P(32);
@@ -1530,10 +1556,25 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     L.groupToggle = {L.selectAll.left - P(136), P(111), L.selectAll.left - P(16), P(137)};
     L.back = {L.contentX, P(44), L.contentX + P(134), P(80)};
     if (picking) L.heading.left = L.back.right + P(16);
+    const int contentTop = P(144);
+    const int contentBottom = P(472) - P(8);
+    const int contentAvail = std::max(0, contentBottom - contentTop);
+    const int contentPitch = P(picking ? 53 : 63);
+    const int contentHeight = P(picking ? 48 : 56);
+    L.contentVisible = row_count > 0
+        ? std::max(1, std::min<int>(static_cast<int>(row_count),
+              (contentAvail - contentHeight) / std::max(1, contentPitch) + 1))
+        : 0;
+    const int contentMaxFirst = std::max(0, static_cast<int>(row_count) - L.contentVisible);
+    L.contentFirst = std::clamp(content_scroll, 0, contentMaxFirst);
+    L.contentViewport = {L.contentX, contentTop - P(4), L.contentRight, contentBottom};
+    L.contentScrollTrack = {L.contentRight + P(8), contentTop, L.contentRight + P(13),
+                            contentBottom};
     for (size_t i = 0; i < row_count; ++i) {
-        const int top = P(144) + static_cast<int>(i) * P(picking ? 53 : 63);
-        L.compRows.push_back({L.contentX, top, L.contentRight, top + P(picking ? 48 : 56)});
-        const int cy = top + P(picking ? 24 : 28);
+        const int top = contentTop +
+            (static_cast<int>(i) - L.contentFirst) * contentPitch;
+        L.compRows.push_back({L.contentX, top, L.contentRight, top + contentHeight});
+        const int cy = top + contentHeight / 2;
         L.compChecks.push_back({L.contentX + P(16), cy - P(10), L.contentX + P(36), cy + P(10)});
     }
     L.pathLabel = {L.contentX, P(472), L.contentRight, P(492)};
@@ -1731,6 +1772,8 @@ private:
     int selected_version = 0;
     bool picking = false;
     int selected_group = 0;
+    int sidebar_scroll = 0;
+    int content_scroll = 0;
     std::wstring default_version;
     std::wstring root_abs;
     std::wstring root_error;
@@ -1876,7 +1919,39 @@ private:
         RECT rc{};
         GetClientRect(hwnd, &rc);
         return compute_layout(rc.right - rc.left, rc.bottom - rc.top, scale,
-                              sidebar_count(), rows().size(), picking);
+                              sidebar_count(), rows().size(), picking,
+                              sidebar_scroll, content_scroll);
+    }
+
+    void ensure_focus_visible() {
+        const Layout L = layout();
+        if (focus_target.type == Target::Type::Version ||
+            focus_target.type == Target::Type::Group) {
+            const int count = sidebar_count();
+            const int max_first = std::max(0, count - L.sidebarVisible);
+            if (focus_target.index >= 0 && focus_target.index < count) {
+                if (focus_target.index < L.sidebarFirst)
+                    sidebar_scroll = focus_target.index;
+                else if (focus_target.index >= L.sidebarFirst + L.sidebarVisible)
+                    sidebar_scroll = focus_target.index - L.sidebarVisible + 1;
+            }
+            sidebar_scroll = std::clamp(sidebar_scroll, 0, max_first);
+        } else if (focus_target.type == Target::Type::Component) {
+            const int count = static_cast<int>(rows().size());
+            const int max_first = std::max(0, count - L.contentVisible);
+            if (focus_target.index >= 0 && focus_target.index < count) {
+                if (focus_target.index < L.contentFirst)
+                    content_scroll = focus_target.index;
+                else if (focus_target.index >= L.contentFirst + L.contentVisible)
+                    content_scroll = focus_target.index - L.contentVisible + 1;
+            }
+            content_scroll = std::clamp(content_scroll, 0, max_first);
+        }
+    }
+
+    void scroll_list(int& offset, int count, int visible, int delta) {
+        if (count <= 0 || visible <= 0 || delta == 0) return;
+        offset = std::clamp(offset + delta, 0, std::max(0, count - visible));
     }
 
     const Version& selected_version_ref() const {
@@ -2058,19 +2133,26 @@ private:
     Target hit_test(int x, int y) const {
         const POINT pt{x, y};
         const Layout L = layout();
-        for (int i = 0; i < sidebar_count(); ++i) {
-            if (PtInRect(&L.sidebarRows[i], pt)) {
-                return {picking ? Target::Type::Group : Target::Type::Version, i};
+        if (PtInRect(&L.sidebarViewport, pt)) {
+            const int end = std::min(sidebar_count(), L.sidebarFirst + L.sidebarVisible);
+            for (int i = L.sidebarFirst; i < end; ++i) {
+                if (PtInRect(&L.sidebarRows[i], pt)) {
+                    return {picking ? Target::Type::Group : Target::Type::Version, i};
+                }
             }
         }
         const auto& current_rows = rows();
-        for (int i = 0; i < static_cast<int>(current_rows.size()); ++i) {
-            if (PtInRect(&L.compRows[static_cast<size_t>(i)], pt)) {
-                if (current_rows[static_cast<size_t>(i)] == library_picker &&
-                    x < L.compChecks[i].right + L.px(10)) {
-                    return {Target::Type::ToggleLibraries};
+        if (PtInRect(&L.contentViewport, pt)) {
+            const int end = std::min(static_cast<int>(current_rows.size()),
+                                     L.contentFirst + L.contentVisible);
+            for (int i = L.contentFirst; i < end; ++i) {
+                if (PtInRect(&L.compRows[static_cast<size_t>(i)], pt)) {
+                    if (current_rows[static_cast<size_t>(i)] == library_picker &&
+                        x < L.compChecks[i].right + L.px(10)) {
+                        return {Target::Type::ToggleLibraries};
+                    }
+                    return {Target::Type::Component, i};
                 }
-                return {Target::Type::Component, i};
             }
         }
         if (picking && PtInRect(&L.back, pt)) return {Target::Type::Back};
@@ -2129,6 +2211,7 @@ private:
         }
         focus_target = order[static_cast<size_t>(next)];
         show_focus = true;
+        ensure_focus_visible();
         if (focus_target.type == Target::Type::EditPath) {
             SetFocus(hEdit);
             SendMessageW(hEdit, EM_SETSEL, 0, -1);
@@ -2143,6 +2226,7 @@ private:
     void select_version(int index) {
         if (index < 0 || index >= static_cast<int>(catalog.versions.size())) return;
         selected_version = index;
+        content_scroll = 0;
         refresh_state(true);
         reset_progress_idle();
         update_idle_status();
@@ -2155,6 +2239,9 @@ private:
         const auto row = std::find(overview.begin(), overview.end(), library_picker);
         focus_target = open ? Target{Target::Type::Group, selected_group}
                             : Target{Target::Type::Component, static_cast<int>(row - overview.begin())};
+        content_scroll = 0;
+        if (!open) sidebar_scroll = 0;
+        ensure_focus_visible();
         hover = {};
         SetFocus(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -2426,6 +2513,7 @@ private:
                 break;
             case Target::Type::Group:
                 selected_group = target.index;
+                content_scroll = 0;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 break;
             case Target::Type::ToggleGroup:
@@ -2506,6 +2594,7 @@ private:
             return;
         }
         show_focus = true;
+        ensure_focus_visible();
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
@@ -2686,6 +2775,21 @@ private:
             outline_round(dc, r, L.px(6), kAccent, std::max(1, L.px(2)));
     }
 
+    void draw_scrollbar(HDC dc, const Layout& L, const RECT& track,
+                        int total, int visible, int first) {
+        if (total <= visible || visible <= 0) return;
+        const int track_h = track.bottom - track.top;
+        if (track_h <= 0) return;
+        fill_round(dc, track, L.px(2), kBorderSoft, CLR_NONE_VALUE);
+        const int thumb_h = std::min(track_h, std::max(L.px(20),
+            static_cast<int>(std::lround(static_cast<double>(track_h) * visible / total))));
+        const int range = std::max(1, total - visible);
+        const int thumb_y = track.top +
+            (track_h - thumb_h) * std::clamp(first, 0, range) / range;
+        RECT thumb{track.left, thumb_y, track.right, thumb_y + thumb_h};
+        fill_round(dc, thumb, L.px(2), kTextMuted, CLR_NONE_VALUE);
+    }
+
     void paint(HDC dc, int w, int h) {
         const Layout L = layout();
         fill_rect(dc, {0, 0, w, h}, kMain);
@@ -2708,7 +2812,9 @@ private:
         const Version& version = selected_version_ref();
         draw_text(dc, picking ? L"CATEGORIES" : L"RELEASES", L.releasesLabel, fonts.eyebrow, kTextMuted);
 
-        for (int i = 0; i < sidebar_count(); ++i) {
+        const int sidebarEnd = std::min(sidebar_count(),
+                                        L.sidebarFirst + L.sidebarVisible);
+        for (int i = L.sidebarFirst; i < sidebarEnd; ++i) {
             const RECT r = L.sidebarRows[i];
             const Target target{picking ? Target::Type::Group : Target::Type::Version, i};
             const bool selected = i == (picking ? selected_group : selected_version);
@@ -2779,6 +2885,9 @@ private:
                 draw_text(dc, L"Not installed", badge_rect, fonts.hint, kTextMuted);
             }
         }
+
+        draw_scrollbar(dc, L, L.sidebarScrollTrack, sidebar_count(),
+                       L.sidebarVisible, L.sidebarFirst);
 
         fill_rect(dc, L.sidebarFooterLine, kBorderSoft);
         draw_text(dc, L"Offline installer", L.sidebarFooterTitle, fonts.hint,
@@ -2858,7 +2967,9 @@ private:
             pill_width(dc, L"Installed", fonts.badge),
             text_width(dc, L"Not installed", fonts.hint));
         const auto& installed_ticks = comp_installed[selected_version];
-        for (int i = 0; i < static_cast<int>(current_rows.size()); ++i) {
+        const int compEnd = std::min(static_cast<int>(current_rows.size()),
+                                     L.contentFirst + L.contentVisible);
+        for (int i = L.contentFirst; i < compEnd; ++i) {
             const RECT r = L.compRows[static_cast<size_t>(i)];
             const int index = current_rows[static_cast<size_t>(i)];
             const bool summary = index == library_picker;
@@ -2934,6 +3045,9 @@ private:
                           DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
         }
+        draw_scrollbar(dc, L, L.contentScrollTrack,
+                       static_cast<int>(current_rows.size()),
+                       L.contentVisible, L.contentFirst);
 
         // Install location.
         draw_text(dc, L"Install location", L.pathLabel, fonts.section, kText);
@@ -3179,6 +3293,25 @@ private:
                     return TRUE;
                 }
                 break;
+            case WM_MOUSEWHEEL: {
+                if (busy) return 0;
+                const int wheel = static_cast<short>(HIWORD(wp));
+                if (wheel == 0) return 0;
+                POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ScreenToClient(hwnd, &pt);
+                const Layout L = layout();
+                const int delta = wheel > 0 ? -3 : 3;
+                if (PtInRect(&L.sidebar, pt)) {
+                    scroll_list(sidebar_scroll, sidebar_count(), L.sidebarVisible, delta);
+                } else if (PtInRect(&L.contentViewport, pt)) {
+                    scroll_list(content_scroll, static_cast<int>(rows().size()),
+                                L.contentVisible, delta);
+                } else {
+                    return 0;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             case WM_KEYDOWN:
                 on_key_down(wp);
                 return 0;

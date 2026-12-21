@@ -97,7 +97,9 @@ clears the marker and copy; select another installed compiler explicitly.
 `0.8.1` is the only release that includes `nifeweb-pack.exe` and
 `share\nife\native\windows-x64\nifeweb.dll`; earlier versions and legacy
 releases do not include helper files. The `0.8.1` catalog has 44 modules in 8
-groups (Graphics has 5, including `WebFrame`), still within the 8×6 picker cap.
+groups (Graphics has 5, including `WebFrame`). The library picker builds its
+groups and module rows from the catalog and scrolls when they exceed the
+visible area, so adding catalog groups or modules needs no fixed picker cap.
 The phase 1 `nifeweb.dll` is an identical-symbol unsupported stub: it never
 links `WebView2Loader.dll` or bundles WebView2/Chromium. Wine loads and calls
 all eight exports for verification only; native Windows WebView2 execution is
