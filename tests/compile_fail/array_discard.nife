@@ -1,0 +1,5 @@
+// expect-error: E0336
+public void Main() {
+    [i32; 2] data = [1, 2];
+    data;
+}

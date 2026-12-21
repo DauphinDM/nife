@@ -1,0 +1,5 @@
+// expect-error: E0310
+public i32 Main() {
+    [i32; 2] data = [1, 2];
+    return data[true];
+}

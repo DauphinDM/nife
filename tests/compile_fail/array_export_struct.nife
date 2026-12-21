@@ -1,0 +1,4 @@
+// expect-error: E0393
+public struct Row { public [i32; 2] Items; }
+export public i32 Take(Row row) => 0;
+public void Main() {}

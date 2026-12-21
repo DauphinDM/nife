@@ -1,0 +1,5 @@
+// expect-error: E0609
+public void Main() {
+    [[i32; 2]; 2] rows = [[1, 2], [3, 4]];
+    in [i32; 2] view = rows[0];
+}

@@ -1,0 +1,4 @@
+// expect-error: E0701
+public void Main() {
+    ([1, 2]);
+}

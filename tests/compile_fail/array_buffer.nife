@@ -1,0 +1,5 @@
+// expect-error: E0703
+using std;
+public void Main() {
+    [buffer; 2] data = [Buffer.New(1); 2];
+}

@@ -1,0 +1,7 @@
+// expect-error: E0604
+private [i32; 2] Get() {
+    [i32; 2] data = [1, 2];
+    in [i32; 2] view = data;
+    return view;
+}
+public void Main() {}

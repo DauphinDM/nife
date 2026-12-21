@@ -1,0 +1,26 @@
+using std;
+
+private i32 Read(in [i32; 4] values, i32 index) => values[index];
+private void Write(ref [i32; 4] values, i32 index, i32 value) {
+    values[index] = value;
+}
+
+public i32 Main() {
+    mut [i32; 4] values = [0; 4];
+    if (Args.Count() != 0) {
+        str op = Args.Get(0);
+        if (op == "read-negative") { return Read(in values, -1); }
+        if (op == "read-high") { return Read(in values, 4); }
+        if (op == "write-negative") { Write(ref values, -1, 1); }
+        if (op == "write-high") { Write(ref values, 4, 1); }
+        return 2;
+    }
+    mut i32 i = 0;
+    mut i32 total = 0;
+    while (i < 4) {
+        Write(ref values, i, i + 1);
+        total += Read(in values, i);
+        i += 1;
+    }
+    return total - 10;
+}

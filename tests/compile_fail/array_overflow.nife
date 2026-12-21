@@ -1,0 +1,3 @@
+// expect-error: E0700
+public struct TooLarge { public [[i32; 32768]; 16384] Items; }
+public void Main() {}
