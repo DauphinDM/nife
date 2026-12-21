@@ -37,13 +37,13 @@ extracted by `packaging/release_notes.py`.
   and emitted once only when reachable. No vtables, fat pointers, heap
   metadata, layout/discriminant/field-offset, ownership/view, or runtime ABI
   changes are added; concrete receiver/argument/aggregate/payload-enum ABI
-  paths are reused unchanged on Linux and Windows. Const generics and arrays
-  remain an explicit follow-on. Integrated review fixes for bound provenance
-  through local views and constructed generic enum/struct values landed in
-  `f111036`, adding the runtime regression
-  `tests/cases/generic_methods_provenance.nife` (exit 42); full merged
-  verification on `1d0608d` (before those fixes) and post-fix focused Linux
-  checks are recorded under Tests.
+  paths are reused unchanged on Linux and Windows. Const generics for arrays
+  remain an explicit follow-on tracked separately in issue #19. Integrated
+  review fixes for bound provenance through local views and constructed
+  generic enum/struct values landed in `f111036`, adding the runtime regression
+  `tests/cases/generic_methods_provenance.nife` (exit 42); issue #7 merged in
+  `4171474`, with full merged verification on `1d0608d` (before those fixes)
+  and post-fix targeted checks recorded under Tests.
 - Opt-in `Option` and `Result` library modules (issue #16,
   `plans/language-expressiveness.md` M1): `lib/Option.nife` and
   `lib/Result.nife` in a new `core` catalog group (46 modules, 9 groups)
@@ -62,6 +62,14 @@ extracted by `packaging/release_notes.py`.
   arguments (`E0503`) and generic/enum C ABI restrictions (`E0507`/`E0391`/
   `E0393`/`E0385`) are unchanged. No compiler source, codegen, layout, runtime,
   diagnostics, or ABI changes are added.
+- Windows installer library picker groups (issue #18): the installer now
+  renders catalog groups and module rows dynamically instead of the fixed 8×6
+  picker grid, so the current 46-module/9-group catalog and future groups fit
+  without a cap (merged `1a99cfc`, `112eb94`). The builder still rejects
+  duplicate modules, unknown dependencies, cycles, and namespace mismatches;
+  `tests/windows_installer.py` covers the current catalog plus synthetic
+  nine-group/six-module and ten-group/seven-module catalogs. Legacy releases,
+  their catalogs, and component IDs are unchanged.
 - Interfaces, impls, and type-parameter bounds (issue #6,
   `plans/traits-interfaces.md`): top-level `interface` declarations with
   required/default instance methods, optional redundant `public`, optional
@@ -190,8 +198,8 @@ extracted by `packaging/release_notes.py`.
   system WebKitGTK 4.1/GTK 3 runtime dependencies in Debian, RPM, Arch, and
   Nix recipes; release CI installs WebKitGTK/GTK 3/Xvfb tooling. Latest Windows
   installer/portable `compiler` component includes `bin/nifeweb-pack.exe` and
-  the `nifeweb.dll` stub; legacy releases, catalog caps, and component IDs stay
-  unchanged.
+  the `nifeweb.dll` stub; legacy releases, their catalogs, and component IDs
+  stay unchanged.
 - Recorded WebFrame phase 1 baseline in `plans/webframe-baseline.json` and the
   scoreboard/roadmap docs (`README.md`, `lib/README.md`, `src/README.md`,
   `plans/webframe.md`, `plans/best-language.md`,
@@ -251,8 +259,9 @@ extracted by `packaging/release_notes.py`.
 
 ### Tests
 
-- Generic-method coverage (issue #7): new `generic_method_unit` CTest target
-  and 16 C++ unit targets total (26 default CTest targets: 16 unit plus 10
+- Generic-method coverage (issue #7, merged `4171474`): new
+  `generic_method_unit` CTest target and 16 C++ unit targets total (26 default
+  CTest targets: 16 unit plus 10
   Python-driven); four positive cases on `1d0608d`
   (`tests/cases/generic_methods_basic.nife`, `generic_methods_enums.nife`,
   `generic_methods_bounds.nife`, and `generic_methods_abi.nife`), with review
@@ -279,17 +288,20 @@ extracted by `packaging/release_notes.py`.
   needed; its composite-link, export/reachability, ABI/disassembly, and
   ownership/view/bound probes are recorded in `plans/generic-methods.md`.
   Full merged verification on code `1d0608d` (before review source fixes)
-  observed full default CTest 26/26 passed (1236.49 s, Wine + isolated Xvfb),
+  observed full default CTest 26/26 passed (1236.49 s, Wine + isolated Xvfb,
+  including `libraries.py` 46 libraries/9 groups),
   `integration` 1219 passed/0 failures with `windows_runtime=yes`, targeted
   `--require-windows` filters `generic_method` 91/0, `generic_enum_method`
   55/0, `generic` 305/0, `enum` 329/0, `method` 253/0, and `ownership` 63/0,
   and `applications.py`, `struct_abi.py`, and `libraries.py` passing
   Linux+Wine. Review fixes landed in `f111036` for view-local and constructed
-  generic enum/struct bound provenance; post-fix focused Linux checks passed
-  16/16 unit targets, `generic_method` 88/0, and `generic_enum_method` 55/0
-  (`--no-windows`, including the new `generic_methods_provenance.nife`
-  case). No post-fix Wine run or post-fix full CTest is claimed, and native
-  Windows execution remains unverified.
+  generic enum/struct bound provenance; post-fix targeted checks passed 11/11
+  unit targets, `--require-windows` filters `generic_method` 93/0 (including
+  the new `generic_methods_provenance.nife` case), `generic_enum_method` 55/0,
+  `generic` 307/0, `enum` 329/0, `method` 255/0, and `ownership` 63/0,
+  `memory_view --no-windows` 123/0, and `applications.py` plus `struct_abi.py`
+  passing Linux+Wine. No post-fix full CTest is claimed,
+  and native Windows execution remains unverified.
 - Option/Result library coverage (issue #16): `tests/libraries/core.nife`
   group program and `tests/cases/option_result_lib.nife` positive case
   (explicit/inferred construction, matching, all methods, nested
@@ -304,8 +316,10 @@ extracted by `packaging/release_notes.py`.
   213/0 and `--filter enum --no-windows` 301/0; CTest
   `libraries|library_driver` 2/2; installed/staged `share/nife/lib` layout
   Linux and Windows/Wine exit 0. Integrated review found no Option/Result
-  source bugs. Full default CTest was not claimed; the Windows installer
-  catalog cap update is tracked in issue #18.
+  source bugs. Full default CTest was not claimed at that milestone; the later
+  full merged CTest on `1d0608d` passed 26/26 (1236.49 s) and included the
+  46-library/9-group catalog run. The Windows installer catalog cap was removed
+  in `1a99cfc` (issue #18).
 - Interface/impl/bound coverage (issue #6): new `interface_unit` CTest target
   and 15 C++ unit targets total (25 default CTest targets: 15 unit plus 10
   Python-driven); four positive cases (`tests/cases/interfaces_basic.nife`,
