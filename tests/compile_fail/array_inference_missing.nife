@@ -1,0 +1,4 @@
+// expect-error: E0504
+private T First<T>([T; 2] items) => items[0];
+
+public i32 Main() => First([1, 2]);
