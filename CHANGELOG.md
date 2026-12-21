@@ -455,17 +455,20 @@ extracted by `packaging/release_notes.py`.
   (`integration` 630 checks), and `struct_interop` passed separately with
   Wine.
 - Fixed-array Wave 1 verification: fresh Release build completed; the 13
-  `*_unit` CTest targets passed, array fixtures 87/0 with Linux + Wine, application checks
-  passed on Linux, and the large repeat-array executable is 1000 bytes and
-  returns the expected value. A 1 GiB stack-frame case reports `E0700`.
-  Full integrated CTest is still running; native Windows is unverified.
+  `*_unit` CTest targets passed, array fixtures 87/0 with Linux + Wine,
+  application checks passed on Linux, and the large repeat-array executable
+  is 1000 bytes and returns the expected value. A 1 GiB stack-frame case
+  reports `E0700`.
+  Full integrated CTest passed 28/28 in 1318.78 seconds; native Windows is
+  unverified.
 - Installation Manager verification: Linux helper fixture suite passes;
-  stable GitHub downloads installed compiler plus `Ppm` and dependency `Graphics`
-  in an isolated root. The Linux manager AppImage displayed its window and
-  fetched releases/catalog through WebFrame IPC under private Xvfb. Windows
-  manager/setup lifecycle tests passed under Wine,
-  including per-user and machine-wide setup, checksum/path rejection, and
-  uninstall preserving toolchains. A private-Xvfb click-through also installed
+  stable GitHub downloads installed compiler plus `Ppm` and dependency
+  `Graphics` in an isolated root. Under private Xvfb, the Linux manager
+  AppImage fetched releases/catalog through WebFrame IPC and installed a
+  toolchain from a local fixture through its GUI. Windows manager/setup lifecycle
+  tests passed under Wine, including per-user and machine-wide setup,
+  checksum/path rejection, and uninstall preserving toolchains. A private-Xvfb
+  click-through also installed
   a compiler from a local fixture release through the Windows GUI. Native
   Windows/UAC verification remains unclaimed. New manager assets have not been
   published; `v0.8.1` tags/assets remain unchanged.

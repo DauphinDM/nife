@@ -120,6 +120,10 @@ void nifeinstall_destroy(uint64_t h);
 - Regression: existing `tests/windows_installer.py --no-gui` still passes legacy installer if retained; Nife compiler unit tests pass; added WebFrame tests pass.
 - Acceptance: user can run Windows setup, choose per-user/all-users, launch Nife Installation Manager, see stable+nightly releases, install a release with selected libraries (dependencies included), switch default, repair/uninstall, and later refresh/install newer release with its matching libraries. Linux user can open the AppImage, view versions and libraries, install/update into default root without terminal, and launch compiler via the installed default.
 
+## Current status
+
+Implementation is integrated locally on `development`; no manager assets or version tags have been published. The Linux backend fixture suite passes, a real GitHub download installed Nife `0.8.1` with `Ppm` and its `Graphics` dependency, and the Linux AppImage UI fetched release/catalog data and installed a fixture toolchain through WebFrame IPC under isolated Xvfb. Windows manager/setup builds passed; Wine lifecycle tests passed for stable/nightly downloads, checksum/path rejection, per-user/all-users setup, uninstall, and toolchain preservation. A Windows GUI click-through installed a fixture compiler under isolated Xvfb. ABI v2 bridge tests passed (13 messaging/security checks plus all three WebFrame CTest targets). Full default CTest passed 28/28 in 1318.78 seconds. Native Windows UAC/runtime remains unverified.
+
 ## Assumptions and limits
 
 - Manager uses the public GitHub Releases API without authentication; rate limit (60/hour/IP) is handled by showing the API error and retry; no token storage.

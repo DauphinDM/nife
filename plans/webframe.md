@@ -4,7 +4,7 @@
 
 The Linux helper adds `nifeweb_host_poll_message` and `nifeweb_host_send_buffer` to the eight original exports. `WebFrame.Open` requires ABI 2; NWPK v1 and lifecycle event frames are unchanged. The [wrapper example](../lib/README.md#webframe-messaging) uses a separate UTF-8 queue, not typed commands, binary IPC or a permissions system. Scripts still come from the pack under the fixed CSP. The Windows DLL exposes all ten symbols but remains an unsupported stub.
 
-On the development integration branch, all 13 CTest targets named `*_unit` and all 3 WebFrame CTest targets (`webframe_pack`, `webframe_abi`, `webframe`) pass. A fresh 28-target merged CTest run is in progress. The bridge checks do not claim a published release; the measurements below are ABI v1 only.
+On the development integration branch, all 13 CTest targets named `*_unit`, all 3 WebFrame CTest targets (`webframe_pack`, `webframe_abi`, `webframe`), and the full default CTest suite pass (28/28, 1318.78 seconds). The bridge checks do not claim a published release; the measurements below are ABI v1 only.
 
 ## Phase 1 record (2026-12-20)
 
