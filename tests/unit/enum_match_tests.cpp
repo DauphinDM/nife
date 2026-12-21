@@ -844,7 +844,7 @@ public i32 Main() { return 0; }
     expectEnumDiag("match non-variant pattern",
                    "namespace Bad; public enum Color { Red } public i32 Main() { "
                    "Color c = Color.Red; match (c) { 1 => return 0; else => return 1; } }",
-                   "E0421");
+                   "E0440");
     expectEnumDiag("match duplicate pattern",
                    "namespace Bad; public enum Color { Red } public i32 Main() { "
                    "Color c = Color.Red; match (c) { Color.Red => return 0; "
