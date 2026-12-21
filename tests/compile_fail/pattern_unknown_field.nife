@@ -1,0 +1,7 @@
+// expect-error: E0442
+namespace Bad;
+public struct Point { public i32 X; }
+private i32 Read(Point p) => match (p) {
+    Point { Y: _ } => 1,
+};
+public i32 Main() { return 0; }

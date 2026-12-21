@@ -1,0 +1,8 @@
+// expect-error: E0440
+namespace Bad;
+public enum Color { Red, Green }
+private i32 Read(Color c) => match (c) {
+    Color.Red | => 1,
+    _ => 0,
+};
+public i32 Main() { return 0; }
