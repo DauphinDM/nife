@@ -555,7 +555,10 @@
       const firstInstalled = state.installed.find((entry) => ids.has(entry.id));
       if (firstInstalled) next = firstInstalled.id;
     }
-    if (!next && ordered.length > 0) next = ordered[0].id;
+    if (!next && ordered.length > 0) {
+      const latestStable = ordered.find((release) => !isNightly(release));
+      next = latestStable ? latestStable.id : ordered[0].id;
+    }
     state.selected = next;
     state.selection = new Set();
     state.uninstallArmed = false;
