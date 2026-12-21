@@ -1,6 +1,12 @@
 # Nife.WebFrame (Tauri-style, low memory)
 
-## Status (2026-12-20)
+## ABI v2 development status (2026-12-21)
+
+The Linux helper adds `nifeweb_host_poll_message` and `nifeweb_host_send_buffer` to the eight original exports. `WebFrame.Open` requires ABI 2; NWPK v1 and lifecycle event frames are unchanged. The [wrapper example](../lib/README.md#webframe-messaging) uses a separate UTF-8 queue, not typed commands, binary IPC or a permissions system. Scripts still come from the pack under the fixed CSP. The Windows DLL exposes all ten symbols but remains an unsupported stub.
+
+On the integration branch, 17/17 unit targets and 3/3 WebFrame CTest targets (`webframe_pack`, `webframe_abi`, `webframe`) passed. These checks cover the bridge, not an end-to-end installation manager or a release. The measurements below are for ABI v1 only.
+
+## Phase 1 record (2026-12-20)
 
 Phase 1 implementation landed on branch `webframe-wp6` (WP1-WP6): native helper ABI v1, Linux WebKitGTK 4.1 + GTK 3 backend, Windows identical-symbol unsupported stub, deterministic NWPK v1 pack codec and `nifeweb-pack`, `WebFrame` wrapper/catalog entry, `nifec` helper staging with `DT_RUNPATH=$ORIGIN`, CTest coverage, release packaging/CI, and documentation. Phase 1 review follow-ups landed config-relative build staging, Linux-only test registration, isolated runtime security regression probes, and `WebFrame.Run` loading the default `index.html` (custom entries use `Open`/`Load`). `VERSION` remains `0.8.1`; no release or tag was cut. See [the phase 1 plan](webframe-phase1.md) for the frozen contract and work-package split.
 
