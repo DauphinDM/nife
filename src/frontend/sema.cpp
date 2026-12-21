@@ -6072,6 +6072,40 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                 }
             };
+            const auto reportUnreachable = [&](const Pattern& pattern) {
+                if (pattern.kind == Pattern::Kind::Path && !pattern.path.empty()) {
+                    reportError(pattern.loc, "E0422",
+                                "unreachable match pattern '" + pattern.path + "'");
+                } else {
+                    reportError(pattern.loc, "E0422", "unreachable match pattern");
+                }
+            };
+            const auto checkNestedReachability = [&](auto&& self, const Pattern& pattern,
+                                                     bool checkAlternatives) -> void {
+                if (pattern.kind == Pattern::Kind::Or) {
+                    bool coveredByIrrefutable = false;
+                    for (const auto& alt : pattern.alternatives) {
+                        if (!alt) continue;
+                        if (checkAlternatives) {
+                            if (coveredByIrrefutable) {
+                                if (alt->kind != Pattern::Kind::Path || alt->variant >= 0) {
+                                    reportUnreachable(*alt);
+                                }
+                            } else if (irrefutablePattern(*alt)) {
+                                coveredByIrrefutable = true;
+                            }
+                        }
+                        self(self, *alt, true);
+                    }
+                    return;
+                }
+                for (const auto& child : pattern.subpatterns) {
+                    if (child) self(self, *child, true);
+                }
+                for (const auto& field : pattern.fields) {
+                    if (field.pattern) self(self, *field.pattern, true);
+                }
+            };
             PatternNames first;
             for (auto& pattern : arm.patterns) {
                 PatternNames bound;
@@ -6081,6 +6115,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 } else if (bound != first) {
                     reportError(pattern.loc, "E0441", "match alternatives must bind the same names");
                 }
+                // Top-level or-pattern alternatives are checked by cover(); recurse
+                // into nested patterns without promoting nested variants to coverage.
+                checkNestedReachability(checkNestedReachability, pattern,
+                                        pattern.kind != Pattern::Kind::Or);
                 if (pattern.kind == Pattern::Kind::Or) {
                     for (const auto& alt : pattern.alternatives) cover(*alt);
                 } else {
