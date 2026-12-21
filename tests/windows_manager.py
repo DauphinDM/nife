@@ -23,11 +23,12 @@ def fixtures(site, base):
     catalog = json.loads((REPO / "lib/catalog.json").read_text())
     catalog = [item for item in catalog if item["name"] in ("Math", "Vector")]
     releases = []
+    commit = "0123456789abcdef" * 2 + "01234567"
     for version, case in (("1.0.0", "stable"), ("1.0.1", "nightly"),
                           ("1.0.2", "checksum"), ("1.0.3", "traversal"), ("1.0.4", "crc")):
         nightly = case == "nightly"
         tag = "nightly" if nightly else "v" + version
-        lib = site / "DauphinDM/nife" / ("development" if nightly else tag) / "lib"
+        lib = site / "DauphinDM/nife" / (commit if nightly else tag) / "lib"
         lib.mkdir(parents=True)
         (lib / "catalog.json").write_text(json.dumps(catalog))
         archive = site / f"nife-{version}-windows-x64.zip"
@@ -43,7 +44,8 @@ def fixtures(site, base):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         releases.append({
             "tag_name": tag, "name": tag, "prerelease": nightly, "draft": False,
-            "target_commitish": "development", "body": "", "published_at": "2026-01-01T00:00:00Z",
+            "target_commitish": "development", "published_at": "2026-01-01T00:00:00Z",
+            "body": f"**Commit:** [{commit}]({base}/DauphinDM/nife/commit/{commit})" if nightly else "",
             "assets": [{"name": archive.name, "browser_download_url": base + "/" + archive.name,
                         "size": archive.stat().st_size,
                         "digest": "sha256:" + ("0" * 64 if case == "checksum" else digest)}],
