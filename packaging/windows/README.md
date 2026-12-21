@@ -34,9 +34,8 @@ NifeInstallationManager.exe --uninstall <root> <version>
 ```
 
 These manager assets are prepared by development/nightly workflows but are
-not included in already-published `v0.8.1` release. Native Windows UAC and GUI
-verification remain unverified; CI exercises setup and manager lifecycle under
-Wine.
+not included in already-published `v0.8.1` release. The GUI/setup checks run
+under Wine; native Windows UAC and runtime verification remain unverified.
 
 ## Legacy offline installer
 

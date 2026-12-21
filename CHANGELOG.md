@@ -465,9 +465,10 @@ extracted by `packaging/release_notes.py`.
   fetched releases/catalog through WebFrame IPC under private Xvfb. Windows
   manager/setup lifecycle tests passed under Wine,
   including per-user and machine-wide setup, checksum/path rejection, and
-  uninstall preserving toolchains. Windows GUI remained alive under private
-  Xvfb; no click-through GUI automation or native Windows run is claimed. New
-  manager assets have not been published; `v0.8.1` tags/assets remain unchanged.
+  uninstall preserving toolchains. A private-Xvfb click-through also installed
+  a compiler from a local fixture release through the Windows GUI. Native
+  Windows/UAC verification remains unclaimed. New manager assets have not been
+  published; `v0.8.1` tags/assets remain unchanged.
 
 ## [0.8.1] - 2026-12-20
 

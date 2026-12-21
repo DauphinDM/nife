@@ -63,6 +63,12 @@ struct State {
     HWND makeDefault = nullptr;
     HWND refresh = nullptr;
     HWND open = nullptr;
+    HWND title = nullptr;
+    HWND subtitle = nullptr;
+    HWND rootLabel = nullptr;
+    HWND releaseLabel = nullptr;
+    HWND componentsLabel = nullptr;
+    HWND notesLabel = nullptr;
     HFONT font = nullptr;
     std::thread worker;
     std::vector<nife_manager::Release> releaseData;
@@ -163,14 +169,17 @@ void updateComponentRows(State& state) {
     SendMessageW(state.components, LB_RESETCONTENT, 0, 0);
     if (!state.hasCatalog) return;
     state.selected.resize(state.catalog.components.size());
+    int horizontalExtent = 0;
     for (size_t i = 0; i < state.catalog.components.size(); ++i) {
         const auto& component = state.catalog.components[i];
         std::wstring row = state.selected[i] ? L"[✓] " : L"[ ] ";
         row += component.name;
         if (!component.group.empty()) row += L"  ·  " + component.group;
         if (!component.description.empty()) row += L"   —   " + component.description;
+        horizontalExtent = std::max(horizontalExtent, std::min(4096, static_cast<int>(row.size() * 8)));
         SendMessageW(state.components, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.c_str()));
     }
+    SendMessageW(state.components, LB_SETHORIZONTALEXTENT, horizontalExtent + 24, 0);
 }
 
 void updateSelectionForInstalled(State& state) {
@@ -339,10 +348,50 @@ void populateReleases(State& state) {
     if (!state.releaseData.empty()) SendMessageW(state.releases, CB_SETCURSEL, choice, 0);
 }
 
-void addLabel(HWND parent, HINSTANCE instance, const wchar_t* text, int x, int y, int w, int h, int id = 0) {
+HWND addLabel(HWND parent, HINSTANCE instance, const wchar_t* text, int x, int y, int w, int h, int id = 0) {
     HWND label = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE, x, y, w, h,
                                  parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
     SendMessageW(label, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    return label;
+}
+
+void layoutControls(State& state, int width, int height) {
+    constexpr int margin = 24;
+    constexpr int gap = 8;
+    const int content = std::max(320, width - margin * 2);
+    const int buttonY = std::max(250, height - 42);
+    const int statusY = buttonY - 42;
+    const bool compact = height < 560;
+    const int notesHeight = compact ? 0 : 64;
+    const int notesLabelY = statusY - 22 - notesHeight - (compact ? 0 : 22);
+    const int notesY = notesLabelY + 22;
+    const int listBottom = compact ? statusY - 10 : notesLabelY - 8;
+    const int right = width - margin;
+    MoveWindow(state.title, margin, 14, content, 30, TRUE);
+    MoveWindow(state.subtitle, margin + 2, 44, content, 20, TRUE);
+    MoveWindow(state.rootLabel, margin, 74, content, 18, TRUE);
+    MoveWindow(state.root, margin, 94, std::max(160, content - 120), 28, TRUE);
+    MoveWindow(state.open, right - 112, 94, 112, 28, TRUE);
+    MoveWindow(state.releaseLabel, margin, 132, content, 18, TRUE);
+    MoveWindow(state.releases, margin, 153, std::max(200, content - 230), 28, TRUE);
+    MoveWindow(state.refresh, right - 102, 153, 102, 28, TRUE);
+    MoveWindow(state.componentsLabel, margin, 190, content, 18, TRUE);
+    MoveWindow(state.components, margin, 212, content, std::max(36, listBottom - 212), TRUE);
+    ShowWindow(state.notesLabel, compact ? SW_HIDE : SW_SHOW);
+    ShowWindow(state.notes, compact ? SW_HIDE : SW_SHOW);
+    if (!compact) {
+        MoveWindow(state.notesLabel, margin, notesLabelY, content, 18, TRUE);
+        MoveWindow(state.notes, margin, notesY, content, notesHeight, TRUE);
+    }
+    MoveWindow(state.status, margin, statusY, content, 18, TRUE);
+    MoveWindow(state.progress, margin, buttonY - 19, content, 10, TRUE);
+    const int totalButtons = 150 + 86 + 142 + 118 + gap * 3;
+    const int extra = std::max(0, content - totalButtons);
+    int x = margin;
+    MoveWindow(state.install, x, buttonY, 150, 34, TRUE); x += 150 + gap;
+    MoveWindow(state.repair, x, buttonY, 86, 34, TRUE); x += 86 + gap;
+    MoveWindow(state.uninstall, x, buttonY, 142, 34, TRUE); x += 142 + gap;
+    MoveWindow(state.makeDefault, x, buttonY, 118 + extra, 34, TRUE);
 }
 
 LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -359,9 +408,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_CREATE: {
         auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
         HINSTANCE instance = create->hInstance;
-        addLabel(window, instance, L"Nife Installation Manager", 28, 20, 650, 38);
-        addLabel(window, instance, L"Stable and nightly toolchains · choose only components you need", 30, 58, 700, 24);
-        addLabel(window, instance, L"Install location", 30, 104, 120, 22);
+        state->title = addLabel(window, instance, L"Nife Installation Manager", 28, 20, 650, 38);
+        state->subtitle = addLabel(window, instance, L"Stable and nightly toolchains · choose only components you need", 30, 58, 700, 24);
+        state->rootLabel = addLabel(window, instance, L"Install location", 30, 104, 120, 22);
         nife_manager::Manager configured;
         std::wstring configError;
         if (!configured.loadConfig(configError)) configError.clear();
@@ -371,18 +420,18 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             window, reinterpret_cast<HMENU>(ID_ROOT), instance, nullptr);
         state->open = CreateWindowExW(0, L"BUTTON", L"Open folder", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             732, 128, 128, 30, window, reinterpret_cast<HMENU>(ID_OPEN), instance, nullptr);
-        addLabel(window, instance, L"Available releases", 30, 178, 210, 24);
+        state->releaseLabel = addLabel(window, instance, L"Available releases", 30, 178, 210, 24);
         state->releases = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
             30, 205, 470, 240, window, reinterpret_cast<HMENU>(ID_RELEASE), instance, nullptr);
         state->refresh = CreateWindowExW(0, L"BUTTON", L"Refresh", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             520, 205, 110, 30, window, reinterpret_cast<HMENU>(ID_REFRESH), instance, nullptr);
         state->makeDefault = CreateWindowExW(0, L"BUTTON", L"Set default", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             645, 205, 130, 30, window, reinterpret_cast<HMENU>(ID_DEFAULT), instance, nullptr);
-        addLabel(window, instance, L"Components and standard libraries", 30, 258, 380, 24);
+        state->componentsLabel = addLabel(window, instance, L"Components and standard libraries", 30, 258, 380, 24);
         state->components = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
             30, 286, 830, 230, window, reinterpret_cast<HMENU>(ID_COMPONENTS), instance, nullptr);
-        addLabel(window, instance, L"Release notes", 30, 532, 190, 24);
+        state->notesLabel = addLabel(window, instance, L"Release notes", 30, 532, 190, 24);
         state->notes = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
             30, 558, 830, 72, window, reinterpret_cast<HMENU>(ID_NOTES), instance, nullptr);
@@ -402,9 +451,16 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(state->font), TRUE);
         SendMessageW(state->progress, PBM_SETRANGE32, 0, 100);
+        RECT client{};
+        GetClientRect(window, &client);
+        layoutControls(*state, client.right, client.bottom);
         startRefresh(*state);
         return 0;
     }
+    case WM_SIZE:
+        if (state->title != nullptr)
+            layoutControls(*state, LOWORD(lParam), HIWORD(lParam));
+        return 0;
     case WM_MANAGER_PROGRESS: {
         std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
         setStatus(*state, *text);

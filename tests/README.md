@@ -55,7 +55,7 @@ python3 tests/installation_manager_linux.py --lib build-manager/share/nife/nativ
 python3 tests/windows_manager.py --manager dist/windows/NifeInstallationManager.exe --setup dist/windows/NifeInstallationManagerSetup.exe
 ```
 
-The Linux test uses a local fixture server and temporary home to check release/catalog refresh, dependency selection, stable/nightly installs, repair, defaults, uninstall, progress, checksum failures, legacy catalogs, and unsafe archive rejection. The Windows test uses Wine and temporary roots to check CLI downloads/install lifecycle, checksum and path rejection, per-user/all-users setup, uninstall ownership, and preservation of toolchains. Native Windows UAC/runtime behavior is not verified locally.
+The Linux test uses a local fixture server and temporary home to check release/catalog refresh, dependency selection, stable/nightly installs, repair, defaults, uninstall, progress, checksum failures, legacy catalogs, and unsafe archive rejection. The Windows test uses Wine and temporary roots to check CLI downloads/install lifecycle, checksum and path rejection, per-user/all-users setup, uninstall ownership, and preservation of toolchains. A separate private-Xvfb click-through installed a compiler from a local fixture release using the manager GUI. Native Windows UAC/runtime behavior is not verified locally.
 
 Fixed-array Wave 1 is covered by `array_unit`, positive/negative `array_*` fixtures in `tests/run_tests.py`, and `tests/apps/arrays_app.nife`. The app checks indexing failures exit with status `101` and exact stderr `array index out of bounds\n`. Large-repeat code-size and oversized-frame `E0700` checks run through codegen for Linux and Windows ABI targets.
 
