@@ -1,0 +1,101 @@
+namespace TestsCore;
+using std;
+using Option;
+using Result;
+
+private Option<T> SomeOf<T>(T value) => Option::<T>.Some(value);
+
+private Result<T, E> OkOf<T, E>(T value) => Result::<T, E>.Ok(value);
+
+private i32 OptionDepth<T>(Option<T> value) => match (value) {
+    Option.Some(v) => 1,
+    Option.None => 0,
+};
+
+private i32 Reduce(Option<Result<i32, str>> value, i32 fallback) => match (value) {
+    Option.Some(r) => match (r) {
+        Result.Ok(v) => v,
+        Result.Err(e) => fallback + Str.Length(e),
+    },
+    Option.None => fallback,
+};
+
+public i32 Main() {
+    Option<i32> some = Option.Some(7);
+    Option<i32> explicitSome = Option::<i32>.Some(8);
+    Option<i32> none = Option::<i32>.None;
+    if (!some.IsSome() || some.IsNone() || some.UnwrapOr(0) != 7) { return 1; }
+    if (!explicitSome.IsSome() || explicitSome.UnwrapOr(0) != 8) { return 2; }
+    if (none.IsSome() || !none.IsNone() || none.UnwrapOr(5) != 5) { return 3; }
+
+    Option<i32> made = SomeOf(12);
+    if (!made.IsSome() || made.UnwrapOr(0) != 12 || OptionDepth(made) != 1 ||
+        OptionDepth(none) != 0) { return 4; }
+
+    i32 matched = match (some) {
+        Option.Some(v) => v,
+        Option.None => -1,
+    };
+    i32 matchedNone = match (none) {
+        Option.Some(v) => v,
+        Option.None => -2,
+    };
+    if (matched != 7 || matchedNone != -2) { return 5; }
+
+    Option<str> text = Option.Some("nife");
+    Option<str> noText = Option::<str>.None;
+    if (text.IsNone() || text.UnwrapOr("x") != "nife" ||
+        !noText.IsNone() || noText.UnwrapOr("fallback") != "fallback") { return 6; }
+
+    Result<i32, str> ok = Result::<i32, str>.Ok(11);
+    Result<i32, str> err = Result::<i32, str>.Err("oops");
+    Result<i32, str> madeOk = OkOf::<i32, str>(13);
+    if (!ok.IsOk() || ok.IsErr() || ok.UnwrapOr(0) != 11 || ok.ErrOr("none") != "none") { return 7; }
+    if (err.IsOk() || !err.IsErr() || err.UnwrapOr(4) != 4 || err.ErrOr("none") != "oops") { return 8; }
+    if (!madeOk.IsOk() || madeOk.UnwrapOr(0) != 13 || madeOk.ErrOr("none") != "none") { return 9; }
+
+    Result<str, i32> textOk = Result::<str, i32>.Ok("yes");
+    Result<str, i32> codeErr = Result::<str, i32>.Err(404);
+    if (!textOk.IsOk() || textOk.UnwrapOr("no") != "yes" || textOk.ErrOr(0) != 0) { return 10; }
+    if (codeErr.IsOk() || codeErr.UnwrapOr("no") != "no" || codeErr.ErrOr(0) != 404) { return 11; }
+
+    i32 okValue = match (ok) {
+        Result.Ok(v) => v,
+        Result.Err(e) => -1,
+    };
+    i32 errLength = match (err) {
+        Result.Ok(v) => 0,
+        Result.Err(e) => Str.Length(e),
+    };
+    if (okValue != 11 || errLength != 4) { return 12; }
+
+    Option<Result<i32, str>> nestedOk = Option.Some(Result::<i32, str>.Ok(42));
+    Option<Result<i32, str>> nestedErr = Option.Some(Result::<i32, str>.Err("no"));
+    Option<Result<i32, str>> nestedNone = Option::<Result<i32, str>>.None;
+    Result<i32, str> recovered = nestedOk.UnwrapOr(Result::<i32, str>.Err("missing"));
+    if (!nestedOk.IsSome() || !nestedErr.IsSome() || !nestedNone.IsNone()) { return 13; }
+    if (!recovered.IsOk() || recovered.UnwrapOr(0) != 42 || recovered.ErrOr("x") != "x") { return 14; }
+    if (Reduce(nestedOk, 0) != 42 || Reduce(nestedErr, 10) != 12 ||
+        Reduce(nestedNone, 20) != 20) { return 15; }
+
+    i32 nestedValue = match (nestedOk) {
+        Option.Some(r) => match (r) {
+            Result.Ok(v) => v,
+            Result.Err(e) => -3,
+        },
+        Option.None => -4,
+    };
+    if (nestedValue != 42) { return 16; }
+
+    Result<Option<i32>, str> resultOfOption =
+        Result::<Option<i32>, str>.Ok(Option.Some(3));
+    i32 deep = match (resultOfOption) {
+        Result.Ok(o) => match (o) {
+            Option.Some(v) => v,
+            Option.None => -1,
+        },
+        Result.Err(e) => -2,
+    };
+    if (deep != 3) { return 17; }
+    return 0;
+}

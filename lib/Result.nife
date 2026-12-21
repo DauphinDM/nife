@@ -1,0 +1,25 @@
+namespace Result;
+using std;
+
+// Fallible result: either success (Ok) or failure (Err).
+// Methods use match (this) until generic methods with their own type parameters land.
+public enum Result<T, E> {
+    Ok(T),
+    Err(E),
+    public bool IsOk() => match (this) {
+        Result.Ok(v) => true,
+        Result.Err(e) => false,
+    };
+    public bool IsErr() => match (this) {
+        Result.Ok(v) => false,
+        Result.Err(e) => true,
+    };
+    public T UnwrapOr(T fallback) => match (this) {
+        Result.Ok(v) => v,
+        Result.Err(e) => fallback,
+    };
+    public E ErrOr(E fallback) => match (this) {
+        Result.Ok(v) => fallback,
+        Result.Err(e) => e,
+    };
+}
