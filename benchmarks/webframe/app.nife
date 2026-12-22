@@ -1,0 +1,31 @@
+namespace Echo;
+using std;
+using WebFrame;
+
+public i32 Main() {
+    u64 host = WebFrame.Open("Echo", 800, 600, "app.nwap");
+    if (host == 0) { return 1; }
+    if (WebFrame.Load(host, "index.html") != 0) { return 2; }
+    i32 capacity = WebFrame.MessageMaxSize() + 1;
+    mut buffer message = Buffer.New(capacity);
+    mut buffer event = Buffer.New(WebFrame.EventMaxSize());
+    while (WebFrame.Wait(host, 1000) >= 0) {
+        while (WebFrame.Poll(host, ref event, WebFrame.EventMaxSize()) > 0) {
+            if (WebFrame.EventKind(in event) == WebFrame.EventCloseRequested()) {
+                WebFrame.Close(host);
+                return 0;
+            }
+        }
+        i32 size = WebFrame.PollMessage(host, ref message, capacity);
+        if (size < 0) { break; }
+        if (size == 0) { continue; }
+        if (Buffer.ReadByte(in message, 0) == 98) {
+            Console.WriteBytes(in message, size);
+            Console.WriteLine();
+            continue;
+        }
+        if (WebFrame.SendBuffer(host, in message, size) != 0) { break; }
+    }
+    WebFrame.Close(host);
+    return 3;
+}

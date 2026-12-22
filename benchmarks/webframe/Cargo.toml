@@ -1,0 +1,15 @@
+[package]
+name = "echo-bench"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "custom-protocol"] }
+
+[profile.release]
+strip = true
+opt-level = "s"
+panic = "abort"

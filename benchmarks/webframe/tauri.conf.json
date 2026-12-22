@@ -1,0 +1,8 @@
+{
+  "identifier": "org.nife.echo",
+  "build": {"frontendDist": "web"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"width": 800, "height": 600}]
+  }
+}
