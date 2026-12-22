@@ -42,6 +42,10 @@ constexpr wchar_t kUninstallKey[] =
 constexpr wchar_t kWindowClass[] = L"NifeInstallationManagerSetupWindow";
 constexpr wchar_t kMarkerName[] = L".install-mode";
 constexpr wchar_t kManagerExeName[] = L"NifeInstallationManager.exe";
+constexpr const wchar_t* kPayloadNames[] = {
+    kManagerExeName, L"NifeManagerHost.exe", L"manager.nwap", L"nifeinstall.dll",
+    L"nifeweb.dll", L"WebView2Loader.dll", L"WebView2-LICENSE.txt",
+};
 constexpr wchar_t kUninstallerExeName[] = L"Uninstall.exe";
 constexpr wchar_t kShortcutName[] = L"Nife Installation Manager.lnk";
 
@@ -472,7 +476,7 @@ bool write_file_bytes(const std::wstring& path, const void* data, size_t size,
         return false;
     }
     if (!MoveFileExW(tmp.c_str(), path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                     MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
         DeleteFileW(tmp.c_str());
         err = L"Cannot write '" + path + L"': " + win_error(code);
@@ -490,7 +494,7 @@ bool copy_file_atomic(const std::wstring& src, const std::wstring& dst,
         return false;
     }
     if (!MoveFileExW(tmp.c_str(), dst.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                     MOVEFILE_WRITE_THROUGH)) {
         const DWORD code = GetLastError();
         DeleteFileW(tmp.c_str());
         err = L"Cannot write '" + dst + L"': " + win_error(code);
@@ -774,6 +778,7 @@ bool register_uninstall(const std::wstring& dir, Mode mode, DWORD estimated_kb,
     ok = ok && set_reg_dword(key, L"EstimatedSize", estimated_kb, err);
     ok = ok && set_reg_dword(key, L"NoModify", 1, err);
     ok = ok && set_reg_dword(key, L"NoRepair", 1, err);
+    ok = ok && set_reg_sz(key, L"ManagerPayload", L"WebFrame1", err);
     RegCloseKey(key);
     if (!ok && created) {
         std::wstring ignored;
@@ -782,7 +787,7 @@ bool register_uninstall(const std::wstring& dir, Mode mode, DWORD estimated_kb,
     return ok;
 }
 
-bool registered_install(const std::wstring& dir, Mode mode) {
+bool registered_install(const std::wstring& dir, Mode mode, bool* sidecars = nullptr) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(root_for_mode(mode), kUninstallKey, 0,
                       KEY_READ | reg_view(), &key) != ERROR_SUCCESS) return false;
@@ -790,8 +795,24 @@ bool registered_install(const std::wstring& dir, Mode mode) {
     const bool match = read_reg_sz(key, L"InstallLocation", location) &&
                        read_reg_sz(key, L"UninstallString", command) &&
                        iequals(location, dir) && iequals(command, uninstall_command(dir, mode, false));
+    if (sidecars) {
+        std::wstring layout;
+        *sidecars = match && read_reg_sz(key, L"ManagerPayload", layout) && layout == L"WebFrame1";
+    }
     RegCloseKey(key);
     return match;
+}
+
+bool check_destination(const std::wstring& path, bool managed, std::wstring& err) {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        const DWORD code = GetLastError();
+        if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return true;
+    } else if (managed && !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        return true;
+    }
+    err = L"Conflicting or unsafe installation file: " + path;
+    return false;
 }
 
 bool read_ascii_file(const std::wstring& path, std::string& out) {
@@ -899,46 +920,36 @@ bool perform_install(const Options& options, const std::wstring& dir, bool allUs
     std::wstring lnk;
     if (!shortcut_path(allUsers, true, lnk, err)) return false;
 
-    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_MANAGER), RT_RCDATA);
-    HGLOBAL loaded = resource ? LoadResource(nullptr, resource) : nullptr;
-    const DWORD resource_size = resource ? SizeofResource(nullptr, resource) : 0;
-    const void* payload = loaded ? LockResource(loaded) : nullptr;
-    if (!payload || resource_size == 0) {
-        err = L"Setup does not contain Nife Installation Manager.";
-        return false;
-    }
-
     const std::wstring manager_exe = join_path(normalized, kManagerExeName);
     const std::wstring uninstaller_exe = join_path(normalized, kUninstallerExeName);
     const std::wstring marker = join_path(normalized, kMarkerName);
     const bool dir_existed = dir_exists(normalized);
-    const bool manager_existed = file_exists(manager_exe);
-    const bool uninstaller_existed = file_exists(uninstaller_exe);
-    const bool marker_existed = file_exists(marker);
-    const bool shortcut_existed = file_exists(lnk);
     const bool registry_existed = registry_key_exists(mode);
-    if ((registry_existed && (!registered_install(normalized, mode) ||
-                              detect_mode_from_marker(normalized) != mode)) ||
-        (!registry_existed && (manager_existed || uninstaller_existed || marker_existed || shortcut_existed))) {
+    bool sidecars = false;
+    std::vector<std::wstring> targets{uninstaller_exe, marker, lnk};
+    for (const auto& path : targets) {
+        if (!check_destination(path, registry_existed, err)) return false;
+    }
+    if (registry_existed && (!registered_install(normalized, mode, &sidecars) ||
+                             detect_mode_from_marker(normalized) != mode)) {
         err = L"An installation or conflicting file already exists. Uninstall the existing manager first.";
         return false;
     }
+    for (const auto* name : kPayloadNames) {
+        targets.push_back(join_path(normalized, name));
+        if (!check_destination(targets.back(), name == kManagerExeName ? registry_existed : sidecars, err))
+            return false;
+    }
 
     bool created_dir = false;
-    bool wrote_manager = false;
-    bool wrote_uninstaller = false;
-    bool wrote_marker = false;
-    bool wrote_shortcut = false;
-    bool wrote_registry = false;
+    const std::wstring suffix = L".bak." + std::to_wstring(GetCurrentProcessId());
+    std::vector<std::wstring> backups, written;
     auto rollback = [&]() {
-        if (wrote_registry && !registry_existed) {
-            std::wstring ignored;
-            delete_uninstall_registry(mode, ignored);
+        for (const auto& path : written) DeleteFileW(path.c_str());
+        for (const auto& path : backups) {
+            if (!MoveFileW((path + suffix).c_str(), path.c_str()))
+                err += L"\nCould not restore " + path + suffix;
         }
-        if (wrote_shortcut && !shortcut_existed) DeleteFileW(lnk.c_str());
-        if (wrote_marker && !marker_existed) DeleteFileW(marker.c_str());
-        if (wrote_uninstaller && !uninstaller_existed) DeleteFileW(uninstaller_exe.c_str());
-        if (wrote_manager && !manager_existed) DeleteFileW(manager_exe.c_str());
         if (created_dir) RemoveDirectoryW(normalized.c_str());
     };
 
@@ -949,11 +960,34 @@ bool perform_install(const Options& options, const std::wstring& dir, bool allUs
     }
 
     report_progress(notify, 35, L"Installing Nife Installation Manager...");
-    if (!write_file_bytes(manager_exe, payload, resource_size, err)) {
-        rollback();
-        return false;
+    if (registry_existed) {
+        for (const auto& path : targets) {
+            if (!file_exists(path)) continue;
+            if (!MoveFileW(path.c_str(), (path + suffix).c_str())) {
+                err = L"Cannot back up " + path + L": " + win_error(GetLastError());
+                rollback();
+                return false;
+            }
+            backups.push_back(path);
+        }
     }
-    wrote_manager = true;
+    uint64_t payload_size = 0;
+    int id = IDR_MANAGER;
+    for (const auto* name : kPayloadNames) {
+        const auto path = join_path(normalized, name);
+        HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+        ++id;
+        HGLOBAL loaded = resource ? LoadResource(nullptr, resource) : nullptr;
+        const DWORD size = resource ? SizeofResource(nullptr, resource) : 0;
+        const void* data = loaded ? LockResource(loaded) : nullptr;
+        if (!data || !size) err = L"Missing setup resource: " + path;
+        if (!data || !size || !write_file_bytes(path, data, size, err)) {
+            rollback();
+            return false;
+        }
+        payload_size += size;
+        written.push_back(path);
+    }
 
     report_progress(notify, 55, L"Installing uninstaller...");
     const std::wstring self = module_path();
@@ -966,7 +1000,7 @@ bool perform_install(const Options& options, const std::wstring& dir, bool allUs
         rollback();
         return false;
     }
-    wrote_uninstaller = true;
+    written.push_back(uninstaller_exe);
 
     report_progress(notify, 68, L"Finalizing installation...");
     const std::string mode_text = allUsers ? "all" : "user";
@@ -974,18 +1008,17 @@ bool perform_install(const Options& options, const std::wstring& dir, bool allUs
         rollback();
         return false;
     }
-    wrote_marker = true;
+    written.push_back(marker);
 
     report_progress(notify, 80, L"Creating Start Menu shortcut...");
     if (!create_shortcut(lnk, manager_exe, normalized, err)) {
         rollback();
         return false;
     }
-    wrote_shortcut = true;
+    written.push_back(lnk);
 
     report_progress(notify, 92, L"Registering application...");
-    const uint64_t total_size = static_cast<uint64_t>(resource_size) +
-                                file_size_bytes(self);
+    const uint64_t total_size = payload_size + file_size_bytes(self);
     DWORD estimated_kb = static_cast<DWORD>((total_size + 1023) / 1024);
     if (estimated_kb == 0) estimated_kb = 1;
     bool registry_created = false;
@@ -993,7 +1026,7 @@ bool perform_install(const Options& options, const std::wstring& dir, bool allUs
         rollback();
         return false;
     }
-    wrote_registry = true;
+    for (const auto& path : backups) DeleteFileW((path + suffix).c_str());
 
     report_progress(notify, 100, L"Installation complete.");
     return true;
@@ -1032,8 +1065,10 @@ bool perform_uninstall(const Options& options, const std::wstring& dir, Mode mod
     report_progress(notify, 5, L"Preparing to uninstall...");
     std::wstring normalized;
     if (!validate_target_path(dir, normalized, err)) return false;
+    bool sidecars = false;
+    if (!check_destination(join_path(normalized, kMarkerName), true, err)) return false;
     if (mode == Mode::Unset || detect_mode_from_marker(normalized) != mode ||
-        !registered_install(normalized, mode)) {
+        !registered_install(normalized, mode, &sidecars)) {
         err = L"The folder does not match a registered installation.";
         return false;
     }
@@ -1047,12 +1082,21 @@ bool perform_uninstall(const Options& options, const std::wstring& dir, Mode mod
     }
     std::wstring lnk;
     if (!shortcut_path(mode == Mode::All, false, lnk, err)) return false;
-    const std::wstring manager_exe = join_path(normalized, kManagerExeName);
     const std::wstring uninstaller_exe = join_path(normalized, kUninstallerExeName);
     const std::wstring marker = join_path(normalized, kMarkerName);
 
     report_progress(notify, 20, L"Removing Nife Installation Manager...");
-    if (!remove_file(manager_exe, err)) return false;
+    if (!check_destination(lnk, true, err) || !check_destination(uninstaller_exe, true, err))
+        return false;
+    std::vector<std::wstring> payload;
+    for (const auto* name : kPayloadNames) {
+        if (!sidecars && name != kManagerExeName) continue;
+        payload.push_back(join_path(normalized, name));
+        if (!check_destination(payload.back(), true, err)) return false;
+    }
+    for (const auto& path : payload) {
+        if (!remove_file(path, err)) return false;
+    }
 
     report_progress(notify, 40, L"Removing Start Menu shortcut...");
     if (!remove_file(lnk, err)) return false;

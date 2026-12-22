@@ -13,6 +13,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
+SIDECARS = (
+    "NifeManagerHost.exe", "manager.nwap", "nifeinstall.dll", "nifeweb.dll",
+    "WebView2Loader.dll", "WebView2-LICENSE.txt",
+)
 REQUIRED_TOOLS = (
     "x86_64-w64-mingw32-g++",
     "x86_64-w64-mingw32-windres",
@@ -68,12 +72,18 @@ def check_inputs(manager: Path, icon: Path, version: str) -> None:
             raise BuildError(f"{label} not found: {path}")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise BuildError(f"version must be semantic x.y.z: {version!r}")
-    try:
-        header = manager.read_bytes()[:2]
-    except OSError as exc:
-        raise BuildError(f"cannot read manager executable {manager}: {exc}") from exc
-    if header != b"MZ":
-        raise BuildError(f"manager executable is not a PE file (missing MZ header): {manager}")
+    for path in (manager, *(manager.parent / name for name in SIDECARS)):
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise BuildError(f"missing, linked or empty manager payload: {path}")
+        with path.open("rb") as stream:
+            header = stream.read(64)
+            if path.name == "manager.nwap":
+                if len(header) < 32 or not header.startswith(b"NWPK\x01\x00\x00\x00"):
+                    raise BuildError(f"invalid NWPK v1 pack: {path}")
+            elif path.name != "WebView2-LICENSE.txt":
+                stream.seek(int.from_bytes(header[60:64], "little"))
+                if not header.startswith(b"MZ") or stream.read(6) != b"PE\0\0\x64\x86":
+                    raise BuildError(f"invalid x64 PE file: {path}")
 
 
 def generate_resources(gen_dir: Path, manager: Path, icon: Path, version: str) -> Path:
@@ -90,11 +100,16 @@ def generate_resources(gen_dir: Path, manager: Path, icon: Path, version: str) -
         raise BuildError("setup.manifest is missing the Nife.InstallationManagerSetup assemblyIdentity version")
     manifest_path = gen_dir / "setup.manifest"
     manifest_path.write_text(manifest_text, encoding="utf-8")
+    sidecars = "\n".join(
+        f'{index} RCDATA "{rc_path(manager.parent / name)}"'
+        for index, name in enumerate(SIDECARS, 101)
+    )
     rc = f'''#include <windows.h>
 
 1 ICON "{rc_path(icon)}"
 1 24 "{rc_path(manifest_path)}"
 100 RCDATA "{rc_path(manager)}"
+{sidecars}
 
 1 VERSIONINFO
 FILEVERSION {ver_tuple}
@@ -131,12 +146,16 @@ END
 
 
 def build(args: argparse.Namespace) -> Path:
-    manager = resolve_path(args.manager)
+    manager = Path(args.manager).expanduser().absolute()
     output = resolve_path(args.output)
     icon = resolve_path(args.icon)
     version = (args.version if args.version is not None
                else (REPO / "VERSION").read_text(encoding="utf-8").strip())
     check_inputs(manager, icon, version)
+    payloads = [manager, *(manager.parent / name for name in SIDECARS)]
+    if any(output == path.resolve() for path in payloads):
+        raise BuildError(f"setup output would overwrite a manager payload: {output}")
+    payload_size = sum(path.stat().st_size for path in payloads)
 
     temp_root = Path(tempfile.mkdtemp(
         prefix="nife-win-setup-",
@@ -173,7 +192,7 @@ def build(args: argparse.Namespace) -> Path:
             "-lshell32", "-lole32", "-ladvapi32", "-luser32", "-lgdi32",
             "-lcomctl32", "-luuid",
         ], verbose=args.verbose, what="link NifeInstallationManagerSetup.exe")
-        if not tmp_exe.is_file() or tmp_exe.stat().st_size <= manager.stat().st_size:
+        if not tmp_exe.is_file() or tmp_exe.stat().st_size <= payload_size:
             raise BuildError("NifeInstallationManagerSetup.exe was not produced correctly")
         run(["x86_64-w64-mingw32-strip", "--strip-all", str(tmp_exe)],
             verbose=args.verbose, what="strip NifeInstallationManagerSetup.exe")
@@ -191,7 +210,7 @@ def build(args: argparse.Namespace) -> Path:
             raise
         print(f"Built {output}")
         print(f"  version: {version}, setup: {output.stat().st_size} bytes, "
-              f"manager payload: {manager.stat().st_size} bytes")
+              f"manager payload: {payload_size} bytes")
         return output
     finally:
         if args.keep_temp:
