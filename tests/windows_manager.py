@@ -56,7 +56,15 @@ def fixtures(site, base):
     api.write_text(json.dumps(releases))
 
 
-def lifecycle(cli, drive):
+def run_checked(*cmd, env, cwd, expected=0):
+    result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True,
+                            text=True, errors="replace", timeout=90)
+    if result.returncode != expected:
+        raise AssertionError(f"{cmd}: {result.returncode}\n{result.stdout}\n{result.stderr}")
+    return result.stdout
+
+
+def lifecycle(cli, drive, cli_root=ROOT):
     root = drive / "Nife Test"
     stable = root / "1.0.0"
     markers = stable / ".installed"
@@ -64,8 +72,8 @@ def lifecycle(cli, drive):
     assert cli("--version").strip()
     listing = cli("--list")
     assert "1.0.0" in listing and "nightly" in listing, listing
-    cli("--install", ROOT, "1.0.0", "compiler,lib-vector")
-    assert "1.0.0" in cli("--status", ROOT)
+    cli("--install", cli_root, "1.0.0", "compiler,lib-vector")
+    assert "1.0.0" in cli("--status", cli_root)
     for name in ("Math", "Vector"):
         assert (markers / ("lib-" + name.lower())).is_file()
         assert (libs / (name + ".nife")).read_text() == name * 500
@@ -76,31 +84,31 @@ def lifecycle(cli, drive):
     empty = stable / "custom/empty"
     empty.mkdir(parents=True)
     (libs / "Math.nife").unlink()
-    cli("--repair", ROOT, "1.0.0")
+    cli("--repair", cli_root, "1.0.0")
     assert (libs / "Math.nife").read_text() == "Math" * 500
     assert local.read_bytes() == b"local" and empty.is_dir()
     assert local.stat().st_ino == local_id
-    cli("--install", ROOT, "1.0.0", "compiler")
+    cli("--install", cli_root, "1.0.0", "compiler")
     assert local.read_bytes() == b"local" and empty.is_dir()
     for name in ("Math", "Vector"):
         assert not (markers / ("lib-" + name.lower())).exists()
         assert not (libs / (name + ".nife")).exists()
     conflict = libs / "MATH.nife"
     conflict.write_bytes(b"mine")
-    cli("--install", ROOT, "1.0.0", "compiler,lib-vector", expected=1)
+    cli("--install", cli_root, "1.0.0", "compiler,lib-vector", expected=1)
     assert conflict.read_bytes() == b"mine" and local.read_bytes() == b"local"
     assert not (markers / "lib-math").exists() and not (libs / "Vector.nife").exists()
-    cli("--install", ROOT, "nightly", "compiler")
+    cli("--install", cli_root, "nightly", "compiler")
     for version, case in (("1.0.0", "stable"), ("nightly", "nightly")):
-        cli("--default", ROOT, version)
+        cli("--default", cli_root, version)
         assert (root / ".default").read_text().strip() == version
         assert (root / "bin/nifec.exe").read_bytes() == ("compiler-" + case).encode()
     for version in ("1.0.2", "1.0.3", "1.0.4"):
-        cli("--install", ROOT, version, "compiler", expected=1)
+        cli("--install", cli_root, version, "compiler", expected=1)
         assert not (root / version / ".installed/compiler").exists()
         assert not (root / version / "bin/nifec.exe").exists()
     assert not list(drive.rglob("escaped.txt"))
-    cli("--uninstall", ROOT, "nightly")
+    cli("--uninstall", cli_root, "nightly")
     assert not (root / "nightly").exists()
     assert not (root / ".default").exists()
     assert not (root / "bin/nifec.exe").exists()
@@ -209,13 +217,7 @@ def main():
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
                 env.pop(key, None)
 
-            def run(*cmd, expected=0):
-                result = subprocess.run(["wine", *cmd], env=env, cwd=tmp, capture_output=True,
-                                        text=True, errors="replace", timeout=90)
-                if result.returncode != expected:
-                    raise AssertionError(f"{cmd}: {result.returncode}\n{result.stdout}\n{result.stderr}")
-                return result.stdout
-
+            run = partial(run_checked, "wine", env=env, cwd=tmp)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:

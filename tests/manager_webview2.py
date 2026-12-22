@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+from functools import partial
 from pathlib import Path
 import subprocess
 import sys
@@ -9,10 +10,11 @@ import tempfile
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from windows_manager import TITLE, fixtures
+from windows_manager import TITLE, fixtures, lifecycle, run_checked
 
 
-def smoke(manager, site):
+def smoke(manager, root):
+    site = root / "site"
     catalog = threading.Event()
     downloads = []
 
@@ -44,9 +46,11 @@ def smoke(manager, site):
                 raise RuntimeError("Cannot close manager WebFrame window")
             if proc.wait(timeout=20) != 0 or downloads:
                 raise RuntimeError(f"Launcher status {proc.returncode}, unexpected downloads {downloads}")
+            cli = partial(run_checked, manager, env=env, cwd=root)
+            lifecycle(cli, root, root / "Nife Test")
         finally:
             if proc.poll() is None:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], check=False)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], check=False, timeout=20)
             server.shutdown()
 
 
