@@ -7,10 +7,44 @@ on:
       - native/webframe/**
       - cmake/WebFrame.cmake
       - tests/webframe_windows.py
+      - manager/**
+      - packaging/windows/*manager*
+      - tests/manager_webview2.py
       - .github/workflows/webframe-windows.yml
 permissions:
   contents: read
 jobs:
+  manager-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - run: python3 packaging/windows/build_manager.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-smoke
+          path: |
+            dist/windows/NifeInstallationManager.exe
+            dist/windows/NifeManagerHost.exe
+            dist/windows/manager.nwap
+            dist/windows/*.dll
+            dist/windows/WebView2-LICENSE.txt
+          retention-days: 1
+  manager:
+    needs: manager-build
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: manager-smoke
+          path: packaged
+      - run: python tests/manager_webview2.py packaged/NifeInstallationManager.exe
   webview2:
     runs-on: windows-2022
     timeout-minutes: 15
