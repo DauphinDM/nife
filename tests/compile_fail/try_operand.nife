@@ -1,0 +1,5 @@
+// expect-error: E0450
+namespace Bad;
+using Option;
+private Option.Option<i32> BadValue(i32 value) => Option.Option::<i32>.Some(try value);
+public i32 Main() { return 0; }

@@ -1,0 +1,9 @@
+// expect-error: E0452
+namespace Bad;
+using Option;
+private Option.Option<bool> Check(Option.Option<bool> value) =>
+    match (value) {
+        Option.Option.Some(b) if try value => value,
+        else => Option.Option::<bool>.None,
+    };
+public i32 Main() { return 0; }
