@@ -16,7 +16,9 @@ extracted by `packaging/release_notes.py`.
   benchmarks against Tauri and Electron (`benchmarks/webframe`). Both manager
   UIs now share `manager/manager.nife`, `manager.nwap`, and the web assets;
   Windows setup deploys the Nife host plus worker, WebFrame, and WebView2
-  loader/license sidecars in both installation scopes.
+  loader/license sidecars in both installation scopes. Native Windows CI
+  smoke-tests the WebView2 framework and shared manager; Linux AppImage
+  click-through and full default CTest pass.
 - Use `try` to extract `Some` or `Ok` and return early on `None` or `Err`, including inside generic functions and methods.
 - Generic methods with independent own type parameters (issue #7,
   `plans/generic-methods.md`): methods on concrete and generic structs and on

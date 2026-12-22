@@ -46,7 +46,8 @@ These manager assets are prepared by development/nightly workflows but are
 not included in already-published `v0.8.1` release. The Wine lifecycle checks
 cover manager downloads, install, repair, default selection, setup scopes and
 uninstall; `tests/manager_webview2.py` is the native Windows WebView2 smoke
-check. Native Windows interactive UAC verification remains unverified.
+check and passed in `.github/workflows/webframe-windows.yml` run `50967441240`.
+Native Windows interactive UAC verification remains unverified.
 
 ## Legacy offline installer
 
