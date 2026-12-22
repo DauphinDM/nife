@@ -64,6 +64,7 @@ private i32 RunSession(u64 host, u64 helper) {
     mut buffer helperMessage = Buffer.New(HelperMessageCapacity());
     mut i32 status = 0;
     mut bool running = true;
+    mut bool loaded = false;
     while (running) {
         // Wait keeps GTK/WebKit events flowing while the helper works on its
         // own thread. Helper replies are polled on every slice, including
@@ -96,7 +97,11 @@ private i32 RunSession(u64 host, u64 helper) {
                 running = false;
                 continue;
             }
-            if (kind == WebFrame.EventCloseRequested()) {
+            if (kind == WebFrame.EventLoadStarted()) {
+                loaded = false;
+            } else if (kind == WebFrame.EventLoadFinished()) {
+                loaded = true;
+            } else if (kind == WebFrame.EventCloseRequested()) {
                 status = 0;
                 draining = false;
                 running = false;
@@ -137,7 +142,7 @@ private i32 RunSession(u64 host, u64 helper) {
         }
         if (!running) { continue; }
 
-        mut bool forwarding = true;
+        mut bool forwarding = loaded;
         while (forwarding) {
             mut i32 length = 0;
             unsafe { length = nifeinstall_poll(helper, ref helperMessage, HelperMessageCapacity()); }

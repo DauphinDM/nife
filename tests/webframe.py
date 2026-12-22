@@ -192,7 +192,7 @@ def pe_import_dlls(dump: str) -> set[str]:
 
 
 def bundled_runtime_names() -> tuple[str, ...]:
-    return ("chromium", "chrome", "electron", "node_modules", "webview2loader", "libnode")
+    return ("chromium", "chrome", "electron", "node_modules", "msedgewebview2", "libnode")
 
 
 def assert_no_bundled_runtime(path: Path) -> None:
