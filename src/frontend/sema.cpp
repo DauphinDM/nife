@@ -5541,6 +5541,47 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
             }
             break;
+        case Expr::Kind::Try: {
+            if (inMatchGuard_) {
+                reportError(e.loc, "E0452", "'try' is not allowed in a match guard");
+                break;
+            }
+            const Type operand = checkExpr(*e.a, Type::Error);
+            if (operand == Type::Error) break;
+            const EnumDef* def = operand.isPayloadEnum() && operand.enumId >= 0
+                ? program_.enums[static_cast<std::size_t>(operand.enumId)].get() : nullptr;
+            const EnumDef* tmpl = def && def->templateOrigin >= 0
+                ? program_.enumTemplates[static_cast<std::size_t>(def->templateOrigin)].get() : nullptr;
+            const bool result = tmpl && tmpl->name == "Result";
+            const auto payload = [&](std::size_t variant, std::size_t param) {
+                const auto& types = tmpl->variants[variant].payloadTypes;
+                return types.size() == 1 && types.front() == Type::typeParam(tmpl->typeParams[param].name);
+            };
+            if (!tmpl || tmpl->namespaceName != tmpl->name || !tmpl->isPublic ||
+                tmpl->variants.size() != 2 || tmpl->typeParams.size() != (result ? 2u : 1u) ||
+                (result ? tmpl->variants[0].name != "Ok" || !payload(0, 0) ||
+                          tmpl->variants[1].name != "Err" || !payload(1, 1)
+                        : tmpl->name != "Option" || tmpl->variants[0].name != "None" ||
+                          !tmpl->variants[0].payloadTypes.empty() ||
+                          tmpl->variants[1].name != "Some" || !payload(1, 0))) {
+                reportError(e.loc, "E0450", "'try' requires a standard Option<T> or Result<T, E> operand");
+                break;
+            }
+            const Type& ret = currentFunction_->returnType;
+            const EnumDef* target = ret.isPayloadEnum() && ret.enumId >= 0
+                ? program_.enums[static_cast<std::size_t>(ret.enumId)].get() : nullptr;
+            if (!target || target->templateOrigin != def->templateOrigin ||
+                (result && target->typeArgs[1] != def->typeArgs[1])) {
+                reportError(e.loc, "E0451", result
+                    ? "'try' requires a Result return type with the same error type"
+                    : "'try' requires an Option return type");
+                break;
+            }
+            e.tryIsResult = result;
+            actual = def->typeArgs.front();
+            if (!e.a->provenance.typeArgs.empty()) e.provenance = e.a->provenance.typeArgs.front();
+            break;
+        }
         case Expr::Kind::Match:
             actual = checkMatchExpr(e, expected);
             break;
@@ -6149,7 +6190,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
             }
             if (arm.guard) {
+                const bool outerGuard = inMatchGuard_;
+                inMatchGuard_ = true;
                 checkExpr(*arm.guard, Type::Bool);
+                inMatchGuard_ = outerGuard;
             } else {
                 covered = std::move(armCovered);
                 catchAll = armCatchAll;
