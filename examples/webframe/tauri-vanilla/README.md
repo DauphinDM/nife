@@ -119,9 +119,9 @@ nifec --target linux-x64 -o /tmp/opencode/app examples/webframe/tauri-vanilla/ap
 /tmp/opencode/app /tmp/opencode/app.nwap --test
 ```
 
-Windows target is compile/import verification only in phase 1; its helper is
-the identical-symbol unsupported stub, so `--test` exits 4 on a real Windows
-run (`Open` fails) and no real WebView2 window is claimed:
+Windows target uses the same WebFrame runtime through the installed WebView2
+Evergreen runtime; stage `WebView2Loader.dll`, `WebView2-LICENSE.txt` and
+`nifeweb.dll` beside the app:
 
 ```sh
 mkdir -p /tmp/opencode/tauri-port-app-win
@@ -184,8 +184,8 @@ All artifacts were written under `/tmp/opencode`; nothing built was committed.
 - No JS-to-Nife command IPC; `greet` runs locally instead of calling a Nife
   command equivalent to the Rust `greet` function. The Tauri command name
   `greet` is preserved in the UI and JS function, ready to map onto typed IPC.
-- Real Windows WebView2 execution is deferred; only the unsupported stub
-  compiles/imports.
+- Real Windows WebView2 smoke execution runs in native CI; the full
+  interactive app behavior remains to be verified on Windows hardware.
 - The phase 1 CSP and navigation policy are fixed and deny remote origins and
   new windows, so the two external documentation links are intentionally
   non-navigating.

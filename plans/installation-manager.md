@@ -122,7 +122,9 @@ void nifeinstall_destroy(uint64_t h);
 
 ## Current status
 
-Implementation is integrated locally on `development`; no manager assets or version tags have been published. The Linux backend fixture suite passes, a real GitHub download installed Nife `0.8.1` with `Ppm` and its `Graphics` dependency, and the Linux AppImage UI fetched release/catalog data and installed a fixture toolchain through WebFrame IPC under isolated Xvfb. Windows manager/setup builds passed; Wine lifecycle tests passed for stable/nightly downloads, checksum/path rejection, per-user/all-users setup, uninstall, and toolchain preservation. A Windows GUI click-through installed a fixture compiler under isolated Xvfb. ABI v2 bridge tests passed (13 messaging/security checks plus all three WebFrame CTest targets). Full default CTest passed 28/28 in 1318.78 seconds. Native Windows UAC/runtime remains unverified.
+Implementation is integrated on `development` through the WebFrame and manager migration series at `559199e` (see `plans/webframe-completion.md`); no manager assets or version tags have been published since `v0.8.1`. Linux manager helper and fixture suites pass, and a live GitHub download installed Nife `0.8.1` with `Ppm` and its `Graphics` dependency. Windows now builds `NifeInstallationManager.exe` plus `NifeManagerHost.exe` (shared Nife WebFrame host/UI), `manager.nwap`, `nifeinstall.dll`, `nifeweb.dll`, `WebView2Loader.dll`, and `WebView2-LICENSE.txt`; setup deploys both scopes. Native Windows WebView2 smoke for WebFrame passes; manager/setup lifecycle is checked under Wine. Native Windows UAC/interactive manager verification remains unverified.
+
+Earlier status: manager/setup integration, Linux manager AppImage IPC click-through, Windows manager GUI fixture install under Wine, ABI v2 bridge checks, and full default CTest (28/28, 1318.78 s). Native Windows UAC/runtime remained unverified at that point.
 
 ## Assumptions and limits
 

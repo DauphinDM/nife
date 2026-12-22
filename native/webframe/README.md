@@ -1,9 +1,9 @@
-# Nife.WebFrame native helper (phase 1)
+# Nife.WebFrame native helper (ABI v2)
 
-Internal notes for WP1-owned files: frozen C ABI (`nifeweb.h`), Linux
-WebKitGTK 4.1 + GTK 3 backend (`linux/nifeweb_linux.cpp`), Windows/fallback
-unsupported stub (`windows/nifeweb_windows_stub.cpp`), shared NWPK v1 pack
-codec (`nifeweb_pack.{h,cpp}`), and `cmake/WebFrame.cmake`.
+Internal notes for the frozen C ABI (`nifeweb.h`), Linux WebKitGTK 4.1 + GTK 3
+backend (`linux/nifeweb_linux.cpp`), Windows WebView2 backend
+(`windows/nifeweb_windows.cpp`, `windows/webview2_com.h`), shared NWPK v1 pack
+codec (`nifeweb_pack.{h,cpp}`), and `cmake/WebFrame.cmake`. From `182b1e1`.
 
 ## Native helper C ABI (version 1)
 
@@ -153,16 +153,29 @@ caller writes them atomically.
 
 `include(cmake/WebFrame.cmake)` defines:
 
-- Option `NIFE_WEBFRAME_REQUIRE_WEBKITGTK` (default OFF): on non-Windows
-  hosts, FATAL_ERROR when pkg-config lacks `webkit2gtk-4.1` and `gtk+-3.0`;
-  otherwise builds the unsupported `libnifeweb.so` stub. Windows targets
-  always build the `nifeweb.dll` stub (no WebView2 SDK in phase 1).
-- Targets `nifeweb_pack` (static PIC C++20 codec, public include dir) and
-  `nifeweb` (`SHARED`, output `libnifeweb.so` or `nifeweb.dll`, hidden
-  visibility + version script/export list). Linux real build links
-  `PkgConfig::NIFEWEB_WEBKITGTK`.
+- `nifeweb` (`SHARED`, output `libnifeweb.so` on Linux or `nifeweb.dll` on
+  Windows with hidden visibility and explicit exports). Linux links
+  `PkgConfig::NIFEWEB_WEBKITGTK`. Windows includes `windows/backend.cmake`:
+  `nife_webview2(nifeweb)` fetches Microsoft.Web.WebView2 **1.0.2903.40** (or
+  uses `-DNIFE_WEBVIEW2_NUPKG=/path/package.nupkg`), verifies SHA-256
+  `ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74`,
+  exposes the generated header, and stages `WebView2Loader.dll` plus
+  `WebView2-LICENSE.txt` beside the helper. The runtime itself is the
+  machine's installed WebView2 Evergreen runtime, not bundled.
+- Cross-compiling from Linux uses `-DNIFE_WEBFRAME_WINDOWS=required` (or
+  `auto` when MinGW is present) to configure and build the nested Windows
+  target and stage `nifeweb.dll`, loader, and license under
+  `<build>/share/nife/native/windows-x64/`.
 - Build-tree staging: `<build>/share/nife/native/linux-x64/libnifeweb.so` or
-  `<build>/share/nife/native/windows-x64/nifeweb.dll`.
+  `<build>/share/nife/native/windows-x64/{nifeweb.dll,WebView2Loader.dll,WebView2-LICENSE.txt}`.
+- `nifec` stages imported helpers and their sidecars next to generated
+  executables; `packaging/webframe/build_bundle.py` builds portable app
+  directories and requires the correct loader/license set for Windows.
+- Windows calls are thread-affine and use an `nife://app/` custom scheme with
+  the same fixed CSP, canonical path checks, denied navigation/popups, and
+  bounded UTF-8 bridge as Linux. Native Windows WebView2 smoke tests run in
+  `.github/workflows/webframe-windows.yml`; the Linux/Wine fixtures still cover
+  pack, ABI, and isolated runtime checks.
 - Variables exposed to root CMake: `NIFE_WEBFRAME_SOURCE_DIR`,
   `NIFE_WEBFRAME_USE_WEBKITGTK`, `NIFE_WEBFRAME_TARGET`,
   `NIFE_WEBFRAME_STAGE_DIR`, `NIFE_WEBFRAME_STAGED_HELPER`.

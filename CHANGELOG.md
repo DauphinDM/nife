@@ -8,6 +8,15 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- WebFrame completion (issue #11): native Windows WebView2 backend with a pinned
+  SDK loader/license staged beside `nifeweb.dll` (system Evergreen runtime,
+  no bundled browser), schema-generated typed JS↔Nife commands/events and
+  binary payloads with explicit capability grants (`tools/webframe_bridge`),
+  portable Linux/Windows app bundler (`packaging/webframe`), and matched Linux
+  benchmarks against Tauri and Electron (`benchmarks/webframe`). Both manager
+  UIs now share `manager/manager.nife`, `manager.nwap`, and the web assets;
+  Windows setup deploys the Nife host plus worker, WebFrame, and WebView2
+  loader/license sidecars in both installation scopes.
 - Generic methods with independent own type parameters (issue #7,
   `plans/generic-methods.md`): methods on concrete and generic structs and on
   scalar, payload, and generic enums may declare their own type-parameter list

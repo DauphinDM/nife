@@ -47,9 +47,10 @@ the `WebFrame` library. Packaging configures CMake with
 `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, so it fails instead of shipping the
 unsupported stub. The helper links the system WebKitGTK 4.1 and GTK 3 runtime
 declared by the Debian, RPM, Arch, and Nix recipes; no WebKit/Chromium or Node
-engine is bundled. The Windows installer includes `bin\nifeweb-pack.exe` and
-the phase 1 unsupported `nifeweb.dll` stub in the latest `compiler` component
-only; legacy releases are unchanged and WebView2 is not bundled.
+engine is bundled. The Windows compiler component includes `bin\nifeweb-pack.exe`,
+`share\nife\native\windows-x64\nifeweb.dll`, `WebView2Loader.dll`, and
+`WebView2-LICENSE.txt`; the installed Evergreen WebView2 runtime is a system
+prerequisite, and legacy releases are unchanged.
 
 ## Choosing libraries
 

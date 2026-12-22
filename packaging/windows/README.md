@@ -34,9 +34,19 @@ NifeInstallationManager.exe --default <root> <version>
 NifeInstallationManager.exe --uninstall <root> <version>
 ```
 
+The manager is a Nife.WebFrame component app: the installed launcher and CLI
+live in `NifeInstallationManager.exe`, while `NifeManagerHost.exe` (compiled
+from `manager/manager.nife`) opens the shared web UI from `manager.nwap`.
+`nifeinstall.dll` performs background downloads and verified installs;
+`nifeweb.dll` uses the system's installed Microsoft Edge WebView2 Evergreen
+runtime. Setup embeds and deploys all six sidecars in both installation scopes
+and removes only its managed files on uninstall.
+
 These manager assets are prepared by development/nightly workflows but are
-not included in already-published `v0.8.1` release. The GUI/setup checks run
-under Wine; native Windows UAC and runtime verification remain unverified.
+not included in already-published `v0.8.1` release. The Wine lifecycle checks
+cover manager downloads, install, repair, default selection, setup scopes and
+uninstall; `tests/manager_webview2.py` is the native Windows WebView2 smoke
+check. Native Windows interactive UAC verification remains unverified.
 
 ## Legacy offline installer
 
@@ -141,10 +151,10 @@ groups (`core` has 2 and Graphics has 5, including `WebFrame`). The library
 picker builds its groups and module rows from the catalog and scrolls when
 they exceed the visible area, so adding catalog groups or modules needs no
 fixed picker cap (issue #18, `1a99cfc`).
-The phase 1 `nifeweb.dll` is an identical-symbol unsupported stub: it never
-links `WebView2Loader.dll` or bundles WebView2/Chromium. Wine loads and calls
-all ten exports for verification only; native Windows WebView2 execution is
-not implemented.
+The latest compiler payload includes `nifeweb-pack.exe`, the WebView2-backed
+`nifeweb.dll`, its loader and license; previous releases remain unchanged and
+no WebView2 runtime is bundled. `nifec --target windows-x64` stages those
+sidecars beside generated executables.
 
 ## Build and test from Linux
 

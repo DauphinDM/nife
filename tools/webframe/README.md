@@ -290,7 +290,8 @@ nifec --target linux-x64 --lib-dir lib -o demo-app demo/app.nife
 ./demo-app demo.nwap --test
 ```
 
-Windows target compile (phase 1 helper is a compile/export stub):
+Windows target uses the installed WebView2 Evergreen runtime. `nifec` stages
+`nifeweb.dll`, `WebView2Loader.dll` and `WebView2-LICENSE.txt` beside the app:
 
 ```sh
 nifec --target windows-x64 --lib-dir lib -o demo-app.exe demo/app.nife
@@ -308,9 +309,9 @@ nifec --target linux-x64 -o app app.nife
 ```
 
 Linux execution requires a display and the real WebKitGTK 4.1/GTK 3 helper.
-Windows phase 1 has no WebView2 implementation, so `--test` exits `4` from the
-unsupported stub. Tests without a display/helper should report skip `77` or
-record runtime unverified rather than claiming a window passed.
+Windows requires the installed WebView2 Evergreen runtime and its staged loader
+and license. Tests without a display/helper should report skip `77` or record
+runtime unverified rather than claiming a window passed.
 
 ## Security behavior
 

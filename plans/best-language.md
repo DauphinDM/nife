@@ -51,7 +51,7 @@ Nife.WebFrame phase 1 is recorded as a separate Linux-first row, not as a win ov
 | Generated host executable (`app`) | 9,280 B | Linux dynamic ELF with `DT_RUNPATH=$ORIGIN` |
 | Non-WebFrame hello executable (reference) | 488 B | Linux static syscall-only ELF |
 | Linux helper `libnifeweb.so` | 155,816 B | Dynamic links system WebKitGTK 4.1/GTK 3; no bundled engine |
-| Windows helper `nifeweb.dll` stub | 14,336 B | Unsupported stub; loads under Wine; no WebView2 runtime/native Windows UI |
+| Windows helper `nifeweb.dll` | 1.3 MB | Real WebView2 backend; uses installed Evergreen runtime and staged loader/license; 8 KB AOT Nife host |
 | Deterministic asset pack (`demo.nwap`) | 1,994 B | 3 entries (`index.html`, `app.css`, `app.js`), external read-only file |
 | Cold startup, spawn to scaffold `--test` exit | 334.472 ms median | 11 runs (min 327.816, max 341.932) under isolated Xvfb; no Tauri baseline |
 | Helper asset counters | `asset_requests=3`, `asset_bytes=1856`, `asset_copies=0`, `events_dropped=0` | Mapped pack served over `nife://app/`; asset bytes never cross Nife event frames |
@@ -68,7 +68,7 @@ The ported `examples/webframe/tauri-vanilla` app preserves the Tauri vanilla loo
 2. **Land pass 73** vector loop hoist/end precompute, pre-prologue early-return fast path, fair `bytescopy` oracle; flip Rust runtime geomean and document residual gaps.
 3. **Generics G1/G2** per `plans/generics.md`, then traits/interfaces/impl, arrays/slices, closures/delegates, error types, classes/refcount, owned fields/RAII.
 4. **Backend**: optimizing IR/register allocator, loop/branch/vectorization depth, debug symbols/backtraces, sanitizer/fuzz harness; no benchmark-specific hacks or semantic shortcuts.
-5. **Platform/runtime**: native Windows CI/hardware validation, complete C ABI, threading/network/process/filesystem APIs, WebFrame phase 2 IPC/WebView2 (phase 1 Linux helper + Windows stub landed), GUI/widget path.
+5. **Platform/runtime**: native Windows CI/runtime verification, complete C ABI, threading/network/process/filesystem APIs, typed WebFrame commands/capabilities (landed), WebView2 backend (landed, native CI smoke), portable app bundling (landed), GUI/widget path remaining.
 6. **Tooling/ecosystem**: package manager/registry, formatter/linter/LSP/debugger, docs generator, framework/library breadth, real app ports and third-party packages.
 7. **Hardening**: long-run fuzzing, compatibility corpus, security audit, license clarity, release discipline without moving published tags; AUR publish remains on hold until credentials exist.
 
