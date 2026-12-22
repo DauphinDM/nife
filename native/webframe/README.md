@@ -3,7 +3,7 @@
 Internal notes for the frozen C ABI (`nifeweb.h`), Linux WebKitGTK 4.1 + GTK 3
 backend (`linux/nifeweb_linux.cpp`), Windows WebView2 backend
 (`windows/nifeweb_windows.cpp`, `windows/webview2_com.h`), shared NWPK v1 pack
-codec (`nifeweb_pack.{h,cpp}`), and `cmake/WebFrame.cmake`. From `182b1e1`.
+codec (`nifeweb_pack.{h,cpp}`), and `cmake/WebFrame.cmake`.
 
 ## Native helper C ABI (version 1)
 
