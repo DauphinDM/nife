@@ -1958,7 +1958,8 @@ struct Archive {
 using Names = std::set<std::wstring>;
 
 bool extract(const std::vector<std::uint8_t>& bytes, const std::wstring& stage,
-             const Names& selected, bool legacy, const std::wstring& operation,
+             const Names& selected, bool legacy, const Names& installed, Names& owned,
+             const std::wstring& operation,
              const ProgressCallback& progress, std::wstring& error) {
     Archive archive;
     auto* zip = &archive.zip;
@@ -2006,6 +2007,7 @@ bool extract(const std::vector<std::uint8_t>& bytes, const std::wstring& stage,
             (!stat.m_uncomp_size && stat.m_crc32))
             return fail(error, L"Invalid ZIP data or CRC mismatch: " + name);
         auto component = classify(key, legacy);
+        if (installed.count(component)) owned.insert(zip_rel_to_windows(key));
         if (!selected.count(component)) continue;
         const auto path = join_path(stage, zip_rel_to_windows(name));
         if (!ensure_directory(parent_dir(path), error) ||
@@ -2030,6 +2032,53 @@ bool reparse(const std::wstring& path) {
 bool managed(const std::wstring& path) {
     auto markers = join_path(path, L".installed");
     return !reparse(path) && !reparse(markers) && path_is_dir(markers);
+}
+
+bool preserve_local(const std::wstring& version, const std::wstring& stage,
+                    const Names& owned, std::wstring& error) {
+    std::vector<std::wstring> pending{L""};
+    while (!pending.empty()) {
+        const auto relative = std::move(pending.back());
+        pending.pop_back();
+        const auto dir = relative.empty() ? version : join_path(version, relative);
+        WIN32_FIND_DATAW entry{};
+        HANDLE search = FindFirstFileW(to_extended(join_path(dir, L"*")).c_str(), &entry);
+        if (search == INVALID_HANDLE_VALUE) {
+            const auto code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND) continue;
+            return fail(error, L"Cannot read " + dir + L": " + win_error(code));
+        }
+        do {
+            const std::wstring name = entry.cFileName;
+            if (name == L"." || name == L"..") continue;
+            const auto path = join_path(relative, name);
+            const auto key = lower_ascii(path);
+            const auto src = join_path(version, path);
+            const auto dst = join_path(stage, path);
+            if (entry.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) {
+                FindClose(search);
+                return fail(error, L"Unsafe local path: " + src);
+            }
+            if (key == L".installed" || key == L".baseversion" || key == L".commit") continue;
+            if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!ensure_directory(dst, error)) {
+                    FindClose(search);
+                    return false;
+                }
+                pending.push_back(path);
+            } else if (!owned.count(key) &&
+                       !CreateHardLinkW(to_extended(dst).c_str(), to_extended(src).c_str(), nullptr)) {
+                const auto code = GetLastError();
+                FindClose(search);
+                return fail(error, L"Cannot preserve " + src + L": " + win_error(code));
+            }
+        } while (FindNextFileW(search, &entry));
+        const auto code = GetLastError();
+        FindClose(search);
+        if (code != ERROR_NO_MORE_FILES)
+            return fail(error, L"Cannot read " + dir + L": " + win_error(code));
+    }
+    return true;
 }
 
 struct Transaction {
@@ -2284,7 +2333,8 @@ static bool apply(const Manager& manager, const Release& release,
     const std::wstring operation = repair ? L"repair" : L"install";
     Transaction tx(error);
     if (!tx.begin(root)) return false;
-    if (path_exists(version) && !managed(version))
+    const bool replacing = path_exists(version);
+    if (replacing && !managed(version))
         return fail(error, L"Refusing to replace an unmanaged folder: " + version);
     if (repair) {
         if (!managed(version)) return fail(error, L"Version is not installed.");
@@ -2294,16 +2344,21 @@ static bool apply(const Manager& manager, const Release& release,
     std::vector<bool> flags;
     if (!manager.fetchCatalog(release, catalog, error) ||
         !resolveComponentSelection(catalog, desired, flags, error)) return false;
-    Names selected;
-    for (size_t i = 0; i < flags.size(); ++i)
+    Names selected, installed, owned;
+    for (size_t i = 0; i < flags.size(); ++i) {
         if (flags[i]) selected.insert(catalog.components[i].id);
+        if (catalog.components[i].installed) installed.insert(catalog.components[i].id);
+    }
     if (selected.empty()) return fail(error, L"Select at least one component.");
     const auto stage = join_path(tx.temp, L"new");
     std::vector<std::uint8_t> bytes;
     if (!download(release, operation, progress, bytes, error) ||
-        !extract(bytes, stage, selected, catalog.legacy, operation, progress, error) ||
+        !extract(bytes, stage, selected, catalog.legacy, installed, owned, operation, progress, error) ||
         !write_text_file(join_path(stage, L".baseVersion"), release.baseVersion, error) ||
         !write_text_file(join_path(stage, L".commit"), release.commit, error)) return false;
+    if (replacing ? !managed(version) : path_exists(version))
+        return fail(error, L"Installation changed during download: " + version);
+    if (replacing && !preserve_local(version, stage, owned, error)) return false;
     emit_progress(progress, operation, L"install", 0, 1, L"Installing " + release.id);
     const auto current = manager.defaultVersion();
     if (!tx.replace(version, stage)) return false;

@@ -172,10 +172,28 @@ def exercise(request, home, asset):
             assert (root / ".default").read_text().strip() == STABLE
             assert default.samefile(compiler) and user_bin.samefile(compiler)
             assert compiler.read_bytes() == STABLE.encode() and (markers / "lib-vector").exists()
+    local = libs / "local.nife"
+    local.write_bytes(b"custom")
+    local_id = local.stat().st_ino
+    empty = stable / "local/empty"
+    empty.mkdir(parents=True)
+    link = stable / "bin/link"
+    link.symlink_to(home)
+    request("repair", STABLE, fail=True)
+    assert link.is_symlink() and default.samefile(compiler)
+    link.unlink()
+    manual = stable / "share/doc/nife/manual"
+    manual.parent.mkdir(parents=True)
+    manual.write_bytes(b"notes")
+    request("install", STABLE, components=["docs"], fail=True)
+    assert manual.read_bytes() == b"notes" and default.samefile(compiler)
+    assert (markers / "lib-vector").exists() and not (markers / "docs").exists()
     compiler.write_bytes(b"damaged")
     (libs / "Math.nife").unlink()
     request("repair", STABLE)
     assert compiler.read_bytes() == (libs / "Math.nife").read_bytes() == STABLE.encode()
+    assert local.read_bytes() == b"custom" and manual.read_bytes() == b"notes" and empty.is_dir()
+    assert local.stat().st_ino == local_id
 
     original = asset.read_bytes()
     asset.write_bytes(original[:4] + bytes([original[4] ^ 1]) + original[5:])
@@ -191,6 +209,7 @@ def exercise(request, home, asset):
     request("install", STABLE, components=["compiler"])
     assert not (libs / "Vector.nife").exists() and not (markers / "lib-vector").exists()
     assert not (libs / "Math.nife").exists() and not (markers / "lib-math").exists()
+    assert local.read_bytes() == b"custom" and manual.read_bytes() == b"notes" and empty.is_dir()
 
     assert not request("catalog", "nightly")["legacy"]
     snapshot = request("install", "nightly", components=["compiler", "lib-math"])

@@ -387,8 +387,8 @@ string download(const Release &release, const std::atomic<bool> &stop) {
     return bytes;
 }
 
-void extract(const string &bytes, const string &asset, const fs::path &stage, const Catalog &catalog,
-             const Names &wanted, const std::atomic<bool> &stop) {
+Names extract(const string &bytes, const string &asset, const fs::path &stage, const Catalog &catalog,
+              const Names &wanted, const Names &existing, const std::atomic<bool> &stop) {
     std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(), archive_read_free);
     auto ar = reader.get();
     check(ar && archive_read_support_filter_gzip(ar) == ARCHIVE_OK &&
@@ -398,7 +398,7 @@ void extract(const string &bytes, const string &asset, const fs::path &stage, co
           "Invalid tar.gz archive");
     const string top = asset.substr(0, asset.size() - strlen(".tar.gz"));
     size_t entries = 0, total = 0;
-    Names seen, present, libraries;
+    Names seen, present, libraries, managed;
     archive_entry *entry;
     int status;
     std::array<char, 65536> block;
@@ -426,6 +426,7 @@ void extract(const string &bytes, const string &asset, const fs::path &stage, co
         const auto component = catalog.classify(name);
         if (component.starts_with("lib-")) libraries.insert(name);
         present.insert(component);
+        if (existing.contains(component)) managed.insert(name);
         if (!wanted.contains(component)) continue;
         auto file = stage / name;
         fs::create_directories(file.parent_path());
@@ -449,6 +450,25 @@ void extract(const string &bytes, const string &asset, const fs::path &stage, co
         check(present.contains(component), "Archive missing component: " + component);
     check(!wanted.contains("compiler") || (regular(stage / "bin/nifec") && fs::file_size(stage / "bin/nifec")),
           "Archive missing compiler");
+    return managed;
+}
+
+void preserveLocal(const fs::path &target, const fs::path &tree, const Names &managed,
+                   const std::atomic<bool> &stop) {
+    for (const auto &item : fs::recursive_directory_iterator(target)) {
+        check(!stop, "Installation cancelled");
+        auto relative = item.path().lexically_relative(target);
+        auto status = item.symlink_status();
+        check(fs::is_regular_file(status) || fs::is_directory(status),
+              "Unsafe link or special file: " + relative.string());
+        if (*relative.begin() == ".installed" || relative == ".baseVersion" || relative == ".commit") continue;
+        auto destination = tree / relative;
+        if (fs::is_directory(status)) {
+            fs::create_directory(destination, item.path());
+        } else if (!managed.contains(relative.string())) {
+            fs::create_hard_link(item.path(), destination);
+        }
+    }
 }
 
 fs::path home() { return env("HOME", g_get_home_dir()); }
@@ -646,8 +666,9 @@ struct Manager {
             Stage stage(root);
             auto tree = stage.path / "tree";
             fs::create_directory(tree);
-            extract(content, release.info["assetName"].text(), tree, catalog, wanted, stop);
+            auto managed = extract(content, release.info["assetName"].text(), tree, catalog, wanted, existing, stop);
             progress("install", 2, 3, "Installing " + version);
+            if (!existing.empty()) preserveLocal(target, tree, managed, stop);
             writeFile(tree / ".baseVersion", release.info["baseVersion"].text());
             writeFile(tree / ".commit", release.info["commit"].text());
             fs::create_directory(tree / ".installed");

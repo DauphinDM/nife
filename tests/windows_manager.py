@@ -70,13 +70,26 @@ def lifecycle(cli, drive):
         assert (markers / ("lib-" + name.lower())).is_file()
         assert (libs / (name + ".nife")).read_text() == name * 500
     assert (markers / "compiler").is_file()
+    local = libs / "local.nife"
+    local.write_bytes(b"local")
+    local_id = local.stat().st_ino
+    empty = stable / "custom/empty"
+    empty.mkdir(parents=True)
     (libs / "Math.nife").unlink()
     cli("--repair", ROOT, "1.0.0")
     assert (libs / "Math.nife").read_text() == "Math" * 500
+    assert local.read_bytes() == b"local" and empty.is_dir()
+    assert local.stat().st_ino == local_id
     cli("--install", ROOT, "1.0.0", "compiler")
+    assert local.read_bytes() == b"local" and empty.is_dir()
     for name in ("Math", "Vector"):
         assert not (markers / ("lib-" + name.lower())).exists()
         assert not (libs / (name + ".nife")).exists()
+    conflict = libs / "MATH.nife"
+    conflict.write_bytes(b"mine")
+    cli("--install", ROOT, "1.0.0", "compiler,lib-vector", expected=1)
+    assert conflict.read_bytes() == b"mine" and local.read_bytes() == b"local"
+    assert not (markers / "lib-math").exists() and not (libs / "Vector.nife").exists()
     cli("--install", ROOT, "nightly", "compiler")
     for version, case in (("1.0.0", "stable"), ("nightly", "nightly")):
         cli("--default", ROOT, version)
