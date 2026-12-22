@@ -24,6 +24,14 @@
 #include <map>
 
 #include "manager_core.h"
+#ifdef NIFE_MANAGER_DLL
+#include "../../native/installer/nifeinstall.h"
+#include <charconv>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <process.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -2293,7 +2301,9 @@ static bool apply(const Manager& manager, const Release& release,
     const auto stage = join_path(tx.temp, L"new");
     std::vector<std::uint8_t> bytes;
     if (!download(release, operation, progress, bytes, error) ||
-        !extract(bytes, stage, selected, catalog.legacy, operation, progress, error)) return false;
+        !extract(bytes, stage, selected, catalog.legacy, operation, progress, error) ||
+        !write_text_file(join_path(stage, L".baseVersion"), release.baseVersion, error) ||
+        !write_text_file(join_path(stage, L".commit"), release.commit, error)) return false;
     emit_progress(progress, operation, L"install", 0, 1, L"Installing " + release.id);
     const auto current = manager.defaultVersion();
     if (!tx.replace(version, stage)) return false;
@@ -2400,5 +2410,336 @@ int runCli(const std::vector<std::wstring>& args) {
                  "--repair ROOT VERSION | --default ROOT VERSION | --uninstall ROOT VERSION\n");
     return help ? 0 : 1;
 }
+
+#ifdef NIFE_MANAGER_DLL
+namespace {
+using std::string;
+using std::wstring;
+using std::to_string;
+
+string quote(const wstring& value, size_t limit = string::npos) {
+    auto text = wide_to_utf8(value);
+    if (text.size() > limit) {
+        while (limit && (text[limit] & 0xc0) == 0x80) --limit;
+        text.resize(limit);
+    }
+    string result = "\"";
+    for (unsigned char c : text) {
+        if (c < 32) {
+            constexpr char hex[] = "0123456789abcdef";
+            result += "\\u00";
+            result += hex[c >> 4];
+            result += hex[c & 15];
+        } else {
+            if (c == '"' || c == '\\') result += '\\';
+            result += c;
+        }
+    }
+    return result + '"';
+}
+
+template<class T, class Encode>
+string array_json(const std::vector<T>& values, Encode encode) {
+    string result = "[";
+    for (const auto& value : values) {
+        if (result.size() > 1) result += ',';
+        result += encode(value);
+        if (result.size() > 65536) break;
+    }
+    return result + ']';
+}
+
+string names_json(const std::vector<wstring>& names) {
+    return array_json(names, [](const auto& name) { return quote(name); });
+}
+
+string catalog_json(const Catalog& catalog, const wstring& version) {
+    return "{\"version\":" + quote(version) + ",\"legacy\":" + (catalog.legacy ? "true" : "false") +
+           ",\"components\":" + array_json(catalog.components, [](const Component& c) {
+        return "{\"id\":" + quote(c.id) + ",\"name\":" + quote(c.name) +
+               ",\"description\":" + quote(c.description) + ",\"group\":" + quote(c.group) +
+               ",\"requires\":" + names_json(c.dependencies) +
+               ",\"installed\":" + (c.installed ? "true" : "false") + "}";
+    }) + "}";
+}
+
+string releases_json(const std::vector<Release>& releases, size_t notes) {
+    return "{\"releases\":" + array_json(releases, [notes](const Release& r) {
+        return "{\"id\":" + quote(r.id) + ",\"tag\":" + quote(r.tag) +
+               ",\"version\":" + quote(r.version) + ",\"baseVersion\":" + quote(r.baseVersion) +
+               ",\"channel\":" + quote(r.channel) + ",\"prerelease\":" + (r.isNightly() ? "true" : "false") +
+               ",\"title\":" + quote(r.title, 128) + ",\"notes\":" + quote(r.notes, notes) +
+               ",\"publishedAt\":" + quote(r.publishedAt) + ",\"assetName\":" + quote(r.assetName) +
+               ",\"assetSize\":" + to_string(r.assetSize) + ",\"digest\":" + quote(r.digest) +
+               ",\"commit\":" + quote(r.commit) + "}";
+    }) + "}";
+}
+
+struct Lock {
+    void lock() { AcquireSRWLockExclusive(&value); }
+    void unlock() { ReleaseSRWLockExclusive(&value); }
+    SRWLOCK value = SRWLOCK_INIT;
+};
+
+struct Worker {
+    Manager manager;
+    std::vector<Release> releases;
+    Lock mutex;
+    CONDITION_VARIABLE ready = CONDITION_VARIABLE_INIT;
+    HANDLE thread = nullptr;
+    bool stop = false;
+    std::deque<string> requests, responses;
+    string error, id;
+
+    ~Worker() {
+        if (!thread) return;
+        {
+            std::lock_guard guard(mutex);
+            stop = true;
+            WakeConditionVariable(&ready);
+        }
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+
+    void progress(const Progress& p) {
+        std::lock_guard guard(mutex);
+        if (stop && p.phase != L"done") throw wstring(L"Operation cancelled");
+        if (responses.size() >= 63) return;
+        responses.push_back("{\"event\":\"progress\",\"id\":" + id +
+            ",\"operation\":" + quote(p.operation) + ",\"phase\":" + quote(p.phase) +
+            ",\"done\":" + to_string(p.done) + ",\"total\":" + to_string(p.total) +
+            ",\"message\":" + quote(p.message, 4095) + "}");
+    }
+
+    string snapshot() {
+        std::vector<InstalledVersion> versions;
+        wstring err;
+        if (!manager.scanInstalled(versions, err)) throw err;
+        return "{\"root\":" + quote(manager.root()) + ",\"defaultVersion\":" +
+               quote(manager.defaultVersion()) + ",\"installed\":" +
+               array_json(versions, [&](const InstalledVersion& v) {
+            auto dir = join_path(manager.root(), v.id);
+            wstring base = v.baseVersion, commit;
+            auto basePath = join_path(dir, L".baseVersion");
+            auto commitPath = join_path(dir, L".commit");
+            if (v.id == L"nightly" && !reparse(basePath)) read_text_file(basePath, base);
+            if (!reparse(commitPath)) read_text_file(commitPath, commit);
+            return "{\"id\":" + quote(v.id) + ",\"baseVersion\":" + quote(trim_ws(base)) +
+                   ",\"channel\":" + quote(v.channel) + ",\"components\":" + names_json(v.components) +
+                   ",\"isDefault\":" + (v.isDefault ? "true" : "false") +
+                   ",\"meta\":{\"commit\":" + quote(trim_ws(commit)) + "}}";
+        }) + "}";
+    }
+
+    string execute(const JsonValue& request) {
+        auto command = json_string(request, L"command");
+        auto version = json_string(request, L"version");
+        wstring err;
+        if (command == L"snapshot") return snapshot();
+        if (command == L"refresh") {
+            progress({command, L"download", 0, 1, L"Fetching releases"});
+            std::vector<Release> fresh;
+            if (!manager.fetchReleases(fresh, err)) throw err;
+            auto result = releases_json(fresh, 2048);
+            if (result.size() > 65536 - 256) result = releases_json(fresh, 0);
+            if (result.size() > 65536 - 256) throw wstring(L"Release metadata exceeds the message limit");
+            releases.swap(fresh);
+            progress({command, L"done", 1, 1, L"Releases updated"});
+            return result;
+        }
+        if (command == L"open_folder") {
+            if (env_or(L"NIFE_MANAGER_NO_DESKTOP", L"") == L"1")
+                throw wstring(L"Desktop integration is disabled");
+            if (version.empty()) {
+                if (!manager.openRoot(err)) throw err;
+            } else {
+                auto path = join_path(manager.root(), version);
+                if (!is_valid_version_id(version) || !managed(path)) throw wstring(L"Version not installed");
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", from_extended_path(path).c_str(),
+                                                           nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                    throw wstring(L"Cannot open the installation folder.");
+            }
+            return "{}";
+        }
+        if (!is_valid_version_id(version)) throw wstring(L"Invalid version");
+        if (command == L"set_default") {
+            if (!manager.setDefault(version, err)) throw err;
+        } else if (command == L"uninstall") {
+            progress({command, L"remove", 0, 1, L"Removing " + version});
+            if (!manager.uninstall(version, err)) throw err;
+            progress({command, L"done", 1, 1, L"Removed " + version});
+        } else {
+            if (command != L"catalog" && command != L"install" && command != L"repair")
+                throw wstring(L"Unknown command");
+            std::vector<wstring> desired;
+            if (command == L"install") {
+                auto items = request.find(L"components");
+                if (!items || items->array.empty()) throw wstring(L"Select at least one component");
+                for (const auto& item : items->array) {
+                    if (!valid_component_id_chars(item.string)) throw wstring(L"Invalid component");
+                    desired.push_back(item.string);
+                }
+            }
+            if (releases.empty() && !manager.fetchReleases(releases, err)) throw err;
+            auto release = std::find_if(releases.begin(), releases.end(),
+                                        [&](const Release& r) { return r.id == version; });
+            if (release == releases.end()) throw wstring(L"Release not found. Refresh releases.");
+            if (command == L"catalog") {
+                Catalog catalog;
+                if (!manager.fetchCatalog(*release, catalog, err)) throw err;
+                return catalog_json(catalog, version);
+            }
+            auto notify = [this](const Progress& p) { progress(p); };
+            if (command == L"repair") {
+                if (!manager.repair(*release, notify, err)) throw err;
+            } else if (!manager.install(*release, desired, notify, err)) throw err;
+        }
+        return snapshot();
+    }
+
+    void run() {
+        for (;;) {
+            std::unique_lock lock(mutex);
+            while (!stop && (requests.empty() || responses.size() >= 64))
+                SleepConditionVariableSRW(&ready, &mutex.value, INFINITE, 0);
+            if (stop) return;
+            auto text = std::move(requests.front());
+            requests.pop_front();
+            lock.unlock();
+            id = "0";
+            string response;
+            wstring failure;
+            try {
+                JsonValue request;
+                wstring err;
+                if (!parse_json(text, request, err)) throw err;
+                auto key = request.find(L"id");
+                if (!key || key->type != JsonValue::Type::Number) throw wstring(L"Expected numeric request id");
+                int64_t number;
+                auto end = key->number.data() + key->number.size();
+                auto parsed = std::from_chars(key->number.data(), end, number);
+                if (parsed.ec != std::errc{} || parsed.ptr != end) throw wstring(L"Expected numeric request id");
+                id = to_string(number);
+                Names fields;
+                for (const auto& field : request.object)
+                    if (!fields.insert(field.first).second) throw wstring(L"Duplicate request field");
+                auto data = execute(request);
+                response = "{\"id\":" + id + ",\"ok\":true,\"data\":" + data + "}";
+                if (response.size() > 65536) throw wstring(L"Response exceeds the bridge limit");
+            } catch (const wstring& message) {
+                failure = message.empty() ? L"Operation failed" : message;
+            } catch (...) {
+                failure = L"Operation failed";
+            }
+            lock.lock();
+            if (!failure.empty()) {
+                error = wide_to_utf8(failure.substr(0, 255));
+                response = "{\"id\":" + id + ",\"ok\":false,\"error\":" + quote(failure, 4095) + "}";
+            }
+            responses.push_back(std::move(response));
+        }
+    }
+
+    static unsigned __stdcall start(void* self) {
+        static_cast<Worker*>(self)->run();
+        return 0;
+    }
+};
+
+Lock registry;
+std::map<uint64_t, std::unique_ptr<Worker>> workers;
+uint64_t nextHandle = 1;
+thread_local string startupError;
+
+int copy_text(const string& text, void* out, int capacity) {
+    if (!out || capacity <= 0) return NIFEINSTALL_ERROR_INVALID_ARGUMENT;
+    if (text.size() >= size_t(capacity)) return NIFEINSTALL_ERROR_BUFFER_TOO_SMALL;
+    memcpy(out, text.c_str(), text.size() + 1);
+    return static_cast<int>(text.size());
+}
+}
+
+extern "C" {
+__declspec(dllexport) uint32_t nifeinstall_abi_version() { return NIFEINSTALL_ABI_VERSION; }
+
+__declspec(dllexport) uint64_t nifeinstall_create(const char* root) {
+    try {
+        auto worker = std::make_unique<Worker>();
+        wstring path = env_or(L"NIFE_INSTALL_ROOT", L""), err;
+        if (root && *root && !utf8_to_wide_strict(root, path)) throw wstring(L"Invalid UTF-8 path");
+        if (path.empty()) path = worker->manager.root();
+        if (!is_absolute_windows_path(path)) throw wstring(L"Choose an absolute installation directory");
+        if (!worker->manager.setRoot(path, err) || !ensure_directory(worker->manager.root(), err)) throw err;
+        worker->thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, Worker::start, worker.get(), 0, nullptr));
+        if (!worker->thread) throw wstring(L"Cannot start installer worker");
+        std::lock_guard guard(registry);
+        auto handle = nextHandle++;
+        workers.emplace(handle, std::move(worker));
+        return handle;
+    } catch (const wstring& message) {
+        startupError = wide_to_utf8(message.substr(0, 255));
+    } catch (...) {
+        startupError = "Cannot initialize installer";
+    }
+    return 0;
+}
+
+__declspec(dllexport) int32_t nifeinstall_send(uint64_t handle, const void* json, int32_t length) {
+    std::lock_guard guard(registry);
+    auto it = workers.find(handle);
+    if (it == workers.end()) return NIFEINSTALL_ERROR_UNKNOWN_HANDLE;
+    auto& w = *it->second;
+    std::lock_guard lock(w.mutex);
+    if (!json || length <= 0 || length > NIFEINSTALL_MESSAGE_MAX) {
+        w.error = "Invalid request buffer";
+        return NIFEINSTALL_ERROR_INVALID_ARGUMENT;
+    }
+    if (w.requests.size() >= 64) {
+        w.error = "Request queue is full";
+        return NIFEINSTALL_ERROR_INTERNAL;
+    }
+    auto text = static_cast<const char*>(json);
+    if (!text[length - 1]) --length;
+    try {
+        w.requests.emplace_back(text, length);
+    } catch (...) {
+        return NIFEINSTALL_ERROR_INTERNAL;
+    }
+    WakeConditionVariable(&w.ready);
+    return 0;
+}
+
+__declspec(dllexport) int32_t nifeinstall_poll(uint64_t handle, void* out, int32_t capacity) {
+    std::lock_guard guard(registry);
+    auto it = workers.find(handle);
+    if (it == workers.end()) return NIFEINSTALL_ERROR_UNKNOWN_HANDLE;
+    auto& w = *it->second;
+    std::lock_guard lock(w.mutex);
+    if (w.responses.empty()) return copy_text({}, out, capacity);
+    int size = copy_text(w.responses.front(), out, capacity);
+    if (size > 0) {
+        w.responses.pop_front();
+        WakeConditionVariable(&w.ready);
+    }
+    return size;
+}
+
+__declspec(dllexport) int32_t nifeinstall_last_error(uint64_t handle, void* out, int32_t capacity) {
+    if (!handle) return copy_text(startupError, out, capacity);
+    std::lock_guard guard(registry);
+    auto it = workers.find(handle);
+    if (it == workers.end()) return NIFEINSTALL_ERROR_UNKNOWN_HANDLE;
+    std::lock_guard lock(it->second->mutex);
+    return copy_text(it->second->error, out, capacity);
+}
+
+__declspec(dllexport) void nifeinstall_destroy(uint64_t handle) {
+    std::unique_ptr<Worker> worker;
+    std::lock_guard guard(registry);
+    if (auto node = workers.extract(handle)) worker = std::move(node.mapped());
+}
+}
+#endif
 
 }
