@@ -591,10 +591,14 @@ public i32 Main() {
     expectCode("method argument mode mismatch",
                "namespace Bad; public struct P { public i32 X; public i32 AddIn(in P o) => X + o.X; } "
                "public i32 Main() { mut P p = P(1); mut P q = P(2); return p.AddIn(ref q); }", "E0360");
-    expectCode("explicit field borrow remains E0361",
-               "namespace Bad; public struct P { public i32 X; } "
-               "private void Bump(ref i32 x) { x = x + 1; } "
-               "public i32 Main() { mut P p = P(1); Bump(ref p.X); return 0; }", "E0361");
+    {
+        Diagnostics fieldBorrowDiags;
+        analyze("namespace Bad; public struct P { public i32 X; } "
+                "private void Bump(ref i32 x) { x = x + 1; } "
+                "public i32 Main() { mut P p = P(1); Bump(ref p.X); return 0; }",
+                fieldBorrowDiags);
+        check(!fieldBorrowDiags.hasErrors(), "explicit field borrow is allowed");
+    }
     expectCode("bare method call is not implicit",
                "namespace Bad; public struct P { public i32 X; public i32 Sum() => X; } "
                "public i32 Main() { P p = P(1); return Sum(); }", "E0330");

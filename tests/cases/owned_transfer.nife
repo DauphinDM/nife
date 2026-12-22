@@ -1,0 +1,88 @@
+// expect-exit: 42
+using std;
+
+public struct Cell {
+    public buffer Data;
+    public i32 Size() => Buffer.Length(in this.Data);
+    public mut void Set(i32 n) { Buffer.WriteByte(ref this.Data, 0, n); }
+    public mut Cell Replace(i32 n) => Cell(Buffer.New(n));
+    public i32 TakeCell(Cell other) => this.Size() + other.Size();
+}
+
+public struct Box<T> {
+    public buffer Data;
+    public T Value;
+    public i32 Size() => Buffer.Length(in this.Data);
+}
+
+public struct Holder { public i32 Count; public Cell Item; }
+
+private [Cell; 2] Pass([Cell; 2] items) => items;
+private Box<i32> Wrap(buffer data, i32 value) => Box::<i32>(data, value);
+private i32 Next(ref i32 count) {
+    count += 1;
+    return count;
+}
+private void Update(ref Cell item) { item.Set(17); }
+private i32 Read(in Cell item) => Buffer.ReadByte(in item.Data, 0);
+private i32 Sum(in Cell a, in Cell b) => a.Size() + b.Size();
+private i32 Take(Box<i32> box) => box.Size() + box.Value;
+private void Bump(ref i32 value) { value += 5; }
+private void Put(ref buffer data, i32 value) { Buffer.WriteByte(ref data, 0, value); }
+
+public i32 Main() {
+    buffer data = Buffer.New(8);
+    [Cell; 2] source = [Cell(data), Cell(Buffer.New(9))];
+    mut [Cell; 2] items = Pass(source);
+    if (Sum(in items[0], in items[1]) != 17) { return 1; }
+    mut i32 count = 0;
+    Update(ref items[Next(ref count)]);
+    if (count != 1 || Read(in items[1]) != 17) { return 2; }
+    items[0].Set(5);
+    mut u64 old = Buffer.Pointer(in items[0].Data);
+    items[0].Data = Buffer.New(Read(in items[0]));
+    if (items[0].Size() != 5 || Buffer.Pointer(in items[0].Data) == old) { return 3; }
+    buffer reused = Buffer.New(8);
+    if (Buffer.Pointer(in reused) != old) { return 4; }
+    count = 0;
+    old = Buffer.Pointer(in items[1].Data);
+    items[Next(ref count)] = Cell(Buffer.New(Next(ref count)));
+    if (count != 2 || items[1].Size() != 2) { return 5; }
+    buffer again = Buffer.New(8);
+    if (Buffer.Pointer(in again) != old) { return 6; }
+    in [Cell; 2] view = items;
+    i32 n = Buffer.Length(in view[0].Data);
+    items = Pass([Cell(Buffer.New(n)), Cell(Buffer.New(7))]);
+    drop items;
+    mut Box<i32> box = Wrap(reused, 1);
+    u64 boxOld = Buffer.Pointer(in box.Data);
+    box = Wrap(Buffer.New(box.Size() + 17), 17);
+    if (Buffer.Pointer(in box.Data) == boxOld) { return 15; }
+    buffer boxReuse = Buffer.New(8);
+    if (Buffer.Pointer(in boxReuse) != boxOld) { return 16; }
+    i32 result = Take(box);
+    if (result != 42) { return 7; }
+    mut Cell c = Cell(Buffer.New(8));
+    u64 p = Buffer.Pointer(in c.Data);
+    Cell d = c.Replace(17);
+    if (d.Size() != 17) { return 8; }
+    u64 pd = Buffer.Pointer(in d.Data);
+    if (pd == p) { return 9; }
+    drop d;
+    buffer e = Buffer.New(17);
+    if (Buffer.Pointer(in e) != pd) { return 10; }
+    Cell other = Cell(Buffer.New(8));
+    u64 po = Buffer.Pointer(in other.Data);
+    if (po == p || po == pd) { return 11; }
+    if (c.TakeCell(other) != 16) { return 12; }
+    buffer f = Buffer.New(8);
+    if (Buffer.Pointer(in f) != po) { return 13; }
+    drop c;
+    buffer g = Buffer.New(8);
+    if (Buffer.Pointer(in g) != p) { return 14; }
+    mut Holder h = Holder(1, Cell(Buffer.New(8)));
+    Bump(ref h.Count);
+    Put(ref h.Item.Data, 9);
+    if (h.Count != 6 || Buffer.ReadByte(in h.Item.Data, 0) != 9) { return 17; }
+    return 42;
+}

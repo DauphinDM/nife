@@ -322,6 +322,7 @@ struct StructDef {
     bool isPublic = false;
     SourceLoc loc;
     std::vector<StructField> fields;
+    std::vector<std::size_t> ownedFields;
     std::uint32_t size = 0;
     std::uint32_t align = 1;
     int id = -1;
@@ -490,6 +491,14 @@ struct Program {
     std::vector<std::unique_ptr<StructDef>> structTemplates;
     std::vector<std::unique_ptr<EnumDef>> enumTemplates;
     std::vector<std::unique_ptr<Function>> functionTemplates;
+
+    bool isMove(const Type& type) const {
+        if (type.isArray()) return isMove(type.arrayElement());
+        if (type == Type::Buffer) return true;
+        return type.kind == Type::Kind::Struct && type.structId >= 0 &&
+               static_cast<std::size_t>(type.structId) < structs.size() &&
+               !structs[static_cast<std::size_t>(type.structId)]->ownedFields.empty();
+    }
 };
 
 }

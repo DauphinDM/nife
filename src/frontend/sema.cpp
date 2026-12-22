@@ -308,7 +308,7 @@ Type Sema::enumTypeFor(int enumId) const {
 
 bool Sema::isValidTypeArgument(const Type& type) const {
     if (type.isArray()) return isValidTypeArgument(type.arrayElement());
-    if (type == Type::Error || type == Type::Void || type == Type::Buffer || type.isTypeParam()) {
+    if (type == Type::Error || type == Type::Void || program_.isMove(type) || type.isTypeParam()) {
         return false;
     }
     if (isNumeric(type) || type == Type::Bool || type == Type::Str) return true;
@@ -343,6 +343,9 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::
             ok = false;
             resolved.push_back(Type::Error);
             continue;
+        }
+        if (arrayLeaf(arg).kind == Type::Kind::Struct && valueSize(arg) == 0) {
+            pendingCopyArgs_.emplace_back(arg, loc);
         }
         resolved.push_back(std::move(arg));
     }
@@ -1289,7 +1292,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         Type& element = type.arrayElement();
         element = resolveType(element, namespaceName, usings, loc, typeArgument);
         if (element == Type::Error) return Type::Error;
-        if (!isValidTypeArgument(element)) {
+        if (element == Type::Void || (typeArgument && !isValidTypeArgument(element))) {
             reportError(loc, typeArgument ? "E0503" : "E0703",
                         "array element '" + typeName(element) + "' must be a Copy value type");
             return Type::Error;
@@ -1545,6 +1548,7 @@ bool Sema::computeStructLayout(StructDef& def) {
     if (structLayoutState_[static_cast<std::size_t>(id)] == 1) return false;
     structLayoutState_[static_cast<std::size_t>(id)] = 1;
     layoutActive_.push_back({false, id});
+    def.ownedFields.clear();
     std::uint64_t offset = 0;
     std::uint32_t maxAlign = 1;
     bool ok = true;
@@ -1637,6 +1641,7 @@ bool Sema::computeStructLayout(StructDef& def) {
             continue;
         }
         field.offset = static_cast<std::uint32_t>(offset);
+        if (program_.isMove(field.type)) def.ownedFields.push_back(&field - def.fields.data());
         offset += size;
         if (align > maxAlign) maxAlign = align;
     }
@@ -1766,6 +1771,11 @@ bool Sema::computeEnumLayout(EnumDef& def) {
                 align = nested.align;
             } else {
                 align = valueSize(leaf);
+            }
+            if (payloadType != Type::Buffer && program_.isMove(payloadType)) {
+                reportError(variant.loc, "E0426", "enum payload fields must be Copy values");
+                ok = false;
+                continue;
             }
             const auto size = valueSize(payloadType);
             if (align == 0 || size > 0x7FFFFFFFu) {
@@ -1953,10 +1963,10 @@ void Sema::resolveStructsAndLayout() {
             }
             field.type = resolveType(field.type, def.namespaceName, def.usings, field.loc);
             if (field.type == Type::Error) continue;
-            if (field.type == Type::Void || field.type == Type::Buffer) {
+            if (field.type == Type::Void) {
                 reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
                                                   typeName(field.type) + "'");
-            } else if (!field.type.isAggregate() &&
+            } else if (!field.type.isAggregate() && field.type != Type::Buffer &&
                        !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str ||
                          field.type.isEnum())) {
                 reportError(field.loc, "E0319", "struct field '" + field.name +
@@ -2121,7 +2131,7 @@ void Sema::validateStructTemplate(int index) {
             reportError(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + tmpl.name + "'");
             invalid = true;
         }
-        if (field.type == Type::Void || field.type == Type::Buffer) {
+        if (field.type == Type::Void) {
             reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
                                                 typeName(field.type) + "'");
             invalid = true;
@@ -2434,11 +2444,11 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
             fieldsOk = false;
             continue;
         }
-        if (field.type == Type::Void || field.type == Type::Buffer) {
+        if (field.type == Type::Void) {
             reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
                                                 typeName(field.type) + "'");
             fieldsOk = false;
-        } else if (!field.type.isAggregate() &&
+        } else if (!field.type.isAggregate() && field.type != Type::Buffer &&
                    !(isNumeric(field.type) || field.type == Type::Bool || field.type == Type::Str ||
                      field.type.isEnum())) {
             reportError(field.loc, "E0319", "struct field '" + field.name +
@@ -3432,12 +3442,13 @@ Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
 }
 
 void Sema::checkBorrow(const Expr& arg) {
-    if (arg.kind != Expr::Kind::Var) {
+    const Expr* root = placeRoot(&arg);
+    if (!root) {
         reportError(arg.loc, "E0361", "borrow requires a variable");
     } else if (arg.mode == Mode::Ref) {
-        const auto* local = findLocal(arg.name);
+        const auto* local = findLocal(root->name);
         if (local && !local->isMutable) {
-            reportError(arg.loc, "E0362", "cannot borrow immutable variable '" + arg.name + "' as 'ref'");
+            reportError(arg.loc, "E0362", "cannot borrow immutable variable '" + root->name + "' as 'ref'");
         }
     }
 }
@@ -3452,12 +3463,16 @@ void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
             reportError(arg.loc, "E0360", "argument mode does not match parameter of '" + callee + "'");
         }
     }
-    if (arg.mode == Mode::Value) return;
+    if (arg.mode == Mode::Value) {
+        if (hasParam) consumeOwner(arg);
+        return;
+    }
     checkBorrow(arg);
-    if (arg.kind != Expr::Kind::Var || arg.symbol < 0) return;
-    const auto [it, inserted] = borrows.emplace(arg.symbol, arg.mode);
+    const Expr* root = placeRoot(&arg);
+    if (!root || root->symbol < 0) return;
+    const auto [it, inserted] = borrows.emplace(root->symbol, arg.mode);
     if (!inserted && (arg.mode == Mode::Ref || it->second == Mode::Ref)) {
-        reportError(arg.loc, "E0363", "conflicting borrows of '" + arg.name + "' in one call");
+        reportError(arg.loc, "E0363", "conflicting borrows of '" + root->name + "' in one call");
     }
 }
 
@@ -3471,33 +3486,34 @@ void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMod
         reportError(arg.loc, "E0608",
                     "view '" + arg.name + "' cannot be used where an owned value is required");
     }
-    if (hasParam && paramType == Type::Buffer && paramMode == Mode::Value && arg.mode == Mode::Value) {
-        if (viewArg) checkExpr(arg, paramType);
-        else checkOwner(arg);
-    } else {
-        checkExpr(arg, hasParam ? paramType : Type::Error);
-    }
+    checkExpr(arg, hasParam ? paramType : Type::Error);
     validateArgumentMode(arg, hasParam, paramMode, callee, borrows);
 }
 
-void Sema::checkOwner(Expr& e, bool dropping) {
-    const Type type = checkExpr(e, dropping ? Type::Error : Type::Buffer);
-    if (type == Type::Error || (!dropping && (type != Type::Buffer || e.kind == Expr::Kind::Call))) return;
+void Sema::checkValue(Expr& e, const Type& expected) {
+    checkExpr(e, expected);
+    consumeOwner(e);
+}
+
+void Sema::consumeOwner(Expr& e, bool dropping) {
+    if (e.type == Type::Error || (!dropping && !program_.isMove(e.type))) return;
+    if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Index) {
+        reportError(e.loc, dropping ? "E0704" : "E0702",
+                    dropping ? "cannot drop a field or element" : "cannot move a field or element");
+        return;
+    }
+    if (!dropping && (e.kind == Expr::Kind::Call || e.kind == Expr::Kind::Construct ||
+                      e.kind == Expr::Kind::ArrayLit)) return;
     const auto* local = e.kind == Expr::Kind::Var ? findLocal(e.name) : nullptr;
-    if (type != Type::Buffer || !local || local->mode != Mode::Value) {
-        if (local && local->kind == LocalKind::View) {
-            if (dropping) reportError(e.loc, "E0601", "only an owning buffer can be dropped");
-            return;
-        }
+    if (!program_.isMove(e.type) || !local || local->mode != Mode::Value) {
         if (dropping) {
-            reportError(e.loc, "E0601", "only an owning buffer can be dropped");
-        } else {
-            reportError(e.loc, "E0371", "cannot transfer ownership of a borrowed buffer or an ambiguous expression");
+            reportError(e.loc, "E0601", "only a whole owning value can be dropped");
+        } else if (!local || local->kind != LocalKind::View) {
+            reportError(e.loc, "E0371", "cannot transfer ownership of a borrowed value or an ambiguous expression");
         }
         return;
     }
     e.take = true;
-    moveSlots_.insert(local->slot);
 }
 
 void Sema::checkViewDecl(Stmt& s, Function& fn) {
@@ -3549,7 +3565,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         ok = false;
     } else if (declaredUnsupported) {
         reportError(s.loc, "E0606",
-                    "view type must be 'buffer', a non-generic concrete struct or a concrete Copy array");
+                    "view type must be 'buffer', a non-generic concrete struct or a concrete array");
         ok = false;
     } else if (declaredError) {
         ok = false;
@@ -3597,6 +3613,9 @@ Type Sema::checkIndex(Expr& e) {
     Expr& base = *index.a;
     const Type type = checkExpr(base, Type::Error);
     if (type.isArray()) {
+        if (program_.isMove(type) && !placeRoot(&base)) {
+            reportError(base.loc, "E0702", "indexing a Move array requires an owning place");
+        }
         checkExpr(*index.b, Type::I32);
         if (!base.provenance.typeArgs.empty()) index.provenance = base.provenance.typeArgs.front();
         index.type = type.arrayElement();
@@ -3917,11 +3936,11 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
             if (!typeContainsTypeParam(pattern)) {
                 Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings,
                                             tmpl.fields[i].loc);
-                checkExpr(arg, expected == Type::Error ? Type::Error : expected);
+                checkValue(arg, expected);
                 hadExpected[i] = 1;
             } else {
                 if (isArrayLiteral(arg)) continue;
-                checkExpr(arg, Type::Error);
+                checkValue(arg, Type::Error);
                 if (arg.type != Type::Error) {
                     unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
                                         arg.loc, bindings, conflict);
@@ -3960,7 +3979,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
         if (hadExpected[i]) continue;
         Expr& arg = *e.args[i];
         if (isArrayLiteral(arg)) {
-            checkExpr(arg, def.fields[i].type);
+            checkValue(arg, def.fields[i].type);
             continue;
         }
         if (arg.type == Type::Error || arg.type == def.fields[i].type) continue;
@@ -4312,7 +4331,7 @@ Type Sema::checkConstruct(Expr& e) {
             reportError(arg.loc, "E0608",
                         "view '" + arg.name + "' cannot be used where an owned value is required");
         }
-        if (i < def.fields.size()) checkExpr(arg, def.fields[i].type);
+        if (i < def.fields.size()) checkValue(arg, def.fields[i].type);
         else checkExpr(arg, Type::Error);
     }
     e.type = result;
@@ -5248,7 +5267,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     break;
                 }
             }
-            if (!isNumeric(source) || !isNumeric(e.castType)) {
+            if (source.isAggregate() && program_.isMove(source)) {
+                reportError(e.loc, "E0703", "casts require Copy values");
+            } else if (!isNumeric(source) || !isNumeric(e.castType)) {
                 reportError(e.loc, "E0315", "casts require numeric source and target types");
             } else {
                 actual = e.castType;
@@ -5264,11 +5285,15 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                                 : "array literal requires an expected array type");
                 break;
             }
+            if (e.kind == Expr::Kind::ArrayRepeat && program_.isMove(expected)) {
+                reportError(e.loc, "E0703", "array repetition requires a Copy element");
+                break;
+            }
             const auto checkElement = [&](Expr& item) {
                 if (directView(item)) {
                     reportError(item.loc, "E0604", "view '" + item.name + "' cannot escape into an array");
                 }
-                checkExpr(item, expected.arrayElement());
+                checkValue(item, expected.arrayElement());
                 if (provenanceHasInfo(item.provenance)) {
                     e.provenance.typeArgs.resize(1);
                     mergeProvenance(e.provenance.typeArgs.front(), item.provenance);
@@ -5711,7 +5736,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             }
             if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
                 const Type t = checkPair(*e.a, *e.b, Type::Error);
-                if (t == Type::Str) {
+                if (t.isAggregate() && program_.isMove(t)) {
+                    reportError(e.loc, "E0703", "equality requires Copy values");
+                } else if (t == Type::Str) {
                     e.kind = Expr::Kind::Call;
                     e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
                     e.args.push_back(std::move(e.a));
@@ -5796,7 +5823,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                                     "view '" + e.b->name + "' cannot escape into an owned field");
                         checkExpr(*e.b, Type::Error);
                     } else {
-                        checkExpr(*e.b, lhsType == Type::Error ? Type::Error : lhsType);
+                        checkValue(*e.b, lhsType);
                     }
                 }
                 actual = indexed ? Type::Void : lhsType;
@@ -5844,8 +5871,10 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = info.type;
                 break;
             }
-            if (info.type == Type::Buffer && info.mode != Mode::Value) {
-                reportError(e.loc, "E0602", "cannot reassign borrowed buffer '" + e.a->name + "'");
+            if (program_.isMove(info.type) && e.a->name == "this") {
+                reportError(e.loc, "E0702", "cannot replace a Move receiver");
+            } else if (program_.isMove(info.type) && info.mode != Mode::Value) {
+                reportError(e.loc, "E0602", "cannot reassign borrowed owner '" + e.a->name + "'");
             } else if (!info.isMutable) {
                 if (e.a->name == "this" && currentFunction_ && currentFunction_->isMethod) {
                     reportError(e.loc, "E0407", "cannot assign to the receiver in read-only method '" +
@@ -5860,16 +5889,16 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 reportError(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
                                                                           "compound assignment requires a numeric variable");
             }
-            if (e.b && info.type == Type::Buffer && info.mode == Mode::Value &&
+            if (e.b && program_.isMove(info.type) && info.mode == Mode::Value &&
                 info.isMutable && e.op == TokenKind::Eq) {
                 if (e.b->kind == Expr::Kind::Var && e.b->name == e.a->name) {
-                    reportError(e.loc, "E0610", "cannot assign buffer '" + e.a->name + "' to itself");
+                    reportError(e.loc, "E0610", "cannot assign owner '" + e.a->name + "' to itself");
                 } else if (directView(*e.b)) {
                     reportError(e.b->loc, "E0604",
                                 "view '" + e.b->name + "' cannot escape into an owned value");
                     checkExpr(*e.b, Type::Error);
                 } else {
-                    checkOwner(*e.b);
+                    checkValue(*e.b, info.type);
                 }
             } else if (e.b) {
                 if (directView(*e.b)) {
@@ -5898,6 +5927,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const Type t = checkPair(*e.b, *e.c, expected);
             if (t == Type::Buffer) {
                 reportError(e.loc, "E0375", "conditional expressions cannot produce a buffer");
+                actual = Type::Error;
+            } else if (program_.isMove(t)) {
+                reportError(e.loc, "E0703", "conditional expressions require Copy values");
                 actual = Type::Error;
             } else if (t == Type::Void) {
                 reportError(e.loc, "E0314", "conditional expression branches must produce a value");
@@ -6098,6 +6130,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                        isValidTypeArgument(type);
     if (defaultThis) {
         reportError(scrutinee->loc, "E0403", "match on 'this' is not allowed in a default interface method");
+    } else if (type.isAggregate() && program_.isMove(type)) {
+        reportError(scrutinee->loc, "E0703", "matching requires a Copy value");
     } else if (!valid && type != Type::Error) {
         reportError(scrutinee->loc, "E0420", "match scrutinee must be an enum or struct type");
     }
@@ -6236,18 +6270,18 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         }
         Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
         const Type actual = checkExpr(body, armExpected);
-        if (actual == Type::Void || (actual == Type::Buffer && !viewArm)) invalidResult = true;
+        if (actual == Type::Void || (program_.isMove(actual) && !viewArm)) invalidResult = true;
         if (!expectedSupplied && !haveCommon && actual != Type::Error) {
             common = actual;
             haveCommon = true;
         }
     });
     Type result = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
-    if (result == Type::Void || (result == Type::Buffer && !directViewArm)) invalidResult = true;
+    if (result == Type::Void || (program_.isMove(result) && !directViewArm)) invalidResult = true;
     if (invalidResult) {
-        reportError(e.loc, "E0432", "match expression result type must not be 'void' or 'buffer'");
+        reportError(e.loc, "E0432", "match expression result must be a Copy value");
         result = Type::Error;
-    } else if (result == Type::Buffer && directViewArm) {
+    } else if (program_.isMove(result) && directViewArm) {
         result = Type::Error;
     }
     return result;
@@ -6277,10 +6311,8 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                     reportError(s.expr->loc, "E0608",
                                 "view '" + s.expr->name + "' cannot be used as an owned initializer");
                     checkExpr(*s.expr, Type::Error);
-                } else if (s.declaredType == Type::Buffer) {
-                    checkOwner(*s.expr);
                 } else {
-                    checkExpr(*s.expr, s.declaredType);
+                    checkValue(*s.expr, s.declaredType);
                 }
             }
             const int slot = allocateLocalSlots(valueSlots(s.declaredType), s.loc);
@@ -6299,17 +6331,26 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             place.kind = LocalKind::Value;
             place.mode = Mode::Value;
             ownerPlaces_[slot] = place;
+            if (program_.isMove(s.declaredType)) moveSlots_.insert(slot);
             break;
         }
         case Stmt::Kind::ViewDecl:
             checkViewDecl(s, fn);
             break;
         case Stmt::Kind::Drop:
-            checkOwner(*s.expr, true);
+            if (s.expr->kind == Expr::Kind::Member || s.expr->kind == Expr::Kind::Index) {
+                reportError(s.loc, "E0704", "cannot drop a field or element");
+            } else {
+                checkExpr(*s.expr, Type::Error);
+                consumeOwner(*s.expr, true);
+            }
             break;
         case Stmt::Kind::ExprStmt: {
             const Type type = s.expr ? checkExpr(*s.expr, Type::Error) : Type::Error;
-            if (type == Type::Buffer && s.expr->kind != Expr::Kind::Assign) {
+            if (program_.isMove(type) &&
+                (s.expr->kind == Expr::Kind::Member || s.expr->kind == Expr::Kind::Index)) {
+                reportError(s.loc, "E0702", "cannot move a field or element");
+            } else if (type == Type::Buffer && s.expr->kind != Expr::Kind::Assign) {
                 reportError(s.loc, "E0376", "cannot discard a buffer");
             } else if (type.isAggregate() && (!s.expr || s.expr->kind != Expr::Kind::Assign)) {
                 reportError(s.loc, "E0336", type.isArray() ? "cannot discard an array" : "cannot discard a struct");
@@ -6329,10 +6370,8 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 reportError(s.expr->loc, "E0604",
                             "view '" + s.expr->name + "' cannot escape its scope");
                 checkExpr(*s.expr, Type::Error);
-            } else if (fn.returnType == Type::Buffer) {
-                checkOwner(*s.expr);
             } else {
-                checkExpr(*s.expr, fn.returnType);
+                checkValue(*s.expr, fn.returnType);
             }
             break;
         }
@@ -6392,6 +6431,7 @@ std::uint32_t Sema::valueSize(const Type& type) const {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(stride * type.arrayLength, 0x80000000u));
     }
     if (type == Type::Bool) return 1;
+    if (type == Type::Buffer) return 8;
     if (type.kind == Type::Kind::Enum) return 4;
     if (isNumeric(type) || type == Type::Str) return is64Bit(type) ? 8 : 4;
     if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
@@ -6552,6 +6592,7 @@ void Sema::checkFunction(Function& fn) {
         place.kind = kind;
         place.mode = p.mode;
         ownerPlaces_[slot] = place;
+        if (program_.isMove(p.type)) moveSlots_.insert(slot);
     }
 
     if (fn.body) checkStmt(*fn.body, fn);
@@ -6567,6 +6608,7 @@ void Sema::checkFunction(Function& fn) {
 
 bool Sema::analyze() {
     pendingArraySizes_.clear();
+    pendingCopyArgs_.clear();
     structs_.clear();
     enums_.clear();
     interfaces_.clear();
@@ -6858,6 +6900,11 @@ bool Sema::analyze() {
         currentChain_.clear();
     }
 
+    for (const auto& [type, loc] : pendingCopyArgs_) {
+        if (program_.isMove(type)) {
+            reportError(loc, "E0503", "invalid Move type argument '" + typeName(type) + "'");
+        }
+    }
     std::vector<SourceLoc> reportedArrayOverflows;
     for (const auto& [type, loc] : pendingArraySizes_) {
         if (valueSize(type) > 0x7FFFFFFFu) {

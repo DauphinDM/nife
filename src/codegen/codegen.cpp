@@ -3,6 +3,7 @@
 #include "codegen/abi.h"
 #include "codegen/float.h"
 #include "codegen/runtime.h"
+#include "frontend/generics.h"
 
 #include <algorithm>
 #include <array>
@@ -25,8 +26,10 @@ struct FrameTooLarge {};
 
 class FunctionEmitter {
 public:
-    FunctionEmitter(const Program& program, const Function& fn, Target target)
-        : program_(program), fn_(fn), target_(target), maxSlots_(fn.localCount) {}
+    FunctionEmitter(const Program& program, const Function& fn, Target target,
+                    std::unordered_map<std::string, Type>* dropTypes = nullptr)
+        : program_(program), fn_(fn), target_(target), maxSlots_(fn.localCount),
+          dropTypes_(dropTypes) {}
 
     x64::Assembler emit() {
         if (fn_.localCount > std::numeric_limits<std::int32_t>::max() / 8) throw FrameTooLarge{};
@@ -718,9 +721,15 @@ private:
         using enum x64::Reg;
         const auto& element = e.type.arrayElement();
         const auto stride = sizeOf(element);
-        const auto disp = structBaseDisp(nextSlot_, e.type);
+        const int tempSlot = nextSlot_;
+        const auto disp = structBaseDisp(tempSlot, e.type);
         reserveSlots(std::max(1, static_cast<int>((sizeOf(e.type) + 7u) / 8u)));
         const int end = nextSlot_;
+        if (program_.isMove(e.type)) {
+            asm_.lea(R10, RBP, disp);
+            emitZeroBytes(R10, sizeOf(e.type));
+            addOwner(tempSlot, e.type);
+        }
         const auto store = [&](Expr& item, std::int32_t offset) {
             if (element.isAggregate()) {
                 emitStructValue(item);
@@ -752,6 +761,8 @@ private:
             }
         }
         asm_.lea(RAX, RBP, disp);
+        nextSlot_ = end;
+        removeOwner(tempSlot);
     }
 
     static bool indexedPlace(const Expr& e) {
@@ -765,11 +776,31 @@ private:
         emitLvalueAddress(*e.a, RAX);
         const int dest = spill();
         if (e.a->type.isAggregate()) {
-            emitStructValue(*e.b);
-            asm_.movRr(R11, RAX, true);
-            loadSlot(R10, dest, Type::U64);
-            emitCopyBytes(R10, R11, sizeOf(e.a->type));
+            if (program_.isMove(e.a->type)) {
+                const Type type = e.a->type;
+                const int temp = stageValue(*e.b, type);
+                loadSlot(R10, dest, Type::U64);
+                emitDropAtAddress(type, R10);
+                loadSlot(R10, dest, Type::U64);
+                asm_.lea(R11, RBP, structBaseDisp(temp, type));
+                emitCopyBytes(R10, R11, sizeOf(type));
+            } else {
+                emitStructValue(*e.b);
+                asm_.movRr(R11, RAX, true);
+                loadSlot(R10, dest, Type::U64);
+                emitCopyBytes(R10, R11, sizeOf(e.a->type));
+            }
             asm_.movRr(RAX, R10, true);
+        } else if (program_.isMove(e.a->type)) {
+            genExpr(*e.b);
+            const int value = nextSlot_++;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            asm_.movStore(RAX, RBP, slotDisp(value), true);
+            loadSlot(R10, dest, Type::U64);
+            emitDropAtAddress(e.a->type, R10);
+            loadSlot(R10, dest, Type::U64);
+            loadSlot(RAX, value, e.a->type);
+            storeField(RAX, R10, 0, e.a->type);
         } else {
             genExpr(*e.b);
             loadSlot(R10, dest, Type::U64);
@@ -794,6 +825,7 @@ private:
             asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
             emitZeroBytes(x64::Reg::R10, size);
         }
+        if (program_.isMove(e.type)) addOwner(tempSlot, e.type);
         for (std::size_t i = 0; i < def.fields.size() && i < e.args.size(); ++i) {
             if (!e.args[i]) continue;
             const StructField& field = def.fields[i];
@@ -816,6 +848,7 @@ private:
         }
         asm_.lea(x64::Reg::RAX, x64::Reg::RBP, tempDisp);
         nextSlot_ = tempEnd;
+        removeOwner(tempSlot);
         invalidateForCall();
     }
 
@@ -1148,7 +1181,20 @@ private:
             case Expr::Kind::Index:
             case Expr::Kind::Var:
             case Expr::Kind::Member:
-                emitLvalueAddress(e, x64::Reg::RAX);
+                if (e.kind == Expr::Kind::Var && e.take && e.type.isAggregate()) {
+                    using enum x64::Reg;
+                    const int temp = nextSlot_;
+                    reserveSlots(std::max(1, static_cast<int>((sizeOf(e.type) + 7u) / 8u)));
+                    const int end = nextSlot_;
+                    emitLvalueAddress(e, R11);
+                    asm_.lea(R10, RBP, structBaseDisp(temp, e.type));
+                    emitCopyBytes(R10, R11, sizeOf(e.type));
+                    emitZeroBytes(R11, sizeOf(e.type));
+                    asm_.lea(RAX, RBP, structBaseDisp(temp, e.type));
+                    nextSlot_ = end;
+                } else {
+                    emitLvalueAddress(e, x64::Reg::RAX);
+                }
                 break;
             case Expr::Kind::Construct:
                 emitConstruct(e);
@@ -2444,7 +2490,7 @@ private:
             storeSlot(x64::Reg::RAX, sretSlot_);
         }
         for (const auto& p : fn_.params) {
-            if (p.mode == Mode::Value && p.type == Type::Buffer) owners_.push_back(p.slot);
+            if (p.mode == Mode::Value && program_.isMove(p.type)) addOwner(p.slot, p.type);
             const bool byValueAggregate = p.mode == Mode::Value && p.type.isAggregate();
             const auto loc = byValueAggregate ? layout.nextAggregate(p.type, program_)
                                               : layout.next(p.type, p.mode);
@@ -2880,6 +2926,9 @@ private:
                 asm_.lea(x64::Reg::R10, x64::Reg::RBP,
                          structBaseDisp(staged[i].slot, arg.type));
                 emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(arg.type));
+                if (arg.mode == Mode::Value && program_.isMove(arg.type)) {
+                    addOwner(staged[i].slot, arg.type);
+                }
             } else {
                 if (arg.mode != Mode::Value && arg.type != Type::Buffer) {
                     emitLvalueAddress(arg, x64::Reg::RAX);
@@ -2887,8 +2936,8 @@ private:
                     genExpr(arg);
                 }
                 storeSlot(x64::Reg::RAX, staged[i].slot);
-                if (arg.mode == Mode::Value && arg.type == Type::Buffer) {
-                    owners_.push_back(staged[i].slot);
+                if (arg.mode == Mode::Value && program_.isMove(arg.type)) {
+                    addOwner(staged[i].slot, arg.type);
                 }
             }
             maxSlots_ = std::max(maxSlots_, nextSlot_);
@@ -4378,11 +4427,28 @@ private:
                 }
                 if (e.a && e.a->type.isAggregate()) {
                     if (e.op != TokenKind::Eq || !e.b) break;
-                    const std::uint32_t size = sizeOf(e.a->type);
-                    emitStructValue(*e.b);
-                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
-                    emitLvalueAddress(*e.a, x64::Reg::R10);
-                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                    if (program_.isMove(e.a->type)) {
+                        const Type type = e.a->type;
+                        emitLvalueAddress(*e.a, x64::Reg::RAX);
+                        const int dest = nextSlot_++;
+                        maxSlots_ = std::max(maxSlots_, nextSlot_);
+                        asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(dest), true);
+                        const int temp = stageValue(*e.b, type);
+                        addOwner(temp, type);
+                        loadSlot(x64::Reg::R10, dest, Type::U64);
+                        emitDropAtAddress(type, x64::Reg::R10);
+                        loadSlot(x64::Reg::R10, dest, Type::U64);
+                        asm_.lea(x64::Reg::R11, x64::Reg::RBP, structBaseDisp(temp, type));
+                        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(type));
+                        nextSlot_ = dest;
+                        removeOwner(temp);
+                    } else {
+                        const std::uint32_t size = sizeOf(e.a->type);
+                        emitStructValue(*e.b);
+                        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                        emitLvalueAddress(*e.a, x64::Reg::R10);
+                        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+                    }
                     asm_.movRr(x64::Reg::RAX, x64::Reg::R10, true);
                     invalidateForCall();
                     break;
@@ -4392,6 +4458,27 @@ private:
                         if (e.b) genExpr(*e.b);
                         break;
                     }
+                    if (program_.isMove(e.a->type)) {
+                        const Type type = e.a->type;
+                        emitLvalueAddress(*e.a, x64::Reg::RAX);
+                        const int dest = nextSlot_++;
+                        maxSlots_ = std::max(maxSlots_, nextSlot_);
+                        asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(dest), true);
+                        genExpr(*e.b);
+                        const int value = nextSlot_++;
+                        maxSlots_ = std::max(maxSlots_, nextSlot_);
+                        asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(value), true);
+                        addOwner(value, type);
+                        loadSlot(x64::Reg::R10, dest, Type::U64);
+                        emitDropAtAddress(type, x64::Reg::R10);
+                        loadSlot(x64::Reg::R10, dest, Type::U64);
+                        loadSlot(x64::Reg::RAX, value, type);
+                        storeField(x64::Reg::RAX, x64::Reg::R10, 0, type);
+                        removeOwner(value);
+                        nextSlot_ = dest;
+                        invalidateForCall();
+                        break;
+                    }
                     genExpr(*e.b);
                     emitLvalueAddress(*e.a, x64::Reg::RCX);
                     storeField(x64::Reg::RAX, x64::Reg::RCX, 0, e.a->type);
@@ -4399,14 +4486,24 @@ private:
                     break;
                 }
                 const int slot = e.a->symbol;
-                if (e.a->type == Type::Buffer) {
+                if (program_.isMove(e.a->type) && !e.a->indirect) {
                     genExpr(*e.b);
                     const int replacement = spill();
-                    loadSlot(argReg(target_, 0), slot, Type::Buffer);
-                    emitBufferDrop();
+                    if (e.a->type == Type::Buffer) {
+                        loadSlot(x64::Reg::RCX, slot, Type::Buffer);
+                        asm_.xorRr(x64::Reg::RAX, x64::Reg::RAX, false);
+                        storeSlotTyped(x64::Reg::RAX, slot, Type::Buffer);
+                        asm_.movRr(argReg(target_, 0), x64::Reg::RCX, true);
+                        emitBufferDrop();
+                    } else {
+                        asm_.lea(argReg(target_, 0), x64::Reg::RBP, structBaseDisp(slot, e.a->type));
+                        requestDrop(e.a->type);
+                        maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+                        asm_.callSymbol(dropSymbolFor(e.a->type));
+                    }
                     invalidateForCall();
-                    loadSlot(x64::Reg::RAX, replacement, Type::Buffer);
-                    storeSlotTyped(x64::Reg::RAX, slot, Type::Buffer);
+                    loadSlot(x64::Reg::RAX, replacement, e.a->type);
+                    storeSlotTyped(x64::Reg::RAX, slot, e.a->type);
                     break;
                 }
                 std::optional<std::uint64_t> assignedConstant;
@@ -4615,8 +4712,8 @@ private:
                         }
                         if (i + 1 < e.args.size()) {
                             const int slot = spill();
-                            if (arg.mode == Mode::Value && arg.type == Type::Buffer) {
-                                owners_.push_back(slot);
+                            if (arg.mode == Mode::Value && program_.isMove(arg.type)) {
+                                addOwner(slot, arg.type);
                             }
                         }
                     }
@@ -4664,12 +4761,67 @@ private:
         asm_.callSymbol("$Buffer.Drop");
     }
 
-    void dropOwners(std::size_t keep) {
-        for (auto i = owners_.size(); i > keep; --i) {
-            invalidateSlot(owners_[i - 1]);
-            loadSlot(argReg(target_, 0), owners_[i - 1], Type::Buffer);
-            emitBufferDrop();
+    struct Owner {
+        int slot = -1;
+        Type type = Type::Buffer;
+    };
+
+    void addOwner(int slot, const Type& type) {
+        owners_.push_back({slot, type});
+    }
+
+    void removeOwner(int slot) {
+        for (auto i = owners_.size(); i > 0; --i) {
+            if (owners_[i - 1].slot == slot) {
+                owners_.erase(owners_.begin() + static_cast<std::ptrdiff_t>(i - 1));
+                return;
+            }
         }
+    }
+
+    std::string dropSymbolFor(const Type& type) const {
+        return "$Drop:" + encodeConcreteTypeMangle(type, program_);
+    }
+
+    void requestDrop(const Type& type) {
+        if (dropTypes_) (*dropTypes_)[dropSymbolFor(type)] = type;
+    }
+
+    void emitDropAtAddress(const Type& type, x64::Reg base) {
+        using enum x64::Reg;
+        const auto first = argReg(target_, 0);
+        if (type == Type::Buffer) {
+            const auto scratch = base == R11 ? R10 : R11;
+            asm_.movLoad(first, base, 0, true);
+            asm_.xorRr(scratch, scratch, false);
+            asm_.movStore(scratch, base, 0, true);
+            emitBufferDrop();
+        } else if (program_.isMove(type)) {
+            asm_.movRr(first, base, true);
+            requestDrop(type);
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            asm_.callSymbol(dropSymbolFor(type));
+        }
+    }
+
+    void dropOwner(const Owner& owner) {
+        using enum x64::Reg;
+        invalidateSlot(owner.slot);
+        if (owner.type == Type::Buffer) {
+            loadSlot(argReg(target_, 0), owner.slot, Type::Buffer);
+            asm_.xorRr(RAX, RAX, false);
+            storeSlotTyped(RAX, owner.slot, Type::Buffer);
+            emitBufferDrop();
+        } else if (program_.isMove(owner.type)) {
+            asm_.lea(argReg(target_, 0), RBP, structBaseDisp(owner.slot, owner.type));
+            requestDrop(owner.type);
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            asm_.callSymbol(dropSymbolFor(owner.type));
+        }
+    }
+
+    void dropOwners(std::size_t keep) {
+        for (auto i = owners_.size(); i > keep; --i) dropOwner(owners_[i - 1]);
     }
 
     struct VecLaneConst {
@@ -6311,6 +6463,7 @@ private:
                              structBaseDisp(s.localSlot, s.declaredType));
                     emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(s.declaredType));
                     nextSlot_ = savedNext;
+                    if (program_.isMove(s.declaredType)) addOwner(s.localSlot, s.declaredType);
                     invalidateForCall();
                     clearChecks();
                     break;
@@ -6360,8 +6513,9 @@ private:
                     }
                 }
                 genExpr(*s.expr);
-                storeSlotTyped(x64::Reg::RAX, s.localSlot, s.declaredType != Type::Error ? s.declaredType : s.expr->type);
-                if (s.expr->type == Type::Buffer) owners_.push_back(s.localSlot);
+                const Type declared = s.declaredType != Type::Error ? s.declaredType : s.expr->type;
+                storeSlotTyped(x64::Reg::RAX, s.localSlot, declared);
+                if (program_.isMove(declared)) addOwner(s.localSlot, declared);
                 knownLength_.erase(s.localSlot);
                 valueBounds_.erase(s.localSlot);
                 constantValues_.erase(s.localSlot);
@@ -6401,9 +6555,14 @@ private:
                 if (!emitRegisterUpdate(*s.expr)) genExpr(*s.expr);
                 break;
             case Stmt::Kind::Drop:
-                genExpr(*s.expr);
-                asm_.movRr(argReg(target_, 0), x64::Reg::RAX, true);
-                emitBufferDrop();
+                if (s.expr->type.isAggregate()) {
+                    emitLvalueAddress(*s.expr, x64::Reg::RAX);
+                    emitDropAtAddress(s.expr->type, x64::Reg::RAX);
+                } else {
+                    genExpr(*s.expr);
+                    asm_.movRr(argReg(target_, 0), x64::Reg::RAX, true);
+                    emitBufferDrop();
+                }
                 invalidateForCall();
                 break;
             case Stmt::Kind::Return: {
@@ -6633,7 +6792,8 @@ private:
     std::vector<std::pair<int, x64::Reg>> registers_;
     std::unordered_set<int> bindingSlots_;
     std::uint32_t epilogue_ = 0;
-    std::vector<int> owners_;
+    std::vector<Owner> owners_;
+    std::unordered_map<std::string, Type>* dropTypes_ = nullptr;
     std::vector<LoopLabels> loops_;
     std::unordered_map<int, std::int64_t> knownLength_;
     std::unordered_map<int, std::int64_t> valueBounds_;
@@ -6654,6 +6814,67 @@ private:
 
 Codegen::Codegen(const Program& program, Diagnostics& diagnostics, Target target, bool shared)
     : program_(program), diags_(diagnostics), target_(target), shared_(shared) {}
+
+std::string Codegen::dropSymbol(const Type& type) const {
+    return "$Drop:" + encodeConcreteTypeMangle(type, program_);
+}
+
+void Codegen::emitDropAtAddress(x64::Assembler& a, const Type& type, x64::Reg base) {
+    using enum x64::Reg;
+    const auto first = argReg(target_, 0);
+    if (type == Type::Buffer) {
+        const auto scratch = base == R11 ? R10 : R11;
+        a.movLoad(first, base, 0, true);
+        a.xorRr(scratch, scratch, false);
+        a.movStore(scratch, base, 0, true);
+        a.callSymbol("$Buffer.Drop");
+    } else if (program_.isMove(type)) {
+        a.movRr(first, base, true);
+        dropTypes_[dropSymbol(type)] = type;
+        a.callSymbol(dropSymbol(type));
+    }
+}
+
+void Codegen::emitDropHelper(x64::Assembler& a, const Type& type) {
+    using enum x64::Reg;
+    enterFrame(a, target_ == Target::WindowsX64 ? 64 : 32);
+    a.movStore(argReg(target_, 0), RBP, -8, true);
+    if (type.isArray()) {
+        const Type& element = type.arrayElement();
+        if (!program_.isMove(element)) {
+            leaveFrame(a);
+            return;
+        }
+        const auto stride = abi::detail::valueSize(element, program_);
+        if (type.arrayLength > 0) {
+            a.movRi(RAX, static_cast<std::uint64_t>(type.arrayLength - 1), true);
+            a.movStore(RAX, RBP, -16, true);
+            const auto loop = a.newLabel();
+            a.bind(loop);
+            a.movLoad(RAX, RBP, -16, true);
+            if (stride != 1) a.imulImm(RAX, RAX, static_cast<std::int32_t>(stride), true);
+            a.movLoad(R11, RBP, -8, true);
+            a.addRr(RAX, R11, true);
+            emitDropAtAddress(a, element, RAX);
+            a.movLoad(RAX, RBP, -16, true);
+            a.subImm(RAX, 1, true);
+            a.movStore(RAX, RBP, -16, true);
+            a.cmpImm(RAX, 0, true);
+            a.jccLabel(x64::Cond::GE, loop);
+        }
+    } else if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+               static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        const auto& def = *program_.structs[static_cast<std::size_t>(type.structId)];
+        for (std::size_t i = def.fields.size(); i-- > 0;) {
+            const auto& field = def.fields[i];
+            if (!program_.isMove(field.type)) continue;
+            a.movLoad(R11, RBP, -8, true);
+            if (field.offset != 0) a.lea(R11, R11, static_cast<std::int32_t>(field.offset));
+            emitDropAtAddress(a, field.type, R11);
+        }
+    }
+    leaveFrame(a);
+}
 
 MachineModule Codegen::generate() {
     MachineModule module;
@@ -6700,11 +6921,15 @@ MachineModule Codegen::generate() {
         x64::Assembler a;
         if (const auto it = functions.find(name); it != functions.end()) {
             try {
-                a = FunctionEmitter(program_, *it->second, target_).emit();
+                a = FunctionEmitter(program_, *it->second, target_, &dropTypes_).emit();
             } catch (const FrameTooLarge&) {
                 diags_.error(it->second->loc, "E0700", "stack frame exceeds the supported layout range");
                 return module;
             }
+        } else if (const auto drop = dropTypes_.find(name); drop != dropTypes_.end()) {
+            const Type dropType = drop->second;
+            emitDropHelper(a, dropType);
+            a.finalizeLabels();
         } else {
             if (!emitIo(a, target_, name) && !emitArgs(a, target_, name) && !emitMath(a, target_, name) && !emitMemory(a, target_, name, shared_)) {
                 diags_.error(SourceLoc{}, "E9001", "internal error: unresolved call target '" + name + "'");

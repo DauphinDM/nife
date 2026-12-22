@@ -120,7 +120,8 @@ inline std::uint32_t scalarSize(const Type& type) {
         case Type::Kind::I64:
         case Type::Kind::U64:
         case Type::Kind::F64:
-        case Type::Kind::Str: return 8;
+        case Type::Kind::Str:
+        case Type::Kind::Buffer: return 8;
         default: return 0;
     }
 }
@@ -263,7 +264,8 @@ inline void markSysVFields(const StructDef& def, const Program& program,
 inline SysVClassification classifySysVAggregate(const StructDef& def, const Program& program) {
     SysVClassification result;
     result.size = def.size;
-    if (def.size == 0 || def.size > kSysVMaxRegisterAggregateSize) {
+    if (!def.ownedFields.empty() || def.size == 0 ||
+        def.size > kSysVMaxRegisterAggregateSize) {
         result.memory = true;
         return result;
     }
@@ -312,6 +314,11 @@ inline SysVClassification classifySysV(const Type& type, const Program& program)
 inline WindowsClassification classifyWindowsAggregate(const StructDef& def, const Program& program) {
     WindowsClassification result;
     result.size = def.size;
+    if (!def.ownedFields.empty()) {
+        result.byReference = true;
+        result.sret = true;
+        return result;
+    }
     std::vector<const StructDef*> active;
     result.direct = !detail::requiresMemory(def, program, active) && windowsDirectAggregateSize(def.size);
     result.byReference = !result.direct;

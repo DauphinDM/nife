@@ -1,0 +1,4 @@
+// expect-error: E0363
+private void Pair(ref buffer first, in buffer second) {}
+private void Bad(mut [buffer; 2] items) { Pair(ref items[0], in items[1]); }
+public void Main() {}

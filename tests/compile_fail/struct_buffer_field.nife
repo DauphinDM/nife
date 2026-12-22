@@ -1,4 +1,0 @@
-// expect-error: E0319
-namespace Bad;
-public struct Holder { public buffer Data; }
-public i32 Main() { return 0; }

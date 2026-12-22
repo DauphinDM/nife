@@ -1,0 +1,7 @@
+// expect-error: E0373
+public struct Cell { public buffer Data; }
+private void Bad(buffer data) {
+    Cell item = Cell(data);
+    drop data;
+}
+public void Main() {}

@@ -1,0 +1,5 @@
+// expect-error: E0363
+public struct Cell { public buffer Data; }
+private void Pair(in buffer first, Cell second) {}
+private void Bad(Cell item) { Pair(in item.Data, item); }
+public void Main() {}

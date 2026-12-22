@@ -1,7 +1,0 @@
-// expect-error: E0319
-namespace Bad;
-public struct Holder<T> {
-    public buffer Data;
-    public T Value;
-}
-public i32 Main() => 0;

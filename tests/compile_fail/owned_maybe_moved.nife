@@ -1,0 +1,7 @@
+// expect-error: E0600
+public struct Cell { public buffer Data; }
+private void Bad([Cell; 2] items, bool flag) {
+    if (flag) { [Cell; 2] other = items; }
+    drop items;
+}
+public void Main() {}

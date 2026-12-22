@@ -1714,12 +1714,13 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     }
     if (at(TokenKind::LBracket) && looksLikeTypedName(tokens_, pos_)) return parseVarDecl(false);
     if (at(TokenKind::Identifier)) {
-        if (peek().text == "drop" && peek(1).kind == TokenKind::Identifier &&
-            peek(2).kind == TokenKind::Semicolon) {
+        if (peek().text == "drop" &&
+            (peek(1).kind == TokenKind::Identifier || peek(1).kind == TokenKind::This) &&
+            (peek(2).kind == TokenKind::Semicolon || peek(2).kind == TokenKind::Dot ||
+             peek(2).kind == TokenKind::LBracket)) {
             auto s = makeStmt(Stmt::Kind::Drop, advance().loc);
-            s->expr = makeExpr(Expr::Kind::Var, peek().loc);
-            s->expr->name = advance().text;
-            advance();
+            s->expr = parseUnary();
+            expect(TokenKind::Semicolon, "';' after drop");
             return s;
         }
         std::size_t j = 1;

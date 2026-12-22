@@ -1,0 +1,32 @@
+// expect-exit: 42
+using std;
+
+public struct Cell { public buffer Data; }
+public struct Group { public [Cell; 2] Items; public buffer Tail; }
+
+public i32 Main() {
+    mut u64 first = 0;
+    mut u64 second = 0;
+    mut u64 third = 0;
+    mut u64 fourth = 0;
+    {
+        Group group = Group([Cell(Buffer.New(8)), Cell(Buffer.New(8))], Buffer.New(8));
+        Cell last = Cell(Buffer.New(8));
+        first = Buffer.Pointer(in group.Items[0].Data);
+        second = Buffer.Pointer(in group.Items[1].Data);
+        third = Buffer.Pointer(in group.Tail);
+        fourth = Buffer.Pointer(in last.Data);
+        if (first == second || second == third || third == fourth) { return 1; }
+    }
+    buffer a = Buffer.New(8);
+    buffer b = Buffer.New(8);
+    buffer c = Buffer.New(8);
+    buffer d = Buffer.New(8);
+    if (Buffer.Pointer(in a) != first || Buffer.Pointer(in b) != second) { return 2; }
+    if (Buffer.Pointer(in c) != third || Buffer.Pointer(in d) != fourth) { return 3; }
+    [buffer; 2] pair = [a, b];
+    drop pair;
+    buffer replacement = Buffer.New(8);
+    if (Buffer.Pointer(in replacement) != first) { return 4; }
+    return 42;
+}

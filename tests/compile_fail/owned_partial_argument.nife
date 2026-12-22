@@ -1,0 +1,5 @@
+// expect-error: E0702
+public struct Cell { public buffer Data; }
+private void Take(Cell item) {}
+private void Bad([Cell; 2] items) { Take(items[1]); }
+public void Main() {}

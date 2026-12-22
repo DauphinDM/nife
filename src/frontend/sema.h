@@ -329,7 +329,8 @@ private:
     void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                        const std::string& callee, std::unordered_map<int, Mode>& borrows,
                        bool nativeBoundary = false);
-    void checkOwner(Expr& expr, bool dropping = false);
+    void consumeOwner(Expr& expr, bool dropping = false);
+    void checkValue(Expr& expr, const Type& expected);
     void checkOwnership(const Function& fn);
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
     Type checkPair(Expr& a, Expr& b, Type expected);
@@ -380,6 +381,7 @@ private:
     bool reportedBoundFailure_ = false;
     bool deferGenericLayout_ = false;
     std::vector<std::pair<Type, SourceLoc>> pendingArraySizes_;
+    std::vector<std::pair<Type, SourceLoc>> pendingCopyArgs_;
     std::string instantiationContext_;
     std::vector<int> structLayoutState_;
     std::vector<int> enumLayoutState_;

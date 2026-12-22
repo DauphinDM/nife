@@ -1,0 +1,36 @@
+// expect-exit: 42
+namespace OwnedTry;
+using std;
+using Result;
+
+public struct Cell { public buffer Data; }
+public struct Packet { public Cell Head; public [Cell; 2] Tail; public i32 Value; }
+
+private i32 Consume(Cell first, Packet rest) =>
+    Buffer.Length(in first.Data) + Buffer.Length(in rest.Head.Data) +
+    Buffer.Length(in rest.Tail[0].Data) + Buffer.Length(in rest.Tail[1].Data) + rest.Value;
+
+private Result<i32, i32> Pending(Cell a, Cell b, Cell c, Cell d, Result<i32, i32> input) {
+    return Result::<i32, i32>.Ok(Consume(a, Packet(b, [c, d], try input)));
+}
+
+public i32 Main() {
+    Cell a = Cell(Buffer.New(8));
+    Cell b = Cell(Buffer.New(8));
+    Cell c = Cell(Buffer.New(8));
+    Cell d = Cell(Buffer.New(8));
+    u64 pa = Buffer.Pointer(in a.Data);
+    u64 pb = Buffer.Pointer(in b.Data);
+    u64 pc = Buffer.Pointer(in c.Data);
+    u64 pd = Buffer.Pointer(in d.Data);
+    Result<i32, i32> failure = Pending(a, b, c, d, Result::<i32, i32>.Err(7));
+    if (failure.ErrOr(0) != 7) { return 1; }
+    Cell w = Cell(Buffer.New(8));
+    Cell x = Cell(Buffer.New(8));
+    Cell y = Cell(Buffer.New(8));
+    Cell z = Cell(Buffer.New(8));
+    if (Buffer.Pointer(in w.Data) != pa || Buffer.Pointer(in x.Data) != pb) { return 2; }
+    if (Buffer.Pointer(in y.Data) != pc || Buffer.Pointer(in z.Data) != pd) { return 3; }
+    Result<i32, i32> success = Pending(w, x, y, z, Result::<i32, i32>.Ok(10));
+    return success.UnwrapOr(0);
+}

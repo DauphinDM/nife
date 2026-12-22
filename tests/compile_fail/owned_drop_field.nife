@@ -1,0 +1,4 @@
+// expect-error: E0704
+public struct Cell { public buffer Data; }
+private void Bad(Cell item) { drop item.Data; }
+public void Main() {}

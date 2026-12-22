@@ -68,6 +68,7 @@ struct Sema::OwnershipFlow {
     std::vector<Block> blocks;
     std::vector<Event> events;
     std::vector<int> activeBorrows;
+    std::vector<int> activeRefBorrows;
     std::vector<std::unordered_set<int>> callPassedViews;
     std::vector<std::vector<int>> scopeBuffers;
     std::vector<PendingDiag> pending;
@@ -88,9 +89,9 @@ struct Sema::OwnershipFlow {
         return State::MaybeMoved;
     }
 
-    bool bufferPlace(int slot) const {
+    bool movePlace(int slot) const {
         const auto it = places.find(slot);
-        return it != places.end() && it->second.type == Type::Buffer;
+        return it != places.end() && program.isMove(it->second.type);
     }
 
     bool trackedPlace(int slot) const {
@@ -115,6 +116,11 @@ struct Sema::OwnershipFlow {
         if (current < 0) return -1;
         ev.block = current;
         ev.seq = seqCounter++;
+        if ((ev.kind == EventKind::OwnerMutation || ev.kind == EventKind::OwnerReassign) &&
+            movePlace(ev.slot) &&
+            std::find(activeBorrows.begin(), activeBorrows.end(), ev.slot) != activeBorrows.end()) {
+            addDiag(ev.loc, "E0363", "cannot replace a borrowed owner or subobject", ev.seq);
+        }
         const int index = static_cast<int>(events.size());
         events.push_back(std::move(ev));
         blocks[static_cast<std::size_t>(current)].events.push_back(index);
@@ -309,10 +315,15 @@ struct Sema::OwnershipFlow {
     }
 
     void handlePlaceAssign(const Expr& e) {
+        const auto place = rootPlace(e.a.get());
+        const auto keep = activeBorrows.size();
+        if (place.slot >= 0) activeBorrows.push_back(place.slot);
         visitIndices(*e.a);
         if (e.b) expression(*e.b);
+        activeBorrows.resize(keep);
         const Expr* root = placeRoot(e.a.get());
         if (!root || root->symbol < 0) return;
+        if (movePlace(place.slot) && place.viewSlot < 0) expression(*root);
         const auto vit = views.find(root->symbol);
         if (vit != views.end() && vit->second.valid && vit->second.ownerSlot >= 0) {
             Event use;
@@ -341,7 +352,10 @@ struct Sema::OwnershipFlow {
         const auto pit = places.find(root->symbol);
         if (pit == places.end() || !trackedPlace(root->symbol) || !pit->second.isMutable) return;
         Event mut;
-        mut.kind = EventKind::OwnerMutation;
+        mut.kind = (e.a->kind == Expr::Kind::Member || e.a->kind == Expr::Kind::Index) &&
+                           program.isMove(e.a->type)
+                       ? EventKind::OwnerReassign
+                       : EventKind::OwnerMutation;
         mut.loc = e.loc;
         mut.expr = root;
         mut.slot = root->symbol;
@@ -378,7 +392,7 @@ struct Sema::OwnershipFlow {
         if (e.b) expression(*e.b);
         if (!trackedPlace(lhsSlot)) return;
         if (!pit->second.isMutable ||
-            (pit->second.kind == LocalKind::BorrowedParam && pit->second.type == Type::Buffer)) {
+            (pit->second.kind == LocalKind::BorrowedParam && program.isMove(pit->second.type))) {
             return;
         }
         if (e.op != TokenKind::Eq) return;
@@ -397,6 +411,7 @@ struct Sema::OwnershipFlow {
         callPassedViews.emplace_back();
         std::unordered_map<int, Mode> callBorrows;
         const std::size_t keep = activeBorrows.size();
+        const std::size_t keepRef = activeRefBorrows.size();
         for (std::size_t i = 0; i < e.args.size(); ++i) {
             const Expr* arg = e.args[i].get();
             if (!arg) continue;
@@ -415,8 +430,20 @@ struct Sema::OwnershipFlow {
             }
             if (ap.viewSlot >= 0) callPassedViews[static_cast<std::size_t>(callId)].insert(ap.viewSlot);
             const auto bit = callBorrows.find(ap.slot);
-            const bool conflict = bit != callBorrows.end() &&
-                                  (arg->mode == Mode::Ref || bit->second == Mode::Ref);
+            const auto placeIt = places.find(ap.slot);
+            const bool pendingAggregateRoot = placeIt != places.end() &&
+                                              movePlace(ap.slot) &&
+                                              placeIt->second.type.isAggregate();
+            const bool activeRef = pendingAggregateRoot &&
+                                   std::find(activeRefBorrows.begin(), activeRefBorrows.end(), ap.slot) !=
+                                       activeRefBorrows.end();
+            const bool activeEarlierRef = pendingAggregateRoot &&
+                                          std::find(activeBorrows.begin(), activeBorrows.begin() + keep, ap.slot) !=
+                                              activeBorrows.begin() + keep;
+            const bool conflict = (bit != callBorrows.end() &&
+                                   (arg->mode == Mode::Ref || bit->second == Mode::Ref)) ||
+                                  (pendingAggregateRoot &&
+                                   (activeRef || (arg->mode == Mode::Ref && activeEarlierRef)));
             if (bit == callBorrows.end()) callBorrows[ap.slot] = arg->mode;
             else if (arg->mode == Mode::Ref) bit->second = Mode::Ref;
             Event ev;
@@ -437,8 +464,12 @@ struct Sema::OwnershipFlow {
                         events[static_cast<std::size_t>(index)].seq);
             }
             activeBorrows.push_back(ap.slot);
+            if (arg->mode == Mode::Ref && e.builtin.empty() && pendingAggregateRoot) {
+                activeRefBorrows.push_back(ap.slot);
+            }
         }
         activeBorrows.resize(keep);
+        activeRefBorrows.resize(keepRef);
     }
 
     void expression(const Expr& e) {
@@ -459,7 +490,7 @@ struct Sema::OwnershipFlow {
                     addEvent(std::move(use));
                     return;
                 }
-                if (e.type == Type::Buffer && owners.contains(e.symbol)) {
+                if (program.isMove(e.type) && owners.contains(e.symbol)) {
                     Event access;
                     access.kind = EventKind::OwnerAccess;
                     access.loc = e.loc;
@@ -471,8 +502,7 @@ struct Sema::OwnershipFlow {
                                       std::find(activeBorrows.begin(), activeBorrows.end(), e.symbol) !=
                                           activeBorrows.end();
                     addEvent(std::move(access));
-                }
-                if (e.type.isArray() && e.mode == Mode::Value && trackedPlace(e.symbol)) {
+                } else if (e.type.isArray() && e.mode == Mode::Value && trackedPlace(e.symbol)) {
                     Event access;
                     access.kind = EventKind::OwnerAccess;
                     access.loc = e.loc;
@@ -488,6 +518,15 @@ struct Sema::OwnershipFlow {
             case Expr::Kind::Call:
                 handleCall(e);
                 return;
+            case Expr::Kind::Index: {
+                if (e.a) expression(*e.a);
+                const auto keep = activeBorrows.size();
+                const auto place = rootPlace(&e);
+                if (place.slot >= 0) activeBorrows.push_back(place.slot);
+                if (e.b) expression(*e.b);
+                activeBorrows.resize(keep);
+                return;
+            }
             case Expr::Kind::Member:
                 if (e.type.isArray() && e.a) {
                     const ArgPlace place = rootPlace(e.a.get());
@@ -624,7 +663,7 @@ struct Sema::OwnershipFlow {
                 break;
             case Stmt::Kind::VarDecl: {
                 if (s.expr) expression(*s.expr);
-                if (s.declaredType == Type::Buffer && s.localSlot >= 0) {
+                if (program.isMove(s.declaredType) && s.localSlot >= 0) {
                     Event init;
                     init.kind = EventKind::OwnerInit;
                     init.loc = s.loc;
@@ -639,7 +678,7 @@ struct Sema::OwnershipFlow {
                 if (s.localSlot < 0) break;
                 const auto vit = views.find(s.localSlot);
                 if (vit == views.end() || !vit->second.valid) break;
-                if (s.expr && vit->second.type == Type::Buffer) expression(*s.expr);
+                if (s.expr && program.isMove(vit->second.type)) expression(*s.expr);
                 Event decl;
                 decl.kind = EventKind::ViewDecl;
                 decl.loc = s.loc;
@@ -696,7 +735,7 @@ struct Sema::OwnershipFlow {
         std::vector<std::unordered_map<int, State>> entry(blocks.size());
         if (!blocks.empty()) {
             for (const auto& param : fn.params) {
-                if (param.type == Type::Buffer && param.mode == Mode::Value && param.slot >= 0) {
+                if (program.isMove(param.type) && param.mode == Mode::Value && param.slot >= 0) {
                     entry[0][param.slot] = State::Live;
                 }
             }
@@ -851,26 +890,26 @@ struct Sema::OwnershipFlow {
             }
             switch (ev.kind) {
                 case EventKind::OwnerAccess: {
-                    if (!bufferPlace(ev.slot)) {
+                    if (!movePlace(ev.slot)) {
                         if (findConflict(ev, ev.slot, Mode::In, -1, -1)) {
                             addDiag(ev.loc, "E0605", "cannot read owner while a ref view is live", ev.seq);
                         }
                         break;
                     }
                     if (ev.stateBefore == State::Moved) {
-                        addDiag(ev.loc, "E0373", "use of moved buffer '" + ev.name + "'", ev.seq);
+                        addDiag(ev.loc, "E0373", "use of moved owner '" + ev.name + "'", ev.seq);
                     } else if (ev.stateBefore == State::MaybeMoved) {
-                        addDiag(ev.loc, "E0600", "buffer '" + ev.name + "' may have been moved", ev.seq);
+                        addDiag(ev.loc, "E0600", "owner '" + ev.name + "' may have been moved", ev.seq);
                     } else if (ev.borrowed) {
                         addDiag(ev.loc, "E0363",
-                                "cannot move buffer '" + ev.name + "' borrowed by an earlier argument",
+                                "cannot move owner '" + ev.name + "' while borrowed",
                                 ev.seq);
                     }
                     if (ev.take && ev.stateBefore != State::Moved &&
                         ev.stateBefore != State::MaybeMoved &&
                         anyLiveView(ev, ev.slot, -1)) {
                         addDiag(ev.loc, "E0603",
-                                "buffer '" + ev.name + "' cannot be moved or dropped while borrowed by a live view",
+                                "owner '" + ev.name + "' cannot be moved or dropped while borrowed by a live view",
                                 ev.seq);
                     }
                     break;
@@ -879,9 +918,9 @@ struct Sema::OwnershipFlow {
                     break;
                 case EventKind::OwnerReassign: {
                     if (!anyLiveView(ev, ev.slot, -1)) break;
-                    if (bufferPlace(ev.slot) && ev.stateBefore == State::Moved) {
+                    if (movePlace(ev.slot) && ev.stateBefore == State::Moved) {
                         addDiag(ev.loc, "E0373", "use of moved buffer '" + ev.name + "'", ev.seq);
-                    } else if (bufferPlace(ev.slot) && ev.stateBefore == State::MaybeMoved) {
+                    } else if (movePlace(ev.slot) && ev.stateBefore == State::MaybeMoved) {
                         addDiag(ev.loc, "E0600", "buffer '" + ev.name + "' may have been moved", ev.seq);
                     } else {
                         addDiag(ev.loc, "E0603",
@@ -892,9 +931,9 @@ struct Sema::OwnershipFlow {
                 }
                 case EventKind::ScopeDrop: {
                     if (!anyLiveView(ev, ev.slot, -1)) break;
-                    if (bufferPlace(ev.slot) && ev.stateBefore == State::Moved) {
+                    if (movePlace(ev.slot) && ev.stateBefore == State::Moved) {
                         addDiag(ev.loc, "E0373", "use of moved buffer '" + ev.name + "'", ev.seq);
-                    } else if (bufferPlace(ev.slot) && ev.stateBefore == State::MaybeMoved) {
+                    } else if (movePlace(ev.slot) && ev.stateBefore == State::MaybeMoved) {
                         addDiag(ev.loc, "E0600", "buffer '" + ev.name + "' may have been moved", ev.seq);
                     } else {
                         addDiag(ev.loc, "E0603",
@@ -912,7 +951,7 @@ struct Sema::OwnershipFlow {
                     break;
                 }
                 case EventKind::ViewDecl: {
-                    const bool movedOwner = bufferPlace(ev.slot) &&
+                    const bool movedOwner = movePlace(ev.slot) &&
                                             (ev.stateBefore == State::Moved ||
                                              ev.stateBefore == State::MaybeMoved);
                     if (!movedOwner && findConflict(ev, ev.slot, ev.mode, ev.viewSlot, -1)) {
@@ -923,7 +962,7 @@ struct Sema::OwnershipFlow {
                     break;
                 }
                 case EventKind::ViewUse: {
-                    if (!bufferPlace(ev.slot)) break;
+                    if (!movePlace(ev.slot)) break;
                     if (ev.stateBefore == State::Moved) {
                         addDiag(ev.loc, "E0373", "use of moved buffer '" + ev.name + "'", ev.seq);
                     } else if (ev.stateBefore == State::MaybeMoved) {
@@ -933,7 +972,7 @@ struct Sema::OwnershipFlow {
                 }
                 case EventKind::CallBorrow: {
                     if (ev.suppressConflict) break;
-                    if (bufferPlace(ev.slot) &&
+                    if (movePlace(ev.slot) &&
                         (ev.stateBefore == State::Moved || ev.stateBefore == State::MaybeMoved)) {
                         break;
                     }
@@ -986,7 +1025,7 @@ struct Sema::OwnershipFlow {
         current = 0;
         std::vector<int> paramBufferSlots;
         for (const auto& param : fn.params) {
-            if (param.type == Type::Buffer && param.mode == Mode::Value && param.slot >= 0) {
+            if (program.isMove(param.type) && param.mode == Mode::Value && param.slot >= 0) {
                 paramBufferSlots.push_back(param.slot);
             }
         }

@@ -959,9 +959,8 @@ public i32 Main() {
     expectCode("instantiation type mismatch",
                "namespace B; public struct Box<T> { public T V; } public i32 Main() { Box<i32> a = Box::<i32>(1); Box<i64> b = Box::<i64>(1); a = b; return 0; }",
                "E0310");
-    expectCode("generic struct direct buffer field",
-               "namespace B; public struct H<T> { public buffer Data; public T V; } public i32 Main() => 0;",
-               "E0319");
+    expectClean("generic struct direct buffer field",
+                "namespace B; public struct H<T> { public buffer Data; public T V; } public i32 Main() => 0;");
     expectCode("generic Main is not entry point",
                "namespace B; public T Main<T>(T x) => x;", "E0350");
 

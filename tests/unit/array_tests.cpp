@@ -139,7 +139,8 @@ public i32 Main() {
 )");
     const std::string main = " public i32 Main() => 0;";
     analyze("public struct Huge { public [[i32; 1024]; 524288] Data; }" + main, "E0700");
-    analyze("private void Bad([[buffer; 1]; 2] a) {}" + main, "E0703");
+    analyze("private void Consume([[buffer; 1]; 2] a) { drop a; }" + main);
+    analyze("private [[buffer; 1]; 2] Bad([buffer; 1] a) => [a; 2];" + main, "E0703");
     for (const std::string literal : {"[]", "[1]", "[1, 2, 3]", "[1; 3]"}) {
         analyze("private [i32; 2] Bad() => " + literal + ";" + main, "E0701");
     }

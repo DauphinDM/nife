@@ -1,0 +1,3 @@
+// expect-error: E0704
+private void Bad([buffer; 2] items) { drop items[0]; }
+public void Main() {}

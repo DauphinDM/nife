@@ -246,6 +246,26 @@ extracted by `packaging/release_notes.py`.
   runtime indexing (status `101`, `array index out of bounds\n`), array ABI
   classification, local `in`/`ref` views, and C ABI rejection. Arrays remain
   Copy-only; owned fields, containers, and const generics remain separate work.
+- Owned struct fields and Move aggregates (issue #8, Wave 2,
+  `plans/arrays-containers.md`): concrete and generic structs may contain
+  `buffer`, nested Move structs, and fixed arrays of Copy or Move values;
+  payload enums stay Copy-only (`E0426`), generic type arguments stay Copy-only
+  (`E0503`), and Move structs/arrays are always memory-class internally on
+  System V and Windows (`MEMORY`/by-reference/sret). Move flow extends to
+  whole locals, parameters, and `this` with partial move/drop rejection
+  (`E0702`/`E0704`), ordered field/element drop-replace, self-assignment
+  (`E0610`), and call-site field/element borrows with root-scoped loan
+  conflicts and live-view blocking. Codegen emits lazily referenced internal
+  drop helpers (reverse field/element order, reverse array loop, zeroed buffer
+  leaves), zeroes moved sources and dropped owners, transfers by-value
+  parameters/returns, cleans up staged and in-progress temporary aggregate
+  values on early `try` returns, and leaves non-array Copy struct/enum/array
+  ABI classification and numeric C interop unchanged. Export/extern/shared
+  boundaries reject Move values; helpers stay out of exports. Retirement
+  fixtures `struct_buffer_field.nife`, `generic_buffer_field.nife`, and
+  `struct_borrow_member.nife` were replaced by owned-field and explicit
+  field-borrow coverage; no allocator or GC changes and no version bump or
+  published-asset changes.
 - Nife Installation Manager (issue #20): Windows `NifeInstallationManagerSetup.exe`
   installs the persistent manager per-user or machine-wide, while Linux builds
   `NifeInstallationManager-<VERSION>-x86_64.AppImage` using Nife.WebFrame.
@@ -473,6 +493,26 @@ extracted by `packaging/release_notes.py`.
   reports `E0700`.
   Full integrated CTest passed 28/28 in 1318.78 seconds; native Windows is
   unverified.
+- Owned-fields Wave 2 verification: new `owned_field_unit` CTest target
+  (20 C++ / 32 default CTest targets registered) covers Move/ABI
+  classification, array classification, lazy internal helper omission and
+  shared export isolation; positive cases `owned_drop_order.nife`,
+  `owned_transfer.nife`, `owned_try.nife`, and `owned_partial.nife` exercise
+  reverse drop order, pointer reuse, field/element drop-replace, by-value
+  transfer, early `try` cleanup, and partial array construction cleanup;
+  `owned_fields_app` runs on Linux and Windows/Wine plus four bounds
+  operations with status `101`/exact array stderr; 16 `owned_*` compile-fail
+  fixtures cover `E0600`/`E0603`/`E0363`/`E0373`/`E0385`/`E0393`/`E0426`/
+  `E0503`/`E0609`/`E0610`/`E0702`/`E0704` and field/element loan and
+  drop cases. Verification on this branch: all 20 C++ unit binaries passed;
+  `run_tests.py --require-windows` 1381 passed/0 failures
+  (`windows_runtime=yes`), `applications.py --require-windows` Linux+Windows
+  pass, `libraries.py --require-windows` 46 libraries/9 groups pass both,
+  `struct_abi.py` PASS Linux+Windows, and the owned-buffer stress fixture
+  passed 128 iterations on Linux. Copy-only baseline binaries are unchanged
+  (40/52 exact hashes); the 12 buffer-bearing baseline fixtures differ
+  intentionally because dropped/moved buffer slots are now zeroed/owned.
+  Native Windows execution remains Wine-only.
 - Installation Manager verification: Linux helper fixture suite passes;
   stable GitHub downloads installed compiler plus `Ppm` and dependency
   `Graphics` in an isolated root. Under private Xvfb, the Linux manager

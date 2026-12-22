@@ -1,0 +1,4 @@
+// expect-error: E0385
+public struct Cell { public buffer Data; }
+extern("libc.so.6", "ucrtbase.dll") void Take(Cell item);
+public void Main() {}

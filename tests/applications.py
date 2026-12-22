@@ -384,6 +384,7 @@ def suite(nifec, target, cwd, env, runner):
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "arrays_app": [APPS / "arrays_app.nife"],
+        "owned_fields_app": [APPS / "owned_fields_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "enums_app": [APPS / "enums_app.nife"],
@@ -1210,6 +1211,9 @@ def suite(nifec, target, cwd, env, runner):
     app("enums_multi")
     app("generics_app")
     app("arrays_app")
+    app("owned_fields_app")
+    for op in ("borrow-negative", "borrow-high", "replace-negative", "replace-high"):
+        app("owned_fields_app", op, stderr=b"array index out of bounds\n", status=101)
     for op in ("read-negative", "read-high", "write-negative", "write-high"):
         app("arrays_app", op, stderr=b"array index out of bounds\n", status=101)
     app("payload_multi")

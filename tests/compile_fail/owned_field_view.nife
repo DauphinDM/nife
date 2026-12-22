@@ -1,0 +1,4 @@
+// expect-error: E0609
+public struct Cell { public buffer Data; }
+private void Bad(Cell item) { in buffer view = item.Data; }
+public void Main() {}

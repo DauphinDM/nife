@@ -1,0 +1,4 @@
+// expect-error: E0426
+public struct Cell { public buffer Data; }
+public enum Packet { Empty, Full([Cell; 2]) }
+public void Main() {}

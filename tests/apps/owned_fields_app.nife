@@ -1,0 +1,53 @@
+using std;
+
+public struct Batch {
+    public [buffer; 2] Items;
+}
+
+public enum Step { Skip, Replace, Stop }
+
+private Batch Make(i32 n) => Batch([Buffer.New(n), Buffer.New(n + 1)]);
+
+private buffer Unexpected() {
+    Console.WriteLine("unexpected RHS");
+    return Buffer.New(1);
+}
+
+private i32 Check(mut Batch batch, Step step) {
+    match (step) {
+        Step.Skip => { Batch scratch = Make(2); return 0; }
+        Step.Replace => {
+            Batch next = Make(Buffer.Length(in batch.Items[0]));
+            batch = next;
+        }
+        Step.Stop => { return 1; }
+    }
+    return Buffer.Length(in batch.Items[1]) - 9;
+}
+
+public i32 Main() {
+    if (Args.Count() != 0) {
+        mut Batch batch = Make(8);
+        str op = Args.Get(0);
+        if (op == "borrow-negative") { return Buffer.Length(in batch.Items[-1]); }
+        if (op == "borrow-high") { Buffer.WriteByte(ref batch.Items[2], 0, 7); }
+        if (op == "replace-negative") { batch.Items[-1] = Unexpected(); }
+        if (op == "replace-high") { batch.Items[2] = Unexpected(); }
+        return 2;
+    }
+    mut i32 i = 0;
+    while (i < 4096) {
+        Batch batch = Make(8);
+        i += 1;
+        if (i == 4096) {
+            if (Check(batch, Step.Stop) != 1) { return 3; }
+            break;
+        }
+        if (i % 2 == 0) {
+            if (Check(batch, Step.Skip) != 0) { return 4; }
+            continue;
+        }
+        if (Check(batch, Step.Replace) != 0) { return 5; }
+    }
+    return 0;
+}

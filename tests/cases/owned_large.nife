@@ -1,0 +1,84 @@
+// expect-exit: 42
+using std;
+
+public struct Cell { public buffer Data; }
+public struct Wide { public [buffer; 10] Slots; public buffer Tail; }
+public struct Grid { public [[Cell; 2]; 2] Rows; }
+
+public i32 Main() {
+    mut u64 p0 = 0;
+    mut u64 p1 = 0;
+    mut u64 p2 = 0;
+    mut u64 p3 = 0;
+    mut u64 p4 = 0;
+    mut u64 p5 = 0;
+    mut u64 p6 = 0;
+    mut u64 p7 = 0;
+    mut u64 p8 = 0;
+    mut u64 p9 = 0;
+    mut u64 tail = 0;
+    {
+        Wide wide = Wide(
+            [Buffer.New(8), Buffer.New(8), Buffer.New(8), Buffer.New(8), Buffer.New(8),
+             Buffer.New(8), Buffer.New(8), Buffer.New(8), Buffer.New(8), Buffer.New(8)],
+            Buffer.New(8));
+        p0 = Buffer.Pointer(in wide.Slots[0]);
+        p1 = Buffer.Pointer(in wide.Slots[1]);
+        p2 = Buffer.Pointer(in wide.Slots[2]);
+        p3 = Buffer.Pointer(in wide.Slots[3]);
+        p4 = Buffer.Pointer(in wide.Slots[4]);
+        p5 = Buffer.Pointer(in wide.Slots[5]);
+        p6 = Buffer.Pointer(in wide.Slots[6]);
+        p7 = Buffer.Pointer(in wide.Slots[7]);
+        p8 = Buffer.Pointer(in wide.Slots[8]);
+        p9 = Buffer.Pointer(in wide.Slots[9]);
+        tail = Buffer.Pointer(in wide.Tail);
+        if (p0 == p1 || p1 == p2 || p2 == p3 || p3 == p4 || p4 == p5) { return 1; }
+        if (p5 == p6 || p6 == p7 || p7 == p8 || p8 == p9 || p9 == tail) { return 2; }
+    }
+    buffer r0 = Buffer.New(8);
+    buffer r1 = Buffer.New(8);
+    buffer r2 = Buffer.New(8);
+    buffer r3 = Buffer.New(8);
+    buffer r4 = Buffer.New(8);
+    buffer r5 = Buffer.New(8);
+    buffer r6 = Buffer.New(8);
+    buffer r7 = Buffer.New(8);
+    buffer r8 = Buffer.New(8);
+    buffer r9 = Buffer.New(8);
+    buffer r10 = Buffer.New(8);
+    if (Buffer.Pointer(in r0) != p0 || Buffer.Pointer(in r1) != p1) { return 3; }
+    if (Buffer.Pointer(in r2) != p2 || Buffer.Pointer(in r3) != p3 || Buffer.Pointer(in r4) != p4) { return 4; }
+    if (Buffer.Pointer(in r5) != p5 || Buffer.Pointer(in r6) != p6 || Buffer.Pointer(in r7) != p7) { return 5; }
+    if (Buffer.Pointer(in r8) != p8 || Buffer.Pointer(in r9) != p9 || Buffer.Pointer(in r10) != tail) { return 6; }
+    drop r0;
+    drop r1;
+    drop r2;
+    drop r3;
+    drop r4;
+    drop r5;
+    drop r6;
+    drop r7;
+    drop r8;
+    drop r9;
+    drop r10;
+
+    {
+        Grid grid = Grid([
+            [Cell(Buffer.New(8)), Cell(Buffer.New(8))],
+            [Cell(Buffer.New(8)), Cell(Buffer.New(8))]
+        ]);
+        p0 = Buffer.Pointer(in grid.Rows[0][0].Data);
+        p1 = Buffer.Pointer(in grid.Rows[0][1].Data);
+        p2 = Buffer.Pointer(in grid.Rows[1][0].Data);
+        p3 = Buffer.Pointer(in grid.Rows[1][1].Data);
+        if (p0 == p1 || p1 == p2 || p2 == p3 || p3 == p0) { return 7; }
+    }
+    buffer q0 = Buffer.New(8);
+    buffer q1 = Buffer.New(8);
+    buffer q2 = Buffer.New(8);
+    buffer q3 = Buffer.New(8);
+    if (Buffer.Pointer(in q0) != p0 || Buffer.Pointer(in q1) != p1) { return 8; }
+    if (Buffer.Pointer(in q2) != p2 || Buffer.Pointer(in q3) != p3) { return 9; }
+    return 42;
+}

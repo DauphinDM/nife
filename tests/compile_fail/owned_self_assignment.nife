@@ -1,0 +1,4 @@
+// expect-error: E0610
+public struct Cell { public buffer Data; }
+private void Bad(mut Cell item) { item = item; }
+public void Main() {}

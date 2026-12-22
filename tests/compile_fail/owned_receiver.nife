@@ -1,0 +1,6 @@
+// expect-error: E0702
+public struct Cell {
+    public buffer Data;
+    public mut void Replace(Cell next) { this = next; }
+}
+public void Main() {}

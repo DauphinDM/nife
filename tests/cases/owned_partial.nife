@@ -1,0 +1,22 @@
+// expect-exit: 42
+namespace OwnedPartial;
+using std;
+using Result;
+
+public struct Cell { public buffer Data; public [buffer; 2] Pair; }
+
+private i32 Consume([Cell; 2] items) =>
+    Buffer.Length(in items[0].Data) + Buffer.Length(in items[1].Pair[1]);
+
+private Result<i32, i32> Fail(Cell a, Result<i32, i32> input) =>
+    Result::<i32, i32>.Ok(Consume([a, Cell(Buffer.New(try input), [Buffer.New(2), Buffer.New(try input)])]));
+
+public i32 Main() {
+    Cell a = Cell(Buffer.New(8), [Buffer.New(8), Buffer.New(8)]);
+    u64 pa = Buffer.Pointer(in a.Data);
+    Result<i32, i32> failed = Fail(a, Result::<i32, i32>.Err(9));
+    if (failed.ErrOr(0) != 9) { return 1; }
+    buffer reused = Buffer.New(8);
+    if (Buffer.Pointer(in reused) != pa) { return 2; }
+    return 42;
+}

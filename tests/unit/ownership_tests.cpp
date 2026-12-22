@@ -492,6 +492,17 @@ private void F(mut buffer b, bool p, Side side) {
               bad + "private void F(in buffer a, buffer b) {} public void Main() {"
                     "buffer b = Buffer.New(1); F(b, b); }", "E0363");
     expectOne("pending index borrow prevents nested move", body("b[0] = Size(b);"), "E0363");
+    expectOne("pending ref loan blocks nested in borrow",
+              bad + "public struct Cell { public buffer Data; } "
+                    "private i32 Read(in Cell c) => Buffer.Length(in c.Data); "
+                    "private void Pair(ref buffer first, i32 second) {} "
+                    "private void TryLoan(mut Cell item) { Pair(ref item.Data, Read(in item)); } "
+                    "public void Main() {}",
+              "E0363");
+    expectClean("nested shared read inside ref buffer call",
+                bad + "private i32 Read(in buffer b) => Buffer.Length(b); "
+                      "private void Write(ref buffer b, i32 value) {} "
+                      "public void Main() { mut buffer b = Buffer.New(4); Write(ref b, Read(in b)); }");
     expectOne("inferred generic call consumes fixed buffer argument",
               bad + "private T F<T>(buffer b, T x) => x; public i32 Main() {"
                     "buffer b = Buffer.New(1); F(b, 2); return b[0]; }", "E0373");

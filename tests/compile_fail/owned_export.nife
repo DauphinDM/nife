@@ -1,0 +1,5 @@
+// expect-error: E0393
+public struct Cell { public buffer Data; }
+public struct Outer { public Cell Item; }
+export public i32 Bad(Outer value) => 0;
+public void Main() {}

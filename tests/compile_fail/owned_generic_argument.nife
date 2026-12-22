@@ -1,0 +1,5 @@
+// expect-error: E0503
+public struct Cell { public buffer Data; }
+private T Pass<T>(T value) => value;
+private Cell Bad(Cell item) => Pass::<Cell>(item);
+public void Main() {}
