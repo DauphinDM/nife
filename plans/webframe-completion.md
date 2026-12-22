@@ -1,0 +1,19 @@
+# WebFrame completion and manager migration (#11, #20)
+
+At ea2c6ef the Linux manager uses manager/manager.nife and NWPK. Windows ships a Win32 UI and an unsupported WebFrame DLL. Keep WebFrame a component. Preserve ABI 2 and the existing text bridge. No bundled browser, compiler dependencies, public HTTP server, or UI redesign.
+
+## Assumptions
+
+Use the system Evergreen runtime on Windows, isolated Xvfb on Linux, and native Windows CI for actual WebView2 validation. Keep existing installation scopes, explicit install actions, digest checks and the command-line lifecycle harness. Do not publish a stable release. Use one integrated review and focused tests.
+
+## Framework first
+
+1. Windows backend owner: native/webframe/windows and SDK acquisition. Implement the existing ABI with WebView2, restrict navigation and resource access to the pack, verify MinGW exports and dependencies.
+2. IPC owner: tools/webframe_bridge, tests/webframe_bridge.py. Generate typed Nife and JS bindings with IDs, explicit capability grants, validation at the receiving host, event and binary support over bounded transport. Test denied and malformed messages and round trips.
+3. Bundle owner: packaging/webframe and tests/webframe_bundle.py. Build Linux and Windows portable bundles from Nife apps with staged helpers and assets. Test clean layouts, missing dependencies and paths.
+4. Benchmark owner: benchmarks/webframe. Measure equivalent local workloads and process trees, recording versions, unavailable tools and measured results separately. Never invent baselines.
+5. Conductor: connect backend build, staging and tests, coordinate shared contracts and review platform checks.
+
+## Manager second
+
+After framework integration, adapt Windows manager_core to the nifeinstall ABI and Linux JSON protocol, run the shared manager host/assets and package the required files in setup and portable layouts. Verify both installation scopes, default and nightly selection, repair and removal, preserve toolchains. Check Linux regressions and Windows build, lifecycle, navigation and IPC. Record any missing native evidence and keep release gates explicit.
