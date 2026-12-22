@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "lib"
 TESTS = ROOT / "tests" / "libraries"
 EXAMPLES = ROOT / "examples"
-GROUPS = ("core", "math", "geometry", "text", "binary", "collections", "formats", "media", "arena")
+GROUPS = ("core", "math", "geometry", "text", "binary", "collections", "formats", "media", "arena", "containers")
 
 
 def check(condition, message):
@@ -61,8 +61,8 @@ def check_catalog():
         graph[name] = set(requires)
         check(len(graph[name]) == len(requires), f"{name}: duplicate dependency")
 
-    check(len(catalog) == 46, f"expected 46 catalog modules, got {len(catalog)}")
-    check(len(groups) == 9, f"expected 9 catalog groups, got {sorted(groups)}")
+    check(len(catalog) == 47, f"expected 47 catalog modules, got {len(catalog)}")
+    check(len(groups) == 10, f"expected 10 catalog groups, got {sorted(groups)}")
     check(max(len(names) for names in groups.values()) <= 6,
           f"catalog group exceeds 6 modules: {groups}")
     check(len(groups.get("Graphics", [])) == 5,
@@ -88,7 +88,7 @@ def check_groups(names):
         check(used, f"{group}: no library imports")
         for name in used:
             check(name in names, f"{group}: unknown library {name}")
-            check(re.search(rf"\b{name}\.\w+\s*\(", source), f"{group}: no qualified call to {name}")
+            check(re.search(rf"\b{name}\.\w+(?:::<[^()]+>)?\s*\(", source), f"{group}: no qualified call to {name}")
         covered.update(used)
     missing = set(names) - covered - {"Graphics", "Window", "OpenGL", "Vulkan", "WebFrame"}
     check(not missing, f"libraries without group tests: {sorted(missing)}")

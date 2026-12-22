@@ -1213,7 +1213,8 @@ private:
                 break;
             case Expr::Kind::Call:
                 if (!e.type.isAggregate()) throw std::logic_error("call is not a struct value");
-                emitAggregateCall(e);
+                if (e.builtin == "$Buffer.Load") emitTypedAccess(e);
+                else emitAggregateCall(e);
                 break;
             case Expr::Kind::Assign: {
                 if (!e.a || !e.b) throw std::logic_error("incomplete struct assignment");
@@ -2863,6 +2864,47 @@ private:
                 toXmm(asm_, xmmReg, x64::Reg::R10, Type::F64);
             }
         }
+    }
+
+    void emitTypedAccess(Expr& e) {
+        using x64::Reg;
+        const Type& type = e.typeArgs.front();
+        const auto width = sizeOf(type);
+        const bool write = e.builtin == "$Buffer.Store";
+        const int base = nextSlot_;
+        if (!write && type.isAggregate()) reserveSlots((width + 7u) / 8u);
+        const int keep = nextSlot_;
+        genExpr(*e.args[0]);
+        const int data = spill();
+        genExpr(*e.args[1]);
+        const int offset = spill();
+        if (write) {
+            if (type.isAggregate()) emitStructValue(*e.args[2]);
+            else genExpr(*e.args[2]);
+            asm_.movRr(Reg::R11, Reg::RAX, true);
+        }
+        loadSlot(Reg::R10, data, Type::Buffer);
+        // Zero-extension makes negative i32 offsets exceed every valid length.
+        loadSlot(Reg::RCX, offset, Type::I32);
+        asm_.lea(Reg::RAX, Reg::RCX, static_cast<std::int32_t>(width));
+        asm_.cmpRrMem(Reg::RAX, Reg::R10, -8, true);
+        if (!boundsFail_) boundsFail_ = asm_.newLabel();
+        maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+        asm_.jccLabel(x64::Cond::A, *boundsFail_);
+        asm_.addRr(Reg::R10, Reg::RCX, true);
+        if (write) {
+            if (type.isAggregate()) emitCopyBytes(Reg::R10, Reg::R11, width);
+            else storeField(Reg::R11, Reg::R10, 0, type);
+            invalidateForCall();
+        } else if (type.isAggregate()) {
+            asm_.movRr(Reg::R11, Reg::R10, true);
+            asm_.lea(Reg::R10, Reg::RBP, structBaseDisp(base, type));
+            emitCopyBytes(Reg::R10, Reg::R11, width);
+            asm_.lea(Reg::RAX, Reg::RBP, structBaseDisp(base, type));
+        } else {
+            loadField(Reg::RAX, Reg::R10, 0, type);
+        }
+        nextSlot_ = keep;
     }
 
     void emitAggregateCall(Expr& e) {
@@ -4608,6 +4650,10 @@ private:
                 break;
             }
             case Expr::Kind::Call: {
+                if (e.builtin == "$Buffer.Load" || e.builtin == "$Buffer.Store") {
+                    emitTypedAccess(e);
+                    break;
+                }
                 if (e.builtin.empty() && emitInlineCall(e)) break;
                 std::uint64_t folded = 0;
                 if (foldStringConstant(e, folded)) {

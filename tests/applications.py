@@ -385,6 +385,7 @@ def suite(nifec, target, cwd, env, runner):
         "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "arrays_app": [APPS / "arrays_app.nife"],
         "owned_fields_app": [APPS / "owned_fields_app.nife"],
+        "containers_app": [APPS / "containers_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
         "structs_methods_app": [APPS / "structs_methods_app.nife"],
         "enums_app": [APPS / "enums_app.nife"],
@@ -1212,6 +1213,9 @@ def suite(nifec, target, cwd, env, runner):
     app("generics_app")
     app("arrays_app")
     app("owned_fields_app")
+    app("containers_app")
+    for op in ("load-negative", "load-high", "store-negative", "store-high", "short"):
+        app("containers_app", op, stderr=b"buffer index out of bounds\n", status=101)
     for op in ("borrow-negative", "borrow-high", "replace-negative", "replace-high"):
         app("owned_fields_app", op, stderr=b"array index out of bounds\n", status=101)
     for op in ("read-negative", "read-high", "write-negative", "write-high"):

@@ -1,0 +1,24 @@
+// expect-exit: 42
+using std;
+
+public struct Pair { public i64 X; public bool Flag; }
+
+private T RoundTrip<T>(T value) {
+    mut buffer data = Buffer.New(Buffer.SizeOf::<T>() + 2);
+    data[0] = 17;
+    data[Buffer.Length(data) - 1] = 23;
+    unsafe {
+        Buffer.Store::<T>(ref data, 1, value);
+        return Buffer.Load::<T>(in data, 1);
+    }
+}
+
+public i32 Main() {
+    if (Buffer.SizeOf::<Pair>() != 16 || Buffer.AlignOf::<[Pair; 2]>() != 8) { return 1; }
+    if (!RoundTrip(true) || RoundTrip("ok") != "ok" || RoundTrip(1.25) != 1.25) { return 2; }
+    Pair p = RoundTrip(Pair(37, true));
+    if (!p.Flag || p.X != 37) { return 3; }
+    [i32; 21] wide = [5; 21];
+    [i32; 21] copy = RoundTrip(wide);
+    return copy[20] + (p.X as i32);
+}

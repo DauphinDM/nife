@@ -20,6 +20,10 @@ struct Builtin {
 
 inline const Builtin* findBuiltin(std::string_view name) {
     static const Builtin functions[] = {
+        {"Buffer.SizeOf", Type::I32, {}},
+        {"Buffer.AlignOf", Type::I32, {}},
+        {"Buffer.Load", Type::Error, {{Type::Buffer, Mode::In}, {Type::I32}}, true},
+        {"Buffer.Store", Type::Void, {{Type::Buffer, Mode::Ref}, {Type::I32}, {Type::Error}}, true},
         {"Buffer.New", Type::Buffer, {{Type::I32}}},
         {"Buffer.NewUninitialized", Type::Buffer, {{Type::I32}}, true},
         {"Buffer.Length", Type::I32, {{Type::Buffer, Mode::In}}},

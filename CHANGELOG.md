@@ -246,6 +246,11 @@ extracted by `packaging/release_notes.py`.
   runtime indexing (status `101`, `array index out of bounds\n`), array ABI
   classification, local `in`/`ref` views, and C ABI rejection. Arrays remain
   Copy-only; owned fields, containers, and const generics remain separate work.
+- Typed buffer storage and `Stack<T>` (issue #8, Wave 3): added safe
+  `Buffer.SizeOf` and `Buffer.AlignOf` layout queries, unsafe bounds-checked
+  `Buffer.Load` and `Buffer.Store`, and a growable stack for Copy elements in
+  the new `containers` group. Generic positional constructors now enforce
+  private field visibility across namespaces.
 - Owned struct fields and Move aggregates (issue #8, Wave 2,
   `plans/arrays-containers.md`): concrete and generic structs may contain
   `buffer`, nested Move structs, and fixed arrays of Copy or Move values;

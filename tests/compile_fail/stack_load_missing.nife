@@ -1,0 +1,6 @@
+// expect-error: E0502
+using std;
+public void Main() {
+    buffer data = Buffer.New(4);
+    unsafe { i32 n = Buffer.Load(in data, 0); }
+}

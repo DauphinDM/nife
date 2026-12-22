@@ -1,0 +1,7 @@
+// expect-error: E0703
+using std;
+public struct Owner { public buffer Data; }
+public void Main() {
+    buffer b = Buffer.New(8);
+    unsafe { Owner value = Buffer.Load::<Owner>(in b, 0); }
+}

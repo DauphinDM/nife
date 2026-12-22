@@ -1,0 +1,23 @@
+using std;
+
+public i32 Main() {
+    str op = Args.Count() == 0 ? "" : Args.Get(0);
+    mut buffer data = Buffer.New(9);
+    mut i32 offset = 1;
+    if (op == "load-negative" || op == "store-negative") { offset = -1; }
+    if (op == "load-high" || op == "store-high") { offset = 2; }
+    unsafe {
+        if (op == "short") {
+            [i32; 3] values = Buffer.Load::<[i32; 3]>(in data, 0);
+            return values[0];
+        }
+        if (op == "store-negative" || op == "store-high") {
+            Buffer.Store::<i64>(ref data, offset, 42);
+            return 1;
+        }
+        Buffer.Store::<i64>(ref data, 1, 42);
+        i64 value = Buffer.Load::<i64>(in data, offset);
+        if (value != 42 || data[0] != 0) { return 2; }
+    }
+    return 0;
+}

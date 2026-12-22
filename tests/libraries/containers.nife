@@ -1,0 +1,35 @@
+using Stack;
+using std;
+
+public struct Pair { public i64 X; public bool Flag; }
+
+public i32 Main() {
+    mut Stack.Stack<i32> items = Stack.New::<i32>();
+    mut i32 value = -1;
+    if (!items.IsEmpty() || items.Pop(ref value) || value != -1) { return 1; }
+    mut i32 i = 0;
+    while (i < 100) {
+        if (!items.Push(i)) { return 2; }
+        i += 1;
+    }
+    if (items.Count() != 100 || !items.Get(10, ref value) || value != 10) { return 3; }
+    if (items.Reserve(-1) || items.Reserve(2147483647)) { return 4; }
+    mut Stack.Stack<i32> moved = items;
+    while (i > 0) {
+        i -= 1;
+        if (!moved.Pop(ref value) || value != i) { return 5; }
+    }
+    mut Stack.Stack<Pair> pairs = Stack.WithCapacity::<Pair>(1);
+    mut Pair p = Pair(0, false);
+    if (!pairs.Push(Pair(8, true)) || !pairs.Push(Pair(9, false))) { return 6; }
+    if (!pairs.Get(0, ref p) || p.X != 8 || !p.Flag) { return 7; }
+    i32 capacity = pairs.Capacity();
+    if (!pairs.Clear() || !pairs.IsEmpty() || pairs.Capacity() != capacity) { return 8; }
+    mut Stack.Stack<[i32; 2]> arrays = Stack.New::<[i32; 2]>();
+    mut [i32; 2] row = [0, 0];
+    if (!arrays.Push([7, 9]) || !arrays.Pop(ref row) || row[1] != 9) { return 9; }
+    mut Stack.Stack<str> words = Stack.New::<str>();
+    mut str word = "";
+    if (!words.Push("ok") || !words.Peek(ref word) || word != "ok") { return 10; }
+    return 0;
+}

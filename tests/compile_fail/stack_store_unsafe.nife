@@ -1,0 +1,6 @@
+// expect-error: E0380
+using std;
+public void Main() {
+    mut buffer b = Buffer.New(4);
+    Buffer.Store::<i32>(ref b, 0, 1);
+}

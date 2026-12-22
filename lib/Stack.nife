@@ -1,0 +1,68 @@
+namespace Stack;
+using std;
+
+public struct Stack<T> {
+    private buffer Storage;
+    private i32 ItemCount;
+    private i32 SlotCapacity;
+    private i32 Stride;
+
+    public i32 Count() => this.ItemCount;
+    public i32 Capacity() => this.SlotCapacity;
+    public bool IsEmpty() => this.ItemCount == 0;
+
+    public bool Get(i32 index, ref T value) {
+        if (index < 0 || index >= this.ItemCount) { return false; }
+        unsafe { value = Buffer.Load::<T>(in this.Storage, index * this.Stride); }
+        return true;
+    }
+
+    public bool Peek(ref T value) => this.Get(this.ItemCount - 1, ref value);
+
+    public mut bool Reserve(i32 capacity) {
+        i32 limit = 2147483647 / this.Stride;
+        if (capacity < 0 || capacity > limit) { return false; }
+        if (capacity <= this.SlotCapacity) { return true; }
+        mut i32 next = limit;
+        if (this.SlotCapacity <= limit / 2) { next = this.SlotCapacity * 2; }
+        if (next < 8 && limit >= 8) { next = 8; }
+        if (next < capacity) { next = capacity; }
+        mut buffer data = Buffer.New(next * this.Stride);
+        if (!Buffer.Copy(in this.Storage, 0, ref data, 0, this.ItemCount * this.Stride)) {
+            return false;
+        }
+        this.Storage = data;
+        this.SlotCapacity = next;
+        return true;
+    }
+
+    public mut bool Push(T value) {
+        if (this.ItemCount == 2147483647) { return false; }
+        if (!this.Reserve(this.ItemCount + 1)) { return false; }
+        unsafe { Buffer.Store::<T>(ref this.Storage, this.ItemCount * this.Stride, value); }
+        this.ItemCount = this.ItemCount + 1;
+        return true;
+    }
+
+    public mut bool Pop(ref T value) {
+        if (!this.Peek(ref value)) { return false; }
+        this.ItemCount = this.ItemCount - 1;
+        return true;
+    }
+
+    public mut bool Clear() {
+        this.ItemCount = 0;
+        return true;
+    }
+}
+
+public Stack<T> WithCapacity<T>(i32 capacity) {
+    // Concrete layouts include trailing padding to preserve array alignment.
+    i32 stride = Buffer.SizeOf::<T>();
+    if (capacity <= 0 || capacity > 2147483647 / stride) {
+        return Stack::<T>(Buffer.New(0), 0, 0, stride);
+    }
+    return Stack::<T>(Buffer.New(capacity * stride), 0, capacity, stride);
+}
+
+public Stack<T> New<T>() => WithCapacity::<T>(0);

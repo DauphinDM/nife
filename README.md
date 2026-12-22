@@ -79,6 +79,10 @@ Linux output is `Hello from Nife`. `--target windows-x64 -o hello.exe hello.nife
 
 ## Libraries
 
+Use `using Stack;` to load the growable [Stack library](lib/README.md#stack).
+`mut Stack.Stack<i32> values = Stack.New::<i32>();` creates an empty stack.
+`values.Push(42)` adds an item; `values.Pop(ref result)` removes it into a mutable local.
+
 The compiler installs `.nife` libraries in eight groups. `using Base64;` auto-loads the module and dependencies from the toolchain; `std` is built in, and explicit source files skip auto-loading. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
 
 | Group | Modules |
@@ -159,9 +163,9 @@ More commands: [tests/README.md](tests/README.md).
 
 ## Limits
 
-- No optimizing IR, general register allocator, or variadic native calls; no traits/bounds/interfaces, classes, user-defined destructors, general lifetime annotations, or built-in `Option`/`Result`/container library.
-- No owned buffer/array fields in structs; no struct equality/ternary/casts/indexing/rvalue member access, empty or recursive structs. No match guards, wildcard/nested/typed/mut bindings, enum methods, payload-enum equality/ternary/casts, or enum C ABI.
-- Generic limits: generic declarations cannot be `export` or `extern`; no generic C ABI, traits/bounds, generic methods with their own parameters, const generics, buffer/void type arguments, owned fields, or `Stack<T>`. Bool/str/buffer/enum/non-numeric structs cannot cross the C ABI.
+- No optimizing IR, general register allocator, variadic native calls, classes, user-defined destructors, or general lifetime annotations.
+- Owned structs and fixed arrays move as whole values. Individual owned fields and elements can be borrowed or replaced, but cannot be moved out or dropped separately.
+- Generic type arguments and enum payloads must be Copy. Const generics remain unsupported. Generic declarations cannot be `export` or `extern`. Arrays, Move values, enums, `bool`, `str`, and non-numeric structs cannot cross the C ABI.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through Wine.
 
 ## Documentation

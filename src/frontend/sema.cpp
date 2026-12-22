@@ -3875,6 +3875,14 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
 Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
     const Function& caller = *currentFunction_;
     const StructDef& tmpl = *program_.structTemplates[static_cast<std::size_t>(templateIndex)];
+    if (caller.namespaceName != tmpl.namespaceName) {
+        for (const auto& field : tmpl.fields) {
+            if (!field.isPublic) {
+                reportError(e.loc, "E0329", "cannot initialize private field '" + field.name + "'");
+                return Type::Error;
+            }
+        }
+    }
     auto composeProvenance = [&]() {
         std::vector<Type> patterns;
         patterns.reserve(tmpl.fields.size());
@@ -4284,10 +4292,28 @@ Type Sema::checkCall(Expr& e) {
         checkArgs(fn.params, fn.isExternal());
         return fn.returnType;
     }
-    if (e.hasExplicitTypeArgs) {
+    const std::string name = target.substr(4);
+    const bool layout = name == "Buffer.SizeOf" || name == "Buffer.AlignOf";
+    const bool storage = name == "Buffer.Load" || name == "Buffer.Store";
+    if (layout || storage) {
+        if (e.typeArgs.size() != 1) {
+            reportError(e.loc, "E0502", "'" + e.name + "' requires one explicit type argument");
+            return Type::Error;
+        }
+        Type& t = e.typeArgs.front();
+        t = resolveType(t, caller.namespaceName, caller.usings, e.loc);
+        if (t == Type::Error) return Type::Error;
+        if (t == Type::Void || !valueSize(t)) {
+            reportError(e.loc, "E0503", "'" + e.name + "' requires a sized type");
+            return Type::Error;
+        }
+        if (storage && program_.isMove(t)) {
+            reportError(e.loc, "E0703", "'" + e.name + "' requires a Copy type");
+            return Type::Error;
+        }
+    } else if (e.hasExplicitTypeArgs) {
         reportError(e.loc, "E0502", "function '" + e.name + "' does not take type arguments");
     }
-    const std::string name = target.substr(4);
     if (shared_ && name.starts_with("Args.")) {
         reportError(e.loc, "E0397", "Args built-ins are not available in shared libraries");
     }
@@ -4306,7 +4332,23 @@ Type Sema::checkCall(Expr& e) {
     if (builtin.requiresUnsafe && !unsafeDepth_ && !caller.isUnsafe) {
         reportError(e.loc, "E0380", "call to '" + e.name + "' requires an unsafe block or function");
     }
+    if (storage) {
+        auto params = builtin.params;
+        if (name == "Buffer.Store") params.back().type = e.typeArgs.front();
+        checkArgs(params, false);
+        return name == "Buffer.Load" ? e.typeArgs.front() : Type::Void;
+    }
     checkArgs(builtin.params, false);
+    if (layout) {
+        const Type& t = e.typeArgs.front();
+        const Type& leaf = arrayLeaf(t);
+        e.kind = Expr::Kind::IntLit;
+        e.builtin.clear();
+        if (name == "Buffer.SizeOf") e.intValue = valueSize(t);
+        else if (leaf.kind == Type::Kind::Struct) e.intValue = program_.structs[leaf.structId]->align;
+        else if (leaf.kind == Type::Kind::PayloadEnum) e.intValue = program_.enums[leaf.enumId]->align;
+        else e.intValue = valueSize(leaf);
+    }
     return builtin.result;
 }
 

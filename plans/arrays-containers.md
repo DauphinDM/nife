@@ -1,8 +1,10 @@
 # Arrays, owned fields, and generic containers (issue #8)
 
-Status: revised plan. Wave 1 (fixed Copy arrays) landed through Gate A. Wave 2 (owned struct fields, Move aggregates, deterministic drop glue, field/element borrows, and subobject rules) is implemented and verified on Linux and Windows/Wine; typed buffer storage plus `Stack<T>` (Wave 3) remains behind Gate B/C. Option/Result libraries already ship in `core`; they are not part of this issue. Const generics belong to issue #19 after fixed arrays and compile-time constant evaluation exist.
+Status: revised plan. Wave 1 (fixed Copy arrays) landed through Gate A. Wave 2 (owned struct fields, Move aggregates, deterministic drop glue, field/element borrows, and subobject rules) is implemented and verified on Linux and Windows/Wine; typed buffer storage plus `Stack<T>` (Wave 3) is implemented and verified on Linux with Wine. Option/Result libraries already ship in `core`; they are not part of this issue. Const generics belong to issue #19 after fixed arrays and compile-time constant evaluation exist.
 
 Wave 2 delivery: typed Move/Copy classification and owned-field layout flow through `Program::isMove`; concrete/generic structs accept `buffer`, nested Move structs, and fixed arrays of Move values; payload enums remain Copy-only (`E0426`) and generic type arguments remain Copy-only (`E0503`). Subobject rules reject partial Move field/element moves (`E0702`), field/element `drop` (`E0704`), Move receiver replacement (`E0702`), and Move self-assignment (`E0610`); call-site field/element borrows use root-scoped loans (`E0363`/`E0603`). Codegen synthesizes one lazy internal `$Drop:<mangle>` helper per concrete Move type (reverse struct fields, reverse array loop, zeroed buffer leaves, first integer argument = object pointer), tracks typed owners, zeroes moved sources and dropped buffers, drops old destinations after RHS evaluation for field/element drop-replace, stages/transfers by-value parameters/returns, and drops staged and partially constructed temporary aggregates on early `try` returns. Move aggregates classify `MEMORY`/by-reference/sret on both targets and stay out of exports/extern/shared signatures; existing Copy struct/enum/array ABI and numeric C interop are unchanged. Evidence: `owned_field_unit`, `tests/cases/owned_drop_order.nife`, `owned_transfer.nife`, `owned_large.nife`, `owned_try.nife`, `owned_partial.nife`, `tests/apps/owned_fields_app.nife` (plus four status-101 bounds operations), 16 `owned_*` compile-fail fixtures, `run_tests.py --require-windows` 1381 passed/0 failures (`windows_runtime=yes`), `applications.py --require-windows` Linux+Windows pass, `libraries.py --require-windows` 46 libraries/9 groups both targets, `struct_abi.py` PASS Linux+Windows, 20/20 C++ unit binaries, and full default CTest 32/32 passed (1333.98 s, Wine + isolated Xvfb); focused `owned` filter 71 passed/0 failures with `windows_runtime=yes`. Gate B review was completed by an integrated `orchestra-reviewer` pass plus conductor inspection; findings fixed were array-temp zeroing for partial Move construction, Windows drop-helper shadow-space frame size, explicit Move memory-class classification, consistent `E0603`/`E0363`/`E0373` fixture reconciliation, scalar-Move member assignment frame-slot rewind, and added runtime coverage for >64-byte/nested Move arrays, explicit field borrows, and drop-replace reuse. Wave 3 starts from this state.
+
+Wave 3 verification: 33/33 default CTest targets passed in 1372.34 s. The focused `stack` run passed 33 checks. Linux and Windows/Wine passed 47 libraries in 10 groups. The installer catalog builder passed its synthetic checks and read the real catalog with only `Stack` in `containers`. Native Windows execution and interactive picker testing remain unverified.
 
 ## Goal and intended user-visible behavior
 
@@ -10,7 +12,7 @@ Add the smallest language and library surface that makes native applications pra
 
 1. **Wave 1 (landed):** fixed-length inline Copy arrays `[T; N]`, usable in locals, parameters, returns, struct fields, Copy enum payloads, and generic type arguments, with indexing and deterministic status-101 bounds failures.
 2. **Wave 2 (landed):** owning struct fields (`buffer`, arrays, nested owning structs) with deterministic recursive drops, move-only aggregates, and unchanged Copy-struct behavior.
-3. **Wave 3 (deferred, next):** typed buffer storage builtins and one reusable generic `Stack<T>` library backed by one owned `buffer` field. `Stack` is added as library number 47 in a new one-module `containers` group (47 modules, 10 groups total); the existing `core` `Option` and `Result` modules and the existing 46 libraries/9 groups remain otherwise untouched.
+3. **Wave 3 (implemented):** typed buffer storage builtins and one reusable generic `Stack<T>` library backed by one owned `buffer` field. `Stack` is added as library number 47 in a new one-module `containers` group (47 modules, 10 groups total); the existing `core` `Option` and `Result` modules and the existing 46 libraries/9 groups remain otherwise untouched.
 
 Reconciliations with shipped work are part of the contract:
 
@@ -21,7 +23,7 @@ Reconciliations with shipped work are part of the contract:
 
 The first two milestones establish the type and ownership foundation; `Stack<T>` follows only after owned fields and drop rules are verified on both targets. Owning payload enums, generic code over owning type arguments, user-defined destructors, arrays/slices beyond fixed Copy arrays, and const generics remain gated and are not claimed.
 
-## Current findings and evidence
+## Baseline findings before Wave 1
 
 - `Type` has fixed kinds plus `Struct`, `Enum`, and `PayloadEnum`; there is no array, slice, class, or reference kind (`src/frontend/ast.h:13-16`, `:66`, `:106-135`). `parseType` only accepts scalar names, `str`, `buffer`, or named/qualified types (`src/frontend/parser.cpp:209-245`), and `parseVarDecl` always requires a type and initializer (`parser.cpp:1301-1310`). Brackets are already lexed (`src/frontend/lexer.cpp:296-297`), and postfix `a[i]` already parses as `Expr::Kind::Index` (`parser.cpp:1869-1874`), but `checkIndex` only accepts `buffer` and `str` and otherwise reports `E0324` (`src/frontend/sema.cpp:3605-3634`). There are no array literals or array type/layout semantics.
 - Struct fields reject `void` and `buffer` with `E0319` and otherwise accept only scalars, `bool`, `str`, enums, or nested struct/payload-enum aggregates (`src/frontend/sema.cpp:1949-1998`). Payload enum fields reject `buffer`/`void` and foreign kinds with `E0426` (`sema.cpp:1904-1945`). `computeStructLayout` and `computeEnumLayout` only branch on scalar/nested aggregate fields and reject cycles/overflow (`sema.cpp:1525-1668`, `:1669-1838`). Arrays require explicit branches in field validation, payload validation, layout, and recursive copy checks.
@@ -57,7 +59,7 @@ An array literal needs an expected array type from a declaration, initializer, a
 
 **Generics, bounds, and methods.** A Copy array is a valid generic type argument and may appear as a struct field, including in a generic struct (`struct Vec4<T> { [T; 4] Items; }` with Copy `T`). Type equality, `Type::typeName`, substitution, cache keys, and mangling must distinguish arrays deterministically, for example `A<N>:<encodedElement>`, and must encode the array length. Generic templates may refer to array types before substitution; concrete layout and Copy validation happen on the instantiated clone. Add one recursive Copy/Move predicate and an array-aware aggregate helper, and audit every `Type::isAggregate()`/`structId` use (layout, sema, ABI classification, codegen) so arrays never take struct-only paths. Issue #6 bound obligations and provenance are unchanged: arrays do not implement interfaces, so a bounded type parameter still reports `E0230` for an unsupported array argument; unbounded generic functions/structs and issue #7 own-parameter methods accept Copy arrays and must preserve bound provenance through combined clones. Method type-argument encoding uses the existing shared helpers, so an array supplied to a method's own type parameter gets the same `A<N>:...` encoding inside `$mg` segments. No const generic parameter syntax or const expression is accepted.
 
-### Milestone 2 / Wave 2 (deferred): owned fields, Move aggregates, and deterministic drops
+### Milestone 2 / Wave 2: owned fields, Move aggregates, and deterministic drops
 
 **Copy/Move classification.** After concrete type and layout resolution, every value type is Copy or Move:
 
@@ -103,7 +105,7 @@ Move aggregates always use memory/indirect aggregate ABI on both targets: System
 
 Extend `checkNumericStructFields` and all export/native boundary checks so arrays, Move structs, and any struct containing `buffer`/arrays/Move fields are rejected (`E0391`/`E0393`/`E0385`/`E0507` as applicable); they must never enter the numeric-only C ABI allowlist.
 
-### Milestone 3 / Wave 3 (deferred): typed buffer storage and `Stack<T>`
+### Milestone 3 / Wave 3: typed buffer storage and `Stack<T>`
 
 **Typed buffer builtins.** Add the smallest intrinsics needed for generic byte-backed containers, in the existing std builtin style:
 
@@ -167,7 +169,7 @@ Each package has one accountable specialist. File ownership is exclusive within 
 
 **Dependency waves.** Wave 1 starts with WP1.1; WP1.4 may author fixtures and tests from this contract in parallel; WP1.2 starts after WP1.1; WP1.3 starts after WP1.2; WP1.4's executable checks run after WP1.3; WP1.5 runs after all four. Gate A must pass before any Wave 2 package starts. Wave 2: WP2.1 and WP2.3 author in parallel after Gate A; WP2.2 after WP2.1; WP2.4 after WP2.2/2.3; WP2.5 after WP2.4 and resolution of material findings. Gate B must pass before Wave 3. Wave 3: WP3.1 first; then WP3.2 and WP3.3 in parallel (WP3.4 may author in parallel from the contract); run WP3.4 after WP3.2/3.3; then WP3.5/WP3.6, WP4.1, WP4.2, and WP4.3. Wine-using verification runs are serialized through CTest's existing `RESOURCE_LOCK wine`/driver execution, never concurrent.
 
-### Wave 2 — owned fields and Move aggregates (deferred; do not start before Gate A)
+### Wave 2 — owned fields and Move aggregates
 
 | Package | Specialist role | Owned files | Depends on | Deliverable |
 | --- | --- | --- | --- | --- |
@@ -177,7 +179,7 @@ Each package has one accountable specialist. File ownership is exclusive within 
 | WP2.4 Gate B verification | `orchestra-verifier` | no source ownership | WP2.1, WP2.2, WP2.3 | Linux and Windows/Wine focused and regression checks; stress double-drop/leak/use-after-move paths; verify existing Copy-struct ABI and numeric C interop unchanged. |
 | WP2.5 Gate B review | `orchestra-reviewer` | no source ownership | WP2.4 | Review integrated ownership/drop/ABI code for double drop, leaks, use-after-move, drop-order/return staging, register clobbering, and C ABI leaks; findings return to owners, no reviewer edits. |
 
-### Wave 3 — typed buffer storage and Stack (deferred; do not start before Gate B)
+### Wave 3 — typed buffer storage and Stack
 
 | Package | Specialist role | Owned files | Depends on | Deliverable |
 | --- | --- | --- | --- | --- |

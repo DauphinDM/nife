@@ -1,6 +1,6 @@
 # Libraries and built-ins
 
-Nife has a small set of compiler built-ins and 46 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
+Nife has a small set of compiler built-ins and 47 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
 
 ## Built-ins
 
@@ -112,6 +112,36 @@ On Linux, `SIGPIPE` is ignored at startup so writes to a closed pipe return fail
 
 ## Reusable libraries
 
+### Stack
+
+```nife
+using Stack;
+public i32 Main() {
+    mut Stack.Stack<i32> values = Stack.New::<i32>();
+    mut i32 result = 0;
+    if (!values.Push(42) || !values.Pop(ref result)) { return 1; }
+    return result;
+}
+```
+
+`Stack.WithCapacity::<T>(n)` reserves `n` slots. Nonpositive counts and counts
+exceeding `2147483647 / Buffer.SizeOf::<T>()` create an empty stack with zero
+capacity. `Reserve(n)` grows without shrinking and rejects negative or oversized
+requests. `Push` grows automatically. `Count()`, `Capacity()` and `IsEmpty()`
+report current state. `Get(index, ref value)` reads from zero at the bottom;
+`Peek(ref value)` reads the top and `Pop(ref value)` also removes it. Failed
+reads leave `value` unchanged. `Clear()` keeps allocated capacity.
+
+Elements must be Copy. The stack owns its buffer, so passing a stack by value
+transfers ownership. Synchronize concurrent access externally.
+
+`Buffer.SizeOf::<T>()` and `Buffer.AlignOf::<T>()` return layout constants in
+bytes. Inside `unsafe`, `Buffer.Store::<T>(ref data, offset, value)` writes a
+Copy value and `Buffer.Load::<T>(in data, offset)` reads one. Byte offsets may
+be unaligned. Out-of-range access exits with status `101` and writes
+`buffer index out of bounds\n` to stderr. Only load initialized, valid values
+of the requested type. In particular, stored `str` pointers must remain valid.
+
 The libraries are plain Nife source files under `lib/`. A complete toolchain installs them with the compiler, and `nifec` finds `using` imports automatically. `nifec --list-libs` prints the sorted module names. For example:
 
 ```nife
@@ -137,7 +167,7 @@ public i32 Main() {
 
 Libraries have no hidden Nife library dependencies beyond those listed here. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`. `WebFrame` has no Nife library dependencies but loads its staged native helper (`libnifeweb.so` or `nifeweb.dll`). The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
 
-The catalog is in [`lib/catalog.json`](catalog.json) (46 modules in 9 groups; the `core` group contains `Option` and `Result`). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
+The catalog is in [`lib/catalog.json`](catalog.json) (47 modules in 10 groups; the `core` group contains `Option` and `Result`). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
 
 ### Option and Result
 
@@ -296,7 +326,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### WebFrame
 
-`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 46 modules in 9 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
+`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 47 modules in 10 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
 
 `nifeweb-pack` creates the scaffold, packs assets, and inspects packs:
 
