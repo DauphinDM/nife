@@ -513,12 +513,37 @@ void setDefault(const fs::path &root, const string &id) {
     } else if (!fs::exists(fs::symlink_status(user))) fs::create_symlink(link, user);
 }
 
-void clearDefault(const fs::path &root) {
-    auto user = home() / ".local/bin/nifec";
-    if (pointsInto(user, root)) fs::remove(user);
+void clearDefault(const fs::path &root, const fs::path &stage) {
     auto link = root / "bin/nifec";
-    if (directory(root / "bin") && pointsInto(link, root)) fs::remove(link);
-    fs::remove(root / ".default");
+    auto marker = root / ".default";
+    bool managed = directory(root / "bin") && pointsInto(link, root);
+    if (managed) fs::rename(link, stage / "nifec");
+    try {
+        fs::rename(marker, stage / "default");
+        auto user = home() / ".local/bin/nifec";
+        if (pointsInto(user, root)) fs::remove(user);
+    } catch (...) {
+        if (fs::exists(stage / "default")) fs::rename(stage / "default", marker);
+        if (managed) fs::rename(stage / "nifec", link);
+        throw;
+    }
+}
+
+void publish(Stage &stage, const fs::path &from, const fs::path &to, unsigned flags,
+             const fs::path &root, bool clear) {
+    if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), flags))
+        throw std::system_error(errno, std::generic_category(), "Cannot publish installation");
+    if (!clear) return;
+    try {
+        clearDefault(root, stage.path);
+    } catch (...) {
+        if (renameat2(AT_FDCWD, to.c_str(), AT_FDCWD, from.c_str(), flags)) {
+            auto backup = std::move(stage.path);
+            stage.path.clear();
+            throw std::runtime_error("Rollback failed; retained backup in " + backup.string());
+        }
+        throw;
+    }
 }
 
 struct RootLock {
@@ -596,8 +621,7 @@ struct Manager {
             check(!existing.empty(), "Version not installed");
             progress("remove", 0, 1, "Removing " + version);
             Stage stage(root);
-            if (active) clearDefault(root);
-            fs::rename(target, stage.path / "removed");
+            publish(stage, target, stage.path / "removed", RENAME_NOREPLACE, root, active);
             progress("done", 1, 1, "Removed " + version);
         } else {
             check(command == "catalog" || command == "install" || command == "repair", "Unknown command");
@@ -630,9 +654,7 @@ struct Manager {
             for (auto &component : wanted) writeFile(tree / ".installed" / component, version + "\n");
             check(!stop, "Installation cancelled");
             auto flags = existing.empty() ? RENAME_NOREPLACE : RENAME_EXCHANGE;
-            if (renameat2(AT_FDCWD, tree.c_str(), AT_FDCWD, target.c_str(), flags))
-                throw std::system_error(errno, std::generic_category(), "Cannot publish installation");
-            if (active && !wanted.contains("compiler")) clearDefault(root);
+            publish(stage, tree, target, flags, root, active && !wanted.contains("compiler"));
             progress("done", 3, 3, "Installed " + version);
         }
         return snapshot(root);

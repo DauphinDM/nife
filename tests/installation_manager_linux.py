@@ -159,6 +159,19 @@ def exercise(request, home, asset):
     assert os.access(compiler, os.X_OK)
     assert request("set_default", STABLE)["defaultVersion"] == STABLE
     assert default.is_symlink() and default.samefile(compiler) and user_bin.samefile(compiler)
+    if os.geteuid() != 0:
+        for command, blocked in [("uninstall", stable), ("install", default.parent),
+                                 ("uninstall", user_bin.parent), ("install", user_bin.parent)]:
+            mode = blocked.stat().st_mode
+            blocked.chmod(0o555)
+            try:
+                error = request(command, STABLE, fail=True, components=["lib-math"])
+                assert "Permission denied" in error, error
+            finally:
+                blocked.chmod(mode)
+            assert (root / ".default").read_text().strip() == STABLE
+            assert default.samefile(compiler) and user_bin.samefile(compiler)
+            assert compiler.read_bytes() == STABLE.encode() and (markers / "lib-vector").exists()
     compiler.write_bytes(b"damaged")
     (libs / "Math.nife").unlink()
     request("repair", STABLE)
