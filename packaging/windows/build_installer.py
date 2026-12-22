@@ -149,6 +149,7 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
         "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
+        "-DCMAKE_SHARED_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
         "-DBUILD_TESTING=OFF",
     ]
     webframe = has_webframe(tree)
