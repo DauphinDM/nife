@@ -1,0 +1,43 @@
+// expect-exit: 42
+namespace TryOption;
+using std;
+using Option;
+
+private i32 try(i32 x) => x + 1;
+
+private Option.Option<T> Copy<T>(Option.Option<T> value) =>
+    Option.Option::<T>.Some(try (value));
+
+public struct Limit {
+    public i32 Max;
+    public Option.Option<bool> Check(Option.Option<i32> value, bool skip) {
+        i32 n = skip ? Max : try Copy::<i32>(value);
+        return Option.Option::<bool>.Some(try(n) > Max);
+    }
+}
+
+private Option.Option<i32> Pick(Option.Option<bool> flag, Option.Option<i32> value) {
+    while (try Copy::<bool>(flag)) {
+        i32 n = match (flag) {
+            Option.Option.Some(b) => try value,
+            Option.Option.None => 0,
+        };
+        return Option.Option::<i32>.Some(n);
+    }
+    return Option.Option::<i32>.Some(0);
+}
+
+public i32 Main() {
+    Limit limit = Limit(4);
+    Option.Option<i32> some = Option.Option.Some(4);
+    Option.Option<i32> none = Option.Option::<i32>.None;
+    Option.Option<bool> yes = Option.Option.Some(true);
+    Option.Option<bool> missing = Option.Option::<bool>.None;
+    if (!limit.Check(some, false).UnwrapOr(false)) { return 1; }
+    if (!limit.Check(none, false).IsNone()) { return 2; }
+    if (!limit.Check(none, true).UnwrapOr(false)) { return 3; }
+    if (Pick(yes, some).UnwrapOr(0) != 4) { return 4; }
+    if (!Pick(yes, none).IsNone()) { return 5; }
+    if (!Pick(missing, some).IsNone()) { return 6; }
+    return 42;
+}

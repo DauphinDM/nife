@@ -1,0 +1,32 @@
+// expect-exit: 42
+namespace TryResult;
+using std;
+using Result;
+
+private Result.Result<i32, str> Next(ref i32 count, bool fail) {
+    count = count + 1;
+    if (fail) { return Result.Result::<i32, str>.Err("failed"); }
+    return Result.Result::<i32, str>.Ok(7);
+}
+
+private i32 Add(in buffer data, i32 value) => Buffer.Length(in data) + value;
+
+private Result.Result<bool, str> Run(ref i32 count, bool fail) {
+    buffer outer = Buffer.New(8);
+    mut i32 total = 0;
+    while (total < 30) {
+        buffer inner = Buffer.New(4);
+        in buffer view = outer;
+        total = total + Add(in inner, try Next(ref count, fail)) + Buffer.Length(in view);
+    }
+    return Result.Result::<bool, str>.Ok(total == 38);
+}
+
+public i32 Main() {
+    mut i32 count = 0;
+    Result.Result<bool, str> success = Run(ref count, false);
+    if (!success.UnwrapOr(false) || count != 2) { return 1; }
+    Result.Result<bool, str> failure = Run(ref count, true);
+    if (failure.ErrOr("") != "failed" || count != 3) { return 2; }
+    return 42;
+}

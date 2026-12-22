@@ -1,0 +1,7 @@
+// expect-error: E0451
+namespace Bad;
+using Option;
+using Result;
+private Option.Option<i32> Convert(Result.Result<i32, str> value) =>
+    Option.Option::<i32>.Some(try value);
+public i32 Main() { return 0; }
