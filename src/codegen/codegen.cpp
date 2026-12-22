@@ -569,7 +569,12 @@ private:
         }
         if (e.kind == Expr::Kind::Member) {
             if (!e.a) throw std::logic_error("member without base");
-            emitLvalueAddress(*e.a, dst);
+            if (e.a->kind == Expr::Kind::Try) {
+                emitStructValue(*e.a);
+                if (dst != x64::Reg::RAX) asm_.movRr(dst, x64::Reg::RAX, true);
+            } else {
+                emitLvalueAddress(*e.a, dst);
+            }
             const StructDef& def = defOf(e.a->type);
             if (e.field < 0 || static_cast<std::size_t>(e.field) >= def.fields.size()) {
                 throw std::logic_error("invalid struct field");
@@ -899,25 +904,23 @@ private:
         return true;
     }
 
-    void stageMatchScrutinee(Expr& scrutinee, const Type& type, int& slotOut, int& slotsOut) {
+    int stageValue(Expr& value, const Type& type) {
+        const int slot = nextSlot_;
         if (type.isAggregate()) {
-            slotsOut = std::max(1, static_cast<int>((sizeOf(type) + 7u) / 8u));
-            slotOut = nextSlot_;
-            reserveSlots(slotsOut);
-            const int end = nextSlot_;
             const std::uint32_t size = sizeOf(type);
-            emitStructValue(scrutinee);
+            reserveSlots(std::max(1, static_cast<int>((size + 7u) / 8u)));
+            const int end = nextSlot_;
+            emitStructValue(value);
             asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
-            asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(slotOut, type));
+            asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(slot, type));
             if (size != 0) emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
             nextSlot_ = end;
-            return;
+        } else {
+            reserveSlots(1);
+            genExpr(value);
+            asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(slot), false);
         }
-        slotsOut = 1;
-        slotOut = nextSlot_++;
-        maxSlots_ = std::max(maxSlots_, nextSlot_);
-        genExpr(scrutinee);
-        asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(slotOut), false);
+        return slot;
     }
 
     void loadMatchTag(const Type& type, int slot) {
@@ -1058,9 +1061,7 @@ private:
         reserveSlots(resultSlots);
         const int resultEnd = nextSlot_;
         const Type scrutineeType = e.a->type;
-        int scrutineeSlot = -1;
-        int scrutineeSlots = 0;
-        stageMatchScrutinee(*e.a, scrutineeType, scrutineeSlot, scrutineeSlots);
+        const int scrutineeSlot = stageValue(*e.a, scrutineeType);
         emitMatchArms(e.matchArms, scrutineeType, scrutineeSlot, [&](const MatchExprArm& arm) {
             if (!arm.body) throw std::logic_error("match expression arm without body");
             if (aggregateResult) {
@@ -1083,8 +1084,63 @@ private:
         }
     }
 
+    void finishReturn(bool hasValue, int aggregateSlot = -1) {
+        clearChecks();
+        const bool spillScalar = hasValue && aggregateSlot < 0 && !owners_.empty();
+        if (spillScalar) spill();
+        dropOwners(0);
+        if (spillScalar) loadSlot(x64::Reg::RAX, --nextSlot_, fn_.returnType);
+        if (aggregateSlot >= 0) placeAggregateReturn(fn_.returnType, aggregateSlot);
+        if (isFloat(fn_.returnType)) toXmm(asm_, 0, x64::Reg::RAX, fn_.returnType);
+        if (registers_.empty()) leaveFrame(asm_);
+        else asm_.jmpLabel(epilogue_);
+        clearChecks();
+    }
+
+    void emitTry(Expr& e) {
+        using enum x64::Reg;
+        const Type& type = e.a->type;
+        const auto& input = *enumDefOf(type);
+        const auto& output = *enumDefOf(fn_.returnType);
+        const auto& success = input.variants.at(e.tryIsResult ? 0 : 1);
+        const auto& failure = output.variants.at(e.tryIsResult ? 1 : 0);
+        const int slot = stageValue(*e.a, type);
+        const auto base = structBaseDisp(slot, type);
+        const auto payload = base + static_cast<std::int32_t>(input.payloadOffset);
+        const auto ok = asm_.newLabel();
+        loadMatchTag(type, slot);
+        asm_.cmpImm(RAX, success.value, false);
+        asm_.jccLabel(x64::Cond::E, ok);
+
+        const int result = nextSlot_;
+        reserveSlots(static_cast<int>((output.size + 7u) / 8u));
+        asm_.lea(R10, RBP, structBaseDisp(result, fn_.returnType));
+        emitZeroBytes(R10, output.size);
+        asm_.movRi(RAX, static_cast<std::uint32_t>(failure.value), false);
+        asm_.movStore(RAX, R10, 0, false);
+        if (e.tryIsResult) {
+            asm_.lea(R11, RBP, payload);
+            asm_.lea(R10, R10, static_cast<std::int32_t>(output.payloadOffset));
+            emitCopyBytes(R10, R11, sizeOf(failure.payloadTypes.at(0)));
+        }
+        finishReturn(true, result);
+
+        asm_.bind(ok);
+        clearCodegenState();
+        if (e.type.isAggregate()) {
+            asm_.lea(RAX, RBP, payload);
+            nextSlot_ = result;
+        } else {
+            loadField(RAX, RBP, payload, e.type);
+            nextSlot_ = slot;
+        }
+    }
+
     void emitStructValue(Expr& e) {
         switch (e.kind) {
+            case Expr::Kind::Try:
+                emitTry(e);
+                break;
             case Expr::Kind::ArrayLit:
             case Expr::Kind::ArrayRepeat:
                 emitArrayLiteral(e);
@@ -1540,6 +1596,7 @@ private:
             case Expr::Kind::Member:
             case Expr::Kind::Construct:
             case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Try:
             case Expr::Kind::Match:
                 return true;
             case Expr::Kind::Assign:
@@ -1645,6 +1702,7 @@ private:
     }
 
     bool exprHasLoopEffect(const Expr& e) const {
+        if (e.kind == Expr::Kind::Try) return true;
         if (e.type.isArray() || e.kind == Expr::Kind::Index) return true;
         if (e.take || (e.kind == Expr::Kind::Assign && e.a && e.a->type == Type::Buffer)) return true;
         if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
@@ -1689,7 +1747,7 @@ private:
 
     static void scanExprMutations(const Expr& e, LoopMutationScan& scan, bool inCondition) {
         if (scan.invalid) return;
-        if (e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
+        if (e.kind == Expr::Kind::Try || e.kind == Expr::Kind::Member || e.kind == Expr::Kind::Construct ||
             e.kind == Expr::Kind::EnumConstruct || e.kind == Expr::Kind::Match) {
             scan.invalid = true;
             return;
@@ -2457,6 +2515,7 @@ private:
             case Expr::Kind::EnumValue:
                 return true;
             case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Try:
             case Expr::Kind::Match:
                 return false;
             case Expr::Kind::Var:
@@ -2958,6 +3017,7 @@ private:
             case Expr::Kind::Var:
                 return e.type.isAggregate() || e.take;
             case Expr::Kind::EnumConstruct:
+            case Expr::Kind::Try:
             case Expr::Kind::Match:
                 return true;
             case Expr::Kind::Unary:
@@ -4082,6 +4142,9 @@ private:
     void genExpr(Expr& e) {
         const int base = nextSlot_;
         switch (e.kind) {
+            case Expr::Kind::Try:
+                emitTry(e);
+                break;
             case Expr::Kind::IntLit:
             case Expr::Kind::FloatLit:
             case Expr::Kind::BoolLit:
@@ -6332,42 +6395,15 @@ private:
                 invalidateForCall();
                 break;
             case Stmt::Kind::Return: {
-                if (fn_.returnType.isAggregate()) {
-                    int tempSlot = -1;
-                    if (s.expr) {
-                        // Stage into frame slots before owner drops; drop calls can
-                        // clobber caller-saved registers and ABI return state.
-                        const int savedNext = nextSlot_;
-                        emitStructValue(*s.expr);
-                        const int slots = std::max(
-                            1, static_cast<int>((sizeOf(fn_.returnType) + 7u) / 8u));
-                        tempSlot = nextSlot_;
-                        reserveSlots(slots);
-                        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
-                        asm_.lea(x64::Reg::R10, x64::Reg::RBP,
-                                 structBaseDisp(tempSlot, fn_.returnType));
-                        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(fn_.returnType));
-                        nextSlot_ = savedNext;
-                    }
-                    clearChecks();
-                    if (!owners_.empty()) dropOwners(0);
-                    if (s.expr) placeAggregateReturn(fn_.returnType, tempSlot);
-                    if (registers_.empty()) leaveFrame(asm_);
-                    else asm_.jmpLabel(epilogue_);
-                    clearChecks();
-                    break;
+                const int savedNext = nextSlot_;
+                int tempSlot = -1;
+                if (s.expr && fn_.returnType.isAggregate()) {
+                    tempSlot = stageValue(*s.expr, fn_.returnType);
+                } else if (s.expr) {
+                    genExpr(*s.expr);
                 }
-                if (s.expr) genExpr(*s.expr);
-                clearChecks();
-                if (!owners_.empty()) {
-                    if (s.expr) spill();
-                    dropOwners(0);
-                    if (s.expr) loadSlot(x64::Reg::RAX, --nextSlot_, fn_.returnType);
-                }
-                if (isFloat(fn_.returnType)) toXmm(asm_, 0, x64::Reg::RAX, fn_.returnType);
-                if (registers_.empty()) leaveFrame(asm_);
-                else asm_.jmpLabel(epilogue_);
-                clearChecks();
+                finishReturn(s.expr != nullptr, tempSlot);
+                nextSlot_ = savedNext;
                 break;
             }
             case Stmt::Kind::If: {
@@ -6562,9 +6598,7 @@ private:
                 if (!s.expr) throw std::logic_error("match without scrutinee");
                 const int base = nextSlot_;
                 const Type scrutineeType = s.expr->type;
-                int scrutineeSlot = -1;
-                int scrutineeSlots = 0;
-                stageMatchScrutinee(*s.expr, scrutineeType, scrutineeSlot, scrutineeSlots);
+                const int scrutineeSlot = stageValue(*s.expr, scrutineeType);
                 emitMatchArms(s.arms, scrutineeType, scrutineeSlot, [&](const MatchArm& arm) {
                     if (arm.body) genScope(*arm.body);
                 });
