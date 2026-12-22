@@ -407,9 +407,8 @@ def verify_compiler_native_payload(version_dir: Path, latest: bool, version: str
               f"latest nifeweb-pack.exe unexpectedly small: {tool.stat().st_size}")
         check(helper.stat().st_size > 1_024,
               f"latest nifeweb.dll unexpectedly small: {helper.stat().st_size}")
-        check(not (version_dir / "share" / "nife" / "native" / "windows-x64"
-                   / "WebView2Loader.dll").exists(),
-              f"{version} unexpectedly staged WebView2Loader.dll")
+        check_mz(helper.parent / "WebView2Loader.dll", "WebView2 loader")
+        check((helper.parent / "WebView2-LICENSE.txt").is_file(), "missing WebView2 license")
     else:
         check(not tool.exists(), f"{version} unexpectedly includes nifeweb-pack.exe")
         check(not helper.exists(), f"{version} unexpectedly includes nifeweb.dll")

@@ -25,7 +25,7 @@ All explicit paths are relative to the calling directory unless absolute.
 
 Use a new output directory outside `web/`. Supply a target native directory
 containing `libnifeweb.so` or `nifeweb.dll`. The compiler stages imported
-helpers found there. Windows also copies `WebView2Loader.dll` if present.
+helpers found there. Windows requires `WebView2Loader.dll` and `WebView2-LICENSE.txt` beside the helper.
 Repeat `--helper PATH` for additional required files not already staged.
 Missing explicit helpers and filename collisions fail the build. Check
 transitive dependencies on the target system before distributing.

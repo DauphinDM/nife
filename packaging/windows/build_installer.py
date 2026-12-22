@@ -197,8 +197,6 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
                     "the portable tool must use a static C++ runtime"
                 )
         helper_bytes = helper_dest.read_bytes()
-        if b"WebView2Loader.dll" in helper_bytes:
-            raise BuildError("nifeweb.dll unexpectedly links WebView2Loader.dll")
         symbols = (
             b"nifeweb_abi_version", b"nifeweb_host_create", b"nifeweb_host_load",
             b"nifeweb_host_wait", b"nifeweb_poll_event", b"nifeweb_last_error",
@@ -210,6 +208,9 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
             if symbol not in helper_bytes:
                 raise BuildError(f"nifeweb.dll is missing exported symbol {symbol.decode()}")
         extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest}
+        if tree == REPO:
+            for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
+                extras[name] = build_dir / name
     return dest, extras
 
 
@@ -583,9 +584,18 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
                 ("share/nife/native/windows-x64/nifeweb.dll",
                  webframe_tools["nifeweb"].read_bytes()),
             ])
-            compiler_description = (
-                "nifec.exe, nifeweb-pack.exe, and the phase 1 nifeweb.dll "
-                "unsupported WebFrame helper stub.")
+            compiler_description = "nifec.exe, nifeweb-pack.exe, and the WebFrame native helper."
+            if current:
+                for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
+                    compiler_files.append((f"share/nife/native/windows-x64/{name}",
+                                           webframe_tools[name].read_bytes()))
+                for folder, source, files in (
+                    ("bridge", "tools/webframe_bridge", ("generate.py", "client.js", "README.md")),
+                    ("bundle", "packaging/webframe", ("build_bundle.py", "README.md")),
+                ):
+                    for filename in files:
+                        compiler_files.append((f"share/nife/webframe/{folder}/{filename}",
+                                               (tree / source / filename).read_bytes()))
         components = [
             {"id": "compiler", "name": "Nife compiler",
              "description": compiler_description,

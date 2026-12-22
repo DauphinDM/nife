@@ -17,10 +17,10 @@ def build(args):
     host = "app.exe" if windows else "app"
     runtime = "nifeweb.dll" if windows else "libnifeweb.so"
     helpers = list(args.helper)
-    loader = args.native_dir / "WebView2Loader.dll"
-    if windows and loader.exists():
-        helpers.append(loader)
-    for path in [args.native_dir / runtime, *helpers]:
+    required = [runtime]
+    if windows:
+        required.extend(["WebView2Loader.dll", "WebView2-LICENSE.txt"])
+    for path in [*(args.native_dir / name for name in required), *helpers]:
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"expected a regular native helper: {path}")
 
@@ -33,8 +33,9 @@ def build(args):
         libs = ["--lib-dir", args.lib_dir] if args.lib_dir else []
         subprocess.run([args.nifec, "--target", args.target, "--native-dir", args.native_dir,
                         *libs, "-o", stage / host, *sources], check=True)
-        if not (stage / runtime).is_file():
-            raise ValueError(f"host did not stage {runtime}; check WebFrame imports")
+        for name in required:
+            if not (stage / name).is_file():
+                raise ValueError(f"host did not stage {name}; check WebFrame imports and compiler version")
         launcher = stage / ("run.cmd" if windows else "run")
         with launcher.open("x", encoding="ascii", newline="\r\n" if windows else "\n") as script:
             if windows:

@@ -66,8 +66,6 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str],
             "share/nife/native/windows-x64/nifeweb.dll")
     if tool.read_bytes()[:2] != b"MZ" or helper.read_bytes()[:2] != b"MZ":
         raise SystemExit("portable WebFrame payload is not a PE image")
-    if b"WebView2Loader.dll" in helper.read_bytes():
-        raise SystemExit("portable nifeweb.dll unexpectedly links WebView2Loader.dll")
     proc = run([wine, str(tool), "--version"], env=env)
     version = proc.stdout.decode("utf-8").strip()
     if version != f"nifeweb-pack {VERSION}":
@@ -111,7 +109,7 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str],
         run([mingw, "-O2", "-static", "-o", str(loader), str(loader_source)],
             cwd=work, timeout=120)
         run([wine, str(loader)], cwd=helper.parent, env=env, timeout=120)
-        print("  verified nifeweb.dll stub exports and unsupported result under Wine")
+        print("  verified nifeweb.dll exports and missing-pack rejection under Wine")
 
 
 def main() -> int:

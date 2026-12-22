@@ -89,6 +89,60 @@ run().catch(error => { console.error(error); process.exit(1); });
 """
 
 
+def browser(compiler, packer, native, work, env):
+    work.mkdir()
+    schema = work / "schema.json"
+    schema.write_text(json.dumps(SCHEMA))
+    subprocess.run([sys.executable, ROOT / "tools/webframe_bridge/generate.py", schema,
+                    work, "--grant", "echo"], check=True)
+    web = work / "web"
+    web.mkdir()
+    (work / "bridge.js").rename(web / "bridge.js")
+    (work / "webframe.json").write_text(json.dumps({
+        "name": "Typed bridge", "entry": "index.html", "width": 640, "height": 480}))
+    (web / "index.html").write_text('<script src="bridge.js"></script><script src="test.js"></script>')
+    (web / "test.js").write_text("""
+        window.addEventListener("unhandledrejection", e => window.nife.send(String(e.reason)));
+        window.addEventListener("load", async () => {
+            const input = new Uint8Array([0, 127, 128, 255]);
+            const output = await window.bridge.commands.Echo(input);
+            const negative = await window.bridge.commands.Negative(-1);
+            window.nife.send(String(output) === String(input) && negative ? "ok" : "failed");
+        });
+    """)
+    handlers = HOST.split("public i32 Main()")[0].replace("using std;", "using std;\nusing WebFrame;")
+    (work / "host.nife").write_text(handlers + """
+public i32 Main() {
+    u64 host = WebFrame.Open("Typed bridge", 640, 480, "app.nwap");
+    if (host == 0 || WebFrame.Load(host, "index.html") != 0) { return 1; }
+    mut buffer data = Buffer.New(65537);
+    mut buffer event = Buffer.New(1024);
+    mut bool loaded = false;
+    mut i32 n = 0;
+    while (true) {
+        if (WebFrame.Wait(host, 50) < 0) { return 2; }
+        if (WebFrame.Poll(host, ref event, 1024) > 0) {
+            if (WebFrame.EventKind(in event) == WebFrame.EventLoadFinished()) { loaded = true; }
+            if (WebFrame.EventKind(in event) >= WebFrame.EventLoadFailed()) { return 3; }
+        }
+        if (n == 0) { n = WebFrame.PollMessage(host, ref data, 65537); }
+        if (!loaded || n == 0) { continue; }
+        if (n == 2 && data[0] == 111 && data[1] == 107) { break; }
+        buffer reply = Dispatch(in data, n);
+        i32 length = Buffer.Length(in reply);
+        if (length == 0 || WebFrame.SendBuffer(host, in reply, length) < 0) { return 4; }
+        n = 0;
+    }
+    WebFrame.Close(host);
+    return 0;
+}
+""")
+    subprocess.run([packer, "pack", ".", "-o", "app.nwap"], cwd=work, check=True)
+    subprocess.run([compiler, "--target", "linux-x64", "--native-dir", native, "-o", "host",
+                    "host.nife", "bridge.nife"], cwd=work, check=True)
+    subprocess.run(["./host"], cwd=work, env=env, timeout=30, check=True)
+
+
 def main():
     compiler = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as temp:

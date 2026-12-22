@@ -339,6 +339,7 @@ bool prepareNativeStaging(const fs::path& outputPath, const std::vector<std::str
     if (nativeRoot.empty() || imports.empty()) return true;
     const fs::path outputDir = outputPath.has_parent_path() ? outputPath.parent_path() : fs::path(".");
     std::set<std::string> seen;
+    std::vector<std::string> libraries;
     for (const auto& key : imports) {
         const auto sep = key.find('!');
         if (sep == std::string::npos) continue;
@@ -347,7 +348,14 @@ bool prepareNativeStaging(const fs::path& outputPath, const std::vector<std::str
             error = "invalid native library name '" + library + "'";
             return false;
         }
-        if (!seen.insert(library).second) continue;
+        if (seen.insert(library).second) libraries.push_back(library);
+    }
+    if (seen.contains("nifeweb.dll")) {
+        for (const char* file : {"WebView2Loader.dll", "WebView2-LICENSE.txt"}) {
+            if (seen.insert(file).second) libraries.emplace_back(file);
+        }
+    }
+    for (const auto& library : libraries) {
         const fs::path source = nativeRoot / library;
         std::error_code ec;
         const auto status = fs::symlink_status(source, ec);

@@ -6,7 +6,7 @@
 # Defines:
 #   nifeweb_pack  static C++20 library (NWPK v1 codec, no GTK dependency)
 #   nifeweb       shared helper: libnifeweb.so (Linux WebKitGTK 4.1 + GTK 3)
-#                 or nifeweb.dll (Windows unsupported stub / Linux fallback)
+#                 or nifeweb.dll (Windows WebView2)
 #
 # Build-tree artifacts are staged next to nifec under:
 #   <nifec-dir>/share/nife/native/linux-x64/libnifeweb.so
@@ -46,9 +46,7 @@ set_target_properties(nifeweb_pack PROPERTIES
 
 set(NIFE_WEBFRAME_USE_WEBKITGTK OFF)
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    # Windows phase 1 is always the identical-symbol unsupported stub; no
-    # WebKitGTK or WebView2 SDK is required.
-    message(STATUS "WebFrame: Windows target -> building unsupported nifeweb.dll stub")
+    include("${NIFE_WEBFRAME_SOURCE_DIR}/windows/backend.cmake")
 else()
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
@@ -85,6 +83,17 @@ if(NIFE_WEBFRAME_USE_WEBKITGTK)
             "-Wl,--exclude-libs,ALL"
         )
     endif()
+elseif(WIN32)
+    add_library(nifeweb SHARED)
+    target_compile_features(nifeweb PRIVATE cxx_std_20)
+    target_compile_definitions(nifeweb PRIVATE NIFEWEB_BUILDING_LIBRARY=1)
+    target_link_libraries(nifeweb PRIVATE nifeweb_pack)
+    nife_webview2(nifeweb)
+    get_target_property(_webview2_files nifeweb NIFE_WEBVIEW2_FILES)
+    install(FILES ${_webview2_files} DESTINATION share/nife/native/windows-x64 COMPONENT compiler)
+    if(MINGW)
+        target_link_options(nifeweb PRIVATE -static -Wl,--exclude-all-symbols -Wl,-s)
+    endif()
 else()
     add_library(nifeweb SHARED
         "${NIFE_WEBFRAME_SOURCE_DIR}/windows/nifeweb_windows_stub.cpp"
@@ -92,14 +101,7 @@ else()
     target_compile_features(nifeweb PRIVATE cxx_std_20)
     target_compile_options(nifeweb PRIVATE ${_nife_webframe_warning_flags})
     target_compile_definitions(nifeweb PRIVATE NIFEWEB_BUILDING_LIBRARY=1)
-    if(MINGW)
-        # Export only the explicit __declspec(dllexport) nifeweb_* symbols.
-        # Strip debug sections from the stub DLL (release size gate <= 64 KiB).
-        target_link_options(nifeweb PRIVATE
-            "-Wl,--exclude-all-symbols"
-            "-Wl,-s"
-        )
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
         target_link_options(nifeweb PRIVATE
             "-Wl,--version-script=${NIFE_WEBFRAME_SOURCE_DIR}/nifeweb.map"
             "-Wl,--exclude-libs,ALL"
@@ -130,6 +132,12 @@ set(NIFE_WEBFRAME_STAGE_DIR
     "$<TARGET_FILE_DIR:nifec>/share/nife/native/${NIFE_WEBFRAME_TARGET}")
 set(NIFE_WEBFRAME_STAGED_HELPER
     "${NIFE_WEBFRAME_STAGE_DIR}/${NIFE_WEBFRAME_STAGED_HELPER_NAME}")
+if(WIN32)
+    add_custom_command(TARGET nifeweb POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${NIFE_WEBFRAME_STAGE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_webview2_files} "${NIFE_WEBFRAME_STAGE_DIR}"
+        VERBATIM)
+endif()
 add_custom_command(TARGET nifeweb POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${NIFE_WEBFRAME_STAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

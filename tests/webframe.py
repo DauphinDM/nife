@@ -549,7 +549,7 @@ def pack_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
         log("windows-x64: event framing probe run skipped (wine unavailable)")
 
 
-STUB_LOADER_SOURCE = r"""#include <windows.h>
+WINDOWS_LOADER_SOURCE = r"""#include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -590,35 +590,35 @@ int main(void) {
     }
     if (abi() != 2) return 3;
     char err[512];
-    if (create("Stub", 320, 200, "missing.nwap") != 0) return 5;
+    if (create("WebFrame", 320, 200, "missing.nwap") != 0) return 5;
     int n = last(0, err, (int32_t)sizeof err);
-    if (n <= 0 || !strstr(err, "WebView2 SDK/runtime unavailable")) {
+    if (n <= 0 || !err[0]) {
         fprintf(stderr, "unexpected startup error: %d %s\n", n, err);
         return 4;
     }
     if (load(0, "index.html") != -1) return 7;
-    if (load(12345, "index.html") != -2) return 8;
-    if (wait(0, 0) != -1 || wait(12345, 0) != -2) return 9;
+    if (load(12345, "index.html") != -1) return 8;
+    if (wait(0, 0) != -1 || wait(12345, 0) != -1) return 9;
     char buf[1024];
     if (poll(0, buf, (int32_t)sizeof buf) != -1 ||
-        poll(12345, buf, (int32_t)sizeof buf) != -2) return 10;
+        poll(12345, buf, (int32_t)sizeof buf) != -1) return 10;
     if (poll_message(0, buf, (int32_t)sizeof buf) != -1 ||
-        poll_message(12345, buf, (int32_t)sizeof buf) != -2) return 22;
+        poll_message(12345, buf, (int32_t)sizeof buf) != -1) return 22;
     if (poll_message(12345, NULL, 64) != -1 ||
         poll_message(12345, buf, -1) != -1) return 23;
     if (send_buffer(0, "x", 1) != -1 ||
-        send_buffer(12345, "x", 1) != -2) return 24;
+        send_buffer(12345, "x", 1) != -1) return 24;
     if (send_buffer(12345, NULL, 0) != -1 ||
         send_buffer(12345, "x", -1) != -1 ||
         send_buffer(12345, "x", 65537) != -1) return 25;
     if (last(12345, err, (int32_t)sizeof err) != -1) return 11;
     if (last(0, err, 0) != -5) return 12;
     if (metrics(0, buf, (int32_t)sizeof buf) != -1 ||
-        metrics(12345, buf, (int32_t)sizeof buf) != -2) return 13;
+        metrics(12345, buf, (int32_t)sizeof buf) != -1) return 13;
     destroy(0);
     destroy(12345);
     if (metrics(0, buf, (int32_t)sizeof buf) != -1) return 14;
-    printf("webframe-stub-loader: ok\n");
+    printf("webframe-loader: ok\n");
     return 0;
 }
 """
@@ -806,15 +806,15 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
         return
     helper_bytes = windows_helper.read_bytes()
     check(helper_bytes[:2] == b"MZ" and len(helper_bytes) > 1024,
-          "Windows stub is not a PE executable")
+          "Windows helper is not a PE executable")
     assert_no_bundled_runtime(windows_stage)
     dump = pe_dump(windows_helper)
     if dump is not None:
         pe_exports = set(re.findall(r"\b(nifeweb_[A-Za-z0-9_]+)\b", dump))
         check(pe_exports == set(EXPORTS),
-              f"Windows stub PE exports mismatch: {sorted(pe_exports)}")
+              f"Windows helper PE exports mismatch: {sorted(pe_exports)}")
         check(not any("webview2" in dll.lower() for dll in pe_import_dlls(dump)),
-              "Windows stub imports WebView2Loader")
+              "Windows helper requires WebView2Loader at DLL load time")
         log(f"windows-x64: PE exports verified via objdump: {', '.join(EXPORTS)}")
     else:
         log("windows-x64: objdump unavailable; PE export check deferred to Wine loader")
@@ -826,7 +826,8 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
     staged_windows = windows_app_dir / "nifeweb.dll"
     check(staged_windows.is_file() and staged_windows.read_bytes() == helper_bytes,
           "Windows scaffold did not stage nifeweb.dll from --native-dir")
-    check(sorted(p.name for p in windows_app_dir.iterdir()) == ["app.exe", "nifeweb.dll"],
+    check(sorted(p.name for p in windows_app_dir.iterdir()) ==
+          ["WebView2-LICENSE.txt", "WebView2Loader.dll", "app.exe", "nifeweb.dll"],
           f"unexpected files in Windows app output: {sorted(p.name for p in windows_app_dir.iterdir())}")
     assert_no_bundled_runtime(windows_app_dir)
     app_dump = pe_dump(windows_app)
@@ -853,21 +854,21 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
             raise AssertionError("--require-windows requested but wine is unavailable")
         log("webframe: skip Windows Wine loader check (wine unavailable)")
         return
-    loader_source = abi_root / "stub_loader.c"
-    loader_source.write_text(STUB_LOADER_SOURCE, encoding="utf-8")
+    loader_source = abi_root / "webframe_loader.c"
+    loader_source.write_text(WINDOWS_LOADER_SOURCE, encoding="utf-8")
     loader = windows_app_dir / "loader.exe"
     run_cmd([mingw_gcc, "-O2", "-Wall", "-Wextra", "-o", str(loader), str(loader_source)],
             abi_root, timeout=60)
     proc = run_cmd([wine, "loader.exe"], windows_app_dir, env=wine_env, timeout=120)
-    check(b"webframe-stub-loader: ok" in proc.stdout, "Wine stub loader did not report success")
-    log("windows-x64: Win32 loader verified all 10 exports and unsupported returns under Wine")
+    check(b"webframe-loader: ok" in proc.stdout, "Wine loader did not report success")
+    log("windows-x64: Win32 loader verified all 10 exports and invalid handles under Wine")
 
     proc = run_cmd([wine, "app.exe", str(pack), "--test"], windows_app_dir, env=wine_env,
                    check_status=False, timeout=120)
     check(proc.returncode == 4 and b"app: failed to open window or pack" in proc.stderr,
-          f"Windows stub scaffold expected clean exit 4: rc={proc.returncode} "
+          f"Windows scaffold expected clean exit 4 without WebView2: rc={proc.returncode} "
           f"stdout={proc.stdout!r} stderr={proc.stderr!r}")
-    log("windows-x64: scaffold exits 4 cleanly with staged unsupported stub under Wine")
+    log("windows-x64: scaffold exits 4 cleanly without WebView2 under Wine")
 
 
 RUNTIME_PROBE_SOURCE = r"""import ctypes
@@ -1861,6 +1862,9 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
                 f"stderr:\n{proc.stderr.decode(errors='replace')}"
             )
         log("linux-x64: scaffold --test exit 0 (LOAD_FINISHED)")
+        from webframe_bridge import browser
+        browser(nifec, pack_tool, linux_stage, runtime_root / "typed", env)
+        log("linux-x64: WebKit typed and binary round trips passed")
         missing_pack = runtime_root / "missing.nwap"
         proc = run_cmd([str(app), str(missing_pack), "--test"], app_dir, env=env,
                        check_status=False, timeout=60)
@@ -2088,7 +2092,7 @@ def bench_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path
             "host_exe_bytes": app.stat().st_size if app.is_file() else None,
             "hello_exe_bytes": hello.stat().st_size if hello.is_file() else None,
             "helper_linux_bytes": linux_helper.stat().st_size if linux_helper.is_file() else None,
-            "stub_windows_bytes": windows_helper.stat().st_size if windows_helper.is_file() else None,
+            "helper_windows_bytes": windows_helper.stat().st_size if windows_helper.is_file() else None,
             "pack_bytes": len(pack_bytes),
             "pack_sha256": hashlib.sha256(pack_bytes).hexdigest(),
         },
@@ -2150,10 +2154,10 @@ def bench_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path
         result["helper_metrics_reason"] = reason
         result["status"]["linux_runtime"] = "unverified"
         log(f"webframe: bench runtime unverified ({reason})")
-    result["status"]["windows_stub"] = (
+    result["status"]["windows_helper"] = (
         "present" if windows_helper.is_file() else "unverified"
     )
-    result["status"]["windows_runtime"] = "not implemented (unsupported stub; no WebView2)"
+    result["status"]["windows_runtime"] = "requires native WebView2 verification"
     return result
 
 

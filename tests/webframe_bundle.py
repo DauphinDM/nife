@@ -36,8 +36,10 @@ def check(build, root):
         extra.write_bytes(b"extra")
         expected = {host, runtime, launcher, "app.nwap", extra.name}
         if launcher == "run.cmd":
-            (native / "WebView2Loader.dll").write_bytes(b"loader")
-            expected.add("WebView2Loader.dll")
+            assert subprocess.run(cmd).returncode and not out.exists()
+            for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
+                shutil.copy2(build / "share/nife/native" / target / name, native)
+                expected.add(name)
         subprocess.run([*cmd, "--helper", extra], check=True)
         assert {p.name for p in out.iterdir()} == expected
         assert (out / host).read_bytes().startswith(magic)
