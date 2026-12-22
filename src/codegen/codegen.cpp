@@ -2869,6 +2869,7 @@ private:
             reserveSlots(slots);
         }
         const int argBlockEnd = nextSlot_;
+        const auto ownerBase = owners_.size();
 
         for (std::size_t i = 0; i < e.args.size(); ++i) {
             Expr& arg = *e.args[i];
@@ -2886,6 +2887,9 @@ private:
                     genExpr(arg);
                 }
                 storeSlot(x64::Reg::RAX, staged[i].slot);
+                if (arg.mode == Mode::Value && arg.type == Type::Buffer) {
+                    owners_.push_back(staged[i].slot);
+                }
             }
             maxSlots_ = std::max(maxSlots_, nextSlot_);
         }
@@ -2902,6 +2906,7 @@ private:
             }
         }
         emitCallInstruction(e);
+        owners_.resize(ownerBase);
 
         if (returnsAggregate) {
             emitCaptureAggregateResult(retType, resultSlot);
@@ -4589,6 +4594,7 @@ private:
                         break;
                     }
                 }
+                const auto ownerBase = owners_.size();
                 if (allLeaves && !e.args.empty()) {
                     for (std::size_t i = 0; i < e.args.size(); ++i) {
                         const Expr& arg = *e.args[i];
@@ -4607,7 +4613,12 @@ private:
                         } else {
                             genExpr(arg);
                         }
-                        if (i + 1 < e.args.size()) spill();
+                        if (i + 1 < e.args.size()) {
+                            const int slot = spill();
+                            if (arg.mode == Mode::Value && arg.type == Type::Buffer) {
+                                owners_.push_back(slot);
+                            }
+                        }
                     }
                     for (std::size_t i = e.args.size(); i-- > 0;) {
                         const int slot = base + static_cast<int>(i);
@@ -4615,6 +4626,7 @@ private:
                     }
                 }
                 emitCallInstruction(e);
+                owners_.resize(ownerBase);
                 if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
                 if (e.builtin != "$Buffer.New" && e.builtin != "$Buffer.NewUninitialized") {
                     invalidateForCall();
