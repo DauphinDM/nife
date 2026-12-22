@@ -212,7 +212,7 @@ struct Pattern {
 };
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -237,6 +237,7 @@ struct Expr {
     int enumId = -1;
     int variant = -1;
     std::int32_t discriminant = 0;
+    bool tryIsResult = false;
     int interfaceId = -1;
     BoundProvenance provenance;
     std::vector<MatchExprArm> matchArms;

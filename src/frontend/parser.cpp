@@ -21,6 +21,26 @@ std::unique_ptr<Stmt> makeStmt(Stmt::Kind kind, SourceLoc loc) {
     return s;
 }
 
+bool startsTryOperand(const Token& keyword, const Token& next) {
+    switch (next.kind) {
+        case TokenKind::LParen:
+            return next.loc.offset > keyword.loc.offset + keyword.text.size();
+        case TokenKind::Identifier:
+        case TokenKind::Integer:
+        case TokenKind::FloatLiteral:
+        case TokenKind::StringLiteral:
+        case TokenKind::True:
+        case TokenKind::False:
+        case TokenKind::This:
+        case TokenKind::Match:
+        case TokenKind::Bang:
+        case TokenKind::Tilde:
+            return true;
+        default:
+            return false;
+    }
+}
+
 int binaryPrecedence(TokenKind k) {
     switch (k) {
         case TokenKind::PipePipe: return 1;
@@ -1881,6 +1901,12 @@ std::unique_ptr<Expr> Parser::parseBinary(int minPrec) {
 
 std::unique_ptr<Expr> Parser::parseUnary() {
     const TokenKind k = peek().kind;
+    if (k == TokenKind::Identifier && peek().text == "try" && startsTryOperand(peek(), peek(1))) {
+        const Token keyword = advance();
+        auto e = makeExpr(Expr::Kind::Try, keyword.loc);
+        e->a = parseUnary();
+        return e;
+    }
     if (k == TokenKind::Minus || k == TokenKind::Plus || k == TokenKind::Bang || k == TokenKind::Tilde) {
         const Token op = advance();
         auto operand = parseUnary();

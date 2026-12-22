@@ -157,6 +157,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     out->enumId = -1;
     out->variant = -1;
     out->discriminant = 0;
+    out->tryIsResult = false;
     out->interfaceId = -1;
     out->provenance = src.provenance;
     out->matchArms.reserve(src.matchArms.size());
