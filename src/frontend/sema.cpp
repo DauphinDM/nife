@@ -5294,9 +5294,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
+            const Expr* baseRoot = e.a.get();
+            while (baseRoot && baseRoot->kind == Expr::Kind::Member) baseRoot = baseRoot->a.get();
             if (currentFunction_) {
-                const Expr* baseRoot = e.a.get();
-                while (baseRoot && baseRoot->kind == Expr::Kind::Member) baseRoot = baseRoot->a.get();
                 const bool baseValueRoot =
                     baseRoot && baseRoot->kind == Expr::Kind::Var &&
                     (baseRoot->name == "this" || findLocal(baseRoot->name) != nullptr);
@@ -5464,7 +5464,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 }
                 break;
             }
-            const bool lvalueBase = placeRoot(e.a.get()) != nullptr;
+            const bool readableBase = baseRoot && (baseRoot->kind == Expr::Kind::Try || placeRoot(baseRoot));
             const Type baseType = checkExpr(*e.a, Type::Error);
             if (baseType == Type::Error) {
                 actual = Type::Error;
@@ -5476,7 +5476,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
-            if (baseType.kind != Type::Kind::Struct || !lvalueBase) {
+            if (baseType.kind != Type::Kind::Struct || !readableBase) {
                 reportError(e.loc, "E0328", baseType.kind != Type::Kind::Struct
                                                 ? "member access requires a struct"
                                                 : "cannot access a field of an rvalue");
