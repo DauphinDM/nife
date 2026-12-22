@@ -28,5 +28,7 @@ int main() {
     check("(try f()).Field", Kind::Member, Kind::Try, Kind::Call);
     check("try (x) + 1", Kind::Binary, Kind::Try, Kind::Var);
     check("try(x).Field + 1", Kind::Binary, Kind::Member, Kind::Call);
+    check("try ().Field + 1", Kind::Binary, Kind::Member, Kind::Call);
+    check("try (x, y).Field + 1", Kind::Binary, Kind::Member, Kind::Call);
     return failures != 0;
 }

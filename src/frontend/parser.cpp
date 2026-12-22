@@ -1901,7 +1901,8 @@ std::unique_ptr<Expr> Parser::parseBinary(int minPrec) {
 
 std::unique_ptr<Expr> Parser::parseUnary() {
     const TokenKind k = peek().kind;
-    if (k == TokenKind::Identifier && peek().text == "try" && startsTryOperand(peek(), peek(1))) {
+    const bool propagate = k == TokenKind::Identifier && peek().text == "try" && startsTryOperand(peek(), peek(1));
+    if (propagate && peek(1).kind != TokenKind::LParen) {
         const Token keyword = advance();
         auto e = makeExpr(Expr::Kind::Try, keyword.loc);
         e->a = parseUnary();
@@ -1916,6 +1917,13 @@ std::unique_ptr<Expr> Parser::parseUnary() {
         return e;
     }
     auto operand = parsePrimary();
+    const bool groupedTry = propagate && operand->kind == Expr::Kind::Call &&
+        operand->args.size() == 1 && operand->args.front()->mode == Mode::Value;
+    const auto loc = operand->loc;
+    if (groupedTry) {
+        auto inner = std::move(operand->args.front());
+        operand = std::move(inner);
+    }
     while (at(TokenKind::LBracket) || at(TokenKind::As) || at(TokenKind::Dot)) {
         const Token op = advance();
         if (op.kind == TokenKind::Dot) {
@@ -1964,6 +1972,11 @@ std::unique_ptr<Expr> Parser::parseUnary() {
             cast->castType = parseType();
             operand = std::move(cast);
         }
+    }
+    if (groupedTry) {
+        auto e = makeExpr(Expr::Kind::Try, loc);
+        e->a = std::move(operand);
+        return e;
     }
     return operand;
 }

@@ -33,11 +33,17 @@ public i32 Main() {
     Option.Option<i32> none = Option.Option::<i32>.None;
     Option.Option<bool> yes = Option.Option.Some(true);
     Option.Option<bool> missing = Option.Option::<bool>.None;
-    if (!limit.Check(some, false).UnwrapOr(false)) { return 1; }
-    if (!limit.Check(none, false).IsNone()) { return 2; }
-    if (!limit.Check(none, true).UnwrapOr(false)) { return 3; }
-    if (Pick(yes, some).UnwrapOr(0) != 4) { return 4; }
-    if (!Pick(yes, none).IsNone()) { return 5; }
-    if (!Pick(missing, some).IsNone()) { return 6; }
+    Option.Option<bool> a = limit.Check(some, false);
+    Option.Option<bool> b = limit.Check(none, false);
+    Option.Option<bool> c = limit.Check(none, true);
+    Option.Option<i32> d = Pick(yes, some);
+    Option.Option<i32> e = Pick(yes, none);
+    Option.Option<i32> f = Pick(missing, some);
+    if (!a.UnwrapOr(false)) { return 1; }
+    if (!b.IsNone()) { return 2; }
+    if (!c.UnwrapOr(false)) { return 3; }
+    if (d.UnwrapOr(0) != 4) { return 4; }
+    if (!e.IsNone()) { return 5; }
+    if (!f.IsNone()) { return 6; }
     return 42;
 }

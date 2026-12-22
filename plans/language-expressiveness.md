@@ -1,6 +1,6 @@
 # Language expressiveness plan
 
-Status: M1 verified and documented; M2-M8 proposed. M1 (`Option`/`Result` libraries) landed in `6ef7620`; WP3 verification and WP4 review are complete, and WP5 docs are this follow-up commit. The remaining milestones are planning only and do not change compiler source, tests, or runtime. Base: `development` at `321aab1` (`dev/expressiveness-plan`).
+Status: M1 (`Option`/`Result` libraries) and M2 (rich patterns) are integrated. M3 passed the focused Linux and Wine suite (41 checks) and parser tests. M4–M8 remain proposed.
 
 ## Goal
 
@@ -188,6 +188,8 @@ Risks and non-goals: parser ambiguity around `|`, struct braces, and typed colon
 ---
 
 ## M3 - Error propagation (`try`)
+
+Compatibility: `try(x)` remains a call; `try (x)` propagates. Empty and multi-argument calls remain calls with either spacing. Review found that a failed later argument could strand an earlier moved buffer. Both call paths now retain staged owners until the call starts. The aggregate fixture covers these paths and read-only `(try input).Field` access.
 
 ### Goal and syntax
 

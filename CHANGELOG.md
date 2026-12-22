@@ -8,6 +8,8 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Use `try` to extract `Some` or `Ok` and return early on `None` or `Err`, including inside generic functions and methods.
+
 - Generic methods with independent own type parameters (issue #7,
   `plans/generic-methods.md`): methods on concrete and generic structs and on
   scalar, payload, and generic enums may declare their own type-parameter list

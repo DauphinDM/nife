@@ -99,6 +99,7 @@ Current active map at `321aab1` (138 codes):
 | `E02xx` | `E0200`–`E0205`, `E0207`, `E0210`, `E0212`, `E0220`–`E0221` | Syntax, declarations, library filename, block braces. `E0210` retires in #6; `E0222`–`E0234` are reserved for #6. |
 | `E03xx` | `E0301`–`E0308`, `E0310`–`E0337`, `E0340`–`E0344`, `E0350`–`E0354`, `E0360`–`E0363`, `E0370`–`E0371`, `E0373`, `E0375`–`E0376`, `E0380`–`E0385`, `E0390`–`E0394`, `E0396`–`E0397` | Names/types/calls/entry rules, call-mode/borrow checks, C ABI/native boundaries. `E0372` and `E0374` are retired. |
 | `E04xx` | `E0401`–`E0408`, `E0410`–`E0414`, `E0416`, `E0420`–`E0424`, `E0426`–`E0434` | Structs, enums, methods, patterns, matches. `E0425` is retired; `E0434` is `else`-guard rejection. |
+| `E04xx` | `E0440`–`E0443`, `E0450`–`E0452` | Rich patterns and prefix `try` (operand, return compatibility, guard). |
 | `E05xx` | `E0501`–`E0508` | Generics. #7 reuses `E0501`–`E0507` and narrows `E0508` to interface methods only. |
 | `E06xx` | `E0600`–`E0611` | Ownership and local-view flow. |
 | `E07xx`, `E08xx` | none active | Reserved below. |
@@ -117,7 +118,7 @@ Planned and reserved allocations (no collisions with active codes or each other)
 | `E1000`–`E1099` | Generic containers and iterators | Reserved for owned/generic collections, iterators, and container-specific checks. |
 | `E1100`–`E1199` | General patterns and destructuring | Reserved for wildcard/nested/typed/or patterns and destructuring beyond current enum binding patterns. |
 | `E1200`–`E1299` | Closures, delegates, and function values | Reserved for closure/delegate syntax, captures, and callable checks. |
-| `E1300`–`E1399` | Error propagation and built-in `Option`/`Result` | Reserved for propagation operators, built-in error types, and conversion/context checks. |
+| `E1300`–`E1399` | Future error conversions | Reserved for extensions beyond prefix `try`. |
 | `E1400`–`E1499` | Modules, visibility, and package imports | Reserved for module declarations, import/export visibility, and package boundaries. |
 | `E9000`–`E9999` | Internal compiler errors only | Existing `E9001`–`E9003`; never allocate user-language diagnostics here. |
 

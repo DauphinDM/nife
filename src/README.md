@@ -1,5 +1,7 @@
 # Compiler source
 
+The frontend checks prefix `try` against the public `Option.Option` and `Result.Result` templates by namespace, name, and variant shape. The backend stages the operand once and uses normal return cleanup on failure, including buffers staged for calls that have not yet started. See [propagation rules](../lib/README.md#propagating-failure-with-try).
+
 `nifec` is a C++20 compiler with no third-party dependencies and no OS-specific headers. It uses only the C++ standard library. It parses and type-checks `.nife` files, lowers the checked syntax tree to x86-64 machine code, and emits executable or shared-library images directly.
 
 ```text
