@@ -21,6 +21,26 @@ std::unique_ptr<Stmt> makeStmt(Stmt::Kind kind, SourceLoc loc) {
     return s;
 }
 
+bool startsTryOperand(const Token& keyword, const Token& next) {
+    switch (next.kind) {
+        case TokenKind::LParen:
+            return next.loc.offset > keyword.loc.offset + keyword.text.size();
+        case TokenKind::Identifier:
+        case TokenKind::Integer:
+        case TokenKind::FloatLiteral:
+        case TokenKind::StringLiteral:
+        case TokenKind::True:
+        case TokenKind::False:
+        case TokenKind::This:
+        case TokenKind::Match:
+        case TokenKind::Bang:
+        case TokenKind::Tilde:
+            return true;
+        default:
+            return false;
+    }
+}
+
 int binaryPrecedence(TokenKind k) {
     switch (k) {
         case TokenKind::PipePipe: return 1;
@@ -1881,6 +1901,13 @@ std::unique_ptr<Expr> Parser::parseBinary(int minPrec) {
 
 std::unique_ptr<Expr> Parser::parseUnary() {
     const TokenKind k = peek().kind;
+    const bool propagate = k == TokenKind::Identifier && peek().text == "try" && startsTryOperand(peek(), peek(1));
+    if (propagate && peek(1).kind != TokenKind::LParen) {
+        const Token keyword = advance();
+        auto e = makeExpr(Expr::Kind::Try, keyword.loc);
+        e->a = parseUnary();
+        return e;
+    }
     if (k == TokenKind::Minus || k == TokenKind::Plus || k == TokenKind::Bang || k == TokenKind::Tilde) {
         const Token op = advance();
         auto operand = parseUnary();
@@ -1890,6 +1917,13 @@ std::unique_ptr<Expr> Parser::parseUnary() {
         return e;
     }
     auto operand = parsePrimary();
+    const bool groupedTry = propagate && operand->kind == Expr::Kind::Call &&
+        operand->args.size() == 1 && operand->args.front()->mode == Mode::Value;
+    const auto loc = operand->loc;
+    if (groupedTry) {
+        auto inner = std::move(operand->args.front());
+        operand = std::move(inner);
+    }
     while (at(TokenKind::LBracket) || at(TokenKind::As) || at(TokenKind::Dot)) {
         const Token op = advance();
         if (op.kind == TokenKind::Dot) {
@@ -1938,6 +1972,11 @@ std::unique_ptr<Expr> Parser::parseUnary() {
             cast->castType = parseType();
             operand = std::move(cast);
         }
+    }
+    if (groupedTry) {
+        auto e = makeExpr(Expr::Kind::Try, loc);
+        e->a = std::move(operand);
+        return e;
     }
     return operand;
 }

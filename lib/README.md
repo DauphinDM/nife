@@ -163,6 +163,22 @@ i32 Score(Result<i32, str> r) => r.UnwrapOr(0);
 
 Construct with explicit type arguments (`Option::<i32>.None`, `Result::<i32, str>.Ok(11)`) or infer all type parameters from payload values (`Option.Some(7)`); payloadless variants require explicit `::<...>` (`E0504`), and `void`/`buffer` payloads remain rejected (`E0503`). `match` and match expressions use ordinary payload-enum binding patterns (`Option.Some(v)`, `Option.None`, `Result.Ok(v)`, `Result.Err(e)`), including nested `Option<Result<...>>` values. The bundled methods use only their owner type parameters; `Map`, `AndThen`, and callback-based helpers remain out of scope for issue #16 M1 and are not declared, although own-parameter generic methods are now supported by issue #7 and do not require `E0508`. A user-declared `Option` or `Result` enum in the same namespace shadows the imported module's type unqualified, while the library types remain reachable as `Option.Option<T>`/`Result.Result<T, E>` (and qualified variant paths such as `Option.Option.Some(...)`). These are ordinary generic payload-enum modules: no compiler source, layout, codegen, runtime, diagnostics, or C ABI changes are added, and generic/enum types remain rejected across the C ABI (`E0507`/`E0391`/`E0393`/`E0385`).
 
+### Propagating failure with `try`
+
+```nife
+using Option;
+
+Option<i32> Add(Option<i32> left, Option<i32> right) {
+    i32 a = try left;
+    i32 b = try right;
+    return Option.Some(a + b);
+}
+```
+
+`try` evaluates its operand once. `Some` and `Ok` yield their payload. `None` and `Err` return immediately from the enclosing function or method, with normal buffer cleanup. The success type can change, but both types must belong to the same family and `Result` must keep the exact error type. Diagnostics cover unsupported operands (`E0450`), incompatible returns (`E0451`) and match guards (`E0452`).
+
+`try Read().Value` propagates the field; `(try Read()).Value` reads the field after propagation. Use `try (value)` for a parenthesized operand. `try(value)` calls a function named `try`.
+
 ### Utilities for strings and files
 
 Most new libraries accept `in buffer` data as well as `str`. Use `Str.ToBuffer(text)` to copy a string once when processing it repeatedly. The text functions are byte-oriented: a buffer index is a byte offset, not a Unicode character index. All buffer reads and writes are bounded by the buffer length.

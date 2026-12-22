@@ -1,0 +1,5 @@
+// expect-error: E0450
+namespace Bad;
+public enum Option<T> { None, Some(T) }
+private Option<i32> Copy(Option<i32> value) => Option::<i32>.Some(try value);
+public i32 Main() { return 0; }

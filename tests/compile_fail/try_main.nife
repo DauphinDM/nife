@@ -1,0 +1,7 @@
+// expect-error: E0451
+namespace Bad;
+using Option;
+public i32 Main() {
+    Option.Option<i32> value = Option.Option.Some(1);
+    return try value;
+}

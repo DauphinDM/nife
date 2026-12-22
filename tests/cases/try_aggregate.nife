@@ -1,0 +1,42 @@
+// expect-exit: 42
+namespace TryAggregate;
+using Result;
+using std;
+
+public struct Pair {
+    public i32 A;
+    public i32 B;
+}
+
+private Result<i32, Pair> Sum(Result<Pair, Pair> input) {
+    Pair p = try input;
+    return Result::<i32, Pair>.Ok(p.A + p.B);
+}
+
+private i32 Consume(buffer owned, i32 n) => Buffer.Length(in owned) + n;
+
+private Result<i32, Pair> Wrap(buffer owned, i32 n) =>
+    Result::<i32, Pair>.Ok(Buffer.Length(in owned) + n);
+
+private Result<i32, Pair> Pending(Result<Pair, Pair> input, bool scalar) {
+    buffer data = Buffer.New(25);
+    if (scalar) {
+        return Result::<i32, Pair>.Ok(Consume(data, (try input).A));
+    }
+    return Wrap(data, (try input).A);
+}
+
+public i32 Main() {
+    Pair p = Pair(17, 25);
+    Result<i32, Pair> a = Pending(Result::<Pair, Pair>.Ok(p), true);
+    Result<i32, Pair> b = Pending(Result::<Pair, Pair>.Ok(p), false);
+    Result<i32, Pair> c = Pending(Result::<Pair, Pair>.Err(p), true);
+    Result<i32, Pair> d = Pending(Result::<Pair, Pair>.Err(p), false);
+    if (a.UnwrapOr(0) != 42 || b.UnwrapOr(0) != 42) { return 2; }
+    if (!c.IsErr() || !d.IsErr()) { return 3; }
+    Result<i32, Pair> failure = Sum(Result::<Pair, Pair>.Err(p));
+    Pair err = failure.ErrOr(Pair(0, 0));
+    if (err.A != 17 || err.B != 25) { return 1; }
+    Result<i32, Pair> success = Sum(Result::<Pair, Pair>.Ok(p));
+    return success.UnwrapOr(0);
+}

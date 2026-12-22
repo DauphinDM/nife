@@ -501,6 +501,15 @@ struct Sema::OwnershipFlow {
                     }
                 }
                 break;
+            case Expr::Kind::Try: {
+                expression(*e.a);
+                const int failure = addBlock();
+                const int success = addBlock();
+                connect(failure);
+                connect(success);
+                current = success;
+                return;
+            }
             case Expr::Kind::Match:
                 if (e.a) {
                     matchFlow(*e.a, e.matchArms, [&](const Expr& body, SourceLoc) {

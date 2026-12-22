@@ -1,0 +1,10 @@
+// expect-error: E0451
+namespace Bad;
+using Result;
+private Result.Result<i32, i64> Convert<E>(Result.Result<i32, E> value) =>
+    Result.Result::<i32, i64>.Ok(try value);
+public i32 Main() {
+    Result.Result<i32, i32> value = Result.Result::<i32, i32>.Err(1);
+    Result.Result<i32, i64> converted = Convert::<i32>(value);
+    return converted.UnwrapOr(0);
+}

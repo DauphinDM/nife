@@ -340,6 +340,7 @@ private:
     Program& program_;
     Diagnostics& diags_;
     const Function* currentFunction_ = nullptr;
+    bool inMatchGuard_ = false;
     std::unordered_map<std::string, int> structs_;
     std::unordered_map<std::string, int> enums_;
     std::unordered_map<std::string, int> interfaces_;
