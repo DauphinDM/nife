@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -92,6 +93,56 @@ def lifecycle(cli, drive):
     assert not (root / "bin/nifec.exe").exists()
 
 
+def worker_checks(run, manager, drive):
+    tmp = drive / "probe"
+    tmp.mkdir()
+    dll = shutil.copy(manager.with_name("nifeinstall.dll"), tmp)
+    probe = tmp / "probe.exe"
+    subprocess.run(["x86_64-w64-mingw32-g++", "-static", REPO / "tests/windows_manager_probe.cpp",
+                    dll, "-o", probe], check=True)
+    version = "1.0.0"
+    root = r"C:\Worker Test"
+    commands = ["snapshot", "refresh", "catalog", "install", "set_default", "snapshot", "uninstall"]
+    requests = []
+    for i, command in enumerate(commands, 1):
+        request = {"id": i, "command": command}
+        if command not in ("snapshot", "refresh"):
+            request["version"] = version
+        if command == "install":
+            request["components"] = ["compiler", "lib-vector"]
+        requests.append(json.dumps(request))
+    replies = []
+    progress = set()
+    for line in run(probe, root, *requests).splitlines():
+        message = json.loads(line)
+        assert message["id"] == len(replies) + 1, message
+        if message.get("event") == "progress":
+            assert message["operation"] == commands[len(replies)], message
+            assert message["phase"] and message["message"] and 0 <= message["done"] <= message["total"]
+            progress.add(message["operation"])
+        else:
+            assert message["ok"] is True, message
+            replies.append(message["data"])
+    assert "install" in progress
+    empty, refresh, catalog, installed, active, snapshot, removed = replies
+    for state in (empty, removed):
+        assert state["root"] == root and state["installed"] == [] and state["defaultVersion"] == ""
+    releases = {item["id"]: item for item in refresh["releases"]}
+    assert releases[version]["channel"] == "stable" and releases["nightly"]["channel"] == "nightly"
+    assert catalog["version"] == version
+    components = {item["id"]: item for item in catalog["components"]}
+    assert "lib-math" in components["lib-vector"]["requires"]
+    assert components["compiler"]["installed"] is False
+    for state in (installed, active, snapshot):
+        item, = state["installed"]
+        assert item["id"] == version and item["channel"] == "stable"
+        assert {"compiler", "lib-vector", "lib-math"} <= set(item["components"])
+    for state in (active, snapshot):
+        assert state["defaultVersion"] == version and state["installed"][0]["isDefault"] is True
+    for path in (version, ".default", "bin/nifec.exe"):
+        assert not (drive / "Worker Test" / path).exists()
+
+
 def setup_checks(run, setup, manager, drive, machine):
     hive = "HKLM" if machine else "HKCU"
     key = hive + r"\Software\Microsoft\Windows\CurrentVersion\Uninstall\NifeInstallationManager"
@@ -106,6 +157,10 @@ def setup_checks(run, setup, manager, drive, machine):
     installed = folder / "NifeInstallationManager.exe"
     uninstall = folder / "Uninstall.exe"
     assert installed.read_bytes() == manager.read_bytes()
+    siblings = [folder / name for name in ("NifeManagerHost.exe", "manager.nwap", "nifeinstall.dll",
+                                           "nifeweb.dll", "WebView2Loader.dll", "WebView2-LICENSE.txt")]
+    for path in siblings:
+        assert path.read_bytes() == manager.with_name(path.name).read_bytes(), path
     assert uninstall.is_file() and link.is_file()
     values = run("reg", "query", key, "/reg:64")
     for value in (TITLE, "DisplayVersion", "Publisher", "InstallLocation", "DisplayIcon",
@@ -116,7 +171,7 @@ def setup_checks(run, setup, manager, drive, machine):
     deadline = time.monotonic() + 10
     while uninstall.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not any(path.exists() for path in (installed, uninstall, link))
+    assert not any(path.exists() for path in (installed, uninstall, link, *siblings))
     assert (drive / "Nife Test/1.0.0/bin/nifec.exe").read_bytes() == b"compiler-stable"
 
 
@@ -154,6 +209,7 @@ def main():
                 run("wineboot", "-i")
                 cli = partial(run, manager)
                 lifecycle(cli, drive)
+                worker_checks(run, manager, drive)
                 for machine in (False, True):
                     setup_checks(run, setup, manager, drive, machine)
                 cli("--uninstall", ROOT, "1.0.0")
