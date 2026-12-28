@@ -1,0 +1,31 @@
+// expect-exit: 42
+public struct Vec { public i32 X; public i32 Y; }
+public struct Outer { public Vec W; }
+public Vec operator +(Vec a, Vec b) => Vec(a.X + b.X, a.Y + b.Y);
+public Vec operator -(Vec a, Vec b) => Vec(a.X - b.X, a.Y - b.Y);
+public Vec operator *(Vec a, Vec b) => Vec(a.X * b.X, a.Y * b.Y);
+public Vec operator /(Vec a, Vec b) => Vec(a.X / b.X, a.Y / b.Y);
+public Vec operator %(Vec a, Vec b) => Vec(a.X % b.X, a.Y % b.Y);
+public struct Holder {
+    public Vec V;
+    public Outer O;
+    public mut void Add(Vec d) { this.V += d; }
+    public mut void Scale(Vec d) { V *= d; }
+    public mut void ShiftNested(Vec d) { O.W -= d; }
+}
+public i32 Main() {
+    mut Vec v = Vec(100, 50);
+    v += Vec(20, 10);
+    v -= Vec(40, 15);
+    v *= Vec(3, 2);
+    v /= Vec(4, 3);
+    v %= Vec(100, 11);
+    if (v.X != 60 || v.Y != 8) { return 1; }
+    mut Holder h = Holder(Vec(1, 2), Outer(Vec(10, 20)));
+    h.Add(Vec(5, 6));
+    h.Scale(Vec(2, 3));
+    h.ShiftNested(Vec(1, 2));
+    if (h.V.X != 12 || h.V.Y != 24) { return 2; }
+    if (h.O.W.X != 9 || h.O.W.Y != 18) { return 3; }
+    return 42;
+}

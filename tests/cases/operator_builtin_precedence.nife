@@ -1,0 +1,36 @@
+// expect-exit: 42
+using std;
+public const i32 K = 20 + 22;
+public enum Color { Red, Green }
+public bool operator ==(Color a, Color b) => false;
+public bool operator !=(Color a, Color b) => true;
+public i32 operator +(Color a, Color b) => 7;
+public struct S { public i32 N; }
+public bool operator ==(S a, S b) => a.N == b.N;
+public i32 Main() {
+    bool eq = Color.Red == Color.Red;
+    if (!eq) { return 1; }
+    if (Color.Red != Color.Red) { return 11; }
+    if (!(Color.Red != Color.Green)) { return 12; }
+    i32 colorSum = Color.Red + Color.Green;
+    if (colorSum != 7) { return 2; }
+    str a = "same";
+    str b = "same";
+    if (!(a == b)) { return 3; }
+    if (a != "other" ? false : false) { return 4; }
+    i32 x = 20;
+    i32 y = 22;
+    if (x + y != K) { return 5; }
+    if (1 + 2 * 3 != 7) { return 6; }
+    if (S(1) == S(1)) {
+        if (S(1) != S(2)) {
+            // expected
+        } else { return 7; }
+    } else { return 8; }
+    i32 z = 0;
+    bool sc = false && (1 / z == 0);
+    if (sc) { return 9; }
+    bool sc2 = true || (1 / z == 0);
+    if (!sc2) { return 10; }
+    return 42;
+}

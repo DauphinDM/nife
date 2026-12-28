@@ -1,0 +1,4 @@
+// expect-error: E0481
+public struct Vec { public i32 X; public i32 Y; }
+public i32 operator as(buffer b) => 0;
+public i32 Main() => 0;

@@ -1,0 +1,43 @@
+// expect-exit: 42
+public struct Box { public i32 N; }
+public Box operator +(Box a, Box b) => Box(a.N + b.N);
+private T Add<T>(T a, T b) => a + b;
+private T Twice<T>(T a) => a + a;
+private Box Sum3<T>(T a, T b, T c) => (a + b) + c;
+private T Fold<T>(T a, T b) {
+    mut T v = a;
+    v += b;
+    return v;
+}
+public struct Wrap<T> { public T Value; }
+public Wrap<i32> operator +(Wrap<i32> a, Wrap<i32> b) => Wrap::<i32>(a.Value + b.Value);
+public struct Pair<T> {
+    public T A;
+    public T B;
+    public T Combine() => A + B;
+    public T Mix(T other) => this.Combine() + other;
+}
+public i32 Main() {
+    Box a = Box(10);
+    Box b = Box(11);
+    Box c = Add(a, b);
+    if (c.N != 21) { return 1; }
+    Box d = Twice(c);
+    if (d.N != 42) { return 2; }
+    Box e = Sum3(Box(1), Box(2), Box(3));
+    if (e.N != 6) { return 3; }
+    i64 big = Add::<i64>(20 as i64, 22 as i64);
+    if (big != 42 as i64) { return 4; }
+    Pair<Box> p = Pair::<Box>(Box(15), Box(20));
+    Box combined = p.Combine();
+    if (combined.N != 35) { return 5; }
+    Box mixed = p.Mix(Box(7));
+    if (mixed.N != 42) { return 6; }
+    Box folded = Fold(Box(20), Box(22));
+    if (folded.N != 42) { return 7; }
+    Wrap<i32> wa = Wrap::<i32>(20);
+    Wrap<i32> wb = Wrap::<i32>(22);
+    Wrap<i32> wc = wa + wb;
+    if (wc.Value != 42) { return 8; }
+    return 42;
+}

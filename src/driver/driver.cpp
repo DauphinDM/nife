@@ -488,6 +488,7 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
         for (auto& fn : file.functions) program.functions.push_back(std::move(fn));
         for (auto& decl : file.constants) program.constants.push_back(std::move(decl));
         for (auto& decl : file.delegates) program.delegates.push_back(std::move(decl));
+        for (auto& decl : file.operators) program.operators.push_back(std::move(decl));
         for (auto& def : file.interfaces) program.interfaces.push_back(std::move(def));
         for (auto& def : file.impls) program.impls.push_back(std::move(def));
         const int structTemplateBase = static_cast<int>(program.structTemplates.size());

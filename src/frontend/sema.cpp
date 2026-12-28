@@ -153,6 +153,8 @@ const char* opSpelling(TokenKind k) {
         case TokenKind::Le: return "<=";
         case TokenKind::Gt: return ">";
         case TokenKind::Ge: return ">=";
+        case TokenKind::Bang: return "!";
+        case TokenKind::As: return "as";
         default: return "?";
     }
 }
@@ -465,6 +467,9 @@ bool Sema::isKnownNamespaceName(const std::string& name) const {
         if (up && match(up->namespaceName)) return true;
     }
     for (const auto& up : program_.delegates) {
+        if (up && match(up->namespaceName)) return true;
+    }
+    for (const auto& up : program_.operators) {
         if (up && match(up->namespaceName)) return true;
     }
     return false;
@@ -2101,6 +2106,776 @@ void Sema::resolveDelegates() {
     }
 }
 
+std::string Sema::operatorDisplayName(TokenKind op) const {
+    return opSpelling(op);
+}
+
+std::string Sema::operatorKindName(TokenKind op, std::size_t arity) const {
+    switch (op) {
+        case TokenKind::Plus:
+            return arity == 2 ? "Add" : "";
+        case TokenKind::Minus:
+            return arity == 1 ? "Neg" : (arity == 2 ? "Sub" : "");
+        case TokenKind::Star:
+            return arity == 2 ? "Mul" : "";
+        case TokenKind::Slash:
+            return arity == 2 ? "Div" : "";
+        case TokenKind::Percent:
+            return arity == 2 ? "Mod" : "";
+        case TokenKind::EqEq:
+            return arity == 2 ? "Eq" : "";
+        case TokenKind::BangEq:
+            return arity == 2 ? "Ne" : "";
+        case TokenKind::Lt:
+            return arity == 2 ? "Lt" : "";
+        case TokenKind::Le:
+            return arity == 2 ? "Le" : "";
+        case TokenKind::Gt:
+            return arity == 2 ? "Gt" : "";
+        case TokenKind::Ge:
+            return arity == 2 ? "Ge" : "";
+        case TokenKind::Amp:
+            return arity == 2 ? "BitAnd" : "";
+        case TokenKind::Pipe:
+            return arity == 2 ? "BitOr" : "";
+        case TokenKind::Caret:
+            return arity == 2 ? "BitXor" : "";
+        case TokenKind::LtLt:
+            return arity == 2 ? "Shl" : "";
+        case TokenKind::GtGt:
+            return arity == 2 ? "Shr" : "";
+        case TokenKind::Bang:
+            return arity == 1 ? "Not" : "";
+        case TokenKind::Tilde:
+            return arity == 1 ? "BitNot" : "";
+        case TokenKind::As:
+            return arity == 1 ? "As" : "";
+        default:
+            return "";
+    }
+}
+
+std::string Sema::operatorSignatureKey(const std::string& kind,
+                                       const std::vector<Type>& operands,
+                                       const Type* target) const {
+    std::string key = kind;
+    for (const Type& operand : operands) {
+        key += "|";
+        key += encodeConcreteTypeMangle(operand, program_);
+    }
+    if (target) {
+        key += "|as|";
+        key += encodeConcreteTypeMangle(*target, program_);
+    }
+    return key;
+}
+
+bool Sema::isOperatorValueType(const Type& type) const {
+    if (type == Type::Error || type == Type::Void || type == Type::Buffer ||
+        type.kind == Type::Kind::Delegate || type.isTypeParam() || type.isArray()) {
+        return false;
+    }
+    if (isNumeric(type) || type == Type::Bool || type == Type::Str) return true;
+    if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+        static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        return true;
+    }
+    if (type.isEnum() && type.enumId >= 0 &&
+        static_cast<std::size_t>(type.enumId) < program_.enums.size()) {
+        return true;
+    }
+    return false;
+}
+
+bool Sema::isConversionEndpointType(const Type& type) const {
+    return isOperatorValueType(type);
+}
+
+void Sema::resolveOperators() {
+    for (auto& up : program_.operators) {
+        if (!up) continue;
+        OperatorDef& def = *up;
+        if (!def.body) continue;
+        const std::string display = def.op == TokenKind::As ? "as" : opSpelling(def.op);
+        if (!def.typeParams.empty()) {
+            reportError(def.loc, "E0480", "operator '" + display + "' cannot be generic");
+            continue;
+        }
+        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc);
+        for (auto& param : def.params) {
+            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+        }
+        const std::string kind = operatorKindName(def.op, def.params.size());
+        if (kind.empty()) {
+            reportError(def.loc, "E0480", "invalid operator selector or parameter count for '" +
+                                               display + "'");
+            continue;
+        }
+        bool ok = true;
+        for (const auto& param : def.params) {
+            if (param.mode != Mode::Value || param.isMut) {
+                reportError(param.loc, "E0480",
+                            "operator '" + display + "' parameters must be passed by value");
+                ok = false;
+            }
+            if (param.type == Type::Error) {
+                ok = false;
+            } else if (!isOperatorValueType(param.type)) {
+                if (kind == "As") {
+                    reportError(param.loc, "E0481",
+                                "conversion operator 'as' has unsupported source type '" +
+                                    typeName(param.type) + "'");
+                } else {
+                    reportError(param.loc, "E0480",
+                                "operator '" + display + "' has unsupported parameter type '" +
+                                    typeName(param.type) + "'");
+                }
+                ok = false;
+            }
+        }
+        if (def.returnType == Type::Error) {
+            ok = false;
+        } else if (kind == "As") {
+            if (!isConversionEndpointType(def.returnType)) {
+                reportError(def.loc, "E0481",
+                            "conversion operator 'as' has unsupported target type '" +
+                                typeName(def.returnType) + "'");
+                ok = false;
+            }
+        } else if (!isOperatorValueType(def.returnType)) {
+            reportError(def.loc, "E0480",
+                        "operator '" + display + "' has unsupported return type '" +
+                            typeName(def.returnType) + "'");
+            ok = false;
+        }
+        const bool comparison = kind == "Eq" || kind == "Ne" || kind == "Lt" ||
+                                kind == "Le" || kind == "Gt" || kind == "Ge";
+        if (comparison && def.returnType != Type::Error && def.returnType != Type::Bool) {
+            reportError(def.loc, "E0480", "comparison operator '" + display +
+                                               "' must return 'bool'");
+            ok = false;
+        }
+        if (ok) {
+            if (kind == "As") {
+                const Type& source = def.params[0].type;
+                if (!isConversionEndpointType(source)) {
+                    reportError(def.loc, "E0481",
+                                "conversion operator 'as' has unsupported source type '" +
+                                    typeName(source) + "'");
+                    ok = false;
+                } else if (!isNominalType(source) && !isNominalType(def.returnType)) {
+                    reportError(def.loc, "E0481",
+                                "conversion operator 'as' requires a user-defined nominal source or target");
+                    ok = false;
+                }
+            } else {
+                bool hasNominal = false;
+                for (const auto& param : def.params) {
+                    if (isNominalType(param.type)) hasNominal = true;
+                }
+                if (!hasNominal) {
+                    reportError(def.loc, "E0481",
+                                "operator '" + display +
+                                    "' requires at least one user-defined nominal operand");
+                    ok = false;
+                }
+            }
+        }
+        if (!ok) continue;
+        std::vector<Type> operandTypes;
+        for (const auto& param : def.params) operandTypes.push_back(param.type);
+        const Type* target = kind == "As" ? &def.returnType : nullptr;
+        const std::string sigKey = operatorSignatureKey(kind, operandTypes, target);
+        bool duplicate = false;
+        for (const auto& existing : operators_) {
+            if (existing.sigKey == sigKey && existing.namespaceName == def.namespaceName) {
+                reportError(def.loc, "E0482",
+                            "duplicate operator '" + display + "' for the same operand types");
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        std::string name = "$op$" + kind;
+        if (kind == "As") {
+            name += "$" + encodeConcreteTypeMangle(def.returnType, program_);
+        }
+        for (const auto& operand : operandTypes) {
+            name += "$" + encodeConcreteTypeMangle(operand, program_);
+        }
+        const std::string key = qualifyName(def.namespaceName, name);
+        if (functions_.contains(key)) {
+            reportError(def.loc, "E0482", "operator symbol '" + key + "' conflicts");
+            continue;
+        }
+        auto fn = std::make_unique<Function>();
+        fn->name = name;
+        fn->namespaceName = def.namespaceName;
+        fn->usings = def.usings;
+        fn->isPublic = def.isPublic;
+        fn->returnType = def.returnType;
+        fn->params = std::move(def.params);
+        fn->body = std::move(def.body);
+        fn->loc = def.loc;
+        const int functionIndex = static_cast<int>(program_.functions.size());
+        program_.functions.push_back(std::move(fn));
+        functions_[key] = functionIndex;
+        OperatorInfo info;
+        info.functionIndex = functionIndex;
+        info.namespaceName = def.namespaceName;
+        info.kind = kind;
+        info.spelling = display;
+        info.sigKey = sigKey;
+        info.qualifiedName = key;
+        info.isPublic = def.isPublic;
+        info.isConversion = kind == "As";
+        const int infoIndex = static_cast<int>(operators_.size());
+        operators_.push_back(std::move(info));
+        operatorsBySig_[sigKey].push_back(infoIndex);
+    }
+}
+
+bool Sema::hasOperatorKind(const std::string& kind) const {
+    for (const auto& info : operators_) {
+        if (info.kind == kind) return true;
+    }
+    return false;
+}
+
+Sema::OperatorLookup Sema::lookupOperator(const std::string& kind,
+                                         const std::vector<Type>& operands,
+                                         const Type* target,
+                                         const Function& caller) const {
+    OperatorLookup result;
+    const std::string sigKey = operatorSignatureKey(kind, operands, target);
+    const auto it = operatorsBySig_.find(sigKey);
+    if (it == operatorsBySig_.end()) return result;
+    std::vector<int> current;
+    std::vector<int> imported;
+    std::vector<int> hiddenPrivate;
+    for (const int entryIndex : it->second) {
+        if (entryIndex < 0 || static_cast<std::size_t>(entryIndex) >= operators_.size()) continue;
+        const OperatorInfo& info = operators_[static_cast<std::size_t>(entryIndex)];
+        if (info.namespaceName == caller.namespaceName) {
+            current.push_back(info.functionIndex);
+            continue;
+        }
+        bool importedNamespace = false;
+        for (const auto& u : caller.usings) {
+            if (u.kind == UsingKind::Namespace && u.target == info.namespaceName) {
+                importedNamespace = true;
+                break;
+            }
+        }
+        if (!importedNamespace) continue;
+        if (info.isPublic) imported.push_back(info.functionIndex);
+        else hiddenPrivate.push_back(info.functionIndex);
+    }
+    if (current.size() > 1) {
+        result.status = OperatorLookup::Status::Ambiguous;
+        return result;
+    }
+    if (current.size() == 1) {
+        result.status = OperatorLookup::Status::Found;
+        result.functionIndex = current.front();
+        return result;
+    }
+    if (imported.size() > 1) {
+        result.status = OperatorLookup::Status::Ambiguous;
+        return result;
+    }
+    if (imported.size() == 1) {
+        result.status = OperatorLookup::Status::Found;
+        result.functionIndex = imported.front();
+        return result;
+    }
+    if (!hiddenPrivate.empty()) {
+        result.status = OperatorLookup::Status::Private;
+        return result;
+    }
+    return result;
+}
+
+Type Sema::finishOperatorCall(Expr& out, int functionIndex,
+                              std::vector<std::unique_ptr<Expr>> operands,
+                              const std::string& display, SourceLoc loc,
+                              bool operandsChecked) {
+    if (functionIndex < 0 ||
+        static_cast<std::size_t>(functionIndex) >= program_.functions.size()) {
+        return Type::Error;
+    }
+    const Function& fn = *program_.functions[static_cast<std::size_t>(functionIndex)];
+    Expr call;
+    call.kind = Expr::Kind::Call;
+    call.loc = loc;
+    call.name = fn.name;
+    call.symbol = functionIndex;
+    call.type = fn.returnType;
+    call.args = std::move(operands);
+    std::unordered_map<int, Mode> borrows;
+    for (std::size_t i = 0; i < call.args.size(); ++i) {
+        const bool hasParam = i < fn.params.size();
+        checkArgument(*call.args[i], hasParam, hasParam ? fn.params[i].type : Type::Error,
+                      hasParam ? fn.params[i].mode : Mode::Value, display, borrows, false,
+                      operandsChecked);
+    }
+    out = std::move(call);
+    return fn.returnType;
+}
+
+Type Sema::checkUnaryWithOperators(Expr& e, Type expected) {
+    if (!e.a) return Type::Error;
+    if (e.op == TokenKind::Minus && e.a->kind == Expr::Kind::IntLit) {
+        const Type target = isInteger(expected) ? expected : Type::I32;
+        if (e.a->intOverflow || !checkIntLiteralRange(*e.a, target, true)) {
+            reportError(e.loc, "E0302",
+                        std::string("integer literal out of range for '") + typeName(target) + "'");
+            return Type::Error;
+        }
+        e.a->type = target;
+        return target;
+    }
+    const TokenKind op = e.op;
+    Type t = checkExpr(*e.a, Type::Error);
+    const bool nominal = isNominalType(t);
+    if (nominal) {
+        const std::string kind = operatorKindName(op, 1);
+        if (!kind.empty()) {
+            const OperatorLookup lookup = lookupOperator(kind, {t}, nullptr, *currentFunction_);
+            if (lookup.status == OperatorLookup::Status::Found) {
+                std::vector<std::unique_ptr<Expr>> operands;
+                operands.push_back(std::move(e.a));
+                return finishOperatorCall(e, lookup.functionIndex, std::move(operands),
+                                          operatorDisplayName(op), e.loc, true);
+            }
+            if (lookup.status == OperatorLookup::Status::Ambiguous) {
+                reportError(e.loc, "E0482",
+                            "ambiguous unary operator '" + operatorDisplayName(op) +
+                                "' for operand type '" + typeName(t) + "'");
+                return Type::Error;
+            }
+            if (lookup.status == OperatorLookup::Status::Private) {
+                reportError(e.loc, "E0404",
+                            "unary operator '" + operatorDisplayName(op) + "' is private");
+                return Type::Error;
+            }
+        }
+    }
+    if (op == TokenKind::Bang) {
+        if (t != Type::Bool && t != Type::Error) {
+            reportError(e.a->loc, "E0310",
+                        std::string("type mismatch: expected 'bool', found '") +
+                            typeName(t) + "'");
+        }
+        return Type::Bool;
+    }
+    Type resultType = t;
+    if (t != Type::Error && isNumeric(expected) && t != expected) {
+        if (isUntypedNumericExpr(*e.a)) {
+            resultType = checkExpr(*e.a, expected);
+        } else {
+            reportError(e.a->loc, "E0310",
+                        std::string("type mismatch: expected '") + typeName(expected) +
+                            "', found '" + typeName(t) + "'");
+        }
+    }
+    if (resultType != Type::Error &&
+        !(op == TokenKind::Tilde ? isInteger(resultType) : isNumeric(resultType))) {
+        const bool enumOperand = resultType.isPayloadEnum();
+        std::string message = enumOperand ? "operator '" : "unary operator '";
+        message += opSpelling(op);
+        if (enumOperand) message += "' cannot be applied to enum operands";
+        else message += "' cannot be applied to '" + typeName(resultType) + "'";
+        reportError(e.loc, enumOperand ? "E0311" : "E0312", message);
+        return Type::Error;
+    }
+    return resultType;
+}
+
+Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
+    if (!e.a || !e.b) return Type::Error;
+    const TokenKind op = e.op;
+    const bool equality = op == TokenKind::EqEq || op == TokenKind::BangEq;
+    const bool comparison = op == TokenKind::Lt || op == TokenKind::Le ||
+                            op == TokenKind::Gt || op == TokenKind::Ge;
+    const bool numericOp = comparison || op == TokenKind::Plus || op == TokenKind::Minus ||
+                           op == TokenKind::Star || op == TokenKind::Slash;
+    const std::string spelling = opSpelling(op);
+    Type lhs = checkExpr(*e.a, Type::Error);
+    Type rhs = checkExpr(*e.b, Type::Error);
+    if (lhs == Type::Error || rhs == Type::Error) {
+        return (equality || comparison) ? Type::Bool : Type::Error;
+    }
+    const bool anyNominal = isNominalType(lhs) || isNominalType(rhs);
+    const bool bothSameScalarEnum = lhs.isEnum() && !lhs.isPayloadEnum() && lhs == rhs;
+
+    auto adaptOperand = [&](Expr& operand, Type current, Type target) {
+        if (current == Type::Error || current == target) return;
+        if (isUntypedNumericExpr(operand)) {
+            checkExpr(operand, target);
+        } else {
+            reportError(operand.loc, "E0310",
+                        std::string("type mismatch: expected '") + typeName(target) +
+                            "', found '" + typeName(current) + "'");
+        }
+    };
+
+    if (equality) {
+        if (anyNominal && !bothSameScalarEnum) {
+            std::vector<std::unique_ptr<Expr>> operands;
+            const std::string kind = op == TokenKind::EqEq ? "Eq" : "Ne";
+            const OperatorLookup direct =
+                lookupOperator(kind, {lhs, rhs}, nullptr, *currentFunction_);
+            if (direct.status == OperatorLookup::Status::Found) {
+                operands.push_back(std::move(e.a));
+                operands.push_back(std::move(e.b));
+                return finishOperatorCall(e, direct.functionIndex, std::move(operands),
+                                          spelling, e.loc, true);
+            }
+            if (direct.status == OperatorLookup::Status::Ambiguous) {
+                reportError(e.loc, "E0482",
+                            "ambiguous operator '" + spelling + "' for operands '" +
+                                typeName(lhs) + "', '" + typeName(rhs) + "'");
+                return Type::Error;
+            }
+            if (direct.status == OperatorLookup::Status::Private) {
+                reportError(e.loc, "E0404", "operator '" + spelling + "' is private");
+                return Type::Error;
+            }
+            if (op == TokenKind::BangEq) {
+                const OperatorLookup derived =
+                    lookupOperator("Eq", {lhs, rhs}, nullptr, *currentFunction_);
+                if (derived.status == OperatorLookup::Status::Found) {
+                    Expr inner;
+                    inner.loc = e.loc;
+                    std::vector<std::unique_ptr<Expr>> operands;
+                    operands.push_back(std::move(e.a));
+                    operands.push_back(std::move(e.b));
+                    finishOperatorCall(inner, derived.functionIndex, std::move(operands),
+                                       "==", e.loc, true);
+                    Expr outer;
+                    outer.kind = Expr::Kind::Unary;
+                    outer.loc = e.loc;
+                    outer.op = TokenKind::Bang;
+                    outer.type = Type::Bool;
+                    outer.a = std::make_unique<Expr>(std::move(inner));
+                    e = std::move(outer);
+                    return Type::Bool;
+                }
+                if (derived.status == OperatorLookup::Status::Ambiguous) {
+                    reportError(e.loc, "E0482",
+                                "ambiguous operator '==' for operands '" + typeName(lhs) +
+                                    "', '" + typeName(rhs) + "'");
+                    return Type::Error;
+                }
+                if (derived.status == OperatorLookup::Status::Private) {
+                    reportError(e.loc, "E0404", "operator '==' is private");
+                    return Type::Error;
+                }
+            }
+            Type target = lhs;
+            if (lhs != rhs) {
+                if (isUntypedNumericExpr(*e.a)) {
+                    target = rhs;
+                    adaptOperand(*e.a, lhs, rhs);
+                } else {
+                    adaptOperand(*e.b, rhs, lhs);
+                }
+            }
+            if (target.isAggregate() && program_.isMove(target)) {
+                reportError(e.loc, "E0703", "equality requires Copy values");
+            } else if (target.isPayloadEnum() ||
+                       (!isNumeric(target) && target != Type::Bool && !target.isEnum())) {
+                reportError(e.loc, "E0313",
+                            "equality operators require numeric, bool, scalar enum or str operands of the same type");
+            }
+            return Type::Bool;
+        }
+        Type target = lhs;
+        if (isUntypedNumericExpr(*e.a)) {
+            target = rhs;
+            adaptOperand(*e.a, lhs, rhs);
+        } else {
+            adaptOperand(*e.b, rhs, lhs);
+        }
+        if (target.isAggregate() && program_.isMove(target)) {
+            reportError(e.loc, "E0703", "equality requires Copy values");
+        } else if (target == Type::Str) {
+            e.kind = Expr::Kind::Call;
+            e.builtin = op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
+            e.args.push_back(std::move(e.a));
+            e.args.push_back(std::move(e.b));
+        } else if (target != Type::Error &&
+                   (target.isPayloadEnum() ||
+                    (!isNumeric(target) && target != Type::Bool && !target.isEnum()))) {
+            reportError(e.loc, "E0313",
+                        "equality operators require numeric, bool, scalar enum or str operands of the same type");
+        }
+        return Type::Bool;
+    }
+
+    if (anyNominal) {
+        const std::string kind = operatorKindName(op, 2);
+        if (!kind.empty()) {
+            const OperatorLookup lookup =
+                lookupOperator(kind, {lhs, rhs}, nullptr, *currentFunction_);
+            if (lookup.status == OperatorLookup::Status::Found) {
+                std::vector<std::unique_ptr<Expr>> operands;
+                operands.push_back(std::move(e.a));
+                operands.push_back(std::move(e.b));
+                return finishOperatorCall(e, lookup.functionIndex, std::move(operands),
+                                          spelling, e.loc, true);
+            }
+            if (lookup.status == OperatorLookup::Status::Ambiguous) {
+                reportError(e.loc, "E0482",
+                            "ambiguous operator '" + spelling + "' for operands '" +
+                                typeName(lhs) + "', '" + typeName(rhs) + "'");
+                return Type::Error;
+            }
+            if (lookup.status == OperatorLookup::Status::Private) {
+                reportError(e.loc, "E0404", "operator '" + spelling + "' is private");
+                return Type::Error;
+            }
+        }
+        const bool enumOperand = lhs.isEnum() || rhs.isEnum();
+        if (enumOperand) {
+            reportError(e.loc, "E0311", std::string("operator '") + spelling +
+                                                "' cannot be applied to enum operands");
+        } else {
+            reportError(e.loc, "E0311", std::string("operator '") + spelling +
+                                                (numericOp ? "' requires numeric operands"
+                                                           : "' requires integer operands"));
+        }
+        return Type::Error;
+    }
+
+    Type target = lhs;
+    if (!comparison && isNumeric(expected)) {
+        target = expected;
+        adaptOperand(*e.a, lhs, target);
+        adaptOperand(*e.b, rhs, target);
+    } else if (isUntypedNumericExpr(*e.a)) {
+        target = rhs;
+        adaptOperand(*e.a, lhs, rhs);
+    } else {
+        adaptOperand(*e.b, rhs, lhs);
+    }
+    const bool enumOperand = e.a->type.isEnum() || e.b->type.isEnum();
+    if (target != Type::Error && enumOperand) {
+        reportError(e.loc, "E0311", std::string("operator '") + spelling +
+                                            "' cannot be applied to enum operands");
+        return Type::Error;
+    }
+    if (target != Type::Error && !(numericOp ? isNumeric(target) : isInteger(target))) {
+        reportError(e.loc, "E0311", std::string("operator '") + spelling +
+                                            (numericOp ? "' requires numeric operands"
+                                                       : "' requires integer operands"));
+        return Type::Error;
+    }
+    return comparison ? Type::Bool : target;
+}
+
+bool Sema::isPureFieldChain(const Expr* expr) const {
+    if (!expr) return false;
+    if (expr->kind == Expr::Kind::Var) return true;
+    if (expr->kind == Expr::Kind::Member) return isPureFieldChain(expr->a.get());
+    return false;
+}
+
+bool Sema::clonePlaceExpr(const Expr& src, std::unique_ptr<Expr>& out) const {
+    if (src.kind == Expr::Kind::Var) {
+        auto e = std::make_unique<Expr>();
+        e->kind = Expr::Kind::Var;
+        e->loc = src.loc;
+        e->name = src.name;
+        out = std::move(e);
+        return true;
+    }
+    if (src.kind == Expr::Kind::Member) {
+        if (!src.a) return false;
+        std::unique_ptr<Expr> base;
+        if (!clonePlaceExpr(*src.a, base)) return false;
+        auto e = std::make_unique<Expr>();
+        e->kind = Expr::Kind::Member;
+        e->loc = src.loc;
+        e->name = src.name;
+        e->a = std::move(base);
+        out = std::move(e);
+        return true;
+    }
+    return false;
+}
+
+bool Sema::tryUserCompoundAssign(Expr& e, const Type& lhsType, bool fieldTarget,
+                                 Type& actualOut) {
+    if (e.op == TokenKind::Eq || lhsType == Type::Error || !isNominalType(lhsType)) {
+        return false;
+    }
+    std::string kind;
+    std::string spelling;
+    switch (e.op) {
+        case TokenKind::PlusEq: kind = "Add"; spelling = "+"; break;
+        case TokenKind::MinusEq: kind = "Sub"; spelling = "-"; break;
+        case TokenKind::StarEq: kind = "Mul"; spelling = "*"; break;
+        case TokenKind::SlashEq: kind = "Div"; spelling = "/"; break;
+        case TokenKind::PercentEq: kind = "Mod"; spelling = "%"; break;
+        default: return false;
+    }
+    if (!hasOperatorKind(kind)) return false;
+    if (program_.isMove(lhsType)) {
+        reportError(e.loc, "E0481", "compound assignment requires a Copy value");
+        if (e.b) checkExpr(*e.b, Type::Error);
+        actualOut = Type::Error;
+        return true;
+    }
+    if (fieldTarget && !isPureFieldChain(e.a.get())) {
+        reportError(e.loc, "E0481",
+                    "compound assignment requires a pure field path rooted at a local, parameter, or 'this'");
+        if (e.b) checkExpr(*e.b, Type::Error);
+        actualOut = Type::Error;
+        return true;
+    }
+    if (!e.b) {
+        actualOut = Type::Error;
+        return true;
+    }
+    const Type rhsType = checkExpr(*e.b, Type::Error);
+    if (rhsType == Type::Error) {
+        actualOut = Type::Error;
+        return true;
+    }
+    const OperatorLookup lookup = lookupOperator(kind, {lhsType, rhsType}, nullptr, *currentFunction_);
+    if (lookup.status == OperatorLookup::Status::Found) {
+        if (lookup.functionIndex < 0 ||
+            static_cast<std::size_t>(lookup.functionIndex) >= program_.functions.size()) {
+            actualOut = Type::Error;
+            return true;
+        }
+        const Function& fn = *program_.functions[static_cast<std::size_t>(lookup.functionIndex)];
+        if (fn.returnType != lhsType) {
+            reportError(e.loc, "E0310",
+                        std::string("type mismatch: expected '") + typeName(lhsType) +
+                            "', found '" + typeName(fn.returnType) + "'");
+            actualOut = Type::Error;
+            return true;
+        }
+        std::unique_ptr<Expr> read;
+        if (!clonePlaceExpr(*e.a, read)) {
+            reportError(e.loc, "E0481", "compound assignment requires a pure field path");
+            actualOut = Type::Error;
+            return true;
+        }
+        checkExpr(*read, Type::Error);
+        if (read->type != lhsType) {
+            actualOut = Type::Error;
+            return true;
+        }
+        Expr call;
+        std::vector<std::unique_ptr<Expr>> operands;
+        operands.push_back(std::move(read));
+        operands.push_back(std::move(e.b));
+        finishOperatorCall(call, lookup.functionIndex, std::move(operands), spelling, e.loc, true);
+        e.b = std::make_unique<Expr>(std::move(call));
+        e.op = TokenKind::Eq;
+        actualOut = lhsType;
+        return true;
+    }
+    if (lookup.status == OperatorLookup::Status::Ambiguous) {
+        reportError(e.loc, "E0482",
+                    "ambiguous operator '" + spelling + "' for operands '" + typeName(lhsType) +
+                        "', '" + typeName(rhsType) + "'");
+        actualOut = Type::Error;
+        return true;
+    }
+    if (lookup.status == OperatorLookup::Status::Private) {
+        reportError(e.loc, "E0404", "operator '" + spelling + "' is private");
+        actualOut = Type::Error;
+        return true;
+    }
+    if (fieldTarget) {
+        reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+    } else {
+        reportError(e.loc, "E0323", e.op == TokenKind::PercentEq
+                                        ? "'%=' requires an integer variable"
+                                        : "compound assignment requires a numeric variable");
+    }
+    if (rhsType != lhsType) {
+        reportError(e.b->loc, "E0310",
+                    std::string("type mismatch: expected '") + typeName(lhsType) +
+                        "', found '" + typeName(rhsType) + "'");
+    }
+    actualOut = lhsType;
+    return true;
+}
+
+Type Sema::checkCastWithOperators(Expr& e) {
+    const Type source = e.a ? checkExpr(*e.a, Type::Error) : Type::Error;
+    if (currentFunction_ && e.castType.kind == Type::Kind::Struct &&
+        e.castType.structId < 0 && !e.castType.name.empty()) {
+        if (isUnqualifiedAlias(e.castType.name, currentFunction_->usings)) {
+            reportError(e.loc, "E0474",
+                        "namespace alias '" + e.castType.name +
+                            "' cannot be used as an unqualified type");
+            return Type::Error;
+        }
+        const InterfaceLookup iface = lookupInterface(
+            e.castType.name, currentFunction_->namespaceName, currentFunction_->usings);
+        if (iface.status == InterfaceLookup::Status::Found ||
+            iface.status == InterfaceLookup::Status::Ambiguous) {
+            reportError(e.loc, "E0234",
+                        "interface '" + e.castType.name +
+                            "' cannot be used as a cast target in this milestone");
+            return Type::Error;
+        }
+        if (iface.status == InterfaceLookup::Status::Private) {
+            reportError(e.loc, "E0404", "interface '" + e.castType.name + "' is private");
+            return Type::Error;
+        }
+    }
+    Type target = e.castType;
+    if (currentFunction_ && target.kind == Type::Kind::Struct && target.structId < 0) {
+        target = resolveType(target, currentFunction_->namespaceName,
+                             currentFunction_->usings, e.loc);
+    }
+    if (source != Type::Error && target != Type::Error && isNumeric(source) &&
+        isNumeric(target)) {
+        e.castType = target;
+        return target;
+    }
+    if (currentFunction_ && source != Type::Error && target != Type::Error &&
+        isConversionEndpointType(source) && isConversionEndpointType(target) &&
+        (isNominalType(source) || isNominalType(target))) {
+        const OperatorLookup lookup =
+            lookupOperator("As", {source}, &target, *currentFunction_);
+        if (lookup.status == OperatorLookup::Status::Found) {
+            std::vector<std::unique_ptr<Expr>> operands;
+            operands.push_back(std::move(e.a));
+            return finishOperatorCall(e, lookup.functionIndex, std::move(operands), "as",
+                                      e.loc, true);
+        }
+        if (lookup.status == OperatorLookup::Status::Ambiguous) {
+            reportError(e.loc, "E0483",
+                        "ambiguous explicit conversion from '" + typeName(source) + "' to '" +
+                            typeName(target) + "'");
+            return Type::Error;
+        }
+        if (lookup.status == OperatorLookup::Status::Private) {
+            reportError(e.loc, "E0404", "conversion operator 'as' is private");
+            return Type::Error;
+        }
+    }
+    if (source.isAggregate() && program_.isMove(source)) {
+        reportError(e.loc, "E0703", "casts require Copy values");
+        return Type::Error;
+    }
+    if (!isNumeric(source) || !isNumeric(target)) {
+        reportError(e.loc, "E0315", "casts require numeric source and target types");
+        return Type::Error;
+    }
+    e.castType = target;
+    return target;
+}
+
 void Sema::resolveImports() {
     std::unordered_map<std::string, std::vector<std::pair<UsingKind, std::string>>> resolvedLists;
     const auto keyForList = [](const std::vector<UsingDecl>& usings, const std::string& ns) {
@@ -2349,6 +3124,9 @@ void Sema::resolveImports() {
         }
     }
     for (auto& def : program_.delegates) {
+        if (def) processList(def->usings, def->namespaceName);
+    }
+    for (auto& def : program_.operators) {
         if (def) processList(def->usings, def->namespaceName);
     }
     for (auto& fn : program_.functions) {
@@ -3927,7 +4705,8 @@ void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
 
 void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                          const std::string& callee,
-                         std::unordered_map<int, Mode>& borrows, bool nativeBoundary) {
+                         std::unordered_map<int, Mode>& borrows, bool nativeBoundary,
+                         bool alreadyChecked) {
     const LocalInfo* viewArg = directView(arg);
     const bool ownedParam = hasParam && paramMode == Mode::Value &&
                             (paramType == Type::Buffer || paramType.kind == Type::Kind::Struct || paramType.isArray());
@@ -3935,7 +4714,7 @@ void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMod
         reportError(arg.loc, "E0608",
                     "view '" + arg.name + "' cannot be used where an owned value is required");
     }
-    checkExpr(arg, hasParam ? paramType : Type::Error);
+    if (!alreadyChecked) checkExpr(arg, hasParam ? paramType : Type::Error);
     validateArgumentMode(arg, hasParam, paramMode, callee, borrows);
 }
 
@@ -6293,6 +7072,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             actual = Type::Str;
             break;
         case Expr::Kind::Cast: {
+            if (!e.a) {
+                actual = Type::Error;
+                break;
+            }
+            if (hasOperatorKind("As")) {
+                actual = checkCastWithOperators(e);
+                break;
+            }
             const Type source = checkExpr(*e.a, Type::Error);
             if (currentFunction_ && e.castType.kind == Type::Kind::Struct &&
                 e.castType.structId < 0 && !e.castType.name.empty()) {
@@ -6880,6 +7667,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
+            const bool customUnary =
+                (e.op == TokenKind::Minus && hasOperatorKind("Neg")) ||
+                (e.op == TokenKind::Bang && hasOperatorKind("Not")) ||
+                (e.op == TokenKind::Tilde && hasOperatorKind("BitNot"));
+            if (customUnary) {
+                actual = checkUnaryWithOperators(e, expected);
+                break;
+            }
             if (e.op == TokenKind::Minus && e.a->kind == Expr::Kind::IntLit) {
                 const Type target = isInteger(expected) ? expected : Type::I32;
                 if (e.a->intOverflow || !checkIntLiteralRange(*e.a, target, true)) {
@@ -6919,6 +7714,17 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 checkExpr(*e.a, Type::Bool);
                 checkExpr(*e.b, Type::Bool);
                 actual = Type::Bool;
+                break;
+            }
+            bool customBinary = false;
+            if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
+                customBinary = hasOperatorKind("Eq") || hasOperatorKind("Ne");
+            } else {
+                const std::string kind = operatorKindName(e.op, 2);
+                customBinary = !kind.empty() && hasOperatorKind(kind);
+            }
+            if (customBinary) {
+                actual = checkBinaryWithOperators(e, expected);
                 break;
             }
             if (e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) {
@@ -7044,8 +7850,16 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     }
                 }
                 if (e.op != TokenKind::Eq) {
-                    if (indexed) reportError(e.loc, "E0325", "compound indexed assignment is not supported");
-                    else reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+                    if (indexed) {
+                        reportError(e.loc, "E0325", "compound indexed assignment is not supported");
+                    } else {
+                        Type compoundActual = Type::Error;
+                        if (tryUserCompoundAssign(e, lhsType, true, compoundActual)) {
+                            actual = compoundActual;
+                            break;
+                        }
+                        reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+                    }
                 }
                 if (e.b) {
                     if (directView(*e.b)) {
@@ -7140,6 +7954,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 } else {
                     reportError(e.loc, "E0320", "cannot assign to immutable variable '" + e.a->name +
                                                     "'; declare it 'mut'");
+                }
+            }
+            if (e.op != TokenKind::Eq) {
+                Type compoundActual = Type::Error;
+                if (tryUserCompoundAssign(e, info.type, false, compoundActual)) {
+                    actual = compoundActual;
+                    break;
                 }
             }
             if (e.op != TokenKind::Eq && info.type != Type::Error &&
@@ -7925,6 +8746,8 @@ bool Sema::analyze() {
     delegates_.clear();
     delegateThunks_.clear();
     nextDelegateLiteral_ = 0;
+    operators_.clear();
+    operatorsBySig_.clear();
     captureActive_ = false;
     captureHasThis_ = false;
     captureFieldNames_.clear();
@@ -8157,6 +8980,7 @@ bool Sema::analyze() {
     resolveEnumPayloads();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
+    resolveOperators();
 
     constEval_ = std::make_unique<ConstEvaluator>(
         program_, diags_,

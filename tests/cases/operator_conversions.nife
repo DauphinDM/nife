@@ -1,0 +1,41 @@
+// expect-exit: 42
+public struct Meters { public i32 N; }
+public struct Feet { public i32 N; }
+public Feet operator as(Meters m) => Feet(m.N * 3);
+public Meters operator as(Feet f) => Meters(f.N / 3);
+public struct Flag { public bool On; }
+public Flag operator as(bool b) => Flag(b);
+public bool operator as(Flag f) => f.On;
+public enum Dir { North, East, South, West }
+private i32 Ord(Dir d) => d == Dir.North ? 0 : d == Dir.East ? 1 : d == Dir.South ? 2 : 3;
+public i32 operator as(Dir d) => Ord(d);
+public bool operator <(Dir a, Dir b) => (a as i32) < (b as i32);
+public struct Tagged { public i32 N; }
+public str operator as(Tagged t) => t.N == 42 ? "answer" : "other";
+public struct Odd { public i32 N; }
+public bool operator ==(Odd a, Odd b) => true;
+public bool operator !=(Odd a, Odd b) => a.N != b.N;
+public i32 Main() {
+    Meters m = Meters(14);
+    Feet f = m as Feet;
+    if (f.N != 42) { return 1; }
+    Meters round = f as Meters;
+    if (round.N != 14) { return 2; }
+    Meters chained = (m as Feet) as Meters;
+    if (chained.N != 14) { return 3; }
+    Flag flag = true as Flag;
+    if (!(flag as bool)) { return 4; }
+    if ((false as Flag) as bool) { return 5; }
+    if (!(Dir.East < Dir.South) || (Dir.South < Dir.North)) { return 6; }
+    if (Dir.West as i32 != 3) { return 7; }
+    if (!(Odd(1) == Odd(2))) { return 8; }
+    if (!(Odd(1) != Odd(2))) { return 9; }
+    if (Odd(1) != Odd(1)) { return 10; }
+    Tagged tag = Tagged(42);
+    if ((tag as str) != "answer") { return 11; }
+    i64 big = 42 as i64;
+    if (big != 42 as i64) { return 12; }
+    f64 half = 5 as i32 as f64 / 2.0;
+    if (half != 2.5) { return 13; }
+    return 42;
+}

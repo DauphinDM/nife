@@ -1,0 +1,3 @@
+// expect-error: E0481
+public bool operator <(i32 a, i32 b) => a < b;
+public i32 Main() => 0;

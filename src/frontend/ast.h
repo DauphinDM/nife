@@ -516,6 +516,18 @@ struct DelegateDef {
     int id = -1;
 };
 
+struct OperatorDef {
+    std::string namespaceName;
+    std::vector<UsingDecl> usings;
+    bool isPublic = false;
+    TokenKind op = TokenKind::End;
+    Type returnType = Type::Error;
+    std::vector<Param> params;
+    std::vector<TypeParam> typeParams;
+    std::unique_ptr<Stmt> body;
+    SourceLoc loc;
+};
+
 struct ConstDecl {
     std::string name;
     std::string namespaceName;
@@ -535,6 +547,7 @@ struct Program {
     std::vector<std::unique_ptr<Function>> functions;
     std::vector<std::unique_ptr<ConstDecl>> constants;
     std::vector<std::unique_ptr<DelegateDef>> delegates;
+    std::vector<std::unique_ptr<OperatorDef>> operators;
     std::vector<std::unique_ptr<InterfaceDef>> interfaces;
     std::vector<std::unique_ptr<ImplDef>> impls;
     std::vector<std::unique_ptr<StructDef>> structTemplates;

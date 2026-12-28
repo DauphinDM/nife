@@ -1,0 +1,24 @@
+// expect-exit: 42
+using std;
+public struct Score { public i32 N; }
+public struct Owned { public buffer Data; public i32 N; }
+public Score operator +(Score a, Score b) {
+    mut buffer tmp = Buffer.New(4);
+    tmp[0] = a.N;
+    tmp[1] = b.N;
+    in buffer view = tmp;
+    i32 sum = Buffer.ReadByte(in view, 0) + Buffer.ReadByte(in view, 1);
+    return Score(sum);
+}
+public Owned operator -(Owned a, Owned b) => Owned(Buffer.New(a.N + b.N), a.N + b.N);
+public i32 Main() {
+    Score a = Score(20);
+    Score b = Score(22);
+    Score c = a + b;
+    if (c.N != 42) { return 1; }
+    Owned x = Owned(Buffer.New(3), 10);
+    Owned y = Owned(Buffer.New(4), 5);
+    Owned z = x - y;
+    if (z.N != 15) { return 2; }
+    return 42;
+}

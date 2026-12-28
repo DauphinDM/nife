@@ -1,0 +1,60 @@
+// expect-exit: 42
+public struct V { public i32 N; public i32 Y; }
+public V operator +(V a, V b) => V(a.N + b.N, a.Y + b.Y);
+public V operator -(V a, V b) => V(a.N - b.N, a.Y - b.Y);
+public V operator -(V a) => V(0 - a.N, 0 - a.Y);
+public V operator *(V a, V b) => V(a.N * b.N, a.Y * b.Y);
+public V operator /(V a, V b) => V(a.N / b.N, a.Y / b.Y);
+public V operator %(V a, V b) => V(a.N % b.N, a.Y % b.Y);
+public bool operator ==(V a, V b) => a.N == b.N && a.Y == b.Y;
+public bool operator <(V a, V b) => a.N < b.N;
+public bool operator <=(V a, V b) => a.N <= b.N;
+public bool operator >(V a, V b) => a.N > b.N;
+public bool operator >=(V a, V b) => a.N >= b.N;
+public V operator &(V a, V b) => V(a.N & b.N, a.Y & b.Y);
+public V operator |(V a, V b) => V(a.N | b.N, a.Y | b.Y);
+public V operator ^(V a, V b) => V(a.N ^ b.N, a.Y ^ b.Y);
+public V operator <<(V a, V b) => V(a.N << b.N, a.Y << b.Y);
+public V operator >>(V a, V b) => V(a.N >> b.N, a.Y >> b.Y);
+public bool operator !(V a) => a.N == 0 && a.Y == 0;
+public V operator ~(V a) => V(~a.N, ~a.Y);
+public i32 operator as(V a) => a.N + a.Y;
+private i32 operator(i32 x) => x - 2;
+
+public i32 Main() {
+    V a = V(10, 20);
+    V b = V(3, 4);
+    V add = a + b;
+    if (add.N != 13 || add.Y != 24) { return 1; }
+    V sub = a - b;
+    if (sub.N != 7 || sub.Y != 16) { return 2; }
+    V neg = -b;
+    if (neg.N != -3 || neg.Y != -4) { return 3; }
+    V mul = a * b;
+    if (mul.N != 30 || mul.Y != 80) { return 4; }
+    V div = a / b;
+    if (div.N != 3 || div.Y != 5) { return 5; }
+    V mod = a % b;
+    if (mod.N != 1 || mod.Y != 0) { return 6; }
+    V band = a & b;
+    if (band.N != 2 || band.Y != 4) { return 7; }
+    V bor = a | b;
+    if (bor.N != 11 || bor.Y != 20) { return 8; }
+    V bxor = a ^ b;
+    if (bxor.N != 9 || bxor.Y != 16) { return 9; }
+    V shl = V(1, 2) << V(3, 2);
+    if (shl.N != 8 || shl.Y != 8) { return 10; }
+    V shr = V(16, 8) >> V(2, 2);
+    if (shr.N != 4 || shr.Y != 2) { return 11; }
+    if (!(a == V(10, 20))) { return 12; }
+    if (!(a != b)) { return 13; }
+    if (a != a) { return 14; }
+    if (!(b < a) || !(b <= b) || !(a > b) || !(a >= a)) { return 15; }
+    if (a < b) { return 16; }
+    if (!(!V(0, 0))) { return 17; }
+    if (!V(1, 0)) { return 18; }
+    V inverted = ~V(0, 0);
+    if (inverted.N != -1 || inverted.Y != -1) { return 19; }
+    if ((add as i32) != 37) { return 20; }
+    return operator(44);
+}

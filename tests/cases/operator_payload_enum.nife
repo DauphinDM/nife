@@ -1,0 +1,17 @@
+// expect-exit: 42
+public enum Boxed { Empty, Value(i32) }
+public bool operator ==(Boxed a, Boxed b) {
+    return match (a) {
+        Boxed.Empty => match (b) { Boxed.Empty => true, else => false },
+        Boxed.Value(x) => match (b) { Boxed.Value(y) => x == y, else => false },
+    };
+}
+public i32 Main() {
+    Boxed a = Boxed.Value(20);
+    Boxed b = Boxed.Value(20);
+    Boxed c = Boxed.Empty;
+    if (!(a == b) || a == c) { return 1; }
+    if (Boxed.Empty != Boxed.Empty) { return 2; }
+    if (Boxed.Empty == Boxed.Value(1)) { return 3; }
+    return 42;
+}

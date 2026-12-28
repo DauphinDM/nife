@@ -1,0 +1,5 @@
+// expect-error: E0480
+public delegate i32 D(i32 x);
+public struct Vec { public i32 X; public i32 Y; }
+public Vec operator +(D d, Vec b) => b;
+public i32 Main() => 0;

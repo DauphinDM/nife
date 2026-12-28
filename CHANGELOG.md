@@ -8,6 +8,20 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- User-defined operators and explicit conversions (issue #16 M7,
+  `plans/operators.md`): top-level contextual `operator` declarations for binary
+  and unary selectors plus `operator as` conversions, validated operand/return
+  shapes and nominal eligibility, exact-type lookup across current namespace and
+  whole-namespace imports with current-namespace precedence, built-in semantics
+  preserved for numeric/string/bool/scalar-enum operations, deterministic
+  internal `$op$` call symbols, `!=` derivation from `==`, single-evaluation
+  compound assignment for Copy nominal locals and pure field chains, explicit
+  conversion lookup with built-in numeric cast precedence, and diagnostics
+  `E0480`–`E0483` plus reused `E0404`/`E0310`/`E0315`/`E0703`. Operators are
+  internal-only (no entry-point/export/shared-export/C ABI surface), work in
+  generic clones and normal reachability, and introduce no layout, ABI, runtime,
+  or codegen changes; generic operators, operator traits, and implicit
+  conversions remain unsupported.
 - Delegates and non-capturing closures (issue #16 M6, `plans/delegates.md`):
   top-level nominal `delegate` declarations, 16-byte Copy delegate aggregates
   with hidden-environment thunks for function references, non-capturing

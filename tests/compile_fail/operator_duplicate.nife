@@ -1,0 +1,5 @@
+// expect-error: E0482
+public struct Vec { public i32 X; public i32 Y; }
+public Vec operator +(Vec a, Vec b) => a;
+public Vec operator +(Vec a, Vec b) => b;
+public i32 Main() => 0;

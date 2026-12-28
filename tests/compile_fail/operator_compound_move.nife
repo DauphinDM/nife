@@ -1,0 +1,5 @@
+// expect-error: E0481
+using std;
+public struct Owned { public buffer Data; public i32 N; }
+public Owned operator +(Owned a, Owned b) => Owned(Buffer.New(1), a.N + b.N);
+public i32 Main() { mut Owned a = Owned(Buffer.New(1), 1); a += Owned(Buffer.New(1), 2); return 0; }

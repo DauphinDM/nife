@@ -167,6 +167,23 @@ private:
         std::string qualifiedName;
     };
 
+    struct OperatorInfo {
+        int functionIndex = -1;
+        std::string namespaceName;
+        std::string kind;
+        std::string spelling;
+        std::string sigKey;
+        std::string qualifiedName;
+        bool isPublic = false;
+        bool isConversion = false;
+    };
+
+    struct OperatorLookup {
+        enum class Status { Found, NotFound, Ambiguous, Private };
+        Status status = Status::NotFound;
+        int functionIndex = -1;
+    };
+
     struct PendingBoundObligation {
         SourceLoc loc;
         std::string display;
@@ -189,6 +206,26 @@ private:
     void registerInterfaces();
     void resolveImports();
     void resolveDelegates();
+    void resolveOperators();
+    std::string operatorDisplayName(TokenKind op) const;
+    std::string operatorKindName(TokenKind op, std::size_t arity) const;
+    std::string operatorSignatureKey(const std::string& kind, const std::vector<Type>& operands,
+                                     const Type* target = nullptr) const;
+    OperatorLookup lookupOperator(const std::string& kind, const std::vector<Type>& operands,
+                                  const Type* target, const Function& caller) const;
+    bool hasOperatorKind(const std::string& kind) const;
+    bool isOperatorValueType(const Type& type) const;
+    Type finishOperatorCall(Expr& out, int functionIndex,
+                            std::vector<std::unique_ptr<Expr>> operands,
+                            const std::string& display, SourceLoc loc, bool operandsChecked);
+    Type checkUnaryWithOperators(Expr& e, Type expected);
+    Type checkBinaryWithOperators(Expr& e, Type expected);
+    Type checkCastWithOperators(Expr& e);
+    bool clonePlaceExpr(const Expr& src, std::unique_ptr<Expr>& out) const;
+    bool isPureFieldChain(const Expr* expr) const;
+    bool tryUserCompoundAssign(Expr& e, const Type& lhsType, bool fieldTarget,
+                               Type& actualOut);
+    bool isConversionEndpointType(const Type& type) const;
     Type delegateTypeFor(int id) const;
     bool validDelegateValueType(const Type& type, bool allowVoid) const;
     int functionIndexForDelegateReference(const std::string& path, const DelegateDef& delegate,
@@ -341,7 +378,7 @@ private:
     void checkBorrow(const Expr& arg);
     void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                        const std::string& callee, std::unordered_map<int, Mode>& borrows,
-                       bool nativeBoundary = false);
+                       bool nativeBoundary = false, bool alreadyChecked = false);
     void consumeOwner(Expr& expr, bool dropping = false);
     void checkValue(Expr& expr, const Type& expected);
     void checkOwnership(const Function& fn);
@@ -367,6 +404,8 @@ private:
     std::unordered_map<std::string, int> delegates_;
     std::unordered_map<int, int> delegateThunks_;
     int nextDelegateLiteral_ = 0;
+    std::vector<OperatorInfo> operators_;
+    std::unordered_map<std::string, std::vector<int>> operatorsBySig_;
     std::unordered_map<std::string, int> methods_;
     std::unordered_map<std::string, int> enumMethods_;
     std::unordered_map<std::string, int> structTemplateIndices_;

@@ -1,0 +1,4 @@
+// expect-error: E0310
+public struct V { public i32 N; }
+public i32 operator +(V a, V b) => a.N + b.N;
+public i32 Main() { mut V v = V(1); v += V(2); return 0; }

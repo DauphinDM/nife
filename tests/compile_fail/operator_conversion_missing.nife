@@ -1,0 +1,4 @@
+// expect-error: E0315
+public struct Vec { public i32 X; public i32 Y; }
+public i32 operator as(Vec v) => v.X;
+public i32 Main() { Vec v = Vec(1, 2); bool b = v as bool; return 0; }

@@ -65,6 +65,33 @@ int binaryPrecedence(TokenKind k) {
     }
 }
 
+bool isOperatorSelectorToken(TokenKind k) {
+    switch (k) {
+        case TokenKind::Plus:
+        case TokenKind::Minus:
+        case TokenKind::Star:
+        case TokenKind::Slash:
+        case TokenKind::Percent:
+        case TokenKind::EqEq:
+        case TokenKind::BangEq:
+        case TokenKind::Lt:
+        case TokenKind::Le:
+        case TokenKind::Gt:
+        case TokenKind::Ge:
+        case TokenKind::Amp:
+        case TokenKind::Pipe:
+        case TokenKind::Caret:
+        case TokenKind::LtLt:
+        case TokenKind::GtGt:
+        case TokenKind::Bang:
+        case TokenKind::Tilde:
+        case TokenKind::As:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool isAssignOp(TokenKind k) {
     return k == TokenKind::Eq || k == TokenKind::PlusEq || k == TokenKind::MinusEq ||
            k == TokenKind::StarEq || k == TokenKind::SlashEq || k == TokenKind::PercentEq;
@@ -158,6 +185,31 @@ bool scanTypeLookahead(TypeLookaheadState& scan) {
     if (scan.at(TokenKind::Lt)) {
         if (!scanTypeArgumentListLookahead(scan)) return false;
     }
+    return true;
+}
+
+bool looksLikeOperatorDeclarationAt(const std::vector<Token>& tokens, std::size_t start,
+                                    std::size_t* kwPos = nullptr) {
+    TypeLookaheadState scan{tokens, start, false};
+    if (!scanTypeLookahead(scan)) return false;
+    if (scan.pos >= tokens.size()) return false;
+    if (!(tokens[scan.pos].kind == TokenKind::Identifier &&
+          tokens[scan.pos].text == "operator")) {
+        return false;
+    }
+    const std::size_t afterKw = scan.pos + 1;
+    if (afterKw >= tokens.size()) return false;
+    const TokenKind next = tokens[afterKw].kind;
+    if (next == TokenKind::LParen || next == TokenKind::End || next == TokenKind::Semicolon ||
+        next == TokenKind::Eq || next == TokenKind::Comma || next == TokenKind::Colon ||
+        next == TokenKind::RParen) {
+        return false;
+    }
+    if (next == TokenKind::Lt &&
+        (afterKw + 1 >= tokens.size() || tokens[afterKw + 1].kind != TokenKind::LParen)) {
+        return false;
+    }
+    if (kwPos) *kwPos = scan.pos;
     return true;
 }
 
@@ -656,6 +708,16 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             if (pos_ == before) advance();
             continue;
         }
+        {
+            std::size_t kwPos = 0;
+            if (looksLikeOperatorDeclarationAt(tokens_, pos_, &kwPos)) {
+                errorAt(tokens_[kwPos], "E0480",
+                        "operator declarations are only allowed at top level");
+                skipOperatorDeclaration();
+                if (pos_ == before) advance();
+                continue;
+            }
+        }
         const bool memberIsMethod = looksLikeTypedName(tokens_, pos_);
         if (hasVisibility && !memberIsMethod) {
             errorAt(visibilityTok, "E0408",
@@ -894,6 +956,16 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
             rejectNestedConst();
             if (pos_ == before) advance();
             continue;
+        }
+        {
+            std::size_t kwPos = 0;
+            if (looksLikeOperatorDeclarationAt(tokens_, pos_, &kwPos)) {
+                errorAt(tokens_[kwPos], "E0480",
+                        "operator declarations are only allowed at top level");
+                skipOperatorDeclaration();
+                if (pos_ == before) advance();
+                continue;
+            }
         }
         const SourceLoc memberLoc = peek().loc;
         Type memberType = parseType();
@@ -1403,6 +1475,33 @@ std::unique_ptr<ConstDecl> Parser::parseConstantRest(bool isPublic, SourceLoc lo
     return decl;
 }
 
+void Parser::skipOperatorDeclaration() {
+    while (!atEnd()) {
+        if (at(TokenKind::Semicolon)) {
+            advance();
+            return;
+        }
+        if (at(TokenKind::LBrace)) {
+            int depth = 0;
+            while (!atEnd()) {
+                if (at(TokenKind::LBrace)) {
+                    ++depth;
+                    advance();
+                } else if (at(TokenKind::RBrace)) {
+                    advance();
+                    if (--depth == 0) break;
+                } else {
+                    advance();
+                }
+            }
+            match(TokenKind::Semicolon);
+            return;
+        }
+        if (at(TokenKind::RBrace)) return;
+        advance();
+    }
+}
+
 std::unique_ptr<DelegateDef> Parser::parseDelegateRest(bool isPublic, SourceLoc loc) {
     auto decl = std::make_unique<DelegateDef>();
     decl->isPublic = isPublic;
@@ -1453,6 +1552,50 @@ std::unique_ptr<DelegateDef> Parser::parseDelegateRest(bool isPublic, SourceLoc 
         errorHere("E0700", "expected ';' after delegate declaration");
         skipConstRecovery();
     }
+    return decl;
+}
+
+std::unique_ptr<OperatorDef> Parser::parseOperatorRest(bool isPublic, SourceLoc loc) {
+    auto decl = std::make_unique<OperatorDef>();
+    decl->isPublic = isPublic;
+    decl->loc = loc;
+    decl->returnType = parseType();
+    if (!at(TokenKind::Identifier) || peek().text != "operator") {
+        errorHere("E0480", "operator declaration requires 'operator'");
+        skipConstRecovery();
+        return decl;
+    }
+    advance();
+    if (!isOperatorSelectorToken(peek().kind)) {
+        errorHere("E0480", "invalid operator selector");
+        skipConstRecovery();
+        return decl;
+    }
+    decl->op = advance().kind;
+    if (at(TokenKind::Lt)) {
+        parseTypeParameterList(decl->typeParams);
+    }
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(decl->typeParams);
+    Function params;
+    params.loc = loc;
+    parseParameterList(params);
+    decl->params = std::move(params.params);
+    if (at(TokenKind::Semicolon)) {
+        errorHere("E0480", "operator declaration requires a body");
+        advance();
+        popTypeParamScope(scopeSize);
+        return decl;
+    }
+    if (!at(TokenKind::Arrow) && !at(TokenKind::LBrace)) {
+        errorHere("E0480", "operator declaration requires a body");
+        popTypeParamScope(scopeSize);
+        skipConstRecovery();
+        return decl;
+    }
+    parseFunctionBody(params);
+    decl->body = std::move(params.body);
+    popTypeParamScope(scopeSize);
     return decl;
 }
 
@@ -1844,6 +1987,16 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         const SourceLoc loc = peek().loc;
         rejectNestedConst();
         return makeStmt(Stmt::Kind::Block, loc);
+    }
+    {
+        std::size_t kwPos = 0;
+        if (looksLikeOperatorDeclarationAt(tokens_, pos_, &kwPos)) {
+            const SourceLoc loc = tokens_[kwPos].loc;
+            errorAt(tokens_[kwPos], "E0480",
+                    "operator declarations are only allowed at top level");
+            skipOperatorDeclaration();
+            return makeStmt(Stmt::Kind::Block, loc);
+        }
     }
     if (at(TokenKind::If)) {
         const Token kw = advance();
@@ -2440,6 +2593,42 @@ Program Parser::parse() {
             if (pos_ == before) advance();
             continue;
         }
+        bool operatorDecl = false;
+        SourceLoc operatorLoc;
+        if (constProbe < tokens_.size()) {
+            TypeLookaheadState typeScan{tokens_, constProbe, false};
+            if (scanTypeLookahead(typeScan) && typeScan.pos < tokens_.size() &&
+                tokens_[typeScan.pos].kind == TokenKind::Identifier &&
+                tokens_[typeScan.pos].text == "operator") {
+                const std::size_t afterKw = typeScan.pos + 1;
+                if (afterKw < tokens_.size()) {
+                    const TokenKind next = tokens_[afterKw].kind;
+                    if (next != TokenKind::LParen && next != TokenKind::End &&
+                        next != TokenKind::Semicolon &&
+                        !(next == TokenKind::Lt &&
+                          (afterKw + 1 >= tokens_.size() ||
+                           tokens_[afterKw + 1].kind != TokenKind::LParen))) {
+                        operatorDecl = true;
+                        operatorLoc = tokens_[typeScan.pos].loc;
+                    }
+                }
+            }
+        }
+        if (operatorDecl) {
+            for (const Token& tok : modifiers) {
+                if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
+                    errorAt(tok, "E0480", "'" + tok.text + "' is not valid on an operator declaration");
+                }
+            }
+            for (const Token& tok : constRejected) {
+                errorAt(tok, "E0480", "'" + tok.text + "' is not valid on an operator declaration");
+            }
+            while (pos_ < constProbe) advance();
+            auto decl = parseOperatorRest(isPublic, operatorLoc);
+            if (decl) program.operators.push_back(std::move(decl));
+            if (pos_ == before) advance();
+            continue;
+        }
         if (at(TokenKind::Interface)) {
             for (const Token& tok : modifiers) {
                 if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
@@ -2485,6 +2674,10 @@ Program Parser::parse() {
         decl->usings = program.usings;
     }
     for (auto& decl : program.delegates) {
+        decl->namespaceName = program.namespaceName;
+        decl->usings = program.usings;
+    }
+    for (auto& decl : program.operators) {
         decl->namespaceName = program.namespaceName;
         decl->usings = program.usings;
     }

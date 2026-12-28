@@ -1,0 +1,6 @@
+// expect-error: E0481
+public struct V { public i32 N; }
+public struct I { public V W; }
+public struct H { public [I; 2] Items; }
+public V operator +(V a, V b) => a;
+public i32 Main() { mut H h = H([I(V(1)), I(V(2))]); h.Items[0].W += V(3); return 0; }
