@@ -8,6 +8,17 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Compile-time constants (issue #16 M4, `plans/compile-time-constants.md`):
+  top-level `public`/`private` `const` declarations for numeric scalars, `bool`,
+  and `str`; dependency-ordered evaluation with forward references across files,
+  typed literal substitution with no runtime storage/symbols/ABI change,
+  constant expressions with wrapping integer arithmetic, IEEE floats, runtime-
+  matching numeric casts, and string equality. New diagnostics `E0460`–`E0467`
+  cover declaration shape/modifiers, non-constant expressions, arithmetic traps,
+  unsupported types, duplicate/conflicting names, unknown/private references,
+  cycles, and storage/borrow/drop places. `const` remains a valid identifier
+  elsewhere; enum discriminants, patterns, array lengths, and const generics
+  remain unchanged.
 - WebFrame completion (issue #11): native Windows WebView2 backend with a pinned
   SDK loader/license staged beside `nifeweb.dll` (system Evergreen runtime,
   no bundled browser), schema-generated typed JS↔Nife commands/events and

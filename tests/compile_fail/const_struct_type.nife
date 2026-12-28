@@ -1,0 +1,4 @@
+// expect-error: E0463
+public struct P { public i32 X; }
+const P p = P(1);
+public i32 Main() => 0;

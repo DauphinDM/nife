@@ -220,6 +220,7 @@ struct Expr {
     Mode mode = Mode::Value;
     bool indirect = false;
     bool take = false;
+    bool constant = false;
     std::string builtin;
     std::uint64_t intValue = 0;
     bool intOverflow = false;
@@ -480,12 +481,24 @@ struct ImplDef {
     bool isGeneric() const { return !typeParams.empty(); }
 };
 
+struct ConstDecl {
+    std::string name;
+    std::string namespaceName;
+    std::vector<std::string> usings;
+    bool isPublic = false;
+    Type declaredType = Type::Error;
+    std::unique_ptr<Expr> value;
+    SourceLoc loc;
+    int id = -1;
+};
+
 struct Program {
     std::string namespaceName;
     std::vector<std::string> usings;
     std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;
+    std::vector<std::unique_ptr<ConstDecl>> constants;
     std::vector<std::unique_ptr<InterfaceDef>> interfaces;
     std::vector<std::unique_ptr<ImplDef>> impls;
     std::vector<std::unique_ptr<StructDef>> structTemplates;

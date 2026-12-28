@@ -1,0 +1,4 @@
+// expect-error: E0464
+const i32 P = 1;
+public struct P { public i32 X; }
+public i32 Main() => 0;

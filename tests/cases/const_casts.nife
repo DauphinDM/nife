@@ -1,0 +1,70 @@
+// expect-exit: 42
+using std;
+const u64 UMAX = 18446744073709551615;
+const u64 UHIGH = 9223372036854775808;
+const u64 UODD = 18446744073709551613;
+const i64 IMIN = -9223372036854775808;
+const i64 IMAX = 9223372036854775807;
+const f64 CF1 = UMAX as f64;
+const f32 CF2 = UHIGH as f32;
+const f64 CF3 = IMIN as f64;
+const f64 CF4 = IMAX as f64;
+const f64 CF5 = UODD as f64;
+const i32 C1 = 2147483648.0 as i32;
+const i32 C2 = (-2147483649.0) as i32;
+const u32 C3 = 4294967296.0 as u32;
+const u64 C4 = 18446744073709551616.0 as u64;
+const i64 C5 = (-9223372036854775809.0) as i64;
+const i32 C6 = 3.99 as i32;
+const i32 C7 = (-3.99) as i32;
+const f64 C8 = 0.0 / 0.0;
+const i32 C9 = C8 as i32;
+const f64 C10 = 1.0 / 0.0;
+const i64 C11 = C10 as i64;
+const f64 C12 = 0.0 - 1.0 / 0.0;
+const i64 C13 = C12 as i64;
+const u64 C14 = C10 as u64;
+const u64 C15 = C12 as u64;
+
+private f64 U64ToF64(u64 v) => v as f64;
+private f32 U64ToF32(u64 v) => v as f32;
+private f64 I64ToF64(i64 v) => v as f64;
+private i32 F64ToI32(f64 v) => v as i32;
+private u32 F64ToU32(f64 v) => v as u32;
+private u64 F64ToU64(f64 v) => v as u64;
+private i64 F64ToI64(f64 v) => v as i64;
+
+public i32 Main() {
+    u64 umax = 18446744073709551615;
+    u64 uhigh = 9223372036854775808;
+    u64 uodd = 18446744073709551613;
+    i64 imin = -9223372036854775808;
+    i64 imax = 9223372036854775807;
+    if (F64.Bits(CF1) != F64.Bits(U64ToF64(umax))) { return 1; }
+    if (F32.Bits(CF2) != F32.Bits(U64ToF32(uhigh))) { return 2; }
+    if (F64.Bits(CF3) != F64.Bits(I64ToF64(imin))) { return 3; }
+    if (F64.Bits(CF4) != F64.Bits(I64ToF64(imax))) { return 4; }
+    if (F64.Bits(CF5) != F64.Bits(U64ToF64(uodd))) { return 5; }
+    f64 hi = 2147483648.0;
+    f64 lo = -2147483649.0;
+    f64 uh = 4294967296.0;
+    f64 uxo = 18446744073709551616.0;
+    f64 lxo = -9223372036854775809.0;
+    f64 p = 3.99;
+    f64 n = -3.99;
+    if (C1 != F64ToI32(hi) || C1 != 2147483647) { return 6; }
+    if (C2 != F64ToI32(lo) || C2 != -2147483648) { return 7; }
+    if (C3 != F64ToU32(uh) || C3 != 4294967295) { return 8; }
+    if (C4 != F64ToU64(uxo)) { return 9; }
+    if (C5 != F64ToI64(lxo)) { return 10; }
+    if (C6 != F64ToI32(p) || C7 != F64ToI32(n)) { return 11; }
+    f64 nan = 0.0 / 0.0;
+    if (C9 != F64ToI32(nan) || C9 != 0) { return 12; }
+    f64 inf = 1.0 / 0.0;
+    f64 ninf = 0.0 - 1.0 / 0.0;
+    if (C11 != F64ToI64(inf) || C11 != 9223372036854775807) { return 13; }
+    if (C13 != F64ToI64(ninf) || C13 != -9223372036854775808) { return 14; }
+    if (C14 != F64ToU64(inf) || C14 != 18446744073709551615) { return 15; }
+    if (C15 != F64ToU64(ninf) || C15 != 0) { return 16; }
+    return 42;
+}

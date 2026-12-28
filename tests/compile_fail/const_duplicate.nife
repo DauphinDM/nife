@@ -1,0 +1,4 @@
+// expect-error: E0464
+const i32 A = 1;
+const i32 A = 2;
+public i32 Main() => A;

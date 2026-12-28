@@ -1,6 +1,6 @@
 # Language expressiveness plan
 
-Status: M1 (`Option`/`Result` libraries) and M2 (rich patterns) are integrated. M3 passed the focused Linux and Wine suite (41 checks) and parser tests. M4–M8 remain proposed.
+Status: M1 (`Option`/`Result` libraries), M2 (rich patterns), M3 (error propagation), and M4 (compile-time constants) are integrated. M5–M8 remain proposed.
 
 ## Goal
 
@@ -314,6 +314,8 @@ Tests cover every scalar type, forward/cross-namespace references, visibility, q
 Verification: `ctest -R 'const_eval_unit|enum_method_unit|generics_unit'`, `run_tests.py --filter const --require-windows`, regression filters `enum`, `generic`, `match_guard`, `memory_view`; `applications.py --require-windows` and `libraries.py --require-windows` (library sources unaffected). Acceptance: constant programs produce identical results to literal equivalents on Linux and Windows/Wine; no runtime/symbol/ABI changes; all new diagnostics exact; docs updated.
 
 Risks: compile-time evaluator divergence from runtime integer/float/cast semantics; cross-file resolution/cycle ordering; contextual `const` vs identifiers named `const`; generic clone checks if constants appear in template bodies; exposing evaluator cleanly without prematurely implementing const generics/arrays. Non-goals: mutable globals/statics, local `const` declarations, constant structs/enums/strings concatenation, const discriminants/array lengths/const generics, compile-time function evaluation, constant expressions in patterns.
+
+M4 delivery: `src/frontend/const_eval.h`/`const_eval.cpp` implement `ConstValue`/`ConstEvaluator`, cross-file registration, public/private/using lookup, DFS dependency evaluation with `E0466` cycle detection, and typed scalar/bool/str expression evaluation; parser/AST add contextual top-level `const` parsing and reject nested/unsupported shapes (`E0460`), driver carries `Program::constants`, and sema substitutes typed literal AST nodes in `checkExpr`/Member while reporting `E0461`–`E0467` and preserving existing `E0321` behavior elsewhere. Runtime integer masking/signed division/shifts, IEEE float operations, float-to-int saturation/NaN-to-zero, and string equality match codegen. Tests: `const_eval_unit`, `tests/cases/const_values.nife`, `const_casts.nife`, `const_operators.nife`, `const_identifiers.nife`, `const_floats.nife`, and 18 `const_*` compile-fail fixtures; focused `run_tests.py --filter const --require-windows` 87/0, regression `enum` 329/`generic` 315/`match_guard` 55/`memory_view` 129, full Linux `run_tests.py --no-windows` 1310/0 (129 Windows executions skipped), `applications.py --require-windows` Linux+Windows pass, `libraries.py --require-windows` 47 libraries/10 groups both targets, and all 22 unit binaries passing. Native Windows execution remains unverified; no runtime/symbol/ABI layout changes.
 
 ---
 

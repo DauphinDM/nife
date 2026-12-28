@@ -1,0 +1,4 @@
+// expect-error: E0467
+const i32 A = 1;
+private i32 Take(in i32 x) => x;
+public i32 Main() => Take(in A);

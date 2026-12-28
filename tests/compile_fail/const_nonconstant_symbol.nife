@@ -1,0 +1,4 @@
+// expect-error: E0461
+private i32 F() => 1;
+const i32 A = F;
+public i32 Main() => A;

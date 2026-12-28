@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/ast.h"
+#include "frontend/const_eval.h"
 
 #include <string>
 #include <unordered_map>
@@ -336,10 +337,12 @@ private:
     Type checkPair(Expr& a, Expr& b, Type expected);
     const LocalInfo* findLocal(const std::string& name) const;
     bool checkIntLiteralRange(const Expr& expr, Type target, bool negated);
+    bool hasLocalNonConstantSymbol(const std::string& name) const;
     bool alwaysReturns(const Stmt& stmt) const;
 
     Program& program_;
     Diagnostics& diags_;
+    std::unique_ptr<ConstEvaluator> constEval_;
     const Function* currentFunction_ = nullptr;
     bool inMatchGuard_ = false;
     std::unordered_map<std::string, int> structs_;

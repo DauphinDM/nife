@@ -1,0 +1,3 @@
+// expect-error: E0460
+const i32 A;
+public i32 Main() => 0;

@@ -1,0 +1,8 @@
+// expect-exit: 42
+public struct S { public i32 const; }
+private i32 const(i32 x) => x + 1;
+public i32 Main() {
+    S s = S(4);
+    i32 const = 5;
+    return const(0) + s.const + const == 10 ? 42 : 1;
+}

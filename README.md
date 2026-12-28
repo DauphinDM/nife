@@ -74,7 +74,8 @@ Linux output is `Hello from Nife`. `--target windows-x64 -o hello.exe hello.nife
 - Buffers have one owner. Assignment and return move; use-after-move is a compile error; scope exit drops the buffer. Parameters use `in` (read) or `ref` (mutate), repeated at the call site (`Buffer.Length(in data)`). Borrows last for the call; borrowed buffers cannot be returned or moved; passing the same variable twice is invalid if either argument is `ref`.
 - Structs are values with scalar, `bool`, `str`, enum, or struct fields. Methods live inside the struct with hidden `this`; mutating methods need a mutable receiver. Methods are internal and cannot be `export` or `extern`.
 - Payload-free enums are nominal 4-byte scalars with `i32` discriminants (explicit, incrementing, or negative) and same-type `==`, `!=`, and ternary. Payload enums are tagged aggregates with arm-local scopes; `match` is exhaustive and evaluates the scrutinee once. `Some(v)` copies immutable payload fields.
-- Generic functions, generic value structs with methods, and generic payload enums work. `enum Option<T> { None, Some(T), }` can be defined in user code; no `Option` or `Result` library is built in.
+- Top-level typed constants (`public const i32 Max = 64;`) are evaluated at compile time and substituted as typed literals. Supported types are numeric scalars, `bool`, and `str`; constant expressions support literals, constant references, unary and binary arithmetic/bitwise/logical operators, ternaries, numeric casts, and string equality. Constants cannot be used as storage places or borrowed/dropped, and do not yet extend enum discriminants, patterns, array lengths, or const generics. See [compile-time constants](lib/README.md#compile-time-constants-m4).
+- Generic functions, generic value structs with methods, and generic payload enums work. `enum Option<T> { None, Some(T), }` can be defined in user code; opt-in `Option` and `Result` libraries ship in the `core` catalog group.
 - `extern` calls and `unsafe` functions require `unsafe`. `export` functions accept and return `void`, numeric scalars, or numeric-only structs. On Windows x64, direct by-value struct passing is limited to 1/2/4/8-byte numeric structs; larger structs use by-reference or sret. Linux follows System V AMD64. `--shared` emits a Linux `.so` or Windows DLL.
 
 ## Libraries
@@ -83,15 +84,17 @@ Use `using Stack;` to load the growable [Stack library](lib/README.md#stack).
 `mut Stack.Stack<i32> values = Stack.New::<i32>();` creates an empty stack.
 `values.Push(42)` adds an item; `values.Pop(ref result)` removes it into a mutable local.
 
-The compiler installs `.nife` libraries in eight groups. `using Base64;` auto-loads the module and dependencies from the toolchain; `std` is built in, and explicit source files skip auto-loading. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
+The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-loads the module and dependencies from the toolchain; `std` is built in, and explicit source files skip auto-loading. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
 
 | Group | Modules |
 |---|---|
+| Core | Option, Result |
 | Math | Math, Random, Statistics, Noise, Easing |
 | Geometry | Vector, Matrix, Quaternion, Geometry, Collision |
 | Text and paths | Ascii, Utf8, Text, Numbers, Path, Glob |
 | Binary | Bytes, Endian, Hex, Base64, Checksum, BitSet |
 | Collections | IntList, IntMap, Queue, Heap, Sort, Arena |
+| Containers | Stack |
 | Data formats | Json, Csv, Ini, Url, DateTime, VarInt |
 | Media | Color, Image, Ppm, Audio, Wav |
 | Graphics | Graphics, Window, OpenGL, Vulkan |
@@ -165,7 +168,7 @@ More commands: [tests/README.md](tests/README.md).
 
 - No optimizing IR, general register allocator, variadic native calls, classes, user-defined destructors, or general lifetime annotations.
 - Owned structs and fixed arrays move as whole values. Individual owned fields and elements can be borrowed or replaced, but cannot be moved out or dropped separately.
-- Generic type arguments and enum payloads must be Copy. Const generics remain unsupported. Generic declarations cannot be `export` or `extern`. Arrays, Move values, enums, `bool`, `str`, and non-numeric structs cannot cross the C ABI.
+- Generic type arguments and enum payloads must be Copy. Constants are top-level numeric/`bool`/`str` values only; const generics, const array lengths, and constant patterns remain unsupported. Generic declarations cannot be `export` or `extern`. Arrays, Move values, enums, `bool`, `str`, and non-numeric structs cannot cross the C ABI.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through Wine.
 
 ## Documentation

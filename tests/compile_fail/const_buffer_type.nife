@@ -1,0 +1,3 @@
+// expect-error: E0463
+const buffer B = Buffer.New(1);
+public i32 Main() => 0;

@@ -5375,6 +5375,7 @@ private:
         out->mode = e.mode;
         out->indirect = e.indirect;
         out->take = e.take;
+        out->constant = e.constant;
         out->builtin = e.builtin;
         out->intValue = e.intValue;
         out->intOverflow = e.intOverflow;

@@ -651,6 +651,11 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             if (pos_ == before) advance();
             continue;
         }
+        if (atNestedConst()) {
+            rejectNestedConst();
+            if (pos_ == before) advance();
+            continue;
+        }
         const bool memberIsMethod = looksLikeTypedName(tokens_, pos_);
         if (hasVisibility && !memberIsMethod) {
             errorAt(visibilityTok, "E0408",
@@ -885,6 +890,11 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
             if (pos_ == before) advance();
             continue;
         }
+        if (atNestedConst()) {
+            rejectNestedConst();
+            if (pos_ == before) advance();
+            continue;
+        }
         const SourceLoc memberLoc = peek().loc;
         Type memberType = parseType();
         const Token fn = expect(TokenKind::Identifier, "field or method name");
@@ -1058,6 +1068,10 @@ void Parser::parseInterfaceMember(InterfaceDef& def) {
         skipNestedDeclaration();
         return;
     }
+    if (atNestedConst()) {
+        rejectNestedConst();
+        return;
+    }
     const MemberShape shape = scanMemberShape(tokens_, pos_);
     if (shape == MemberShape::FieldLike) {
         parseType();
@@ -1222,6 +1236,10 @@ void Parser::parseImplMember(ImplDef& def) {
         skipNestedDeclaration();
         return;
     }
+    if (atNestedConst()) {
+        rejectNestedConst();
+        return;
+    }
     const MemberShape shape = scanMemberShape(tokens_, pos_);
     if (shape == MemberShape::FieldLike) {
         parseType();
@@ -1317,6 +1335,72 @@ void Parser::parseFunctionBody(Function& fn) {
     } else {
         fn.body = parseBlock();
     }
+}
+
+bool Parser::atNestedConst() const {
+    if (!at(TokenKind::Identifier) || peek().text != "const") return false;
+    if (peek(1).kind == TokenKind::Identifier) return true;
+    return peek(1).kind == TokenKind::LBracket && looksLikeTypedName(tokens_, pos_ + 1);
+}
+
+void Parser::skipConstRecovery() {
+    int parens = 0;
+    int brackets = 0;
+    int braces = 0;
+    while (!atEnd()) {
+        const TokenKind k = peek().kind;
+        if (parens == 0 && brackets == 0 && braces == 0 &&
+            (k == TokenKind::Semicolon || k == TokenKind::RBrace)) {
+            match(TokenKind::Semicolon);
+            return;
+        }
+        if (k == TokenKind::LParen) ++parens;
+        else if (k == TokenKind::RParen && parens > 0) --parens;
+        else if (k == TokenKind::LBracket) ++brackets;
+        else if (k == TokenKind::RBracket && brackets > 0) --brackets;
+        else if (k == TokenKind::LBrace) ++braces;
+        else if (k == TokenKind::RBrace && braces > 0) --braces;
+        advance();
+    }
+}
+
+void Parser::rejectNestedConst() {
+    errorAt(peek(), "E0460", "'const' declarations must be top-level");
+    skipConstRecovery();
+}
+
+std::unique_ptr<ConstDecl> Parser::parseConstantRest(bool isPublic, SourceLoc loc) {
+    auto decl = std::make_unique<ConstDecl>();
+    decl->isPublic = isPublic;
+    decl->loc = loc;
+    if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
+        errorHere("E0460", "constant declaration requires a type");
+        skipConstRecovery();
+        return decl;
+    }
+    decl->declaredType = parseType();
+    if (!at(TokenKind::Identifier)) {
+        errorHere("E0460", "constant declaration requires a name");
+        skipConstRecovery();
+        return decl;
+    }
+    decl->name = advance().text;
+    if (!match(TokenKind::Eq)) {
+        errorHere("E0460", "constant declaration requires an initializer");
+        skipConstRecovery();
+        return decl;
+    }
+    if (at(TokenKind::Semicolon) || at(TokenKind::RBrace) || atEnd()) {
+        errorHere("E0460", "constant declaration requires an initializer expression");
+        match(TokenKind::Semicolon);
+        return decl;
+    }
+    decl->value = parseExpr();
+    if (!match(TokenKind::Semicolon)) {
+        errorHere("E0460", "expected ';' after constant declaration");
+        skipConstRecovery();
+    }
+    return decl;
 }
 
 std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
@@ -1647,6 +1731,11 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         return block;
     }
 
+    if (atNestedConst()) {
+        const SourceLoc loc = peek().loc;
+        rejectNestedConst();
+        return makeStmt(Stmt::Kind::Block, loc);
+    }
     if (at(TokenKind::If)) {
         const Token kw = advance();
         auto s = makeStmt(Stmt::Kind::If, kw.loc);
@@ -2163,6 +2252,53 @@ Program Parser::parse() {
             while (pos_ < probe) advance();
         }
 
+        std::size_t constProbe = pos_;
+        std::vector<Token> constRejected;
+        for (;;) {
+            if (constProbe >= tokens_.size()) break;
+            const TokenKind k = tokens_[constProbe].kind;
+            if (k == TokenKind::Mut || k == TokenKind::Unsafe) {
+                constRejected.push_back(tokens_[constProbe++]);
+                continue;
+            }
+            if (k == TokenKind::Extern) {
+                constRejected.push_back(tokens_[constProbe++]);
+                if (constProbe < tokens_.size() && tokens_[constProbe].kind == TokenKind::LParen) {
+                    int depth = 0;
+                    while (constProbe < tokens_.size()) {
+                        if (tokens_[constProbe].kind == TokenKind::LParen) {
+                            ++depth;
+                            ++constProbe;
+                        } else if (tokens_[constProbe].kind == TokenKind::RParen) {
+                            ++constProbe;
+                            if (--depth == 0) break;
+                        } else {
+                            ++constProbe;
+                        }
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if (constProbe < tokens_.size() && tokens_[constProbe].kind == TokenKind::Identifier &&
+            tokens_[constProbe].text == "const") {
+            for (const Token& tok : modifiers) {
+                if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
+                    errorAt(tok, "E0460", "'" + tok.text + "' is not valid on a constant declaration");
+                }
+            }
+            for (const Token& tok : constRejected) {
+                errorAt(tok, "E0460", "'" + tok.text + "' is not valid on a constant declaration");
+            }
+            const SourceLoc constLoc = tokens_[constProbe].loc;
+            while (pos_ < constProbe) advance();
+            advance();
+            auto decl = parseConstantRest(isPublic, constLoc);
+            if (!decl->name.empty()) program.constants.push_back(std::move(decl));
+            if (pos_ == before) advance();
+            continue;
+        }
         if (at(TokenKind::Interface)) {
             for (const Token& tok : modifiers) {
                 if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
@@ -2202,6 +2338,10 @@ Program Parser::parse() {
         if (fn->isGeneric()) program.functionTemplates.push_back(std::move(fn));
         else program.functions.push_back(std::move(fn));
         if (pos_ == before) advance();
+    }
+    for (auto& decl : program.constants) {
+        decl->namespaceName = program.namespaceName;
+        decl->usings = program.usings;
     }
     for (auto& def : program.structs) {
         def->namespaceName = program.namespaceName;

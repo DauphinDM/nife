@@ -1,0 +1,16 @@
+// expect-exit: 42
+using std;
+const f64 Neg = -1.5;
+const f64 Inf = 1.0 / 0.0;
+const f64 NInf = 0.0 - 1.0 / 0.0;
+const f64 NaN = 0.0 / 0.0;
+const f32 FNeg = -2.5;
+const f32 FInf = 1.0 / 0.0;
+public i32 Main() {
+    if (Neg >= 0.0 || Neg != -1.5) { return 1; }
+    if (!(Inf > 1.0e300) || !(NInf < -1.0e300)) { return 2; }
+    if (NaN == NaN || !(NaN != NaN)) { return 3; }
+    if (FNeg >= 0.0 || FNeg != -2.5) { return 4; }
+    if (!(FInf > 1.0e30)) { return 5; }
+    return 42;
+}

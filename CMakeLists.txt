@@ -13,6 +13,7 @@ add_library(nife_core STATIC
     src/frontend/lexer.cpp
     src/frontend/parser.cpp
     src/frontend/generics.cpp
+    src/frontend/const_eval.cpp
     src/frontend/sema.cpp
     src/frontend/ownership.cpp
     src/codegen/x64.cpp
@@ -196,7 +197,7 @@ include(CTest)
 option(NIFE_TEST_OPENGL "Exercise the OpenGL example with a headless graphics driver" OFF)
 option(NIFE_TEST_VULKAN "Exercise the Vulkan example on an available Vulkan device" OFF)
 if(BUILD_TESTING)
-    foreach(test IN ITEMS binary_tests elf_imports pe_imports shared_tests struct_layout_tests struct_abi_tests method_tests enum_match_tests payload_enum_tests pattern_match_tests ownership_tests view_tests generics_tests match_guard_tests error_try_tests enum_method_tests interface_tests generic_method_tests array_tests owned_field_tests container_tests)
+    foreach(test IN ITEMS binary_tests elf_imports pe_imports shared_tests struct_layout_tests struct_abi_tests method_tests enum_match_tests payload_enum_tests pattern_match_tests ownership_tests view_tests generics_tests match_guard_tests error_try_tests enum_method_tests interface_tests generic_method_tests array_tests owned_field_tests container_tests const_eval_tests)
         add_executable(nife_${test} tests/unit/${test}.cpp)
         target_link_libraries(nife_${test} PRIVATE nife_core)
         target_compile_options(nife_${test} PRIVATE ${nife_warning_flags})
@@ -222,6 +223,7 @@ if(BUILD_TESTING)
     add_test(NAME array_unit COMMAND nife_array_tests)
     add_test(NAME owned_field_unit COMMAND nife_owned_field_tests)
     add_test(NAME container_unit COMMAND nife_container_tests)
+    add_test(NAME const_eval_unit COMMAND nife_const_eval_tests)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)

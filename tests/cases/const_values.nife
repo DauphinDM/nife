@@ -1,0 +1,58 @@
+// expect-exit: 42
+namespace Cfg;
+public const i32 A = 7;
+public const i32 B = A * 3 + 2;
+public const i32 Fwd = Later;
+private const i32 Later = 11;
+public const i64 Wrap = 0x7FFFFFFFFFFFFFFF + 1;
+public const u32 U = 0 - 1;
+public const u64 U64 = 0 - 1;
+public const i32 Shr = (-8) >> 1;
+public const u32 Lsh = 1 << 31;
+public const f64 F = 1.0 / 0.0;
+public const i32 C1 = 3.9 as i32;
+public const i32 C2 = (-3.9) as i32;
+public const u32 C3 = (-1.0) as u32;
+public const i32 C4 = (0.0 / 0.0) as i32;
+public const i32 C5 = 1e20 as i32;
+public const i64 C6 = 1e20 as i64;
+public const i32 C7 = (-1e20) as i32;
+public const i32 C8 = 0x7FFFFFFF;
+public const i64 Min = -9223372036854775808;
+public const f32 F32 = 1.5;
+public const f64 F64 = F32 as f64;
+
+private T Twice<T>(T x) => x + x;
+public struct Box<T> {
+    public T Value;
+    public T Twice() => Value + Value;
+    public i32 PlusBase() => Cfg.B;
+}
+public enum Side { Go, Stop }
+private i32 Guard(Side s) {
+    match (s) {
+        Side.Go if Cfg.A > 5 => { return 1; }
+        Side.Go => { return 2; }
+        Side.Stop => { return 0; }
+    }
+}
+
+public i32 Main() {
+    if (Cfg.B != 23 || Cfg.Fwd != 11) { return 1; }
+    if (Cfg.Wrap != -9223372036854775808) { return 2; }
+    if (Cfg.U != 4294967295 || Cfg.U64 != 18446744073709551615) { return 3; }
+    if (Cfg.Shr != -4 || Cfg.Lsh != 2147483648) { return 4; }
+    if (Cfg.C1 != 3 || Cfg.C2 != -3 || Cfg.C3 != 0) { return 5; }
+    if (Cfg.C4 != 0 || Cfg.C5 != 2147483647 || Cfg.C6 != 9223372036854775807 || Cfg.C7 != -2147483648) { return 6; }
+    if (Cfg.C8 != 2147483647 || Cfg.Min != -9223372036854775808) { return 7; }
+    if (Cfg.F64 != 1.5) { return 8; }
+    if (Twice(Cfg.A) != 14) { return 9; }
+    mut i32 sum = Twice::<i32>(Cfg.B) + Guard(Side.Go);
+    if (sum != 47) { return 10; }
+    i32 const = 5;
+    i32 y = const + Cfg.A;
+    if (y != 12) { return 11; }
+    Cfg.Box<i32> box = Cfg.Box::<i32>(Cfg.A);
+    if (box.Twice() != 14 || box.PlusBase() != 23) { return 12; }
+    return 42;
+}

@@ -1,0 +1,6 @@
+// expect-error: E0467
+const i32 A = 1;
+public i32 Main() {
+    A = 2;
+    return A;
+}

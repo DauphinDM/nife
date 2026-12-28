@@ -1,0 +1,6 @@
+// expect-error: E0460
+public struct S {
+    const i32 X = 1;
+    public i32 Y;
+}
+public i32 Main() => 0;

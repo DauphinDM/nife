@@ -1,0 +1,3 @@
+// expect-error: E0465
+namespace Lib;
+public i32 Main() => Lib.Missing;

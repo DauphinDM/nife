@@ -454,6 +454,9 @@ bool Sema::isKnownNamespaceName(const std::string& name) const {
     for (const auto& up : program_.functionTemplates) {
         if (up && match(up->namespaceName)) return true;
     }
+    for (const auto& up : program_.constants) {
+        if (up && match(up->namespaceName)) return true;
+    }
     return false;
 }
 
@@ -3404,6 +3407,15 @@ const Sema::LocalInfo* Sema::directView(const Expr& expr) const {
     return local;
 }
 
+bool Sema::hasLocalNonConstantSymbol(const std::string& name) const {
+    if (!currentFunction_) return false;
+    const std::string key = qualifyName(currentFunction_->namespaceName, name);
+    return structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
+           functions_.contains(key) || structTemplateIndices_.contains(key) ||
+           enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
+           isBuiltin(key);
+}
+
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
     if (expr.intOverflow) return false;
     const std::uint64_t v = expr.intValue;
@@ -3442,6 +3454,7 @@ Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
 }
 
 void Sema::checkBorrow(const Expr& arg) {
+    if (arg.constant) return;
     const Expr* root = placeRoot(&arg);
     if (!root) {
         reportError(arg.loc, "E0361", "borrow requires a variable");
@@ -3456,12 +3469,20 @@ void Sema::checkBorrow(const Expr& arg) {
 void Sema::validateArgumentMode(Expr& arg, bool hasParam, Mode paramMode,
                                 const std::string& callee,
                                 std::unordered_map<int, Mode>& borrows) {
+    bool modeMismatch = false;
     if (hasParam) {
         if (arg.mode == Mode::Value && paramMode != Mode::Value) {
             arg.mode = paramMode;
         } else if (arg.mode != paramMode) {
             reportError(arg.loc, "E0360", "argument mode does not match parameter of '" + callee + "'");
+            modeMismatch = true;
         }
+    }
+    if (arg.constant && arg.mode != Mode::Value) {
+        if (!modeMismatch) {
+            reportError(arg.loc, "E0467", "a constant cannot be borrowed as a place");
+        }
+        return;
     }
     if (arg.mode == Mode::Value) {
         if (hasParam) consumeOwner(arg);
@@ -5531,6 +5552,45 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 }
                 break;
             }
+            if (constEval_ && currentFunction_) {
+                const std::string path = qualifiedPath(e);
+                const Expr* root = e.a.get();
+                while (root && root->kind == Expr::Kind::Member) root = root->a.get();
+                const bool valueRoot = root && root->kind == Expr::Kind::Var &&
+                                       (root->name == "this" || findLocal(root->name) != nullptr);
+                if (!path.empty() && root && root->kind == Expr::Kind::Var && !valueRoot &&
+                    !hasLocalNonConstantSymbol(root->name)) {
+                    const ConstLookup found = constEval_->lookup(
+                        path, currentFunction_->namespaceName, currentFunction_->usings);
+                    if (found.status == ConstLookup::Status::Found) {
+                        if (exprChainHasExplicitTypeArgs(&e)) {
+                            reportError(e.loc, "E0502",
+                                        "constant '" + path + "' does not take type arguments");
+                            actual = Type::Error;
+                            break;
+                        }
+                        const ConstValue& value = constEval_->value(found.index);
+                        if (value.type == Type::Error) {
+                            actual = Type::Error;
+                            break;
+                        }
+                        materializeConstant(e, value);
+                        actual = value.type;
+                        break;
+                    }
+                    if (found.status == ConstLookup::Status::Private ||
+                        found.status == ConstLookup::Status::UnknownQualified) {
+                        reportError(e.loc, "E0465", "constant '" + path + "' is not accessible");
+                        actual = Type::Error;
+                        break;
+                    }
+                    if (found.status == ConstLookup::Status::Ambiguous) {
+                        reportError(e.loc, "E0332", "ambiguous constant '" + path + "'");
+                        actual = Type::Error;
+                        break;
+                    }
+                }
+            }
             const bool readableBase = baseRoot && (baseRoot->kind == Expr::Kind::Try || placeRoot(baseRoot));
             const Type baseType = checkExpr(*e.a, Type::Error);
             if (baseType == Type::Error) {
@@ -5687,6 +5747,37 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                                     "field access on 'this' is not allowed in a default interface method");
                         break;
                     }
+                    if (constEval_ && !hasLocalNonConstantSymbol(e.name)) {
+                        const ConstLookup found = constEval_->lookup(
+                            e.name, currentFunction_->namespaceName, currentFunction_->usings);
+                        if (found.status == ConstLookup::Status::Found) {
+                            if (e.hasExplicitTypeArgs) {
+                                reportError(e.loc, "E0502",
+                                            "constant '" + e.name + "' does not take type arguments");
+                                actual = Type::Error;
+                                break;
+                            }
+                            const ConstValue& value = constEval_->value(found.index);
+                            if (value.type == Type::Error) {
+                                actual = Type::Error;
+                                break;
+                            }
+                            materializeConstant(e, value);
+                            actual = value.type;
+                            break;
+                        }
+                        if (found.status == ConstLookup::Status::Private ||
+                            found.status == ConstLookup::Status::UnknownQualified) {
+                            reportError(e.loc, "E0465", "constant '" + e.name + "' is not accessible");
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (found.status == ConstLookup::Status::Ambiguous) {
+                            reportError(e.loc, "E0332", "ambiguous constant '" + e.name + "'");
+                            actual = Type::Error;
+                            break;
+                        }
+                    }
                     const InterfaceLookup ifaceName = lookupInterface(
                         e.name, currentFunction_->namespaceName, currentFunction_->usings);
                     if (ifaceName.status == InterfaceLookup::Status::Found ||
@@ -5829,6 +5920,38 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 break;
             }
             if (e.a && (e.a->kind == Expr::Kind::Member || e.a->kind == Expr::Kind::Index)) {
+                if (constEval_ && currentFunction_) {
+                    const Expr* constantRoot = placeRoot(e.a.get());
+                    if (constantRoot && constantRoot->kind == Expr::Kind::Var &&
+                        constantRoot->name != "this" && findLocal(constantRoot->name) == nullptr &&
+                        !hasLocalNonConstantSymbol(constantRoot->name)) {
+                        const ConstLookup found = constEval_->lookup(
+                            constantRoot->name, currentFunction_->namespaceName,
+                            currentFunction_->usings);
+                        if (found.status == ConstLookup::Status::Found) {
+                            reportError(e.a->loc, "E0467",
+                                        "cannot assign to constant '" + constantRoot->name + "'");
+                            if (e.b) checkExpr(*e.b, Type::Error);
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (found.status == ConstLookup::Status::Private ||
+                            found.status == ConstLookup::Status::UnknownQualified) {
+                            reportError(e.a->loc, "E0465",
+                                        "constant '" + constantRoot->name + "' is not accessible");
+                            if (e.b) checkExpr(*e.b, Type::Error);
+                            actual = Type::Error;
+                            break;
+                        }
+                        if (found.status == ConstLookup::Status::Ambiguous) {
+                            reportError(e.a->loc, "E0332",
+                                        "ambiguous constant '" + constantRoot->name + "'");
+                            if (e.b) checkExpr(*e.b, Type::Error);
+                            actual = Type::Error;
+                            break;
+                        }
+                    }
+                }
                 const bool indexed = e.a->kind == Expr::Kind::Index;
                 const Type lhsType = indexed ? checkIndex(e) : checkExpr(*e.a, Type::Error);
                 if (indexed && (e.kind == Expr::Kind::Call || lhsType == Type::Error)) {
@@ -5897,7 +6020,27 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     reportError(e.a->loc, "E0403",
                                 "field access on 'this' is not allowed in a default interface method");
                 } else {
-                    reportError(e.a->loc, "E0321", "use of undeclared identifier '" + e.a->name + "'");
+                    bool constantDiagnosed = false;
+                    if (constEval_ && currentFunction_ && !hasLocalNonConstantSymbol(e.a->name)) {
+                        const ConstLookup found = constEval_->lookup(
+                            e.a->name, currentFunction_->namespaceName, currentFunction_->usings);
+                        if (found.status == ConstLookup::Status::Found) {
+                            reportError(e.a->loc, "E0467",
+                                        "cannot assign to constant '" + e.a->name + "'");
+                            constantDiagnosed = true;
+                        } else if (found.status == ConstLookup::Status::Private ||
+                                   found.status == ConstLookup::Status::UnknownQualified) {
+                            reportError(e.a->loc, "E0465",
+                                        "constant '" + e.a->name + "' is not accessible");
+                            constantDiagnosed = true;
+                        } else if (found.status == ConstLookup::Status::Ambiguous) {
+                            reportError(e.a->loc, "E0332", "ambiguous constant '" + e.a->name + "'");
+                            constantDiagnosed = true;
+                        }
+                    }
+                    if (!constantDiagnosed) {
+                        reportError(e.a->loc, "E0321", "use of undeclared identifier '" + e.a->name + "'");
+                    }
                 }
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
@@ -6380,6 +6523,33 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             checkViewDecl(s, fn);
             break;
         case Stmt::Kind::Drop:
+            if (s.expr && (s.expr->kind == Expr::Kind::Var ||
+                           s.expr->kind == Expr::Kind::Member) && constEval_ && currentFunction_) {
+                const std::string path = qualifiedPath(*s.expr);
+                const Expr* root = s.expr.get();
+                while (root && root->kind == Expr::Kind::Member) root = root->a.get();
+                const bool valueRoot = root && root->kind == Expr::Kind::Var &&
+                                       (root->name == "this" || findLocal(root->name) != nullptr);
+                if (!path.empty() && root && root->kind == Expr::Kind::Var && !valueRoot &&
+                    !hasLocalNonConstantSymbol(root->name)) {
+                    const ConstLookup found = constEval_->lookup(
+                        path, currentFunction_->namespaceName, currentFunction_->usings);
+                    if (found.status == ConstLookup::Status::Found) {
+                        reportError(s.expr->loc, "E0467", "a constant cannot be dropped");
+                        break;
+                    }
+                    if (found.status == ConstLookup::Status::Private ||
+                        found.status == ConstLookup::Status::UnknownQualified) {
+                        reportError(s.expr->loc, "E0465",
+                                    "constant '" + path + "' is not accessible");
+                        break;
+                    }
+                    if (found.status == ConstLookup::Status::Ambiguous) {
+                        reportError(s.expr->loc, "E0332", "ambiguous constant '" + path + "'");
+                        break;
+                    }
+                }
+            }
             if (s.expr->kind == Expr::Kind::Member || s.expr->kind == Expr::Kind::Index) {
                 reportError(s.loc, "E0704", "cannot drop a field or element");
             } else {
@@ -6697,6 +6867,7 @@ bool Sema::analyze() {
     scopes_.clear();
     currentFunction_ = nullptr;
     mainIndex_ = -1;
+    constEval_.reset();
 
     for (std::size_t i = 0; i < program_.structs.size(); ++i) {
         StructDef& def = *program_.structs[i];
@@ -6868,6 +7039,26 @@ bool Sema::analyze() {
     resolveEnumPayloads();
     resolveStructsAndLayout();
     resolveFunctionSignatures();
+
+    constEval_ = std::make_unique<ConstEvaluator>(
+        program_, diags_,
+        [this](Type type, const std::string& namespaceName,
+               const std::vector<std::string>& usings, SourceLoc loc) {
+            return resolveType(type, namespaceName, usings, loc);
+        });
+    constEval_->prepare();
+    for (const auto& up : program_.constants) {
+        if (!up || up->name.empty() || up->name == "<error>") continue;
+        const std::string key = qualifyName(up->namespaceName, up->name);
+        if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
+            functions_.contains(key) || structTemplateIndices_.contains(key) ||
+            enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
+            isBuiltin(key)) {
+            reportError(up->loc, "E0464",
+                        "constant '" + up->name + "' conflicts with an existing symbol");
+        }
+    }
+    constEval_->evaluateAll();
 
     for (auto& up : program_.functions) {
         Function& fn = *up;

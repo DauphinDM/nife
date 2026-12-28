@@ -1,0 +1,3 @@
+// expect-error: E0460
+export const i32 A = 1;
+public i32 Main() => A;

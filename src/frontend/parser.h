@@ -47,6 +47,10 @@ private:
     void parseInterfaceMember(InterfaceDef& def);
     void parseImplMember(ImplDef& def);
     std::unique_ptr<Function> parseFunction(bool isPublic);
+    std::unique_ptr<ConstDecl> parseConstantRest(bool isPublic, SourceLoc loc);
+    bool atNestedConst() const;
+    void rejectNestedConst();
+    void skipConstRecovery();
     void parseParameterList(Function& fn);
     void parseFunctionBody(Function& fn);
     std::unique_ptr<Stmt> parseBlock();

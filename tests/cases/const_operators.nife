@@ -1,0 +1,61 @@
+// expect-exit: 42
+const i32 A = 0x12345678;
+const i32 B = -12345;
+const u32 C = 0x80000001;
+const i64 L = 0x123456789ABCDEF;
+const i64 M = -9876543210;
+const u64 U = 0xFEDCBA9876543210;
+const i32 S1 = A & 0xFF;
+const i32 S2 = A | B;
+const i32 S3 = A ^ B;
+const i32 S4 = A << 7;
+const i32 S5 = B >> 5;
+const u32 S6 = C >> 3;
+const i64 S7 = M << 37;
+const i64 S8 = M >> 7;
+const u64 S9 = U << 61;
+const u64 S10 = U >> 9;
+const bool Cmp1 = B < A;
+const bool Cmp2 = M < L;
+const bool Cmp3 = C > 1 as u32;
+const bool Cmp4 = U > 1 as u64;
+const i32 Div1 = B / 7;
+const i32 Mod1 = B % 7;
+const i64 Div2 = M / 13;
+const i64 Mod2 = M % 13;
+const u64 Div3 = U / 17;
+const u64 Mod3 = U % 17;
+
+private i32 R1(i32 a, i32 b) => a & 0xFF;
+private i32 R2(i32 a, i32 b) => a | b;
+private i32 R3(i32 a, i32 b) => a ^ b;
+private i32 R4(i32 a, i32 b) => a << 7;
+private i32 R5(i32 a, i32 b) => b >> 5;
+private u32 R6(u32 c) => c >> 3;
+private i64 R7(i64 m) => m << 37;
+private i64 R8(i64 m) => m >> 7;
+private u64 R9(u64 u) => u << 61;
+private u64 R10(u64 u) => u >> 9;
+private bool RC1(i32 a, i32 b) => b < a;
+private bool RC2(i64 l, i64 m) => m < l;
+private bool RC3(u32 c) => c > 1 as u32;
+private bool RC4(u64 u) => u > 1 as u64;
+private i32 RD1(i32 b) => b / 7;
+private i32 RM1(i32 b) => b % 7;
+private i64 RD2(i64 m) => m / 13;
+private i64 RM2(i64 m) => m % 13;
+private u64 RD3(u64 u) => u / 17;
+private u64 RM3(u64 u) => u % 17;
+
+public i32 Main() {
+    i32 a = 0x12345678; i32 b = -12345; u32 c = 0x80000001;
+    i64 l = 0x123456789ABCDEF; i64 m = -9876543210; u64 u = 0xFEDCBA9876543210;
+    if (S1 != R1(a, b) || S2 != R2(a, b) || S3 != R3(a, b)) { return 1; }
+    if (S4 != R4(a, b) || S5 != R5(a, b) || S6 != R6(c)) { return 2; }
+    if (S7 != R7(m) || S8 != R8(m) || S9 != R9(u) || S10 != R10(u)) { return 3; }
+    if (Cmp1 != RC1(a, b) || Cmp2 != RC2(l, m) || Cmp3 != RC3(c) || Cmp4 != RC4(u)) { return 4; }
+    if (Div1 != RD1(b) || Mod1 != RM1(b)) { return 5; }
+    if (Div2 != RD2(m) || Mod2 != RM2(m)) { return 6; }
+    if (Div3 != RD3(u) || Mod3 != RM3(u)) { return 7; }
+    return 42;
+}
