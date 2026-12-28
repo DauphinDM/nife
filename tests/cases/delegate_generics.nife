@@ -1,0 +1,16 @@
+// expect-exit: 42
+using std;
+public delegate i32 Op(i32 x);
+private Op Make<T>() => (i32 x) => x + 1;
+private T Use<T>(Op op, T v) => op(v as i32) as T;
+private Op Choose<T>(Op a, Op b, bool first, T tag) { if (first) { return a; } return b; }
+private i32 Inc(i32 x) => x + 1;
+private i32 Dec(i32 x) => x - 1;
+public i32 Main() {
+    Op f = Make::<i32>();
+    if (f(4) != 5) { return 1; }
+    if (Use::<i32>(f, 6) != 7) { return 2; }
+    Op g = Choose::<i32>(Inc, Dec, false, 0);
+    if (g(4) != 3) { return 3; }
+    return 42;
+}

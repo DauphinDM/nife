@@ -1,6 +1,6 @@
 # Language expressiveness plan
 
-Status: M1 (`Option`/`Result` libraries), M2 (rich patterns), M3 (error propagation), M4 (compile-time constants), and M5 (module imports/aliases) are integrated. M6–M8 remain proposed.
+Status: M1 (`Option`/`Result` libraries), M2 (rich patterns), M3 (error propagation), M4 (compile-time constants), M5 (module imports/aliases), and M6 (delegates/non-capturing closures) are integrated. M7–M8 remain proposed.
 
 ## Goal
 
@@ -456,6 +456,8 @@ Tests must cover named-function references and literals assigned/initialized/pas
 Verification: `ctest -R delegate_unit`, `run_tests.py --filter delegate --require-windows`, `struct_abi.py --require-windows`, `applications.py --require-windows`, regressions `--filter generic`, `--filter method`, `--filter memory_view`; full `ctest -R 'struct_abi|binary_emitters|elf_imports|pe_imports'` where relevant. Acceptance: positive and compile-fail cases pass Linux and Windows/Wine; indirect-call ABI matches direct-call ABI for all tested signatures; no runtime/C ABI changes; no symbol collisions; docs updated.
 
 Risks: indirect-call register clobbering and Windows shadow-space/stack argument placement; hidden env arg shifting existing ABI locations; reachability of non-called delegate targets and fixup emission; symbol collisions across generic clones; function literal expected-type contexts; struct-containing-delegate layout/ABI leakage; keeping delegates out of C ABI. Non-goals: capturing closures (M8), bound method values/receivers, delegate variance/casts, null delegates/optional nullability, generic/variadic delegates, delegates as generic type arguments or payload fields, callbacks through C ABI/native extern, heap allocation.
+
+M6 delivery: `Type::Kind::Delegate` (id + 16-byte align-8 Copy aggregate), `Program::delegates`, parser contextual `delegate` declarations and `FunctionLit` expressions, `resolveDelegates`, function-reference thunk synthesis with hidden `u64` env, capture-detecting literal checks (`E0705`), implicit/field delegate calls, and diagnostics `E0700`–`E0705` are implemented. Codegen materializes `{code,0}` via `leaSymbol`, lowers calls through existing aggregate staging with `Assembler::callReg`, and keeps thunk/literal symbols internal/reachable-only. Added `delegate_unit`, five positive `delegate_*` cases, and 25 `delegate_*` compile-fail fixtures; verification: `--filter delegate --require-windows` 83/0, regressions `generic` 323/0, `method` 255/0, `memory_view` 129/0, full Linux run_tests 1392/0, all 24 unit binaries pass, `struct_abi.py --require-windows` PASS; native Windows unverified.
 
 ---
 

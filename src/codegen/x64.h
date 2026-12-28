@@ -34,6 +34,7 @@ public:
     void jnzLabel(std::uint32_t label);
     void jccLabel(Cond cond, std::uint32_t label);
     void callSymbol(const std::string& target);
+    void callReg(Reg target);
     void callIat(const std::string& symbol);
     void leaSymbol(Reg dst, const std::string& symbol);
     void leaString(Reg dst, const std::string& value);

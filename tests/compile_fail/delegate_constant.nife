@@ -1,0 +1,4 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+const D d = (i32 x) => x;
+public i32 Main() => 0;

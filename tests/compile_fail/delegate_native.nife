@@ -1,0 +1,4 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+extern("libc.so.6", "ucrtbase.dll") void F(D d);
+public i32 Main() => 0;

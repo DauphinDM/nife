@@ -257,6 +257,12 @@ void Assembler::callSymbol(const std::string& target) {
     calls.push_back({off, target});
 }
 
+void Assembler::callReg(Reg target) {
+    rex(false, false, false, (regNum(target) & 8) != 0);
+    u8(0xFF);
+    modrmReg(2, regNum(target));
+}
+
 void Assembler::callIat(const std::string& symbol) {
     u8(0xFF);
     u8(0x15);

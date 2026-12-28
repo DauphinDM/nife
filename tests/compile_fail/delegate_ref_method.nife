@@ -1,0 +1,4 @@
+// expect-error: E0701
+public delegate i32 D(i32 x);
+public struct S { public i32 N; public i32 F(i32 x) => x; }
+public i32 Main() { S s = S(0); D d = s.F; return 0; }

@@ -1,0 +1,12 @@
+// expect-exit: 42
+public delegate i32 Fn(i32 x);
+public struct Btn { public Fn Callback; public i32 Bias; public i32 Run(i32 x) => Callback(x) + Bias; }
+private i32 Inc(i32 x) => x + 1;
+private Btn Make(i32 bias) => Btn(Inc, bias);
+private i32 Use(in Btn b, i32 x) => b.Run(x);
+private i32 Use2(Btn b, i32 x) => b.Run(x);
+public i32 Main() {
+    Btn b = Make(40);
+    if (Use(in b, 1) != 42 || Use2(b, 1) != 42) { return 1; }
+    return 42;
+}

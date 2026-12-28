@@ -141,6 +141,7 @@ inline std::uint32_t payloadEnumSize(const Type& type, const Program& program) {
 }
 
 inline std::uint32_t valueSize(const Type& type, const Program& program) {
+    if (type.kind == Type::Kind::Delegate) return 16;
     if (type.isArray()) return type.arrayLength * valueSize(type.arrayElement(), program);
     if (type.kind == Type::Kind::PayloadEnum) return payloadEnumSize(type, program);
     if (type.kind == Type::Kind::Struct && validStruct(program, type.structId)) {
@@ -288,7 +289,8 @@ inline SysVClassification classifySysVAggregate(const StructDef& def, const Prog
 }
 
 inline SysVClassification classifySysVAggregate(const Type& type, const Program& program) {
-    if (type.isArray() || type.kind == Type::Kind::PayloadEnum) {
+    if (type.isArray() || type.kind == Type::Kind::PayloadEnum ||
+        type.kind == Type::Kind::Delegate) {
         SysVClassification result;
         result.size = detail::valueSize(type, program);
         result.memory = true;
@@ -327,7 +329,8 @@ inline WindowsClassification classifyWindowsAggregate(const StructDef& def, cons
 }
 
 inline WindowsClassification classifyWindowsAggregate(const Type& type, const Program& program) {
-    if (type.isArray() || type.kind == Type::Kind::PayloadEnum) {
+    if (type.isArray() || type.kind == Type::Kind::PayloadEnum ||
+        type.kind == Type::Kind::Delegate) {
         WindowsClassification result;
         result.size = detail::valueSize(type, program);
         result.direct = false;

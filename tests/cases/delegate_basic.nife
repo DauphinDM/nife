@@ -1,0 +1,42 @@
+// expect-exit: 42
+using std;
+public struct Pair { public i64 A; public i32 B; }
+public delegate i32 Bin(i32 x, i32 y);
+public delegate void Sink(i32 x);
+public delegate Pair Make(i64 a, i32 b);
+public delegate Pair Combine(Pair p, i32 d);
+private i32 Add(i32 a, i32 b) => a + b;
+private i32 Sub(i32 a, i32 b) => a - b;
+private Pair Build(i64 a, i32 b) => Pair(a, b);
+private Pair Shift(Pair p, i32 d) => Pair(p.A + (d as i64), p.B + d);
+private i32 ApplyIn(in Bin f, i32 x) => f(x, 10);
+private i32 ApplyGeneric<T>(Bin f, T value) => f(1, 2) + (value as i32);
+private i32 TwiceDelegate(Bin f, i32 x) => f(f(1, 2), x);
+private i32 Recurse(Bin f, i32 n) => n <= 0 ? 1 : Recurse(f, n - 1) + n;
+public struct Button {
+    public Bin OnClick;
+    public i32 Trigger(i32 x, i32 y) => OnClick(x, y);
+}
+public i32 Main() {
+    mut Bin f = Add;
+    if (f(2, 3) != 5) { return 1; }
+    f = Sub;
+    if (f(9, 4) != 5) { return 2; }
+    if (ApplyIn(f, 5) != -5) { return 3; }
+    if (ApplyGeneric::<i32>(Add, 7) != 10) { return 4; }
+    if (TwiceDelegate(Add, 5) != 8) { return 5; }
+    if (Recurse(Add, 4) != 11) { return 6; }
+    mut Button b = Button(Add);
+    if (b.Trigger(8, 2) != 10 || b.OnClick(1, 2) != 3) { return 7; }
+    b.OnClick = (i32 x, i32 y) => x * y;
+    if (b.OnClick(3, 4) != 12) { return 8; }
+    Make m = Build;
+    Pair p = m(5000000000, 7);
+    if (p.A != 5000000000 || p.B != 7) { return 9; }
+    Combine c = (Pair q, i32 d) => Pair(q.A + (d as i64), q.B + d);
+    Pair p2 = c(p, 3);
+    if (p2.A != 5000000003 || p2.B != 10) { return 10; }
+    Pair p3 = m(p2.A + 1, p2.B + 2);
+    if (p3.A != 5000000004 || p3.B != 12) { return 11; }
+    return 42;
+}

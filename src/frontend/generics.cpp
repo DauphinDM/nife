@@ -123,6 +123,10 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     return out;
 }
 
+std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
+                                const std::unordered_map<std::string, Type>& bindings,
+                                const ProvenanceContext& boundMap);
+
 std::unique_ptr<Expr> cloneExpr(const Expr& src,
                                 const std::unordered_map<std::string, Type>& bindings,
                                 const ProvenanceContext& boundMap) {
@@ -172,6 +176,15 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
         copy.loc = arm.loc;
         out->matchArms.push_back(std::move(copy));
     }
+    out->params.reserve(src.params.size());
+    for (const auto& param : src.params) {
+        Param copy = param;
+        copy.type = substituteTypeParams(param.type, bindings);
+        copy.slot = -1;
+        copy.provenance = provenanceForTemplateType(param.type, boundMap);
+        out->params.push_back(std::move(copy));
+    }
+    if (src.fnBody) out->fnBody = cloneStmt(*src.fnBody, bindings, boundMap);
     out->exhaustive = false;
     return out;
 }
@@ -263,6 +276,7 @@ std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
         case Type::Kind::F32: return "F";
         case Type::Kind::F64: return "D";
         case Type::Kind::Str: return "S";
+        case Type::Kind::Delegate: return "G" + std::to_string(type.delegateId) + ":";
         case Type::Kind::Array:
             return "A" + std::to_string(type.arrayLength) + ":" + encodeConcreteTypeMangle(type.arrayElement(), program);
         case Type::Kind::Struct: {

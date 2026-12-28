@@ -1,0 +1,4 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+public enum E { A(D) }
+public i32 Main() => 0;

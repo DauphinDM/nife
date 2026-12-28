@@ -8,6 +8,14 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Delegates and non-capturing closures (issue #16 M6, `plans/delegates.md`):
+  top-level nominal `delegate` declarations, 16-byte Copy delegate aggregates
+  with hidden-environment thunks for function references, non-capturing
+  function literals with expected delegate types, delegate locals/parameters/
+  returns/struct fields/calls, indirect `callReg` lowering, reachability and
+  shared-export isolation, and diagnostics `E0700`–`E0705`. Delegates are
+  rejected in generic type arguments, enum payloads, arrays, constants, views,
+  `ref` parameters, and C ABI boundaries; captures remain M8.
 - Module imports (issue #16 M5, `plans/module-imports.md`): selective imports
   (`using Path.IsAbsolute;`, `using Option.Option;`) and namespace aliases
   (`using Math as M;`) alongside existing whole-namespace `using`; context-free

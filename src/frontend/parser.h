@@ -48,6 +48,9 @@ private:
     void parseImplMember(ImplDef& def);
     std::unique_ptr<Function> parseFunction(bool isPublic);
     std::unique_ptr<ConstDecl> parseConstantRest(bool isPublic, SourceLoc loc);
+    std::unique_ptr<DelegateDef> parseDelegateRest(bool isPublic, SourceLoc loc);
+    bool looksLikeFunctionLiteral() const;
+    std::unique_ptr<Expr> parseFunctionLiteral();
     bool atNestedConst() const;
     void rejectNestedConst();
     void skipConstRecovery();

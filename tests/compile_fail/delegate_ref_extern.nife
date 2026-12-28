@@ -1,0 +1,4 @@
+// expect-error: E0701
+public delegate i32 D(i32 x);
+extern("libc.so.6", "ucrtbase.dll") i32 abs(i32 x);
+public i32 Main() { D d = abs; return 0; }

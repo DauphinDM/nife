@@ -1,0 +1,3 @@
+// expect-error: E0701
+public delegate i32 D(i32 x);
+public i32 Main() { D d = Missing; return 0; }

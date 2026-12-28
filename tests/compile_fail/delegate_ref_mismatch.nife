@@ -1,0 +1,4 @@
+// expect-error: E0701
+public delegate i32 D(i64 x);
+private i32 F(i32 x) => x;
+public i32 Main() { D d = F; return 0; }

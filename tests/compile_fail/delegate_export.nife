@@ -1,0 +1,4 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+export public i32 F(D d) => 0;
+public i32 Main() => 0;

@@ -1,0 +1,13 @@
+// expect-exit: 42
+using std;
+public delegate void Sink(i32 x);
+private void Noop(i32 x) { }
+public i32 Main() {
+    Sink a = Noop;
+    Sink b = (i32 x) => { i32 y = x + 1; };
+    Sink c = (i32 x) => Console.Write(x);
+    a(1);
+    b(2);
+    c(7);
+    return 42;
+}

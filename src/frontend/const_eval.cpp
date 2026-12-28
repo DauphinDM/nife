@@ -430,6 +430,12 @@ void ConstEvaluator::prepare() {
              raw.kind == Type::Kind::PayloadEnum) && resolver_) {
             const Type resolved = resolver_(raw, decl.namespaceName, decl.usings, decl.loc);
             if (resolved == Type::Error) continue;
+            if (resolved.kind == Type::Kind::Delegate) {
+                diagnostics_.error(decl.loc, "E0704",
+                                   "delegate type '" + typeName(resolved) +
+                                       "' is not supported for constants");
+                continue;
+            }
             if (isConstantType(resolved)) {
                 decl.declaredType = resolved;
                 typeOk_[i] = 1;
@@ -1014,6 +1020,9 @@ bool ConstEvaluator::evalExpr(const Expr& e, Type expected, ConstValue& out, boo
         }
         case Expr::Kind::Call:
         case Expr::Kind::MethodCall:
+        case Expr::Kind::DelegateCall:
+        case Expr::Kind::FunctionLit:
+        case Expr::Kind::DelegateValue:
         case Expr::Kind::Assign:
         case Expr::Kind::Try:
         case Expr::Kind::Index:

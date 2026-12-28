@@ -11,7 +11,7 @@
 namespace nife {
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate };
 
     Kind kind = Kind::Error;
     int structId = -1;
@@ -20,6 +20,7 @@ struct Type {
     std::vector<Type> typeArgs;
     bool hasExplicitTypeArgs = false;
     std::uint32_t arrayLength = 0;
+    int delegateId = -1;
 
     static const Type Error;
     static const Type Void;
@@ -72,17 +73,26 @@ struct Type {
         return t;
     }
 
+    static Type delegateType(int id, std::string name = {}) {
+        Type t;
+        t.kind = Kind::Delegate;
+        t.delegateId = id;
+        t.name = std::move(name);
+        return t;
+    }
+
     bool isArray() const { return kind == Kind::Array; }
     Type& arrayElement() { return typeArgs.front(); }
     const Type& arrayElement() const { return typeArgs.front(); }
-    bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum || isArray(); }
+    bool isAggregate() const { return kind == Kind::Struct || kind == Kind::PayloadEnum || kind == Kind::Delegate || isArray(); }
     bool isEnum() const { return kind == Kind::Enum || kind == Kind::PayloadEnum; }
     bool isPayloadEnum() const { return kind == Kind::PayloadEnum; }
     bool isTypeParam() const { return kind == Kind::TypeParam; }
     bool hasTypeArgs() const { return !isArray() && (!typeArgs.empty() || hasExplicitTypeArgs); }
 
     bool operator==(const Type& other) const {
-        return kind == other.kind && structId == other.structId && enumId == other.enumId && name == other.name &&
+        return kind == other.kind && structId == other.structId && enumId == other.enumId &&
+               delegateId == other.delegateId && name == other.name &&
                arrayLength == other.arrayLength && typeArgs == other.typeArgs;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
@@ -127,6 +137,7 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
         case Type::Kind::Array: return "[" + typeName(t.arrayElement()) + "; " + std::to_string(t.arrayLength) + "]";
+        case Type::Kind::Delegate: return t.name.empty() ? "<delegate>" : t.name;
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
         case Type::Kind::Struct:
         case Type::Kind::Enum:
@@ -156,6 +167,7 @@ struct UsingDecl {
 };
 
 struct Expr;
+struct Stmt;
 struct MatchExprArm;
 
 // Sema-only provenance for values whose static type originated from a bounded
@@ -167,6 +179,16 @@ struct BoundProvenance {
     // Origins of nested generic type arguments, aligned with the value's static
     // type arguments so unbounded wrappers can forward outer bound origins.
     std::vector<BoundProvenance> typeArgs;
+};
+
+struct Param {
+    Type type = Type::Error;
+    Mode mode = Mode::Value;
+    std::string name;
+    SourceLoc loc;
+    int slot = -1;
+    bool isMut = false;
+    BoundProvenance provenance;
 };
 
 struct PatternBinding {
@@ -222,7 +244,7 @@ struct Pattern {
 };
 
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, DelegateCall, FunctionLit, DelegateValue, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -252,6 +274,8 @@ struct Expr {
     int interfaceId = -1;
     BoundProvenance provenance;
     std::vector<MatchExprArm> matchArms;
+    std::vector<Param> params;
+    std::unique_ptr<Stmt> fnBody;
     bool exhaustive = false;
 };
 
@@ -289,16 +313,6 @@ struct Stmt {
     std::unique_ptr<Stmt> elseBranch;
     std::vector<std::unique_ptr<Stmt>> stmts;
     std::vector<MatchArm> arms;
-};
-
-struct Param {
-    Type type = Type::Error;
-    Mode mode = Mode::Value;
-    std::string name;
-    SourceLoc loc;
-    int slot = -1;
-    bool isMut = false;
-    BoundProvenance provenance;
 };
 
 struct StructField {
@@ -491,6 +505,17 @@ struct ImplDef {
     bool isGeneric() const { return !typeParams.empty(); }
 };
 
+struct DelegateDef {
+    std::string name;
+    std::string namespaceName;
+    std::vector<UsingDecl> usings;
+    bool isPublic = false;
+    Type returnType = Type::Error;
+    std::vector<Param> params;
+    SourceLoc loc;
+    int id = -1;
+};
+
 struct ConstDecl {
     std::string name;
     std::string namespaceName;
@@ -509,6 +534,7 @@ struct Program {
     std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;
     std::vector<std::unique_ptr<ConstDecl>> constants;
+    std::vector<std::unique_ptr<DelegateDef>> delegates;
     std::vector<std::unique_ptr<InterfaceDef>> interfaces;
     std::vector<std::unique_ptr<ImplDef>> impls;
     std::vector<std::unique_ptr<StructDef>> structTemplates;

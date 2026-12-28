@@ -1,0 +1,3 @@
+// expect-error: E0700
+public delegate i32 D<T>(i32 x);
+public i32 Main() => 0;

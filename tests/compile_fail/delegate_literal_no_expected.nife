@@ -1,0 +1,2 @@
+// expect-error: E0702
+public i32 Main() { i32 x = (i32 y) => y; return x; }

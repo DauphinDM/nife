@@ -1,0 +1,5 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+public struct S { public D Callback; }
+export public i32 F(S s) => 0;
+public i32 Main() => 0;

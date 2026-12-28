@@ -18,7 +18,7 @@ public:
     bool analyze();
 
 private:
-    enum class LocalKind { Value, OwnedParam, BorrowedParam, Binding, View };
+    enum class LocalKind { Value, OwnedParam, BorrowedParam, Binding, View, Capture };
 
     struct LocalInfo {
         Type type = Type::Error;
@@ -188,6 +188,16 @@ private:
     std::string interfaceQualifiedName(int interfaceId) const;
     void registerInterfaces();
     void resolveImports();
+    void resolveDelegates();
+    Type delegateTypeFor(int id) const;
+    bool validDelegateValueType(const Type& type, bool allowVoid) const;
+    int functionIndexForDelegateReference(const std::string& path, const DelegateDef& delegate,
+                                          SourceLoc loc, bool& foundSymbol);
+    int ensureDelegateThunk(int targetIndex, const DelegateDef& delegate, SourceLoc loc);
+    Type checkDelegateFunctionReference(Expr& expr, const std::string& path, const Type& expected);
+    Type checkDelegateFunctionLiteral(Expr& expr, const Type& expected);
+    Type finishDelegateCall(Expr& expr, const DelegateDef& delegate, const std::vector<Type>& paramTypes);
+    void checkDelegateFunction(Function& fn, bool literal);
     void resolveInterfaces();
     void computeInterfaceClosures();
     bool resolveInterfaceConstraint(TypeBound& bound, const std::string& namespaceName,
@@ -327,6 +337,7 @@ private:
                                   std::vector<int>& active, std::vector<char>& valid,
                                   std::string& reason) const;
     bool checkNumericStruct(const Type& type, std::string& reason) const;
+    bool typeContainsDelegate(const Type& type, std::vector<int>& active) const;
     void checkBorrow(const Expr& arg);
     void checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMode,
                        const std::string& callee, std::unordered_map<int, Mode>& borrows,
@@ -353,6 +364,9 @@ private:
     std::vector<InterfaceInfo> interfaceInfos_;
     std::vector<ImplInfo> implInfos_;
     std::unordered_map<std::string, int> functions_;
+    std::unordered_map<std::string, int> delegates_;
+    std::unordered_map<int, int> delegateThunks_;
+    int nextDelegateLiteral_ = 0;
     std::unordered_map<std::string, int> methods_;
     std::unordered_map<std::string, int> enumMethods_;
     std::unordered_map<std::string, int> structTemplateIndices_;
@@ -397,6 +411,11 @@ private:
     int currentLocalCount_ = 0;
     int loopDepth_ = 0;
     int unsafeDepth_ = 0;
+    bool captureActive_ = false;
+    bool captureHasThis_ = false;
+    std::unordered_set<std::string> captureFieldNames_;
+    std::vector<std::unordered_map<std::string, LocalInfo>> captureScopes_;
+    const std::vector<std::unordered_map<std::string, LocalInfo>>* pendingCaptureScopes_ = nullptr;
     int mainIndex_ = -1;
     bool shared_ = false;
     bool allowSyntheticThisValue_ = false;

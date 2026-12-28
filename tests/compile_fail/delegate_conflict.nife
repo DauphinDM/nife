@@ -1,0 +1,4 @@
+// expect-error: E0700
+public struct S { public i32 X; }
+public delegate i32 S(i32 x);
+public i32 Main() => 0;

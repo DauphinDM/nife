@@ -1169,8 +1169,33 @@ private:
         }
     }
 
+    void emitDelegateValue(Expr& e) {
+        if (e.symbol < 0 || static_cast<std::size_t>(e.symbol) >= program_.functions.size()) {
+            throw std::logic_error("invalid delegate target function");
+        }
+        const Function& target = *program_.functions[static_cast<std::size_t>(e.symbol)];
+        const int tempSlot = nextSlot_;
+        reserveSlots(2);
+        const int tempEnd = nextSlot_;
+        const std::int32_t tempDisp = slotDisp(tempSlot + 1);
+        asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
+        asm_.leaSymbol(x64::Reg::R11, target.linkName());
+        asm_.movStore(x64::Reg::R11, x64::Reg::R10, 0, true);
+        asm_.xorRr(x64::Reg::R11, x64::Reg::R11, true);
+        asm_.movStore(x64::Reg::R11, x64::Reg::R10, 8, true);
+        asm_.lea(x64::Reg::RAX, x64::Reg::RBP, tempDisp);
+        nextSlot_ = tempEnd;
+        invalidateForCall();
+    }
+
     void emitStructValue(Expr& e) {
         switch (e.kind) {
+            case Expr::Kind::DelegateValue:
+                emitDelegateValue(e);
+                break;
+            case Expr::Kind::DelegateCall:
+                emitAggregateCall(e);
+                break;
             case Expr::Kind::Try:
                 emitTry(e);
                 break;
@@ -1640,6 +1665,11 @@ private:
                     return false;
                 }
                 return true;
+            case Expr::Kind::DelegateCall:
+                return true;
+            case Expr::Kind::FunctionLit:
+            case Expr::Kind::DelegateValue:
+                return false;
             case Expr::Kind::Member:
             case Expr::Kind::Construct:
             case Expr::Kind::EnumConstruct:
@@ -2908,6 +2938,15 @@ private:
     }
 
     void emitAggregateCall(Expr& e) {
+        const int callBase = nextSlot_;
+        int delegateCodeSlot = -1;
+        if (e.kind == Expr::Kind::DelegateCall) {
+            emitLvalueAddress(*e.a, x64::Reg::RAX);
+            asm_.movLoad(x64::Reg::RAX, x64::Reg::RAX, 0, true);
+            delegateCodeSlot = nextSlot_;
+            reserveSlots(1);
+            storeSlot(x64::Reg::RAX, delegateCodeSlot);
+        }
         const int base = nextSlot_;
         const Type retType = e.type;
         const bool returnsAggregate = retType.isAggregate();
@@ -2996,7 +3035,12 @@ private:
                 placeArg(locations[i], staged[i].slot, false);
             }
         }
-        emitCallInstruction(e);
+        if (e.kind == Expr::Kind::DelegateCall) {
+            loadSlot(x64::Reg::R10, delegateCodeSlot, Type::U64);
+            asm_.callReg(x64::Reg::R10);
+        } else {
+            emitCallInstruction(e);
+        }
         owners_.resize(ownerBase);
 
         if (returnsAggregate) {
@@ -3006,7 +3050,7 @@ private:
             asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(resultSlot, retType));
         } else {
             if (isFloat(e.type)) fromXmm(asm_, x64::Reg::RAX, 0, e.type);
-            nextSlot_ = base;
+            nextSlot_ = e.kind == Expr::Kind::DelegateCall ? callBase : base;
         }
         if (e.builtin != "$Buffer.New" && e.builtin != "$Buffer.NewUninitialized") {
             invalidateForCall();
@@ -4238,6 +4282,14 @@ private:
     void genExpr(Expr& e) {
         const int base = nextSlot_;
         switch (e.kind) {
+            case Expr::Kind::DelegateCall:
+                emitAggregateCall(e);
+                break;
+            case Expr::Kind::DelegateValue:
+                emitDelegateValue(e);
+                break;
+            case Expr::Kind::FunctionLit:
+                throw std::logic_error("unlowered function literal");
             case Expr::Kind::Try:
                 emitTry(e);
                 break;

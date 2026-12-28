@@ -1403,6 +1403,115 @@ std::unique_ptr<ConstDecl> Parser::parseConstantRest(bool isPublic, SourceLoc lo
     return decl;
 }
 
+std::unique_ptr<DelegateDef> Parser::parseDelegateRest(bool isPublic, SourceLoc loc) {
+    auto decl = std::make_unique<DelegateDef>();
+    decl->isPublic = isPublic;
+    decl->loc = loc;
+    if (at(TokenKind::Semicolon) || at(TokenKind::RBrace) || atEnd()) {
+        errorHere("E0700", "delegate declaration requires a return type and name");
+        skipConstRecovery();
+        return decl;
+    }
+    decl->returnType = parseType();
+    if (!at(TokenKind::Identifier)) {
+        errorHere("E0700", "delegate declaration requires a name");
+        skipConstRecovery();
+        return decl;
+    }
+    decl->name = advance().text;
+    if (at(TokenKind::Lt)) {
+        errorHere("E0700", "delegate '" + decl->name + "' cannot be generic");
+        skipConstRecovery();
+        decl->name.clear();
+        return decl;
+    }
+    if (!at(TokenKind::LParen)) {
+        errorHere("E0700", "delegate '" + decl->name + "' requires a parameter list");
+        skipConstRecovery();
+        return decl;
+    }
+    Function params;
+    parseParameterList(params);
+    decl->params = std::move(params.params);
+    if (at(TokenKind::Arrow) || at(TokenKind::LBrace)) {
+        errorHere("E0700", "delegate '" + decl->name + "' cannot have a body");
+        if (at(TokenKind::Arrow)) {
+            advance();
+            if (at(TokenKind::LBrace)) {
+                parseBlock();
+            } else {
+                parseExpr();
+            }
+            match(TokenKind::Semicolon);
+        } else {
+            parseBlock();
+            match(TokenKind::Semicolon);
+        }
+        return decl;
+    }
+    if (!match(TokenKind::Semicolon)) {
+        errorHere("E0700", "expected ';' after delegate declaration");
+        skipConstRecovery();
+    }
+    return decl;
+}
+
+bool Parser::looksLikeFunctionLiteral() const {
+    if (!at(TokenKind::LParen)) return false;
+    TypeLookaheadState scan{tokens_, pos_, false};
+    scan.advance();
+    if (scan.at(TokenKind::RParen)) {
+        scan.advance();
+        return scan.at(TokenKind::Arrow);
+    }
+    for (;;) {
+        if (scan.at(TokenKind::Mut) || scan.at(TokenKind::In) || scan.at(TokenKind::Ref)) {
+            scan.advance();
+        }
+        if (!scanTypeLookahead(scan)) return false;
+        if (!scan.at(TokenKind::Identifier)) return false;
+        scan.advance();
+        if (scan.at(TokenKind::Comma)) {
+            scan.advance();
+            if (scan.at(TokenKind::RParen)) return false;
+            continue;
+        }
+        if (!scan.at(TokenKind::RParen)) return false;
+        scan.advance();
+        break;
+    }
+    return scan.at(TokenKind::Arrow);
+}
+
+std::unique_ptr<Expr> Parser::parseFunctionLiteral() {
+    const SourceLoc loc = peek().loc;
+    Function params;
+    parseParameterList(params);
+    auto e = makeExpr(Expr::Kind::FunctionLit, loc);
+    e->params = std::move(params.params);
+    if (!match(TokenKind::Arrow)) {
+        errorHere("E0200", "expected '=>' after function literal parameters");
+        return e;
+    }
+    if (at(TokenKind::LBrace)) {
+        e->fnBody = parseBlock();
+        return e;
+    }
+    const SourceLoc bodyLoc = peek().loc;
+    if (at(TokenKind::Semicolon) || at(TokenKind::Comma) || at(TokenKind::RParen) ||
+        at(TokenKind::RBrace) || atEnd()) {
+        errorHere("E0201", "expected function literal body expression");
+        e->fnBody = makeStmt(Stmt::Kind::Block, bodyLoc);
+        return e;
+    }
+    auto ret = makeStmt(Stmt::Kind::Return, bodyLoc);
+    ret->expr = parseExpr();
+    auto block = makeStmt(Stmt::Kind::Block, bodyLoc);
+    block->stmts.push_back(std::move(ret));
+    e->fnBody = std::move(block);
+    return e;
+}
+
 std::unique_ptr<Function> Parser::parseFunction(bool isPublic) {
     auto fn = std::make_unique<Function>();
     fn->isPublic = isPublic;
@@ -2167,6 +2276,9 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
         e->name = tok.text;
         return e;
     }
+    if (at(TokenKind::LParen) && looksLikeFunctionLiteral()) {
+        return parseFunctionLiteral();
+    }
     if (match(TokenKind::LParen)) {
         auto e = parseExpr();
         expect(TokenKind::RParen, "')'");
@@ -2310,6 +2422,24 @@ Program Parser::parse() {
             if (pos_ == before) advance();
             continue;
         }
+        if (constProbe < tokens_.size() && tokens_[constProbe].kind == TokenKind::Identifier &&
+            tokens_[constProbe].text == "delegate") {
+            for (const Token& tok : modifiers) {
+                if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
+                    errorAt(tok, "E0700", "'" + tok.text + "' is not valid on a delegate declaration");
+                }
+            }
+            for (const Token& tok : constRejected) {
+                errorAt(tok, "E0700", "'" + tok.text + "' is not valid on a delegate declaration");
+            }
+            const SourceLoc delLoc = tokens_[constProbe].loc;
+            while (pos_ < constProbe) advance();
+            advance();
+            auto decl = parseDelegateRest(isPublic, delLoc);
+            if (!decl->name.empty()) program.delegates.push_back(std::move(decl));
+            if (pos_ == before) advance();
+            continue;
+        }
         if (at(TokenKind::Interface)) {
             for (const Token& tok : modifiers) {
                 if (tok.kind == TokenKind::Export || tok.kind == TokenKind::Static) {
@@ -2351,6 +2481,10 @@ Program Parser::parse() {
         if (pos_ == before) advance();
     }
     for (auto& decl : program.constants) {
+        decl->namespaceName = program.namespaceName;
+        decl->usings = program.usings;
+    }
+    for (auto& decl : program.delegates) {
         decl->namespaceName = program.namespaceName;
         decl->usings = program.usings;
     }

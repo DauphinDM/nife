@@ -1,0 +1,4 @@
+// expect-error: E0704
+public delegate i32 D(i32 x);
+private i32 F(ref D d) => d(1);
+public i32 Main() => 0;

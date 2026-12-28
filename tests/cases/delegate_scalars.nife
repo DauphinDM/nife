@@ -1,0 +1,9 @@
+// expect-exit: 42
+using std;
+public delegate f64 Mix(f64 a, f32 b, bool c, str s, u64 n);
+private f64 Target(f64 a, f32 b, bool c, str s, u64 n) => c && s == "ok" ? a + (b as f64) + (n as f64) : -1.0;
+public i32 Main() {
+    Mix f = Target;
+    Mix g = (f64 a, f32 b, bool c, str s, u64 n) => c && s == "ok" ? a + (b as f64) + (n as f64) : -1.0;
+    return f(1.5, 2.5, true, "ok", 3) == 7.0 && g(1.5, 2.5, true, "ok", 3) == 7.0 ? 42 : 1;
+}
