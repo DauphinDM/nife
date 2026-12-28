@@ -1,0 +1,10 @@
+namespace ImportsLib;
+using std;
+public const i32 Base = 10;
+private const i32 Hidden = 4;
+public struct Box<T> {
+    public T Value;
+    public T Twice() => Value + Value;
+}
+public enum Mode { Off, On }
+public i32 Add(i32 x) => x + Base;

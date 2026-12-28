@@ -1,0 +1,15 @@
+// expect-exit: 42
+using std;
+using Math.Sqrt;
+using Path.IsAbsolute;
+using Option.Option;
+using Result.Result;
+public i32 Main() {
+    Option<i32> value = Option.Some(7);
+    Result<i32, i32> result = Result::<i32, i32>.Ok(5);
+    i32 a = match (value) { Option.Some(x) => x, Option.None => 0, };
+    i32 b = match (result) { Result.Ok(x) => x, Result.Err(e) => e, };
+    f64 root = Sqrt(16.0);
+    bool absolute = IsAbsolute("/tmp/file");
+    return a == 7 && b == 5 && root == 4.0 && absolute ? 42 : 1;
+}

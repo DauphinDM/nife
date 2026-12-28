@@ -1092,7 +1092,7 @@ public i32 Main() {
         check(boost && helper, "synthesized default and helper present");
         if (boost && helper) {
             check(boost->namespaceName == "IfaceNs", "synthesized default uses interface namespace");
-            check(boost->usings.size() == 1 && boost->usings[0] == "Helpers",
+            check(boost->usings.size() == 1 && boost->usings[0].path == "Helpers",
                   "synthesized default uses interface usings");
             const std::vector<int> calls = callSymbolsNamed(boost, "Offset");
             checkEq(calls.size(), 1, "default calls helper in interface using namespace");

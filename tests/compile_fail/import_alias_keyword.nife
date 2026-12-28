@@ -1,0 +1,4 @@
+// expect-error: E0473
+namespace A;
+using A as struct;
+public i32 Main() => 0;

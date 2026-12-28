@@ -1,0 +1,5 @@
+// expect-error: E0473
+namespace A;
+public i32 X() => 1;
+using A as X;
+public i32 Main() => 0;

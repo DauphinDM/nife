@@ -1,0 +1,5 @@
+// expect-error: E0470
+namespace A;
+public i32 F() => 1;
+using A.Missing;
+public i32 Main() => 0;

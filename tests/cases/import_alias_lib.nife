@@ -1,0 +1,12 @@
+// expect-exit: 42
+using std;
+using Math as M;
+using Path as P;
+using Option as O;
+public i32 Main() {
+    O.Option<i32> value = O.Option.Some(7);
+    i32 n = match (value) { O.Option.Some(x) => x, O.Option.None => 0, };
+    f64 root = M.Sqrt(9.0);
+    bool absolute = P.IsAbsolute("/a/b");
+    return n == 7 && root == 3.0 && absolute ? 42 : 1;
+}

@@ -1,0 +1,17 @@
+using std;
+using ImportsLib.Base;
+using ImportsLib.Add;
+using ImportsLib.Box;
+using ImportsLib.Mode;
+using ImportsLib as L;
+public i32 Main() {
+    Box<i32> b = Box::<i32>(Base);
+    Mode m = L.Mode.On;
+    i32 n = match (m) {
+        L.Mode.On => Add(Base),
+        Mode.Off => 0,
+    };
+    L.Box<i32> c = L.Box::<i32>(L.Add(Base));
+    if (b.Value != 10 || b.Twice() != 20 || n != 20 || c.Value != 20) { return 1; }
+    return 0;
+}

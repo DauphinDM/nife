@@ -1,0 +1,5 @@
+// expect-error: E0474
+namespace A;
+public struct S { public i32 N; }
+using A as X;
+public X Main() => 0;

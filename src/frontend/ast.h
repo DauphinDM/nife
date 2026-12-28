@@ -145,6 +145,16 @@ inline std::string typeName(const Type& t) {
     }
 }
 
+enum class UsingKind { Unresolved, Namespace, Selective, Alias, Invalid };
+
+struct UsingDecl {
+    std::string path;
+    std::string alias;
+    SourceLoc loc;
+    UsingKind kind = UsingKind::Unresolved;
+    std::string target;
+};
+
 struct Expr;
 struct MatchExprArm;
 
@@ -319,7 +329,7 @@ struct Function;
 struct StructDef {
     std::string name;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     bool isPublic = false;
     SourceLoc loc;
     std::vector<StructField> fields;
@@ -348,7 +358,7 @@ struct EnumVariant {
 struct EnumDef {
     std::string name;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     bool isPublic = false;
     SourceLoc loc;
     std::vector<EnumVariant> variants;
@@ -377,7 +387,7 @@ enum class MethodKind {
 struct Function {
     std::string name;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     std::string linuxLibrary;
     std::string windowsLibrary;
     bool isPublic = false;
@@ -451,7 +461,7 @@ struct InterfaceDef {
     std::string name;
     std::string resolvedName;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     bool isPublic = false;
     SourceLoc loc;
     std::vector<TypeParam> typeParams;
@@ -472,7 +482,7 @@ struct ImplDef {
     Type resolvedTargetType = Type::Error;
     SourceLoc targetLoc;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     SourceLoc loc;
     std::vector<TypeParam> typeParams;
     std::vector<std::unique_ptr<Function>> methods;
@@ -484,7 +494,7 @@ struct ImplDef {
 struct ConstDecl {
     std::string name;
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     bool isPublic = false;
     Type declaredType = Type::Error;
     std::unique_ptr<Expr> value;
@@ -494,7 +504,7 @@ struct ConstDecl {
 
 struct Program {
     std::string namespaceName;
-    std::vector<std::string> usings;
+    std::vector<UsingDecl> usings;
     std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<EnumDef>> enums;
     std::vector<std::unique_ptr<Function>> functions;

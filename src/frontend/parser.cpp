@@ -2193,8 +2193,19 @@ Program Parser::parse() {
             continue;
         }
         if (match(TokenKind::Using)) {
-            program.usings.push_back(parseQualifiedName());
+            UsingDecl decl;
+            decl.loc = peek().loc;
+            decl.path = parseQualifiedName();
+            if (match(TokenKind::As)) {
+                if (at(TokenKind::Identifier)) {
+                    decl.alias = advance().text;
+                } else {
+                    errorHere("E0473", "expected alias name after 'as'");
+                    if (!at(TokenKind::Semicolon) && !atEnd()) advance();
+                }
+            }
             expect(TokenKind::Semicolon, "';' after using directive");
+            program.usings.push_back(std::move(decl));
             continue;
         }
 

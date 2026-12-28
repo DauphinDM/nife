@@ -1,6 +1,6 @@
 # Language expressiveness plan
 
-Status: M1 (`Option`/`Result` libraries), M2 (rich patterns), M3 (error propagation), and M4 (compile-time constants) are integrated. M5–M8 remain proposed.
+Status: M1 (`Option`/`Result` libraries), M2 (rich patterns), M3 (error propagation), M4 (compile-time constants), and M5 (module imports/aliases) are integrated. M6–M8 remain proposed.
 
 ## Goal
 
@@ -382,6 +382,8 @@ Tests cover existing whole-namespace imports unchanged; selective imports of fun
 Verification: `ctest -R imports_unit`, `run_tests.py --filter import --require-windows`, `libraries.py --require-windows`, `library_driver.py`, `applications.py --require-windows`, regression filters `generic`, `const`, `enum`; full `library_driver` CTest target. Acceptance: all import forms compile/run on Linux and Windows/Wine; existing library and application suites pass; no emitted symbol/ABI changes; new diagnostics exact; docs updated.
 
 Risks: this is a broad refactor because `usings` is threaded through all name resolution and generic cloning; ambiguity/visibility order must preserve current behavior; driver loading module roots for dotted paths can mis-handle user-provided files/cycles; library namespace matching must stay strict. Non-goals: multiple namespace blocks per file, nested namespace syntax changes, renaming/re-exporting symbols, glob imports, package manifests/versioned dependencies, import aliases for symbols, namespace-private modules beyond existing `public`/`private`, conditional visibility.
+
+M5 delivery: `UsingDecl`/`UsingKind` metadata replaces string usings on all declarations; `Parser::parse` parses `using QualifiedName [as Identifier];`; `Sema::resolveImports` resolves and annotates unique file import lists once after symbol/template registration, validates `E0470`–`E0474`, and enforces whole-before-selective precedence and eager selective ambiguity. `ConstEvaluator` and all sema lookup helpers consume resolved imports/aliases; driver queues the first import segment as the library root (skipping alias roots and already-provided namespace prefixes). Added `imports_unit`, positive `import_selective_lib.nife`/`import_alias_lib.nife`, 13 `import_*` compile-fail fixtures, and multi-file `imports_app`; verification: `run_tests.py --filter import --require-windows` 53/0, regression filters `generic` 315/0, `enum` 329/0, `const` 87/0, `library_driver.py` passed, `applications.py --no-windows` passed Linux+compile, `libraries.py --no-windows` 47 libraries/10 groups; `applications.py --require-windows` passed Linux and Windows/Wine checks, `libraries.py --require-windows` passed 47 libraries/10 groups on both targets, and all 23 unit binaries passed. Native Windows execution remains unverified.
 
 ---
 

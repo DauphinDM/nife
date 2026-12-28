@@ -8,6 +8,16 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Module imports (issue #16 M5, `plans/module-imports.md`): selective imports
+  (`using Path.IsAbsolute;`, `using Option.Option;`) and namespace aliases
+  (`using Math as M;`) alongside existing whole-namespace `using`; context-free
+  file-local import resolution in sema with current-namespace-first precedence,
+  whole-before-selective lookup, alias-qualified types/calls/enum paths/constants,
+  cross-file private rules, and diagnostics `E0470`–`E0474`. Library loading
+  now queues the first path segment as the module root and skips alias roots,
+  preserving `--lib`/`--lib-dir` and transitive loading. Generic clones, methods,
+  interfaces, impls, and constants copy resolved imports; emitted symbols,
+  layout, ABI, and runtime are unchanged.
 - Compile-time constants (issue #16 M4, `plans/compile-time-constants.md`):
   top-level `public`/`private` `const` declarations for numeric scalars, `bool`,
   and `str`; dependency-ordered evaluation with forward references across files,

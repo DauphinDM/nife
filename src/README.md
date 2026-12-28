@@ -18,7 +18,7 @@ The frontend checks prefix `try` against the public `Option.Option` and `Result.
 | --- | --- |
 | `src/main.cpp` | Calls the driver and returns its exit status. |
 | `src/driver/` | Parses command-line options, discovers libraries, loads sources, reports diagnostics per file, protects inputs from being overwritten, and writes the output image. |
-| `src/frontend/` | Lexer, tokens, recursive-descent parser, AST, generic template/monomorphization engine (`generics.h`/`generics.cpp`), compile-time constant registration/DFS evaluator (`const_eval.h`/`const_eval.cpp`), semantic analysis with constant-to-literal substitution, buffer ownership/move-flow and local view loan analysis (`ownership.cpp`), and the compiler built-in signatures. |
+| `src/frontend/` | Lexer, tokens, recursive-descent parser, AST, import/alias resolution helpers (`imports.h`), generic template/monomorphization engine (`generics.h`/`generics.cpp`), compile-time constant registration/DFS evaluator (`const_eval.h`/`const_eval.cpp`), semantic analysis with constant-to-literal substitution and `resolveImports`, buffer ownership/move-flow and local view loan analysis (`ownership.cpp`), and the compiler built-in signatures. |
 | `src/codegen/` | x86-64 instruction encoder, SSE2 float operations, aggregate ABI classification/placement (`abi.h`), AST lowering, and emitters for compiler runtime routines. |
 | `src/binary/` | ELF64 and PE32+ image layout, sections, segments, imports, and relocations. |
 | `src/machine/` | Small shared `MachineModule` contract between code generation and the binary emitters. |

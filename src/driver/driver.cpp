@@ -4,6 +4,7 @@
 #include "binary/pe_emitter.h"
 #include "codegen/codegen.h"
 #include "codegen/target.h"
+#include "frontend/imports.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "frontend/sema.h"
@@ -474,7 +475,14 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
             return false;
         }
         provided.insert(file.namespaceName);
-        libraries.insert(libraries.end(), file.usings.begin(), file.usings.end());
+        std::set<std::string> fileAliases;
+        for (const auto& import : file.usings) {
+            if (!import.alias.empty()) fileAliases.insert(import.alias);
+        }
+        for (const auto& import : file.usings) {
+            const std::string root = usingFirstSegment(import.path);
+            if (!root.empty() && !fileAliases.contains(root)) libraries.push_back(root);
+        }
         for (auto& def : file.structs) program.structs.push_back(std::move(def));
         for (auto& def : file.enums) program.enums.push_back(std::move(def));
         for (auto& fn : file.functions) program.functions.push_back(std::move(fn));
@@ -551,6 +559,15 @@ int runDriver(int argc, char** argv) try {
     for (std::size_t i = 0; i < opts.libraries.size(); ++i) {
         const auto name = opts.libraries[i];
         if (provided.contains(name)) continue;
+        bool coveredByProvidedNamespace = false;
+        for (const auto& ns : provided) {
+            if (ns.size() > name.size() && ns.compare(0, name.size(), name) == 0 &&
+                ns[name.size()] == '.') {
+                coveredByProvidedNamespace = true;
+                break;
+            }
+        }
+        if (coveredByProvidedNamespace) continue;
         if (!validLibraryName(name)) {
             std::cerr << "nifec: invalid library name '" << name << "'\n";
             return 1;

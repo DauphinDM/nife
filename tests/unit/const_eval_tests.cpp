@@ -114,7 +114,7 @@ public i32 Main() => I;
         Diagnostics evalDiags;
         ConstEvaluator evaluator(
             program, evalDiags,
-            [](Type type, const std::string&, const std::vector<std::string>&, SourceLoc) {
+            [](Type type, const std::string&, const std::vector<UsingDecl>&, SourceLoc) {
                 return type;
             });
         evaluator.prepare();

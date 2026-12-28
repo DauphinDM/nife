@@ -1,0 +1,4 @@
+// expect-error: E0470
+namespace A;
+using A.Sub.Missing;
+public i32 Main() => 0;

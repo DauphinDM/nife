@@ -29,7 +29,7 @@ void materializeConstant(Expr& expr, const ConstValue& value);
 class ConstEvaluator {
 public:
     using TypeResolver = std::function<Type(Type, const std::string&,
-                                           const std::vector<std::string>&, SourceLoc)>;
+                                           const std::vector<UsingDecl>&, SourceLoc)>;
 
     ConstEvaluator(Program& program, Diagnostics& diagnostics, TypeResolver resolver);
 
@@ -37,7 +37,7 @@ public:
     void evaluateAll();
 
     ConstLookup lookup(const std::string& path, const std::string& namespaceName,
-                       const std::vector<std::string>& usings) const;
+                       const std::vector<UsingDecl>& usings) const;
     const ConstValue& value(int index) const;
     bool hasValue(int index) const;
     bool isConstantType(const Type& type) const;
@@ -60,7 +60,7 @@ private:
     bool finish(ConstValue& out, Type expected, SourceLoc loc);
     bool finishError(SourceLoc loc, const std::string& code, const std::string& message);
     bool isNonConstantSymbol(const std::string& path, const std::string& namespaceName,
-                             const std::vector<std::string>& usings) const;
+                             const std::vector<UsingDecl>& usings) const;
     bool namespaceKnown(const std::string& path) const;
     void addNamespace(const std::string& name);
     static std::string qualify(const std::string& ns, const std::string& name);

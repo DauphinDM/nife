@@ -316,7 +316,7 @@ public i32 Main() { return 0; }
         checkEq(static_cast<std::uint64_t>(color->id), 0, "Color id");
         check(color->isPublic, "Color is public");
         check(color->namespaceName == "Meta", "Color namespace");
-        check(!color->usings.empty() && color->usings.front() == "std", "Color usings include std");
+        check(!color->usings.empty() && color->usings.front().path == "std", "Color usings include std");
         checkEq(color->variants.size(), 3, "Color variant count");
         const EnumVariant* red = variantNamed(*color, "Red");
         const EnumVariant* green = variantNamed(*color, "Green");

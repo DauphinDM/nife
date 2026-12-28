@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 APPS = TESTS / "apps"
 GENERICS_LIB = APPS / "generics_lib.nife"
+IMPORTS_LIB = APPS / "imports_lib.nife"
 EXAMPLES = ROOT / "examples"
 GRAPHICS = ROOT / "lib" / "Graphics.nife"
 BYTES = ROOT / "lib" / "Bytes.nife"
@@ -384,6 +385,7 @@ def suite(nifec, target, cwd, env, runner):
         "structs_multi": [APPS / "structs_multi.nife", APPS / "helpers.nife"],
         "generics_app": [GENERICS_LIB, APPS / "generics_app.nife"],
         "arrays_app": [APPS / "arrays_app.nife"],
+        "imports_app": [IMPORTS_LIB, APPS / "imports_app.nife"],
         "owned_fields_app": [APPS / "owned_fields_app.nife"],
         "containers_app": [APPS / "containers_app.nife"],
         "struct_values_app": [APPS / "struct_values_app.nife"],
@@ -1212,6 +1214,7 @@ def suite(nifec, target, cwd, env, runner):
     app("enums_multi")
     app("generics_app")
     app("arrays_app")
+    app("imports_app")
     app("owned_fields_app")
     app("containers_app")
     for op in ("load-negative", "load-high", "store-negative", "store-high", "short"):

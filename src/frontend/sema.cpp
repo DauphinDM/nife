@@ -1,6 +1,7 @@
 #include "frontend/sema.h"
 #include "frontend/builtins.h"
 #include "frontend/generics.h"
+#include "frontend/imports.h"
 
 #include <algorithm>
 #include <bit>
@@ -325,7 +326,7 @@ bool Sema::isValidTypeArgument(const Type& type) const {
 
 bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
                                    const std::string& targetKind, const std::string& namespaceName,
-                                   const std::vector<std::string>& usings, SourceLoc loc,
+                                   const std::vector<UsingDecl>& usings, SourceLoc loc,
                                    std::vector<Type>& resolved) {
     resolved.clear();
     resolved.reserve(rawArgs.size());
@@ -354,8 +355,10 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::
 
 Sema::InterfaceLookup Sema::lookupInterface(const std::string& name,
                                            const std::string& namespaceName,
-                                           const std::vector<std::string>& usings) const {
+                                           const std::vector<UsingDecl>& usings) const {
     InterfaceLookup result;
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, usings) : name;
     int foundId = -1;
     std::string foundKey;
     bool privateFound = false;
@@ -380,14 +383,14 @@ Sema::InterfaceLookup Sema::lookupInterface(const std::string& name,
                functions_.contains(key) || functionTemplateIndices_.contains(key) ||
                isBuiltin(key);
     };
-    if (name.find('.') != std::string::npos) {
-        consider(name);
+    if (resolvedName.find('.') != std::string::npos) {
+        consider(resolvedName);
     } else {
-        const std::string localKey = qualifyName(namespaceName, name);
+        const std::string localKey = qualifyName(namespaceName, resolvedName);
         consider(localKey);
         if (foundId < 0 && !privateFound && result.status != InterfaceLookup::Status::Ambiguous &&
-            !hasOtherSymbol(localKey)) {
-            for (const auto& ns : usings) consider(qualifyName(ns, name));
+            !hasOtherSymbol(localKey) && !isUnqualifiedAlias(resolvedName, usings)) {
+            for (const auto& key : simpleImportTargets(resolvedName, usings)) consider(key);
         }
     }
     if (result.status == InterfaceLookup::Status::Ambiguous) {
@@ -403,25 +406,25 @@ Sema::InterfaceLookup Sema::lookupInterface(const std::string& name,
     }
     if (privateFound) {
         result.status = InterfaceLookup::Status::Private;
-        result.qualifiedName = name.find('.') != std::string::npos
-                                   ? name
-                                   : qualifyName(namespaceName, name);
+        result.qualifiedName = resolvedName.find('.') != std::string::npos
+                                   ? resolvedName
+                                   : qualifyName(namespaceName, resolvedName);
     }
     return result;
 }
 
 bool Sema::isNonInterfaceSymbol(const std::string& name, const std::string& namespaceName,
-                                const std::vector<std::string>& usings) const {
+                                const std::vector<UsingDecl>& usings) const {
     const auto known = [&](const std::string& key) {
         return structs_.contains(key) || enums_.contains(key) ||
                structTemplateIndices_.contains(key) || enumTemplateIndices_.contains(key) ||
                functions_.contains(key) || functionTemplateIndices_.contains(key) ||
                isBuiltin(key);
     };
-    if (name.find('.') != std::string::npos) return known(name);
+    if (name.find('.') != std::string::npos) return known(rewriteUsingAlias(name, usings));
     if (known(qualifyName(namespaceName, name))) return true;
-    for (const auto& ns : usings) {
-        if (known(qualifyName(ns, name))) return true;
+    for (const auto& key : simpleImportTargets(name, usings)) {
+        if (known(key)) return true;
     }
     return false;
 }
@@ -474,8 +477,10 @@ bool Sema::isInterfaceAccessible(const InterfaceDef& def, const std::string& nam
 
 bool Sema::isInterfaceInScope(const InterfaceDef& def, const Function& caller) const {
     if (caller.namespaceName == def.namespaceName) return true;
-    for (const auto& ns : caller.usings) {
-        if (ns == def.namespaceName) return true;
+    const std::string key = qualifyName(def.namespaceName, def.name);
+    for (const auto& u : caller.usings) {
+        if (u.kind == UsingKind::Namespace && u.target == def.namespaceName) return true;
+        if (u.kind == UsingKind::Selective && u.target == key) return true;
     }
     return false;
 }
@@ -554,10 +559,15 @@ void Sema::registerInterfaces() {
 }
 
 bool Sema::resolveInterfaceConstraint(TypeBound& bound, const std::string& namespaceName,
-                                      const std::vector<std::string>& usings,
+                                      const std::vector<UsingDecl>& usings,
                                       const std::string& context) {
     if (bound.type == Type::Error) return false;
     const std::string name = !bound.type.name.empty() ? bound.type.name : bound.rawName;
+    if (isUnqualifiedAlias(name, usings)) {
+        reportError(bound.loc, "E0474",
+                    "namespace alias '" + name + "' cannot be used as an unqualified interface name");
+        return false;
+    }
     if (name.empty() || bound.type == Type::Void || bound.type == Type::I32 ||
         bound.type == Type::I64 || bound.type == Type::U32 || bound.type == Type::U64 ||
         bound.type == Type::F32 || bound.type == Type::F64 || bound.type == Type::Bool ||
@@ -737,7 +747,7 @@ void Sema::computeInterfaceClosures() {
 }
 
 bool Sema::resolveBoundsForParams(std::vector<TypeParam>& params, const std::string& namespaceName,
-                                  const std::vector<std::string>& usings,
+                                  const std::vector<UsingDecl>& usings,
                                   const std::string& declName,
                                   const std::vector<TypeParam>* outerParams) {
     std::unordered_set<std::string> paramNames;
@@ -1290,7 +1300,7 @@ void Sema::checkImplContracts() {
 }
 
 Type Sema::resolveType(Type type, const std::string& namespaceName,
-                       const std::vector<std::string>& usings, SourceLoc loc, bool typeArgument) {
+                       const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument) {
     if (type.isArray()) {
         Type& element = type.arrayElement();
         element = resolveType(element, namespaceName, usings, loc, typeArgument);
@@ -1316,6 +1326,16 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     if (type.kind == Type::Kind::Struct && type.structId >= 0) return type;
     if ((type.kind == Type::Kind::Enum || type.kind == Type::Kind::PayloadEnum) && type.enumId >= 0) {
         return type;
+    }
+    if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.name.empty()) {
+        if (isUnqualifiedAlias(type.name, usings)) {
+            reportError(loc, "E0474",
+                        "namespace alias '" + type.name + "' cannot be used as an unqualified type");
+            return Type::Error;
+        }
+        if (type.name.find('.') != std::string::npos) {
+            type.name = rewriteUsingAlias(type.name, usings);
+        }
     }
     if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.name.empty()) {
         const InterfaceLookup iface = lookupInterface(type.name, namespaceName, usings);
@@ -1380,7 +1400,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     } else {
         consider(qualifyName(namespaceName, name));
         if (foundId < 0) {
-            for (const auto& ns : usings) consider(qualifyName(ns, name));
+            for (const auto& key : simpleImportTargets(name, usings)) consider(key);
         }
     }
     if (ambiguous) {
@@ -1947,6 +1967,262 @@ void Sema::resolveEnumPayloads() {
     }
 }
 
+void Sema::resolveImports() {
+    std::unordered_map<std::string, std::vector<std::pair<UsingKind, std::string>>> resolvedLists;
+    const auto keyForList = [](const std::vector<UsingDecl>& usings, const std::string& ns) {
+        std::string key = ns;
+        key += '\x1d';
+        for (const auto& u : usings) {
+            key += u.path;
+            key += '\x1f';
+            key += u.alias;
+            key += '\x1f';
+            key += std::to_string(u.loc.fileIndex);
+            key += ':';
+            key += std::to_string(u.loc.offset);
+            key += '\x1e';
+        }
+        return key;
+    };
+    const auto localSymbolExists = [&](const std::string& ns, const std::string& name) {
+        const std::string key = qualifyName(ns, name);
+        if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
+            functions_.contains(key) || structTemplateIndices_.contains(key) ||
+            enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
+            isBuiltin(key)) {
+            return true;
+        }
+        for (const auto& c : program_.constants) {
+            if (c && qualifyName(c->namespaceName, c->name) == key) return true;
+        }
+        return false;
+    };
+    const auto namespaceExists = [&](const std::string& path) {
+        return path == "std" || isKnownNamespaceName(path);
+    };
+    enum class SymbolVisibility { NotFound, Public, Private };
+    const auto symbolVisibility = [&](const std::string& ns, const std::string& name) {
+        const std::string key = qualifyName(ns, name);
+        SymbolVisibility result = SymbolVisibility::NotFound;
+        const auto see = [&](bool isPublic) {
+            if (isPublic) result = SymbolVisibility::Public;
+            else if (result == SymbolVisibility::NotFound) result = SymbolVisibility::Private;
+        };
+        if (const auto it = structs_.find(key); it != structs_.end()) {
+            see(program_.structs[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = enums_.find(key); it != enums_.end()) {
+            see(program_.enums[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = interfaces_.find(key); it != interfaces_.end()) {
+            see(program_.interfaces[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = functions_.find(key); it != functions_.end()) {
+            see(program_.functions[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = structTemplateIndices_.find(key); it != structTemplateIndices_.end()) {
+            see(program_.structTemplates[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = enumTemplateIndices_.find(key); it != enumTemplateIndices_.end()) {
+            see(program_.enumTemplates[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = functionTemplateIndices_.find(key); it != functionTemplateIndices_.end()) {
+            see(program_.functionTemplates[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        for (const auto& c : program_.constants) {
+            if (c && qualifyName(c->namespaceName, c->name) == key) see(c->isPublic);
+        }
+        return result;
+    };
+    const auto symbolExistsInNamespace = [&](const std::string& ns, const std::string& name) {
+        return symbolVisibility(ns, name) == SymbolVisibility::Public;
+    };
+    const auto processList = [&](std::vector<UsingDecl>& usings, const std::string& fileNamespace) {
+        if (usings.empty()) return;
+        const std::string listKey = keyForList(usings, fileNamespace);
+        if (const auto cached = resolvedLists.find(listKey); cached != resolvedLists.end()) {
+            for (std::size_t i = 0; i < usings.size() && i < cached->second.size(); ++i) {
+                usings[i].kind = cached->second[i].first;
+                usings[i].target = cached->second[i].second;
+            }
+            return;
+        }
+        std::unordered_set<std::string> aliasNames;
+        for (const auto& u : usings) {
+            if (!u.alias.empty()) aliasNames.insert(u.alias);
+        }
+        std::unordered_map<std::string, int> aliasCounts;
+        std::vector<std::pair<UsingKind, std::string>> results(usings.size(),
+                                                               {UsingKind::Invalid, {}});
+        for (std::size_t i = 0; i < usings.size(); ++i) {
+            UsingDecl& u = usings[i];
+            if (!u.alias.empty()) {
+                bool valid = true;
+                if (u.alias == "std" || isBuiltinTypeName(u.alias) ||
+                    aliasCounts.contains(u.alias)) {
+                    reportError(u.loc, "E0473",
+                                "invalid, reserved, or duplicate namespace alias '" + u.alias + "'");
+                    valid = false;
+                }
+                aliasCounts[u.alias] = static_cast<int>(i);
+                const std::string first = usingFirstSegment(u.path);
+                if (aliasNames.contains(first)) {
+                    reportError(u.loc, "E0474", "an alias cannot target another alias");
+                    valid = false;
+                } else if (!namespaceExists(u.path)) {
+                    reportError(u.loc, "E0470", "unknown namespace alias target '" + u.path + "'");
+                    valid = false;
+                } else {
+                    if (localSymbolExists(fileNamespace, u.alias)) {
+                        reportError(u.loc, "E0473",
+                                    "alias '" + u.alias +
+                                        "' conflicts with a declaration in the current namespace");
+                        valid = false;
+                    }
+                    for (const auto& other : usings) {
+                        if (&other == &u || !other.alias.empty()) continue;
+                        const bool wholePathCollision = other.path == u.alias;
+                        const bool selectiveNameCollision =
+                            other.path.find('.') != std::string::npos &&
+                            !namespaceExists(other.path) &&
+                            usingLastSegment(other.path) == u.alias;
+                        if (wholePathCollision || selectiveNameCollision) {
+                            reportError(u.loc, "E0473",
+                                        "alias '" + u.alias +
+                                            "' conflicts with an imported name");
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                results[i] = {valid ? UsingKind::Alias : UsingKind::Invalid,
+                              valid ? u.path : std::string{}};
+                continue;
+            }
+            if (u.path.empty()) {
+                reportError(u.loc, "E0470", "invalid empty import path");
+                continue;
+            }
+            const std::string first = usingFirstSegment(u.path);
+            if (aliasNames.contains(first)) {
+                reportError(u.loc, "E0474", "imports cannot go through a namespace alias");
+                continue;
+            }
+            if (namespaceExists(u.path)) {
+                results[i] = {UsingKind::Namespace, u.path};
+                continue;
+            }
+            const std::size_t dot = u.path.rfind('.');
+            if (dot == std::string::npos) {
+                reportError(u.loc, "E0470", "unknown import target '" + u.path + "'");
+                continue;
+            }
+            const std::string prefix = u.path.substr(0, dot);
+            const std::string symbol = u.path.substr(dot + 1);
+            if (!namespaceExists(prefix)) {
+                reportError(u.loc, "E0470", "unknown import target '" + u.path + "'");
+                continue;
+            }
+            const SymbolVisibility visibility = symbolVisibility(prefix, symbol);
+            if (visibility == SymbolVisibility::NotFound) {
+                reportError(u.loc, "E0470",
+                            "symbol '" + symbol + "' was not found in namespace '" + prefix + "'");
+                continue;
+            }
+            if (visibility == SymbolVisibility::Private) {
+                reportError(u.loc, "E0471",
+                            "selective import '" + u.path + "' names a private symbol");
+                continue;
+            }
+            results[i] = {UsingKind::Selective, qualifyName(prefix, symbol)};
+        }
+        for (std::size_t i = 0; i < usings.size(); ++i) {
+            for (std::size_t j = i + 1; j < usings.size(); ++j) {
+                if (results[i].first != UsingKind::Selective ||
+                    results[j].first != UsingKind::Selective) {
+                    continue;
+                }
+                const std::string nameI = usingLastSegment(usings[i].path);
+                const std::string nameJ = usingLastSegment(usings[j].path);
+                if (nameI == nameJ && results[i].second != results[j].second) {
+                    reportError(usings[j].loc, "E0472",
+                                "ambiguous selective imports for '" + nameJ + "'");
+                }
+            }
+        }
+        for (std::size_t i = 0; i < usings.size(); ++i) {
+            if (results[i].first != UsingKind::Selective) continue;
+            const std::string simple = usingLastSegment(usings[i].path);
+            if (localSymbolExists(fileNamespace, simple)) continue;
+            bool ambiguous = false;
+            for (std::size_t j = 0; j < usings.size() && !ambiguous; ++j) {
+                if (results[j].first != UsingKind::Namespace) continue;
+                const std::string wholeKey = qualifyName(results[j].second, simple);
+                if (wholeKey == results[i].second) continue;
+                if (symbolExistsInNamespace(results[j].second, simple)) {
+                    reportError(usings[i].loc, "E0472",
+                                "ambiguous imports provide '" + simple + "'");
+                    ambiguous = true;
+                }
+            }
+        }
+        resolvedLists.emplace(listKey, results);
+        for (std::size_t i = 0; i < usings.size(); ++i) {
+            usings[i].kind = results[i].first;
+            usings[i].target = results[i].second;
+        }
+    };
+    const auto visitFunctionList = [&](Function& fn) {
+        processList(fn.usings, fn.namespaceName);
+    };
+    for (auto& def : program_.structTemplates) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+        for (auto& method : def->methods) {
+            if (method) visitFunctionList(*method);
+        }
+    }
+    for (auto& def : program_.structs) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+    }
+    for (auto& def : program_.enumTemplates) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+        for (auto& method : def->methods) {
+            if (method) visitFunctionList(*method);
+        }
+    }
+    for (auto& def : program_.enums) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+    }
+    for (auto& def : program_.interfaces) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+        for (auto& method : def->methods) {
+            if (method) visitFunctionList(*method);
+        }
+    }
+    for (auto& def : program_.impls) {
+        if (!def) continue;
+        processList(def->usings, def->namespaceName);
+        for (auto& method : def->methods) {
+            if (method) visitFunctionList(*method);
+        }
+    }
+    for (auto& fn : program_.functions) {
+        if (fn) visitFunctionList(*fn);
+    }
+    for (auto& fn : program_.functionTemplates) {
+        if (fn) visitFunctionList(*fn);
+    }
+    for (auto& c : program_.constants) {
+        if (c) processList(c->usings, c->namespaceName);
+    }
+    processList(program_.usings, program_.namespaceName);
+}
+
 void Sema::resolveStructsAndLayout() {
     std::vector<int> originalStructs;
     originalStructs.reserve(program_.structs.size());
@@ -2291,7 +2567,7 @@ void Sema::validateFunctionTemplate(int index) {
 }
 
 int Sema::findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
-                                  const std::vector<std::string>& usings) const {
+                                  const std::vector<UsingDecl>& usings) const {
     const auto find = [&](const std::string& key) -> int {
         const auto it = structTemplateIndices_.find(key);
         if (it == structTemplateIndices_.end()) return -1;
@@ -2299,18 +2575,20 @@ int Sema::findStructTemplateIndex(const std::string& name, const std::string& na
         if (!def.isPublic && def.namespaceName != namespaceName) return -1;
         return it->second;
     };
-    if (name.find('.') != std::string::npos) return find(name);
-    const int local = find(qualifyName(namespaceName, name));
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, usings) : name;
+    if (resolvedName.find('.') != std::string::npos) return find(resolvedName);
+    const int local = find(qualifyName(namespaceName, resolvedName));
     if (local >= 0) return local;
-    for (const auto& ns : usings) {
-        const int found = find(qualifyName(ns, name));
+    for (const auto& key : simpleImportTargets(resolvedName, usings)) {
+        const int found = find(key);
         if (found >= 0) return found;
     }
     return -1;
 }
 
 int Sema::findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
-                                const std::vector<std::string>& usings) const {
+                                const std::vector<UsingDecl>& usings) const {
     const auto find = [&](const std::string& key) -> int {
         const auto it = enumTemplateIndices_.find(key);
         if (it == enumTemplateIndices_.end()) return -1;
@@ -2318,11 +2596,13 @@ int Sema::findEnumTemplateIndex(const std::string& name, const std::string& name
         if (!def.isPublic && def.namespaceName != namespaceName) return -1;
         return it->second;
     };
-    if (name.find('.') != std::string::npos) return find(name);
-    const int local = find(qualifyName(namespaceName, name));
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, usings) : name;
+    if (resolvedName.find('.') != std::string::npos) return find(resolvedName);
+    const int local = find(qualifyName(namespaceName, resolvedName));
     if (local >= 0) return local;
-    for (const auto& ns : usings) {
-        const int found = find(qualifyName(ns, name));
+    for (const auto& key : simpleImportTargets(resolvedName, usings)) {
+        const int found = find(key);
         if (found >= 0) return found;
     }
     return -1;
@@ -3041,7 +3321,7 @@ void Sema::checkGenericABIBoundary(Function& fn) {
 
 bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                                const std::string& namespaceName,
-                               const std::vector<std::string>& usings, SourceLoc loc,
+                               const std::vector<UsingDecl>& usings, SourceLoc loc,
                                std::unordered_map<std::string, Type>& bindings, bool& conflict) {
     if (actual == Type::Error) return true;
     if (pattern.isTypeParam()) {
@@ -3131,8 +3411,10 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
 }
 
 Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string& namespaceName,
-                                      const std::vector<std::string>& usings) const {
+                                      const std::vector<UsingDecl>& usings) const {
     EnumLookup result;
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, usings) : name;
     int found = -1;
     int foundTemplate = -1;
     bool privateFound = false;
@@ -3223,14 +3505,14 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
         if (keyEnum && sawOther) ambiguous = true;
         if (keyOther && sawEnum) ambiguous = true;
     };
-    if (name.find('.') != std::string::npos) {
-        consider(name);
+    if (resolvedName.find('.') != std::string::npos) {
+        consider(resolvedName);
     } else {
-        const std::string currentKey = qualifyName(namespaceName, name);
+        const std::string currentKey = qualifyName(namespaceName, resolvedName);
         if (hasVisibleCandidate(currentKey)) {
             consider(currentKey);
         } else {
-            for (const auto& ns : usings) consider(qualifyName(ns, name));
+            for (const auto& key : simpleImportTargets(resolvedName, usings)) consider(key);
         }
     }
     if (ambiguous) {
@@ -3277,13 +3559,15 @@ Sema::EnumValueLookup Sema::lookupEnumValueExpr(const Expr& expr) const {
 }
 
 Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::string& namespaceName,
-                                           const std::vector<std::string>& usings) const {
+                                           const std::vector<UsingDecl>& usings) const {
     EnumValueLookup result;
     if (path.empty()) return result;
-    const std::size_t dot = path.rfind('.');
+    const std::string resolvedPath =
+        path.find('.') != std::string::npos ? rewriteUsingAlias(path, usings) : path;
+    const std::size_t dot = resolvedPath.rfind('.');
     if (dot != std::string::npos) {
-        const std::string prefix = path.substr(0, dot);
-        const std::string last = path.substr(dot + 1);
+        const std::string prefix = resolvedPath.substr(0, dot);
+        const std::string last = resolvedPath.substr(dot + 1);
         const EnumLookup el = lookupEnumName(prefix, namespaceName, usings);
         if (el.status == EnumLookup::Status::Found) {
             const EnumDef& def = *program_.enums[static_cast<std::size_t>(el.enumId)];
@@ -3328,7 +3612,7 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
             result.enumName = prefix;
             return result;
         }
-        const EnumLookup whole = lookupEnumName(path, namespaceName, usings);
+        const EnumLookup whole = lookupEnumName(resolvedPath, namespaceName, usings);
         if (whole.status == EnumLookup::Status::Found) {
             result.status = EnumValueLookup::Status::EnumType;
             result.enumId = whole.enumId;
@@ -3339,14 +3623,14 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
             result.enumName = program_.enumTemplates[static_cast<std::size_t>(whole.templateId)]->name;
         } else if (whole.status == EnumLookup::Status::Private) {
             result.status = EnumValueLookup::Status::Private;
-            result.enumName = path;
+            result.enumName = resolvedPath;
         } else if (whole.status == EnumLookup::Status::Ambiguous) {
             result.status = EnumValueLookup::Status::Ambiguous;
-            result.enumName = path;
+            result.enumName = resolvedPath;
         }
         return result;
     }
-    const EnumLookup el = lookupEnumName(path, namespaceName, usings);
+    const EnumLookup el = lookupEnumName(resolvedPath, namespaceName, usings);
     if (el.status == EnumLookup::Status::Found) {
         result.status = EnumValueLookup::Status::EnumType;
         result.enumId = el.enumId;
@@ -3357,14 +3641,13 @@ Sema::EnumValueLookup Sema::lookupEnumPath(const std::string& path, const std::s
         result.enumName = program_.enumTemplates[static_cast<std::size_t>(el.templateId)]->name;
     } else if (el.status == EnumLookup::Status::Private) {
         result.status = EnumValueLookup::Status::Private;
-        result.enumName = path;
+        result.enumName = resolvedPath;
     } else if (el.status == EnumLookup::Status::Ambiguous) {
         result.status = EnumValueLookup::Status::Ambiguous;
-        result.enumName = path;
+        result.enumName = resolvedPath;
     }
     return result;
 }
-
 void Sema::applyEnumValue(Expr& expr, int enumId, int variant) const {
     const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
     const EnumVariant& value = def.variants[static_cast<std::size_t>(variant)];
@@ -3668,6 +3951,8 @@ Type Sema::checkIndex(Expr& e) {
 
 Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& caller) const {
     CallLookup result;
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, caller.usings) : name;
     const auto consider = [&](const std::string& key) {
         const auto site = structTemplateIndices_.find(key);
         if (site != structTemplateIndices_.end()) {
@@ -3754,14 +4039,14 @@ Sema::CallLookup Sema::lookupCall(const std::string& name, const Function& calle
         result.target = key;
         if (ftit != functionTemplateIndices_.end()) result.functionTemplateId = ftit->second;
     };
-    if (name.find('.') != std::string::npos) {
-        consider(name);
+    if (resolvedName.find('.') != std::string::npos) {
+        consider(resolvedName);
     } else {
-        consider(qualifyName(caller.namespaceName, name));
+        consider(qualifyName(caller.namespaceName, resolvedName));
     }
     if (result.ctorId < 0 && result.enumId < 0 && result.structTemplateId < 0 &&
         result.enumTemplateId < 0 && result.functionTemplateId < 0 && result.target.empty()) {
-        for (const auto& ns : caller.usings) consider(qualifyName(ns, name));
+        for (const auto& key : simpleImportTargets(resolvedName, caller.usings)) consider(key);
     }
     return result;
 }
@@ -4212,6 +4497,17 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
 
 Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
+    if (e.name.find('.') != std::string::npos) {
+        e.name = rewriteUsingAlias(e.name, caller.usings);
+    }
+    if (isUnqualifiedAlias(e.name, caller.usings)) {
+        reportError(e.loc, "E0474",
+                    "namespace alias '" + e.name + "' cannot be used as an unqualified call target");
+        for (auto& arg : e.args) {
+            if (arg) checkExpr(*arg, Type::Error);
+        }
+        return Type::Error;
+    }
     const CallLookup lookup = lookupCall(e.name, caller);
     if (lookup.ambiguous) {
         reportError(e.loc, "E0332", "ambiguous call to '" + e.name + "'");
@@ -5316,6 +5612,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             const Type source = checkExpr(*e.a, Type::Error);
             if (currentFunction_ && e.castType.kind == Type::Kind::Struct &&
                 e.castType.structId < 0 && !e.castType.name.empty()) {
+                if (isUnqualifiedAlias(e.castType.name, currentFunction_->usings)) {
+                    reportError(e.loc, "E0474",
+                                "namespace alias '" + e.castType.name +
+                                    "' cannot be used as an unqualified type");
+                    break;
+                }
                 const InterfaceLookup iface = lookupInterface(
                     e.castType.name, currentFunction_->namespaceName, currentFunction_->usings);
                 if (iface.status == InterfaceLookup::Status::Found ||
@@ -5745,6 +6047,13 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     if (defaultFieldLeak) {
                         reportError(e.loc, "E0403",
                                     "field access on 'this' is not allowed in a default interface method");
+                        break;
+                    }
+                    if (isUnqualifiedAlias(e.name, currentFunction_->usings)) {
+                        reportError(e.loc, "E0474",
+                                    "namespace alias '" + e.name +
+                                        "' cannot be used as an unqualified value");
+                        actual = Type::Error;
                         break;
                     }
                     if (constEval_ && !hasLocalNonConstantSymbol(e.name)) {
@@ -7019,6 +7328,7 @@ bool Sema::analyze() {
     }
 
     validateAndRegisterTemplates();
+    resolveImports();
     validateEnums();
     for (auto& up : program_.enums) {
         if (!up) continue;
@@ -7043,7 +7353,7 @@ bool Sema::analyze() {
     constEval_ = std::make_unique<ConstEvaluator>(
         program_, diags_,
         [this](Type type, const std::string& namespaceName,
-               const std::vector<std::string>& usings, SourceLoc loc) {
+               const std::vector<UsingDecl>& usings, SourceLoc loc) {
             return resolveType(type, namespaceName, usings, loc);
         });
     constEval_->prepare();

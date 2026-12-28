@@ -1,0 +1,5 @@
+// expect-error: E0471
+namespace A;
+private i32 F() => 1;
+using A.F;
+public i32 Main() => 0;

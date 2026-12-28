@@ -1,0 +1,4 @@
+// expect-error: E0472
+using Queue.Count;
+using IntList.Count;
+public i32 Main() => 0;

@@ -181,20 +181,21 @@ private:
 
     // Interface, supertrait, bound, impl, and concrete dispatch helpers.
     InterfaceLookup lookupInterface(const std::string& name, const std::string& namespaceName,
-                                    const std::vector<std::string>& usings) const;
+                                    const std::vector<UsingDecl>& usings) const;
     bool isNonInterfaceSymbol(const std::string& name, const std::string& namespaceName,
-                              const std::vector<std::string>& usings) const;
+                              const std::vector<UsingDecl>& usings) const;
     bool isKnownNamespaceName(const std::string& name) const;
     std::string interfaceQualifiedName(int interfaceId) const;
     void registerInterfaces();
+    void resolveImports();
     void resolveInterfaces();
     void computeInterfaceClosures();
     bool resolveInterfaceConstraint(TypeBound& bound, const std::string& namespaceName,
-                                    const std::vector<std::string>& usings,
+                                    const std::vector<UsingDecl>& usings,
                                     const std::string& context);
     void resolveTemplateBounds();
     bool resolveBoundsForParams(std::vector<TypeParam>& params, const std::string& namespaceName,
-                                const std::vector<std::string>& usings,
+                                const std::vector<UsingDecl>& usings,
                                 const std::string& declName,
                                 const std::vector<TypeParam>* outerParams = nullptr);
     std::string implCanonicalKey(int interfaceId, const Type& self) const;
@@ -245,12 +246,12 @@ private:
     void validateFunctionTemplate(int index);
     void validateEnumTemplate(int index);
     int findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
-                                const std::vector<std::string>& usings) const;
+                                const std::vector<UsingDecl>& usings) const;
     int findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
-                              const std::vector<std::string>& usings) const;
+                              const std::vector<UsingDecl>& usings) const;
     bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
                                  const std::string& targetKind, const std::string& namespaceName,
-                                 const std::vector<std::string>& usings, SourceLoc loc,
+                                 const std::vector<UsingDecl>& usings, SourceLoc loc,
                                  std::vector<Type>& resolved);
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
@@ -271,7 +272,7 @@ private:
     void checkGenericABIBoundary(Function& fn);
     bool unifyGenericPattern(const Type& pattern, const Type& actual,
                              const std::string& namespaceName,
-                             const std::vector<std::string>& usings, SourceLoc loc,
+                             const std::vector<UsingDecl>& usings, SourceLoc loc,
                              std::unordered_map<std::string, Type>& bindings, bool& conflict);
     Type checkGenericFunctionCall(Expr& e, int templateIndex);
     Type checkGenericConstruct(Expr& e, int templateIndex);
@@ -289,11 +290,11 @@ private:
     Type checkCall(Expr& expr);
     Type checkConstruct(Expr& expr);
     EnumLookup lookupEnumName(const std::string& name, const std::string& namespaceName,
-                              const std::vector<std::string>& usings) const;
+                              const std::vector<UsingDecl>& usings) const;
     bool enumPathRootIsValue(const Expr& expr) const;
     EnumValueLookup lookupEnumValueExpr(const Expr& expr) const;
     EnumValueLookup lookupEnumPath(const std::string& path, const std::string& namespaceName,
-                                   const std::vector<std::string>& usings) const;
+                                   const std::vector<UsingDecl>& usings) const;
     void applyEnumValue(Expr& expr, int enumId, int variant) const;
     Type enumTypeFor(int enumId) const;
     void validateEnums();
@@ -310,7 +311,7 @@ private:
     bool rewriteImplicitField(Expr& expr);
     static const Expr* placeRoot(const Expr* expr);
     Type resolveType(Type type, const std::string& namespaceName,
-                     const std::vector<std::string>& usings, SourceLoc loc, bool typeArgument = false);
+                     const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument = false);
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
     void resolveInstanceSignature(Function& clone, const Function& tmpl);

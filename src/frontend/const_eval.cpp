@@ -1,4 +1,5 @@
 #include "frontend/const_eval.h"
+#include "frontend/imports.h"
 
 #include <bit>
 #include <charconv>
@@ -483,7 +484,7 @@ bool ConstEvaluator::namespaceKnown(const std::string& path) const {
 }
 
 ConstLookup ConstEvaluator::lookup(const std::string& path, const std::string& namespaceName,
-                                   const std::vector<std::string>& usings) const {
+                                   const std::vector<UsingDecl>& usings) const {
     ConstLookup result;
     if (path.empty()) return result;
     const auto describe = [&](int index) {
@@ -493,8 +494,10 @@ ConstLookup ConstEvaluator::lookup(const std::string& path, const std::string& n
             result.qualifiedName = qualifyName(def.namespaceName, def.name);
         }
     };
-    if (path.find('.') != std::string::npos) {
-        const auto it = byName_.find(path);
+    const std::string resolvedPath =
+        path.find('.') != std::string::npos ? rewriteUsingAlias(path, usings) : path;
+    if (resolvedPath.find('.') != std::string::npos) {
+        const auto it = byName_.find(resolvedPath);
         if (it != byName_.end()) {
             const int index = it->second;
             const ConstDecl& def = *program_.constants[static_cast<std::size_t>(index)];
@@ -507,7 +510,7 @@ ConstLookup ConstEvaluator::lookup(const std::string& path, const std::string& n
             describe(index);
             return result;
         }
-        if (namespaceKnown(path)) result.status = ConstLookup::Status::UnknownQualified;
+        if (namespaceKnown(resolvedPath)) result.status = ConstLookup::Status::UnknownQualified;
         return result;
     }
     const std::string localKey = qualifyName(namespaceName, path);
@@ -519,8 +522,8 @@ ConstLookup ConstEvaluator::lookup(const std::string& path, const std::string& n
     }
     int found = -1;
     int privateIndex = -1;
-    for (const auto& ns : usings) {
-        const auto it = byName_.find(qualifyName(ns, path));
+    for (const auto& key : simpleImportTargets(path, usings)) {
+        const auto it = byName_.find(key);
         if (it == byName_.end()) continue;
         const int index = it->second;
         const ConstDecl& def = *program_.constants[static_cast<std::size_t>(index)];
@@ -557,7 +560,7 @@ bool ConstEvaluator::hasValue(int index) const {
 }
 
 bool ConstEvaluator::isNonConstantSymbol(const std::string& path, const std::string& namespaceName,
-                                         const std::vector<std::string>& usings) const {
+                                         const std::vector<UsingDecl>& usings) const {
     if (path == "this" || path.empty()) return true;
     const auto checkKey = [&](const std::string& key) {
         for (const auto& def : program_.structs) {
@@ -591,12 +594,13 @@ bool ConstEvaluator::isNonConstantSymbol(const std::string& path, const std::str
         return false;
     };
     if (path.find('.') != std::string::npos) {
-        if (checkKey(path)) return true;
-        return path.starts_with("std.");
+        const std::string resolved = rewriteUsingAlias(path, usings);
+        if (checkKey(resolved)) return true;
+        return resolved.starts_with("std.");
     }
     if (checkKey(qualifyName(namespaceName, path))) return true;
-    for (const auto& ns : usings) {
-        if (checkKey(qualifyName(ns, path))) return true;
+    for (const auto& key : simpleImportTargets(path, usings)) {
+        if (checkKey(key)) return true;
     }
     return false;
 }
@@ -641,6 +645,10 @@ bool ConstEvaluator::evalReference(const std::string& path, const Expr& expr, Ty
     (void)traps;
     if (chainHasExplicitTypeArgs(expr)) {
         return finishError(expr.loc, "E0502", "constant references do not take type arguments");
+    }
+    if (isUnqualifiedAlias(path, context.usings)) {
+        return finishError(expr.loc, "E0474",
+                           "namespace alias '" + path + "' cannot be used as an unqualified name");
     }
     const ConstLookup found = lookup(path, context.namespaceName, context.usings);
     switch (found.status) {
