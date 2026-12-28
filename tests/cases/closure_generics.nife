@@ -1,0 +1,25 @@
+// expect-exit: 42
+public delegate i32 Transform(i32 x);
+private i32 Run<T>(T ignored, i32 base) {
+    Transform f = (i32 x) => x + base;
+    return f(1);
+}
+public struct Holder<T> {
+    public i32 N;
+    public i32 Run(i32 x) {
+        i32 n = N;
+        Transform f = (i32 y) => y + n;
+        return f(x);
+    }
+}
+public i32 Main() {
+    if (Run::<i64>(0 as i64, 41) != 42) { return 1; }
+    Holder<u32> h = Holder::<u32>(41);
+    if (h.Run(1) != 42) { return 2; }
+    Transform nested = (i32 a) => {
+        Transform inner = (i32 b) => a + b;
+        return inner(1);
+    };
+    if (nested(41) != 42) { return 3; }
+    return 42;
+}

@@ -243,8 +243,16 @@ struct Pattern {
     std::vector<std::unique_ptr<Pattern>> alternatives; // Or-pattern alternatives.
 };
 
+struct ClosureCapture {
+    std::string name;
+    Type type = Type::Error;
+    int sourceSlot = -1;
+    std::uint32_t envOffset = 0;
+    bool indirect = false;
+};
+
 struct Expr {
-    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, DelegateCall, FunctionLit, DelegateValue, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
+    enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, DelegateCall, FunctionLit, DelegateValue, EnvLoad, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
     Kind kind = Kind::IntLit;
     SourceLoc loc;
     Type type = Type::Error;
@@ -277,6 +285,13 @@ struct Expr {
     std::vector<Param> params;
     std::unique_ptr<Stmt> fnBody;
     bool exhaustive = false;
+    std::uint32_t envOffset = 0;
+    std::vector<ClosureCapture> captures;
+    int envSlot = -1;
+    std::uint32_t envSize = 0;
+    bool delegateFrameEnv = false;
+    bool delegateInParam = false;
+    bool envIndirect = false;
 };
 
 struct MatchExprArm {
@@ -408,6 +423,7 @@ struct Function {
     bool isUnsafe = false;
     bool isExport = false;
     bool isMethod = false;
+    bool isClosure = false;
     bool ownerIsEnum = false;
     bool mutatesReceiver = false;
     MethodKind methodKind = MethodKind::Inherent;
@@ -428,6 +444,7 @@ struct Function {
     int templateOrigin = -1;
     std::vector<Type> typeArgs;
     std::vector<Type> methodTypeArgs;
+    std::vector<int> pinnedSlots;
     std::string explicitLinkName;
 
     bool isExternal() const { return !linuxLibrary.empty(); }

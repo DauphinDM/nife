@@ -1,0 +1,9 @@
+// expect-error: E0711
+public delegate i32 D(i32 x);
+private D Make(i32 n) {
+    mut D f = (i32 x) => x;
+    mut i32 i = 0;
+    while (i < 1) { f = (i32 x) => x + n; i += 1; }
+    return f;
+}
+public i32 Main() => 0;

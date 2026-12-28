@@ -1,0 +1,4 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+private i32 Copy(in D f) { D g = f; return g(1); }
+public i32 Main() => 0;

@@ -1,0 +1,4 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+private i32 Use(D f, i32 x) => f(x);
+public i32 Main() { i32 n = 1; D f = (i32 x) => x + n; return Use(f, 1); }

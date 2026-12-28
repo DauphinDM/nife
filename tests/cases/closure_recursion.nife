@@ -1,0 +1,24 @@
+// expect-exit: 42
+public delegate i32 Transform(i32 x);
+private i32 Inc(i32 x) => x + 1;
+private i32 ApplyNow(in Transform f, i32 x) => f(x);
+private i32 Use(Transform f, i32 x) => f(x);
+public i32 Main() {
+    mut Transform f = (i32 n) => 0;
+    f = (i32 n) => n <= 0 ? 0 : n + f(n - 1);
+    if (f(4) != 10) { return 1; }
+    mut Transform a = (i32 n) => 0;
+    mut Transform b = (i32 n) => 0;
+    a = (i32 n) => n <= 0 ? 1 : b(n - 1);
+    b = (i32 n) => n <= 0 ? 2 : a(n - 1);
+    if (a(3) != 2 || b(3) != 1) { return 2; }
+    mut Transform g = Inc;
+    if (Inc(1) == 2) {
+        i32 n = 40;
+        g = (i32 x) => x + n;
+        if (ApplyNow(in g, 2) != 42) { return 3; }
+    }
+    g = Inc;
+    if (Use(g, 41) != 42) { return 4; }
+    return 42;
+}

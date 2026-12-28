@@ -1,0 +1,3 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+public i32 Main() { str s = "hi"; D f = (i32 x) => s == "hi" ? x : 0; return f(1); }

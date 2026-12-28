@@ -1,0 +1,4 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+private i32 Wrap(in D f) { D g = (i32 x) => f(x); return g(1); }
+public i32 Main() => 0;

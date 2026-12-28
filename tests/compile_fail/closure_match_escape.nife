@@ -1,0 +1,12 @@
+// expect-error: E0711
+public delegate i32 D(i32 x);
+public enum Side { Left(i32), Right }
+private D Pick(Side s) {
+    mut D f = (i32 x) => x;
+    match (s) {
+        Side.Left(n) => { f = (i32 x) => x + n; }
+        else => {}
+    }
+    return f;
+}
+public i32 Main() => 0;

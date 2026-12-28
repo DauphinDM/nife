@@ -1,0 +1,4 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+private D Escape(in D f) => f;
+public i32 Main() => 0;

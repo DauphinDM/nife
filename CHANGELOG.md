@@ -8,6 +8,21 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Capturing closures (issue #16 M8, `plans/closures.md`): reuse delegate
+  function literals and expected types with by-value stack-environment capture
+  of Copy scalars/bools/enums/arrays/structs, lexical capture layout, persistent
+  creating-frame environment slots, hidden-environment closure functions with
+  internal `EnvLoad` reads, delegate-call environment pointer staging, and
+  provenance/escape analysis through branches, loops, and matches. Capturing
+  delegates may be invoked locally, copied between local delegate slots, and
+  passed/forwarded through `in delegate` parameters, with synchronous recursion
+  through mutable local delegate slots supported. Diagnostics `E0710`–`E0713`
+  reject unsupported/this/field/by-reference captures (`E0710`), mutation or
+  borrowing of captured snapshots and unresolved capture names (`E0712`), and
+  escaping/captured-again/in-parameter copies (`E0711`/`E0713`); `E0705` is
+  retired for captures. No heap allocation, GC, runtime, C ABI, layout, or new
+  binary fixup changes; heap/escaping closures and mutable captures remain out
+  of scope.
 - User-defined operators and explicit conversions (issue #16 M7,
   `plans/operators.md`): top-level contextual `operator` declarations for binary
   and unary selectors plus `operator as` conversions, validated operand/return

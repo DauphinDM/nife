@@ -1,0 +1,4 @@
+// expect-error: E0712
+public delegate i32 D(i32 x);
+public struct V { public i32 X; public mut void Bump() { X = X + 1; } }
+public i32 Main() { mut V v = V(1); D f = (i32 x) => { v.Bump(); return x; }; return f(1); }

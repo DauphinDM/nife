@@ -186,6 +186,19 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     }
     if (src.fnBody) out->fnBody = cloneStmt(*src.fnBody, bindings, boundMap);
     out->exhaustive = false;
+    out->envOffset = src.envOffset;
+    out->captures.reserve(src.captures.size());
+    for (const auto& capture : src.captures) {
+        ClosureCapture copy = capture;
+        copy.type = substituteTypeParams(capture.type, bindings);
+        copy.envOffset = 0;
+        copy.indirect = false;
+        out->captures.push_back(std::move(copy));
+    }
+    out->envSlot = -1;
+    out->envSize = 0;
+    out->delegateFrameEnv = false;
+    out->delegateInParam = false;
     return out;
 }
 

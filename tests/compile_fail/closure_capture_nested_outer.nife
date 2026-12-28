@@ -1,0 +1,10 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+public i32 Main() {
+    i32 n = 1;
+    D outer = (i32 x) => {
+        D inner = (i32 y) => y + n;
+        return inner(1) + x;
+    };
+    return outer(1);
+}

@@ -1,0 +1,19 @@
+// expect-exit: 42
+public delegate i32 Transform(i32 x);
+private i32 Inc(i32 x) => x + 1;
+private i32 ApplyNow(in Transform f, i32 x) => f(x);
+private i32 Forward2(in Transform f, i32 x) => f(x);
+private i32 Forward(in Transform f, i32 x) => Forward2(in f, x);
+private i32 Use(Transform f, i32 x) => f(x);
+public i32 Main() {
+    i32 base = 40;
+    Transform cap = (i32 x) => x + base;
+    if (ApplyNow(in cap, 2) != 42) { return 1; }
+    if (Forward(in cap, 2) != 42) { return 2; }
+    Transform plain = Inc;
+    if (ApplyNow(in plain, 41) != 42) { return 3; }
+    if (Use(plain, 41) != 42) { return 4; }
+    Transform copy = (i32 x) => x + 1;
+    if (Use(copy, 41) != 42) { return 5; }
+    return 42;
+}

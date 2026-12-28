@@ -1,0 +1,4 @@
+// expect-error: E0710
+using std;
+public delegate i32 D(i32 x);
+public i32 Main() { mut buffer b = Buffer.New(1); D f = (i32 x) => Buffer.Length(in b); return f(1); }

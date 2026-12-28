@@ -1023,6 +1023,7 @@ bool ConstEvaluator::evalExpr(const Expr& e, Type expected, ConstValue& out, boo
         case Expr::Kind::DelegateCall:
         case Expr::Kind::FunctionLit:
         case Expr::Kind::DelegateValue:
+        case Expr::Kind::EnvLoad:
         case Expr::Kind::Assign:
         case Expr::Kind::Try:
         case Expr::Kind::Index:

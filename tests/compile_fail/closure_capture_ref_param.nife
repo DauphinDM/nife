@@ -1,0 +1,4 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+private D Make(ref i32 n) => (i32 x) => x + n;
+public i32 Main() => 0;

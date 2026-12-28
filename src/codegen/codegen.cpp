@@ -325,7 +325,8 @@ private:
 
     FastReturnPlan analyzeFastReturn() const {
         FastReturnPlan plan;
-        if (fn_.isUnsafe || fn_.isExport || fn_.isMethod || fn_.isExternal() || !fn_.body) {
+        if (fn_.isUnsafe || fn_.isExport || fn_.isMethod || fn_.isClosure ||
+            fn_.isExternal() || !fn_.body) {
             return plan;
         }
         if (fn_.body->kind != Stmt::Kind::Block || fn_.body->unsafeBlock ||
@@ -568,6 +569,10 @@ private:
         if (e.kind == Expr::Kind::Var) {
             if (e.indirect) loadSlot(dst, e.symbol, Type::U64);
             else asm_.lea(dst, x64::Reg::RBP, structBaseDisp(e.symbol, e.type));
+            return;
+        }
+        if (e.kind == Expr::Kind::EnvLoad) {
+            emitEnvLoad(e, dst);
             return;
         }
         if (e.kind == Expr::Kind::Member) {
@@ -1178,14 +1183,55 @@ private:
         reserveSlots(2);
         const int tempEnd = nextSlot_;
         const std::int32_t tempDisp = slotDisp(tempSlot + 1);
+        std::int32_t envBaseDisp = 0;
+        if (!e.captures.empty()) {
+            if (e.envSlot < 0) throw std::logic_error("capturing delegate has no environment slot");
+            const int envSlots = std::max(1, static_cast<int>((e.envSize + 7u) / 8u));
+            envBaseDisp = slotDisp(e.envSlot + envSlots - 1);
+            for (const auto& capture : e.captures) {
+                const std::int32_t sourceDisp = structBaseDisp(capture.sourceSlot, capture.type);
+                asm_.lea(x64::Reg::R10, x64::Reg::RBP, sourceDisp);
+                asm_.lea(x64::Reg::R11, x64::Reg::RBP,
+                         envBaseDisp + static_cast<std::int32_t>(capture.envOffset));
+                if (capture.indirect) {
+                    asm_.movStore(x64::Reg::R10, x64::Reg::R11, 0, true);
+                    continue;
+                }
+                const std::uint32_t size = sizeOf(capture.type);
+                if (size == 0) continue;
+                emitCopyBytes(x64::Reg::R11, x64::Reg::R10, size);
+            }
+        }
         asm_.lea(x64::Reg::R10, x64::Reg::RBP, tempDisp);
         asm_.leaSymbol(x64::Reg::R11, target.linkName());
         asm_.movStore(x64::Reg::R11, x64::Reg::R10, 0, true);
-        asm_.xorRr(x64::Reg::R11, x64::Reg::R11, true);
+        if (!e.captures.empty()) {
+            asm_.lea(x64::Reg::R11, x64::Reg::RBP, envBaseDisp);
+        } else {
+            asm_.xorRr(x64::Reg::R11, x64::Reg::R11, true);
+        }
         asm_.movStore(x64::Reg::R11, x64::Reg::R10, 8, true);
         asm_.lea(x64::Reg::RAX, x64::Reg::RBP, tempDisp);
         nextSlot_ = tempEnd;
         invalidateForCall();
+    }
+
+    void emitEnvLoad(const Expr& e, x64::Reg dst) {
+        if (fn_.params.empty() || fn_.params.front().slot < 0) {
+            throw std::logic_error("environment load outside closure function");
+        }
+        const x64::Reg base = dst == x64::Reg::R10 ? x64::Reg::R11 : x64::Reg::R10;
+        loadSlot(base, fn_.params.front().slot, Type::U64);
+        const std::int32_t offset = static_cast<std::int32_t>(e.envOffset);
+        if (e.envIndirect) {
+            asm_.movLoad(dst, base, offset, true);
+        } else if (e.type.isAggregate()) {
+            asm_.lea(dst, base, offset);
+        } else if (e.type == Type::Bool) {
+            asm_.movLoad8(dst, base, offset);
+        } else {
+            asm_.movLoad(dst, base, offset, is64Bit(e.type));
+        }
     }
 
     void emitStructValue(Expr& e) {
@@ -1195,6 +1241,9 @@ private:
                 break;
             case Expr::Kind::DelegateCall:
                 emitAggregateCall(e);
+                break;
+            case Expr::Kind::EnvLoad:
+                emitEnvLoad(e, x64::Reg::RAX);
                 break;
             case Expr::Kind::Try:
                 emitTry(e);
@@ -1343,6 +1392,9 @@ private:
         if (fn_.localCount && fn_.localCount <= 65536) {
             std::vector<int> uses(fn_.localCount);
             countLoopUses(*fn_.body, false, uses, false, bindingSlots_);
+            for (const int slot : fn_.pinnedSlots) {
+                if (slot >= 0 && static_cast<std::size_t>(slot) < uses.size()) uses[slot] = 0;
+            }
             for (auto reg : pool) {
                 const auto hottest = std::max_element(uses.begin(), uses.end());
                 if (*hottest <= 0) break;
@@ -1353,6 +1405,11 @@ private:
             // two uses amortize the prologue/epilogue save pair.
             std::vector<int> nonLoopUses(fn_.localCount);
             countLoopUses(*fn_.body, false, nonLoopUses, true, bindingSlots_);
+            for (const int slot : fn_.pinnedSlots) {
+                if (slot >= 0 && static_cast<std::size_t>(slot) < nonLoopUses.size()) {
+                    nonLoopUses[slot] = 0;
+                }
+            }
             for (const auto& entry : registers_) nonLoopUses[static_cast<std::size_t>(entry.first)] = 0;
             for (auto reg : pool) {
                 bool taken = false;
@@ -1669,6 +1726,7 @@ private:
                 return true;
             case Expr::Kind::FunctionLit:
             case Expr::Kind::DelegateValue:
+            case Expr::Kind::EnvLoad:
                 return false;
             case Expr::Kind::Member:
             case Expr::Kind::Construct:
@@ -2940,12 +2998,17 @@ private:
     void emitAggregateCall(Expr& e) {
         const int callBase = nextSlot_;
         int delegateCodeSlot = -1;
+        int delegateEnvSlot = -1;
         if (e.kind == Expr::Kind::DelegateCall) {
-            emitLvalueAddress(*e.a, x64::Reg::RAX);
-            asm_.movLoad(x64::Reg::RAX, x64::Reg::RAX, 0, true);
+            emitLvalueAddress(*e.a, x64::Reg::R11);
+            asm_.movLoad(x64::Reg::RAX, x64::Reg::R11, 0, true);
             delegateCodeSlot = nextSlot_;
             reserveSlots(1);
             storeSlot(x64::Reg::RAX, delegateCodeSlot);
+            asm_.movLoad(x64::Reg::RAX, x64::Reg::R11, 8, true);
+            delegateEnvSlot = nextSlot_;
+            reserveSlots(1);
+            storeSlot(x64::Reg::RAX, delegateEnvSlot);
         }
         const int base = nextSlot_;
         const Type retType = e.type;
@@ -3001,6 +3064,12 @@ private:
         for (std::size_t i = 0; i < e.args.size(); ++i) {
             Expr& arg = *e.args[i];
             nextSlot_ = argBlockEnd;
+            if (e.kind == Expr::Kind::DelegateCall && i == 0) {
+                loadSlot(x64::Reg::RAX, delegateEnvSlot, Type::U64);
+                storeSlot(x64::Reg::RAX, staged[i].slot);
+                maxSlots_ = std::max(maxSlots_, nextSlot_);
+                continue;
+            }
             if (arg.mode == Mode::Value && arg.type.isAggregate()) {
                 emitStructValue(arg);
                 asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
@@ -4287,6 +4356,9 @@ private:
                 break;
             case Expr::Kind::DelegateValue:
                 emitDelegateValue(e);
+                break;
+            case Expr::Kind::EnvLoad:
+                emitEnvLoad(e, x64::Reg::RAX);
                 break;
             case Expr::Kind::FunctionLit:
                 throw std::logic_error("unlowered function literal");

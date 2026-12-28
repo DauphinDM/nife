@@ -1,0 +1,4 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+public struct S { public i32 N; public D Make() => (i32 x) => N + x; }
+public i32 Main() => 0;

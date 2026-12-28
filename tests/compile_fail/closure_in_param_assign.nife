@@ -1,0 +1,5 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+private i32 Inc(i32 x) => x + 1;
+private i32 Reset(in D f) { f = Inc; return f(1); }
+public i32 Main() => 0;

@@ -26,6 +26,8 @@ private:
         int slot = -1;
         Mode mode = Mode::Value;
         LocalKind kind = LocalKind::Value;
+        LocalKind capturedKind = LocalKind::Value;
+        bool frameEnv = false;
         int ownerSlot = -1;
         BoundProvenance provenance;
     };
@@ -167,6 +169,15 @@ private:
         std::string qualifiedName;
     };
 
+    struct ActiveClosure {
+        std::vector<ClosureCapture> captures;
+        std::vector<std::vector<Expr*>> envLoads;
+        std::unordered_map<std::string, int> byName;
+        bool invalid = false;
+    };
+
+    using FrameEnvState = std::unordered_map<std::string, bool>;
+
     struct OperatorInfo {
         int functionIndex = -1;
         std::string namespaceName;
@@ -235,6 +246,16 @@ private:
     Type checkDelegateFunctionLiteral(Expr& expr, const Type& expected);
     Type finishDelegateCall(Expr& expr, const DelegateDef& delegate, const std::vector<Type>& paramTypes);
     void checkDelegateFunction(Function& fn, bool literal);
+    bool isCaptureTypeAllowed(const Type& type, std::vector<int>& activeStructs,
+                              std::vector<int>& activeEnums) const;
+    bool isCaptureTypeAllowed(const Type& type) const;
+    std::uint32_t captureAlignment(const Type& type) const;
+    Type lowerCaptureRead(Expr& expr, const LocalInfo& local);
+    bool checkDelegateEscape(const Expr& expr, const std::string& context, bool allowFrameEnv);
+    FrameEnvState snapshotFrameEnv() const;
+    void restoreFrameEnv(const FrameEnvState& state);
+    void applyFrameEnv(const FrameEnvState& state);
+    LocalInfo* findLocalMutable(const std::string& name);
     void resolveInterfaces();
     void computeInterfaceClosures();
     bool resolveInterfaceConstraint(TypeBound& bound, const std::string& namespaceName,
@@ -406,6 +427,10 @@ private:
     int nextDelegateLiteral_ = 0;
     std::vector<OperatorInfo> operators_;
     std::unordered_map<std::string, std::vector<int>> operatorsBySig_;
+    std::vector<ActiveClosure> closureContexts_;
+    std::vector<ClosureCapture> lastClosureCaptures_;
+    std::vector<std::vector<Expr*>> lastClosureEnvLoads_;
+    bool lastClosureInvalid_ = false;
     std::unordered_map<std::string, int> methods_;
     std::unordered_map<std::string, int> enumMethods_;
     std::unordered_map<std::string, int> structTemplateIndices_;
@@ -451,6 +476,7 @@ private:
     int loopDepth_ = 0;
     int unsafeDepth_ = 0;
     bool captureActive_ = false;
+    bool allowRecursiveDelegateCapture_ = false;
     bool captureHasThis_ = false;
     std::unordered_set<std::string> captureFieldNames_;
     std::vector<std::unordered_map<std::string, LocalInfo>> captureScopes_;

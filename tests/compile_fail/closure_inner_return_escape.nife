@@ -1,0 +1,5 @@
+// expect-error: E0711
+public delegate i32 Transform(i32 x);
+public delegate Transform Factory(i32 n);
+private Factory Make() => (i32 a) => (i32 b) => a + b;
+public i32 Main() => 0;

@@ -4660,6 +4660,10 @@ Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
 }
 
 void Sema::checkBorrow(const Expr& arg) {
+    if (arg.kind == Expr::Kind::EnvLoad) {
+        reportError(arg.loc, "E0712", "cannot borrow captured variable '" + arg.name + "'");
+        return;
+    }
     if (arg.constant) return;
     const Expr* root = placeRoot(&arg);
     if (!root) {
@@ -4715,6 +4719,16 @@ void Sema::checkArgument(Expr& arg, bool hasParam, Type paramType, Mode paramMod
                     "view '" + arg.name + "' cannot be used where an owned value is required");
     }
     if (!alreadyChecked) checkExpr(arg, hasParam ? paramType : Type::Error);
+    if (hasParam && paramType.kind == Type::Kind::Delegate && paramMode == Mode::Value &&
+        arg.type.kind == Type::Kind::Delegate) {
+        if (arg.delegateInParam) {
+            reportError(arg.loc, "E0713",
+                        "'in delegate' parameter cannot be passed by value to '" + callee + "'");
+        } else if (arg.delegateFrameEnv) {
+            reportError(arg.loc, "E0713",
+                        "capturing closure cannot be passed by value to '" + callee + "'");
+        }
+    }
     validateArgumentMode(arg, hasParam, paramMode, callee, borrows);
 }
 
@@ -4761,6 +4775,13 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     Expr* init = s.expr.get();
     const bool initWasVar = init && init->kind == Expr::Kind::Var;
     const bool initWasIndex = init && init->kind == Expr::Kind::Index;
+    if (initWasVar) {
+        const LocalInfo* captured = findLocal(init->name);
+        if (captured && captured->kind == LocalKind::Capture) {
+            reportError(init->loc, "E0712",
+                        "cannot borrow captured variable '" + init->name + "'");
+        }
+    }
     if (init) checkExpr(*init, Type::Error);
     const bool initNowVar = init && init->kind == Expr::Kind::Var;
     const bool initNowMember = init && init->kind == Expr::Kind::Member;
@@ -5440,8 +5461,60 @@ Type Sema::checkCall(Expr& e) {
     const Function& caller = *currentFunction_;
     if (const LocalInfo* local = findLocal(e.name)) {
         if (local->kind == LocalKind::Capture) {
-            reportError(e.loc, "E0705",
-                        "non-capturing function literal cannot reference outer '" + e.name + "'");
+            const bool recursiveSlot =
+                local->type.kind == Type::Kind::Delegate && local->isMutable &&
+                local->capturedKind != LocalKind::Capture &&
+                local->mode == Mode::Value &&
+                local->type.delegateId >= 0 &&
+                static_cast<std::size_t>(local->type.delegateId) < program_.delegates.size() &&
+                !closureContexts_.empty() && allowRecursiveDelegateCapture_;
+            if (recursiveSlot) {
+                ActiveClosure& context = closureContexts_.back();
+                const std::string key = "&" + e.name;
+                int captureId = -1;
+                const auto foundCapture = context.byName.find(key);
+                if (foundCapture == context.byName.end()) {
+                    captureId = static_cast<int>(context.captures.size());
+                    ClosureCapture capture;
+                    capture.name = e.name;
+                    capture.type = local->type;
+                    capture.sourceSlot = local->slot;
+                    capture.envOffset = 0;
+                    capture.indirect = true;
+                    context.captures.push_back(std::move(capture));
+                    context.envLoads.emplace_back();
+                    context.byName.emplace(key, captureId);
+                } else {
+                    captureId = foundCapture->second;
+                }
+                auto callee = std::make_unique<Expr>();
+                callee->kind = Expr::Kind::EnvLoad;
+                callee->loc = e.loc;
+                callee->name = e.name;
+                callee->type = local->type;
+                callee->envOffset = static_cast<std::uint32_t>(captureId);
+                callee->envIndirect = true;
+                context.envLoads[static_cast<std::size_t>(captureId)].push_back(callee.get());
+                e.a = std::move(callee);
+                return finishDelegateCall(
+                    e, *program_.delegates[static_cast<std::size_t>(local->type.delegateId)], {});
+            }
+            if (local->type.kind == Type::Kind::Delegate) {
+                if (local->frameEnv) {
+                    reportError(e.loc, "E0711",
+                                "capturing closure delegate '" + e.name + "' cannot be captured");
+                } else if (local->mode == Mode::In &&
+                           local->capturedKind == LocalKind::BorrowedParam) {
+                    reportError(e.loc, "E0713",
+                                "'in delegate' parameter '" + e.name + "' cannot be captured");
+                } else {
+                    reportError(e.loc, "E0710",
+                                "cannot capture delegate value '" + e.name + "'");
+                }
+            } else {
+                reportError(e.loc, "E0703", "value '" + e.name + "' of type '" +
+                                                typeName(local->type) + "' is not callable");
+            }
             for (auto& arg : e.args) {
                 if (arg) checkExpr(*arg, Type::Error);
             }
@@ -5488,9 +5561,8 @@ Type Sema::checkCall(Expr& e) {
     }
     if (captureActive_ && e.name.find('.') == std::string::npos &&
         captureFieldNames_.contains(e.name)) {
-        reportError(e.loc, "E0705",
-                    "non-capturing function literal cannot reference outer field '" +
-                        e.name + "'");
+        reportError(e.loc, "E0710",
+                    "cannot capture outer field '" + e.name + "'");
         for (auto& arg : e.args) {
             if (arg) checkExpr(*arg, Type::Error);
         }
@@ -5736,8 +5808,21 @@ Type Sema::checkConstruct(Expr& e) {
             reportError(arg.loc, "E0608",
                         "view '" + arg.name + "' cannot be used where an owned value is required");
         }
-        if (i < def.fields.size()) checkValue(arg, def.fields[i].type);
-        else checkExpr(arg, Type::Error);
+        if (i < def.fields.size()) {
+            checkValue(arg, def.fields[i].type);
+            if (def.fields[i].type.kind == Type::Kind::Delegate &&
+                arg.type.kind == Type::Kind::Delegate) {
+                if (arg.delegateInParam) {
+                    reportError(arg.loc, "E0713",
+                                "'in delegate' parameter cannot be stored in a struct field");
+                } else if (arg.delegateFrameEnv) {
+                    reportError(arg.loc, "E0711",
+                                "capturing closure cannot be stored in a struct field");
+                }
+            }
+        } else {
+            checkExpr(arg, Type::Error);
+        }
     }
     e.type = result;
     return result;
@@ -5783,6 +5868,23 @@ bool Sema::prepareMethodReceiver(Expr& e, const Function& method, const std::str
         currentFunction_->namespaceName != ownerNamespace) {
         reportError(e.loc, "E0404", "method '" + e.name + "' of " + ownerKind + " '" +
                                          ownerName + "' is private");
+    }
+    const Expr* envRoot = e.a.get();
+    while (envRoot && envRoot->kind == Expr::Kind::Member) envRoot = envRoot->a.get();
+    if (envRoot && envRoot->kind == Expr::Kind::EnvLoad) {
+        if (method.mutatesReceiver) {
+            reportError(e.loc, "E0712",
+                        "cannot call mut method '" + e.name + "' on a captured value");
+            return false;
+        }
+        receiverMode = Mode::In;
+        if (e.a && e.a->mode != Mode::Value && e.a->mode != receiverMode) {
+            reportError(e.a->loc, "E0360",
+                        "receiver mode does not match method '" + e.name + "'");
+        }
+        if (e.a) e.a->mode = receiverMode;
+        rootSlot = -1;
+        return true;
     }
     const Expr* root = placeRoot(e.a.get());
     const LocalInfo* rootInfo = root ? findLocal(root->name) : nullptr;
@@ -6694,6 +6796,223 @@ static void setDelegateValueExpr(Expr& e, const Type& type, int symbol) {
     e.hasExplicitTypeArgs = false;
     e.provenance = BoundProvenance{};
     e.exhaustive = false;
+    e.envOffset = 0;
+    e.captures.clear();
+    e.envSlot = -1;
+    e.envSize = 0;
+    e.delegateFrameEnv = false;
+    e.delegateInParam = false;
+    e.envIndirect = false;
+}
+
+bool Sema::isCaptureTypeAllowed(const Type& type, std::vector<int>& activeStructs,
+                                std::vector<int>& activeEnums) const {
+    if (type == Type::Error || type == Type::Void || type == Type::Str ||
+        type == Type::Buffer || type.kind == Type::Kind::Delegate || type.isTypeParam()) {
+        return false;
+    }
+    if (isNumeric(type) || type == Type::Bool) return true;
+    if (type.kind == Type::Kind::Enum) {
+        return type.enumId >= 0 &&
+               static_cast<std::size_t>(type.enumId) < program_.enums.size();
+    }
+    if (type.isArray()) {
+        return isCaptureTypeAllowed(type.arrayElement(), activeStructs, activeEnums);
+    }
+    if (type.kind == Type::Kind::Struct) {
+        if (type.structId < 0 ||
+            static_cast<std::size_t>(type.structId) >= program_.structs.size()) {
+            return false;
+        }
+        if (program_.isMove(type)) return false;
+        if (std::find(activeStructs.begin(), activeStructs.end(), type.structId) !=
+            activeStructs.end()) {
+            return true;
+        }
+        activeStructs.push_back(type.structId);
+        const StructDef& def = *program_.structs[static_cast<std::size_t>(type.structId)];
+        bool ok = true;
+        for (const auto& field : def.fields) {
+            if (!isCaptureTypeAllowed(field.type, activeStructs, activeEnums)) {
+                ok = false;
+                break;
+            }
+        }
+        activeStructs.pop_back();
+        return ok;
+    }
+    if (type.kind == Type::Kind::PayloadEnum) {
+        if (type.enumId < 0 ||
+            static_cast<std::size_t>(type.enumId) >= program_.enums.size()) {
+            return false;
+        }
+        if (program_.isMove(type)) return false;
+        if (std::find(activeEnums.begin(), activeEnums.end(), type.enumId) !=
+            activeEnums.end()) {
+            return true;
+        }
+        activeEnums.push_back(type.enumId);
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(type.enumId)];
+        bool ok = true;
+        for (const auto& variant : def.variants) {
+            for (const Type& payload : variant.payloadTypes) {
+                if (!isCaptureTypeAllowed(payload, activeStructs, activeEnums)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) break;
+        }
+        activeEnums.pop_back();
+        return ok;
+    }
+    return false;
+}
+
+bool Sema::isCaptureTypeAllowed(const Type& type) const {
+    std::vector<int> activeStructs;
+    std::vector<int> activeEnums;
+    return isCaptureTypeAllowed(type, activeStructs, activeEnums);
+}
+
+std::uint32_t Sema::captureAlignment(const Type& type) const {
+    if (type == Type::Bool) return 1;
+    if (type.isArray()) return captureAlignment(type.arrayElement());
+    if (type.kind == Type::Kind::Struct && type.structId >= 0 &&
+        static_cast<std::size_t>(type.structId) < program_.structs.size()) {
+        return std::max<std::uint32_t>(
+            1, program_.structs[static_cast<std::size_t>(type.structId)]->align);
+    }
+    if (type.kind == Type::Kind::PayloadEnum && type.enumId >= 0 &&
+        static_cast<std::size_t>(type.enumId) < program_.enums.size()) {
+        return std::max<std::uint32_t>(
+            1, program_.enums[static_cast<std::size_t>(type.enumId)]->align);
+    }
+    return std::max<std::uint32_t>(1, valueSize(type));
+}
+
+Type Sema::lowerCaptureRead(Expr& expr, const LocalInfo& local) {
+    if (closureContexts_.empty()) {
+        reportError(expr.loc, "E0710", "capture resolution is not active");
+        return Type::Error;
+    }
+    ActiveClosure& context = closureContexts_.back();
+    if (local.capturedKind == LocalKind::Capture) {
+        reportError(expr.loc, "E0710",
+                    "cannot capture '" + expr.name + "' from an enclosing closure");
+        context.invalid = true;
+        return Type::Error;
+    }
+    if (local.type == Type::Error) return Type::Error;
+    if (local.type.kind == Type::Kind::Delegate) {
+        if (local.frameEnv) {
+            reportError(expr.loc, "E0711",
+                        "capturing closure delegate '" + expr.name + "' cannot be captured");
+        } else if (local.mode == Mode::In && local.capturedKind == LocalKind::BorrowedParam) {
+            reportError(expr.loc, "E0713",
+                        "'in delegate' parameter '" + expr.name + "' cannot be captured");
+        } else {
+            reportError(expr.loc, "E0710",
+                        "cannot capture delegate value '" + expr.name + "'");
+        }
+        context.invalid = true;
+        return Type::Error;
+    }
+    if (local.mode != Mode::Value || local.capturedKind == LocalKind::View ||
+        local.capturedKind == LocalKind::BorrowedParam) {
+        reportError(expr.loc, "E0710",
+                    "cannot capture by-reference binding '" + expr.name + "' of type '" +
+                        typeName(local.type) + "'");
+        context.invalid = true;
+        return Type::Error;
+    }
+    if (!isCaptureTypeAllowed(local.type)) {
+        reportError(expr.loc, "E0710",
+                    "cannot capture '" + expr.name + "' of unsupported type '" +
+                        typeName(local.type) + "'");
+        context.invalid = true;
+        return Type::Error;
+    }
+    if (local.slot < 0) {
+        reportError(expr.loc, "E0710", "captured binding '" + expr.name + "' has no storage");
+        context.invalid = true;
+        return Type::Error;
+    }
+    int captureId = -1;
+    const auto found = context.byName.find(expr.name);
+    if (found == context.byName.end()) {
+        captureId = static_cast<int>(context.captures.size());
+        ClosureCapture capture;
+        capture.name = expr.name;
+        capture.type = local.type;
+        capture.sourceSlot = local.slot;
+        capture.envOffset = 0;
+        context.captures.push_back(std::move(capture));
+        context.envLoads.emplace_back();
+        context.byName.emplace(expr.name, captureId);
+    } else {
+        captureId = found->second;
+    }
+    expr.kind = Expr::Kind::EnvLoad;
+    expr.envOffset = static_cast<std::uint32_t>(captureId);
+    expr.symbol = -1;
+    expr.mode = Mode::Value;
+    expr.indirect = false;
+    expr.take = false;
+    expr.type = local.type;
+    expr.delegateFrameEnv = false;
+    expr.delegateInParam = false;
+    context.envLoads[static_cast<std::size_t>(captureId)].push_back(&expr);
+    return local.type;
+}
+
+bool Sema::checkDelegateEscape(const Expr& expr, const std::string& context,
+                               bool allowFrameEnv) {
+    if (expr.type.kind != Type::Kind::Delegate) return true;
+    if (expr.delegateInParam) {
+        reportError(expr.loc, "E0713",
+                    "'in delegate' parameter cannot be " + context);
+        return false;
+    }
+    if (!allowFrameEnv && expr.delegateFrameEnv) {
+        reportError(expr.loc, "E0711",
+                    "capturing closure cannot be " + context);
+        return false;
+    }
+    return true;
+}
+
+Sema::FrameEnvState Sema::snapshotFrameEnv() const {
+    FrameEnvState state;
+    for (const auto& scope : scopes_) {
+        for (const auto& entry : scope) {
+            if (entry.second.kind == LocalKind::Capture) continue;
+            state[entry.first] = entry.second.frameEnv;
+        }
+    }
+    return state;
+}
+
+void Sema::restoreFrameEnv(const FrameEnvState& state) {
+    for (auto& scope : scopes_) {
+        for (auto& entry : scope) {
+            if (entry.second.kind == LocalKind::Capture) continue;
+            const auto found = state.find(entry.first);
+            if (found != state.end()) entry.second.frameEnv = found->second;
+        }
+    }
+}
+
+void Sema::applyFrameEnv(const FrameEnvState& state) {
+    restoreFrameEnv(state);
+}
+
+Sema::LocalInfo* Sema::findLocalMutable(const std::string& name) {
+    for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
+        const auto found = it->find(name);
+        if (found != it->end()) return &found->second;
+    }
+    return nullptr;
 }
 
 void Sema::checkDelegateFunction(Function& fn, bool literal) {
@@ -6720,8 +7039,10 @@ void Sema::checkDelegateFunction(Function& fn, bool literal) {
             std::unordered_map<std::string, LocalInfo> captured;
             for (const auto& entry : scope) {
                 LocalInfo info = entry.second;
+                info.capturedKind = entry.second.kind == LocalKind::Capture
+                                        ? LocalKind::Capture
+                                        : entry.second.kind;
                 info.kind = LocalKind::Capture;
-                info.slot = -1;
                 captured.emplace(entry.first, std::move(info));
             }
             captureScopes_.push_back(std::move(captured));
@@ -6737,6 +7058,7 @@ void Sema::checkDelegateFunction(Function& fn, bool literal) {
             }
         }
         pendingCaptureScopes_ = &captureScopes_;
+        closureContexts_.emplace_back();
     } else {
         captureActive_ = false;
         captureHasThis_ = false;
@@ -6748,6 +7070,13 @@ void Sema::checkDelegateFunction(Function& fn, bool literal) {
     unsafeDepth_ = 0;
     currentLocalCount_ = 0;
     checkFunction(fn);
+    if (literal && !closureContexts_.empty()) {
+        ActiveClosure completed = std::move(closureContexts_.back());
+        closureContexts_.pop_back();
+        lastClosureCaptures_ = std::move(completed.captures);
+        lastClosureEnvLoads_ = std::move(completed.envLoads);
+        lastClosureInvalid_ = completed.invalid;
+    }
 
     currentFunction_ = savedFunction;
     scopes_ = std::move(savedScopes);
@@ -6937,6 +7266,7 @@ Type Sema::checkDelegateFunctionLiteral(Expr& expr, const Type& expected) {
     lit->usings = currentFunction_->usings;
     lit->isPublic = false;
     lit->isUnsafe = currentFunction_->isUnsafe || unsafeDepth_ > 0;
+    lit->isClosure = true;
     lit->loc = expr.loc;
     lit->returnType = def.returnType;
     lit->explicitLinkName = "$delegate$lit$" + std::to_string(nextDelegateLiteral_++);
@@ -6989,7 +7319,50 @@ Type Sema::checkDelegateFunctionLiteral(Expr& expr, const Type& expected) {
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(lit));
     checkDelegateFunction(*program_.functions[static_cast<std::size_t>(index)], true);
+    if (lastClosureInvalid_) return Type::Error;
+    std::vector<int> order(lastClosureCaptures_.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+    std::stable_sort(order.begin(), order.end(), [&](int left, int right) {
+        return lastClosureCaptures_[static_cast<std::size_t>(left)].sourceSlot <
+               lastClosureCaptures_[static_cast<std::size_t>(right)].sourceSlot;
+    });
+    std::vector<std::uint32_t> offsets(lastClosureCaptures_.size(), 0);
+    std::uint32_t envSize = 0;
+    std::vector<ClosureCapture> sortedCaptures;
+    sortedCaptures.reserve(lastClosureCaptures_.size());
+    for (const int originalIndex : order) {
+        ClosureCapture capture = lastClosureCaptures_[static_cast<std::size_t>(originalIndex)];
+        const std::uint32_t align = capture.indirect ? 8u : captureAlignment(capture.type);
+        envSize = (envSize + align - 1u) & ~(align - 1u);
+        offsets[static_cast<std::size_t>(originalIndex)] = envSize;
+        capture.envOffset = envSize;
+        envSize += capture.indirect ? 8u : valueSize(capture.type);
+        sortedCaptures.push_back(std::move(capture));
+    }
+    int envSlot = -1;
+    if (!sortedCaptures.empty()) {
+        const int envSlots = std::max(1, static_cast<int>((envSize + 7u) / 8u));
+        envSlot = allocateLocalSlots(envSlots, expr.loc);
+        if (currentFunction_) {
+            auto& pinned = const_cast<Function*>(currentFunction_)->pinnedSlots;
+            for (const auto& capture : sortedCaptures) {
+                if (std::find(pinned.begin(), pinned.end(), capture.sourceSlot) == pinned.end()) {
+                    pinned.push_back(capture.sourceSlot);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < lastClosureEnvLoads_.size(); ++i) {
+            const std::uint32_t offset = offsets[i];
+            for (Expr* node : lastClosureEnvLoads_[i]) {
+                if (node) node->envOffset = offset;
+            }
+        }
+    }
     setDelegateValueExpr(expr, expected, index);
+    expr.captures = std::move(sortedCaptures);
+    expr.envSlot = envSlot;
+    expr.envSize = envSize;
+    expr.delegateFrameEnv = !expr.captures.empty();
     return expected;
 }
 
@@ -7376,7 +7749,9 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     }
                 }
             }
-            const bool readableBase = baseRoot && (baseRoot->kind == Expr::Kind::Try || placeRoot(baseRoot));
+            const bool readableBase =
+                baseRoot && (baseRoot->kind == Expr::Kind::Try ||
+                             baseRoot->kind == Expr::Kind::EnvLoad || placeRoot(baseRoot));
             const Type baseType = checkExpr(*e.a, Type::Error);
             if (baseType == Type::Error) {
                 actual = Type::Error;
@@ -7469,9 +7844,6 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             actual = checkDelegateFunctionLiteral(e, expected);
             break;
         }
-        case Expr::Kind::DelegateValue:
-            actual = e.type;
-            break;
         case Expr::Kind::DelegateCall: {
             for (auto& arg : e.args) {
                 if (arg) checkExpr(*arg, Type::Error);
@@ -7525,8 +7897,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             break;
         case Expr::Kind::Var: {
             if (e.name == "this" && captureActive_ && captureHasThis_) {
-                reportError(e.loc, "E0705",
-                            "non-capturing function literal cannot reference outer 'this'");
+                reportError(e.loc, "E0710", "cannot capture 'this' in a closure literal");
                 actual = Type::Error;
                 break;
             }
@@ -7543,16 +7914,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             }
             const auto* local = findLocal(e.name);
             if (local && local->kind == LocalKind::Capture) {
-                reportError(e.loc, "E0705",
-                            "non-capturing function literal cannot reference outer '" + e.name + "'");
-                actual = Type::Error;
+                actual = lowerCaptureRead(e, *local);
                 break;
             }
             if (!local) {
                 if (captureActive_ && captureFieldNames_.contains(e.name)) {
-                    reportError(e.loc, "E0705",
-                                "non-capturing function literal cannot reference outer field '" +
-                                    e.name + "'");
+                    reportError(e.loc, "E0710", "cannot capture outer field '" + e.name + "'");
                     actual = Type::Error;
                     break;
                 }
@@ -7653,15 +8020,34 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                         break;
                     }
                 }
-                reportError(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
+                if (captureActive_ && e.name.find('.') == std::string::npos) {
+                    reportError(e.loc, "E0712",
+                                "cannot capture unresolved or non-local name '" + e.name + "'");
+                } else {
+                    reportError(e.loc, "E0321", "use of undeclared identifier '" + e.name + "'");
+                }
             } else {
                 actual = local->type;
                 e.symbol = local->slot;
                 e.indirect = local->mode != Mode::Value && actual != Type::Buffer;
                 e.provenance = local->provenance;
+                e.delegateFrameEnv =
+                    actual.kind == Type::Kind::Delegate && local->frameEnv;
+                e.delegateInParam =
+                    actual.kind == Type::Kind::Delegate && local->mode == Mode::In &&
+                    local->kind == LocalKind::BorrowedParam;
             }
             break;
         }
+        case Expr::Kind::EnvLoad: {
+            actual = e.type;
+            e.delegateFrameEnv = false;
+            e.delegateInParam = false;
+            break;
+        }
+        case Expr::Kind::DelegateValue:
+            actual = e.type;
+            break;
         case Expr::Kind::Unary: {
             if (!e.a) {
                 actual = Type::Error;
@@ -7783,9 +8169,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 if (captureActive_) {
                     const Expr* root = placeRoot(e.a.get());
                     if (root && findLocal(root->name) && findLocal(root->name)->kind == LocalKind::Capture) {
-                        reportError(e.a->loc, "E0705",
-                                    "non-capturing function literal cannot reference outer '" +
-                                        root->name + "'");
+                        reportError(e.a->loc, "E0712",
+                                    "cannot mutate captured variable '" + root->name + "'");
                         if (e.b) checkExpr(*e.b, Type::Error);
                         actual = Type::Error;
                         break;
@@ -7869,6 +8254,16 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     } else {
                         checkValue(*e.b, lhsType);
                     }
+                    if (lhsType.kind == Type::Kind::Delegate &&
+                        e.b->type.kind == Type::Kind::Delegate) {
+                        if (e.b->delegateInParam) {
+                            reportError(e.b->loc, "E0713",
+                                        "'in delegate' parameter cannot be stored in a field or element");
+                        } else if (e.b->delegateFrameEnv) {
+                            reportError(e.b->loc, "E0711",
+                                        "capturing closure cannot be stored in a field or element");
+                        }
+                    }
                 }
                 actual = indexed ? Type::Void : lhsType;
                 break;
@@ -7926,9 +8321,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 break;
             }
             if (found->kind == LocalKind::Capture) {
-                reportError(e.a->loc, "E0705",
-                            "non-capturing function literal cannot reference outer '" +
-                                e.a->name + "'");
+                reportError(e.a->loc, "E0712",
+                            "cannot mutate captured variable '" + e.a->name + "'");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
@@ -7942,6 +8336,11 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = info.type;
                 break;
+            }
+            if (info.type.kind == Type::Kind::Delegate && info.mode == Mode::In &&
+                info.kind == LocalKind::BorrowedParam) {
+                reportError(e.a->loc, "E0713",
+                            "'in delegate' parameter '" + e.a->name + "' cannot be reassigned");
             }
             if (program_.isMove(info.type) && e.a->name == "this") {
                 reportError(e.loc, "E0702", "cannot replace a Move receiver");
@@ -7968,6 +8367,11 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 reportError(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
                                                                           "compound assignment requires a numeric variable");
             }
+            const bool savedRecursiveCapture = allowRecursiveDelegateCapture_;
+            if (info.type.kind == Type::Kind::Delegate && info.isMutable &&
+                e.op == TokenKind::Eq) {
+                allowRecursiveDelegateCapture_ = true;
+            }
             if (e.b && program_.isMove(info.type) && info.mode == Mode::Value &&
                 info.isMutable && e.op == TokenKind::Eq) {
                 if (e.b->kind == Expr::Kind::Var && e.b->name == e.a->name) {
@@ -7987,6 +8391,19 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 } else {
                     checkExpr(*e.b, info.type);
                 }
+            }
+            allowRecursiveDelegateCapture_ = savedRecursiveCapture;
+            if (info.type.kind == Type::Kind::Delegate && e.b) {
+                if (e.b->delegateInParam) {
+                    reportError(e.b->loc, "E0713",
+                                "'in delegate' parameter cannot be copied into a local variable");
+                }
+                if (LocalInfo* target = findLocalMutable(e.a->name)) {
+                    target->frameEnv = e.b->type.kind == Type::Kind::Delegate &&
+                                       e.b->delegateFrameEnv;
+                }
+                e.delegateFrameEnv = e.b->type.kind == Type::Kind::Delegate &&
+                                     e.b->delegateFrameEnv;
             }
             actual = info.type;
             break;
@@ -8219,7 +8636,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     std::vector<char> covered(def ? def->variants.size() : 1, 0);
     bool seenElse = false;
     bool catchAll = false;
+    const FrameEnvState preMatch = snapshotFrameEnv();
+    FrameEnvState mergedFrameEnv = preMatch;
     for (auto& arm : arms) {
+        restoreFrameEnv(preMatch);
         scopes_.emplace_back();
         if (arm.isElse) {
             if (arm.guard) reportError(arm.guard->loc, "E0434", "an 'else' arm cannot have a guard");
@@ -8314,7 +8734,13 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         }
         if (arm.body) checkBody(*arm.body);
         scopes_.pop_back();
+        const FrameEnvState afterArm = snapshotFrameEnv();
+        for (auto& entry : mergedFrameEnv) {
+            const auto afterIt = afterArm.find(entry.first);
+            if (afterIt != afterArm.end() && afterIt->second) entry.second = true;
+        }
     }
+    applyFrameEnv(mergedFrameEnv);
     if (!valid || seenElse || std::all_of(covered.begin(), covered.end(), [](char c) { return c; })) return true;
     if (def) {
         std::string missing;
@@ -8340,6 +8766,8 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
     const bool expectedSupplied = expected != Type::Error;
     Type common = Type::Error;
     bool haveCommon = false;
+    bool armFrameEnv = false;
+    bool armInParam = false;
     e.exhaustive = checkMatchArms(e.a.get(), e.loc, e.matchArms, [&](Expr& body) {
         const bool viewArm = directView(body) != nullptr;
         if (viewArm) {
@@ -8349,6 +8777,10 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         }
         Type armExpected = expectedSupplied ? expected : (haveCommon ? common : Type::Error);
         const Type actual = checkExpr(body, armExpected);
+        if (actual.kind == Type::Kind::Delegate) {
+            if (body.delegateFrameEnv) armFrameEnv = true;
+            if (body.delegateInParam) armInParam = true;
+        }
         if (actual == Type::Void || (program_.isMove(actual) && !viewArm)) invalidResult = true;
         if (!expectedSupplied && !haveCommon && actual != Type::Error) {
             common = actual;
@@ -8362,6 +8794,10 @@ Type Sema::checkMatchExpr(Expr& e, Type expected) {
         result = Type::Error;
     } else if (program_.isMove(result) && directViewArm) {
         result = Type::Error;
+    }
+    if (result.kind == Type::Kind::Delegate) {
+        e.delegateFrameEnv = armFrameEnv;
+        e.delegateInParam = armInParam;
     }
     return result;
 }
@@ -8385,6 +8821,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             if (findLocal(s.name) != nullptr) {
                 reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
             }
+            bool initFrameEnv = false;
             if (s.expr) {
                 if (directView(*s.expr)) {
                     reportError(s.expr->loc, "E0608",
@@ -8392,6 +8829,14 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                     checkExpr(*s.expr, Type::Error);
                 } else {
                     checkValue(*s.expr, s.declaredType);
+                }
+                if (s.declaredType.kind == Type::Kind::Delegate &&
+                    s.expr->type.kind == Type::Kind::Delegate) {
+                    if (s.expr->delegateInParam) {
+                        reportError(s.expr->loc, "E0713",
+                                    "'in delegate' parameter cannot be copied into a local variable");
+                    }
+                    initFrameEnv = s.expr->delegateFrameEnv;
                 }
             }
             const int slot = allocateLocalSlots(valueSlots(s.declaredType), s.loc);
@@ -8402,6 +8847,7 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             info.slot = slot;
             info.mode = Mode::Value;
             info.kind = LocalKind::Value;
+            info.frameEnv = initFrameEnv;
             info.provenance = s.provenance;
             scopes_.back()[s.name] = info;
             PlaceInfo place;
@@ -8478,26 +8924,50 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
                 checkExpr(*s.expr, Type::Error);
             } else {
                 checkValue(*s.expr, fn.returnType);
+                checkDelegateEscape(*s.expr, "returned", false);
             }
             break;
         }
-        case Stmt::Kind::If:
+        case Stmt::Kind::If: {
             if (s.expr) checkExpr(*s.expr, Type::Bool);
+            const FrameEnvState pre = snapshotFrameEnv();
             scopes_.emplace_back();
             if (s.thenBranch) checkStmt(*s.thenBranch, fn);
             scopes_.pop_back();
+            const FrameEnvState afterThen = snapshotFrameEnv();
+            restoreFrameEnv(pre);
             scopes_.emplace_back();
             if (s.elseBranch) checkStmt(*s.elseBranch, fn);
             scopes_.pop_back();
+            const FrameEnvState afterElse = snapshotFrameEnv();
+            FrameEnvState merged = pre;
+            for (auto& entry : merged) {
+                const auto thenIt = afterThen.find(entry.first);
+                const auto elseIt = afterElse.find(entry.first);
+                const bool thenValue = thenIt != afterThen.end() ? thenIt->second : entry.second;
+                const bool elseValue = elseIt != afterElse.end() ? elseIt->second : entry.second;
+                entry.second = thenValue || elseValue;
+            }
+            applyFrameEnv(merged);
             break;
-        case Stmt::Kind::While:
+        }
+        case Stmt::Kind::While: {
             if (s.expr) checkExpr(*s.expr, Type::Bool);
+            const FrameEnvState pre = snapshotFrameEnv();
             ++loopDepth_;
             scopes_.emplace_back();
             if (s.thenBranch) checkStmt(*s.thenBranch, fn);
             scopes_.pop_back();
             --loopDepth_;
+            const FrameEnvState after = snapshotFrameEnv();
+            FrameEnvState merged = pre;
+            for (auto& entry : merged) {
+                const auto afterIt = after.find(entry.first);
+                if (afterIt != after.end() && afterIt->second) entry.second = true;
+            }
+            applyFrameEnv(merged);
             break;
+        }
         case Stmt::Kind::Break:
             if (loopDepth_ == 0) reportError(s.loc, "E0343", "'break' outside of a loop");
             break;
@@ -8746,9 +9216,14 @@ bool Sema::analyze() {
     delegates_.clear();
     delegateThunks_.clear();
     nextDelegateLiteral_ = 0;
+    closureContexts_.clear();
+    lastClosureCaptures_.clear();
+    lastClosureEnvLoads_.clear();
+    lastClosureInvalid_ = false;
     operators_.clear();
     operatorsBySig_.clear();
     captureActive_ = false;
+    allowRecursiveDelegateCapture_ = false;
     captureHasThis_ = false;
     captureFieldNames_.clear();
     captureScopes_.clear();

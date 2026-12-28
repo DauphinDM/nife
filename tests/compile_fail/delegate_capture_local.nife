@@ -1,3 +1,0 @@
-// expect-error: E0705
-public delegate i32 D(i32 x);
-public i32 Main() { i32 n = 1; D d = (i32 x) => x + n; return 0; }

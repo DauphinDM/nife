@@ -1,0 +1,25 @@
+// expect-exit: 42
+public delegate i32 Transform(i32 x);
+public i32 Main() {
+    mut i32 sum = 0;
+    mut i32 i = 0;
+    mut Transform keep = (i32 x) => x;
+    while (i < 5) {
+        i32 val = i;
+        keep = (i32 x) => x + val;
+        sum += keep(1);
+        i += 1;
+    }
+    if (sum != 15) { return 1; }
+    if (keep(0) != 4) { return 2; }
+    mut i32 outer = 0;
+    {
+        i32 inner = 20;
+        Transform block = (i32 x) => x + inner + outer;
+        if (block(22) != 42) { return 3; }
+    }
+    outer = 10;
+    Transform after = (i32 x) => x + outer;
+    if (after(32) != 42) { return 4; }
+    return 42;
+}

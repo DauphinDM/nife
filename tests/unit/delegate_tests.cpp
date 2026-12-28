@@ -290,21 +290,19 @@ public i32 Main() {
         !expectCode("delegate view",
                     "public delegate i32 D(i32 x); private i32 F(D d) { ref D v = d; return 0; } public i32 Main() => 0;",
                     "E0704") ||
-        !expectCode("capture local",
-                    "public delegate i32 D(i32 x); public i32 Main() { i32 n = 1; D d = (i32 x) => x + n; return 0; }",
-                    "E0705") ||
-        !expectCode("capture parameter",
-                    "public delegate i32 D(i32 x); private i32 F(i32 n) { D d = (i32 x) => x + n; return 0; } public i32 Main() => 0;",
-                    "E0705") ||
+        !expectClean("capture local snapshot",
+                     "public delegate i32 D(i32 x); public i32 Main() { i32 n = 1; D d = (i32 x) => x + n; return 0; }") ||
+        !expectClean("capture parameter snapshot",
+                     "public delegate i32 D(i32 x); private i32 F(i32 n) { D d = (i32 x) => x + n; return 0; } public i32 Main() => 0;") ||
         !expectCode("capture this",
                     "public delegate i32 D(i32 x); public struct S { public i32 N; public D Make() => (i32 x) => this.N + x; } public i32 Main() => 0;",
-                    "E0705") ||
+                    "E0710") ||
         !expectCode("capture implicit field",
                     "public delegate i32 D(i32 x); public struct S { public i32 N; public D Make() => (i32 x) => N + x; } public i32 Main() => 0;",
-                    "E0705") ||
+                    "E0710") ||
         !expectCode("capture implicit delegate field call",
                     "public delegate i32 D(i32 x); public struct S { public D Handler; public D Make() => (i32 x) => Handler(x); } public i32 Main() => 0;",
-                    "E0705")) {
+                    "E0710")) {
         return 1;
     }
 

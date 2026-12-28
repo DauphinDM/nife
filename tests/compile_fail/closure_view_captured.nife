@@ -1,0 +1,4 @@
+// expect-error: E0712
+public delegate i32 D(i32 x);
+public struct V { public i32 X; }
+public i32 Main() { V v = V(1); D f = (i32 x) => { in V view = v; return view.X + x; }; return f(1); }

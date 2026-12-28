@@ -1,0 +1,23 @@
+// expect-exit: 42
+using std;
+public delegate i32 Transform(i32 x);
+public struct Config { public i32 A; public i32 B; }
+public struct Counter {
+    public i32 N;
+    public i32 Read() => N;
+}
+private i32 Run() {
+    mut buffer data = Buffer.New(8);
+    data[0] = 20;
+    in buffer view = data;
+    Config config = Config(Buffer.ReadByte(in view, 0), 22);
+    Transform f = (i32 x) => config.A + config.B + x;
+    return f(0);
+}
+public i32 Main() {
+    if (Run() != 42) { return 1; }
+    Counter c = Counter(41);
+    Transform read = (i32 x) => c.Read() + x;
+    if (read(1) != 42) { return 2; }
+    return 42;
+}

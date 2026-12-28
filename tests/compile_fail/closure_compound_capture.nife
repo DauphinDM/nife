@@ -1,0 +1,5 @@
+// expect-error: E0712
+public delegate i32 D(i32 x);
+public struct V { public i32 X; }
+public V operator +(V a, V b) => V(a.X + b.X);
+public i32 Main() { mut V v = V(1); D f = (i32 x) => { v += V(x); return v.X; }; return f(1); }

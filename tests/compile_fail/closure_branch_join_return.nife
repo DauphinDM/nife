@@ -1,0 +1,9 @@
+// expect-error: E0711
+public delegate i32 D(i32 x);
+private i32 Inc(i32 x) => x + 1;
+private D Pick(bool capture, i32 n) {
+    mut D f = Inc;
+    if (capture) { f = (i32 x) => x + n; }
+    return f;
+}
+public i32 Main() => 0;

@@ -1,0 +1,33 @@
+// expect-exit: 42
+public delegate i32 Transform(i32 x);
+public struct Vec {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+}
+public enum Mode { A, B, C }
+private i32 Use(Transform f, i32 x) => f(x);
+public i32 CaptureDemo() {
+    i32 base = 10;
+    i32 local = 5;
+    Transform add = (i32 x) => x + base;
+    Transform inc = (i32 x) => x + local;
+    return add(1) + inc(7);
+}
+public i32 Main() {
+    if (CaptureDemo() != 23) { return 1; }
+    i32 n = 20;
+    bool flag = true;
+    Vec v = Vec(10, 12);
+    Mode m = Mode.B;
+    Transform f = (i32 x) => v.Sum() + (flag ? 0 : 100) + ((m == Mode.B) ? x : 0) + n;
+    if (f(0) != 42) { return 2; }
+    mut i32 counter = 5;
+    Transform snap = (i32 x) => x + counter;
+    counter = 10;
+    if (snap(1) != 6) { return 3; }
+    mut Transform plain = (i32 x) => x + 1;
+    plain = (i32 x) => x + 2;
+    if (Use(plain, 40) != 42) { return 4; }
+    return 42;
+}

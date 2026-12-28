@@ -1,0 +1,4 @@
+// expect-error: E0710
+using std;
+public delegate i32 D(i32 x);
+public i32 Main() { mut buffer owner = Buffer.New(4); in buffer view = owner; D f = (i32 x) => Buffer.Length(in view) + x; return f(1); }

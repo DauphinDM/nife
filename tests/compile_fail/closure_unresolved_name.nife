@@ -1,0 +1,3 @@
+// expect-error: E0712
+public delegate i32 D(i32 x);
+public i32 Main() { D f = (i32 x) => x + missing; return 0; }

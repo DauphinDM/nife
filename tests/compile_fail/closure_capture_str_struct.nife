@@ -1,0 +1,4 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+public struct S { public str Name; public i32 N; }
+public i32 Main() { S s = S("a", 2); D f = (i32 x) => x + s.N; return f(1); }

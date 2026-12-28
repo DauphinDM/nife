@@ -1,0 +1,4 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+public enum E { A(str, i32), B }
+public i32 Main() { E e = E.A("x", 1); D f = (i32 x) => match (e) { E.A(s, n) => x + n, E.B => x }; return f(1); }

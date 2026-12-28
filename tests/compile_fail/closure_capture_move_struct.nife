@@ -1,0 +1,5 @@
+// expect-error: E0710
+using std;
+public delegate i32 D(i32 x);
+public struct Owned { public buffer B; public i32 N; }
+public i32 Main() { Owned o = Owned(Buffer.New(1), 2); D f = (i32 x) => x + o.N; return f(1); }

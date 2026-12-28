@@ -1,0 +1,5 @@
+// expect-error: E0713
+public delegate i32 D(i32 x);
+public struct H { public D F; }
+private i32 Store(in D f) { H h = H(f); return h.F(1); }
+public i32 Main() => 0;

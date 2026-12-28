@@ -1,0 +1,4 @@
+// expect-error: E0711
+public delegate i32 D(i32 x);
+public struct H { public D F; }
+public i32 Main() { i32 n = 1; D f = (i32 x) => x + n; H h = H(f); return 0; }

@@ -1,0 +1,4 @@
+// expect-error: E0710
+public delegate i32 D(i32 x);
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() { D g = Inc; D f = (i32 x) => g(x); return f(1); }

@@ -1,0 +1,3 @@
+// expect-error: E0712
+public delegate i32 D(i32 x);
+public i32 Main() { mut i32 n = 1; D f = (i32 x) => { n = x; return n; }; return f(1); }
