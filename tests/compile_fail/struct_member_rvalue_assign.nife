@@ -1,0 +1,4 @@
+// expect-error: E0322
+namespace Bad;
+public struct P { public i32 X; }
+public i32 Main() { P(2).X = 3; return 0; }

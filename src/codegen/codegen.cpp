@@ -549,6 +549,15 @@ private:
         else asm_.movStore(src, base, disp, is64Bit(t));
     }
 
+    static bool isLvalueExpr(const Expr& e) {
+        if (e.kind == Expr::Kind::Var || e.kind == Expr::Kind::Index ||
+            e.kind == Expr::Kind::EnvLoad || e.kind == Expr::Kind::Try) {
+            return true;
+        }
+        if (e.kind == Expr::Kind::Member) return e.a && isLvalueExpr(*e.a);
+        return false;
+    }
+
     void emitLvalueAddress(const Expr& e, x64::Reg dst) {
         if (e.kind == Expr::Kind::Index) {
             using enum x64::Reg;
@@ -577,7 +586,7 @@ private:
         }
         if (e.kind == Expr::Kind::Member) {
             if (!e.a) throw std::logic_error("member without base");
-            if (e.a->kind == Expr::Kind::Try) {
+            if (e.a->kind == Expr::Kind::Try || !isLvalueExpr(*e.a)) {
                 emitStructValue(*e.a);
                 if (dst != x64::Reg::RAX) asm_.movRr(dst, x64::Reg::RAX, true);
             } else {

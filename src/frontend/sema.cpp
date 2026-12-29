@@ -7837,10 +7837,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 actual = Type::Error;
                 break;
             }
-            if (baseType.kind != Type::Kind::Struct || !readableBase) {
-                reportError(e.loc, "E0328", baseType.kind != Type::Kind::Struct
-                                                ? "member access requires a struct"
-                                                : "cannot access a field of an rvalue");
+            if (baseType.kind != Type::Kind::Struct) {
+                reportError(e.loc, "E0328", "member access requires a struct");
+                actual = Type::Error;
+                break;
+            }
+            if (!readableBase && program_.isMove(baseType)) {
+                reportError(e.loc, "E0328",
+                            "cannot access a field of an rvalue owning struct");
                 actual = Type::Error;
                 break;
             }

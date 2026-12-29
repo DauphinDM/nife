@@ -1,0 +1,6 @@
+// expect-error: E0328
+namespace Bad;
+using std;
+public struct Owned { public buffer Data; public i32 X; }
+private Owned Make() => Owned(Buffer.New(4), 1);
+public i32 Main() => Make().X;
