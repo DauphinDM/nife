@@ -6,9 +6,12 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+### Changed
+
+- The Nife Installation Manager (`manager/`, `manager-native/`, `native/installer/`, `libnifeinstall`, manager packaging/tests) moved to the separate [DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager) repository. Nife releases no longer build or publish the Installation Manager AppImage or Windows manager/setup.
+
 ### Added
 
-- Native Neat Installation Manager (`manager-native/`): a Linux desktop manager using `Neat` XML/CSS (`app.ui.xml`, `app.ui.css`) and the existing `libnifeinstall.so` helper, without WebFrame or `.nwap` assets. Includes release cards with installed/default badges, component checkboxes (5 standard slots + 48 library rows), progress/status/banner feedback, gated Install/Modify, Repair, Uninstall (two-click confirm), Set Default, Open Folder, Refresh, and Select All actions, and real helper `snapshot`/`refresh`/`catalog`/`install`/`repair`/`uninstall`/`set_default`/`open_folder` protocol handling in `src/main.nife` + pure `src/manager_core.nife`. Adds `packaging/linux/build_native_manager.py` (portable app directory, no network, rejects WebFrame artifacts, optional cached-appimagetool AppImage) and `tests/neat_manager.py` (UI/native layout probe, Linux build/staging/ELF checks, Linux + Wine core tests, helper fixture integration, packaging checks, isolated-Xvfb GUI skip/77). `lib/Json.nife` gains bounded range helpers (`IsValidRange`, `TryGetField*`, `ArrayLength*`, `ArrayItem*`, `DecodeStringBytes`); `native/neat` adds batched `ids` for `class`/`visible`, checkbox label `update`, and progress `value` on GTK and Win32 (documented in `native/neat/README.md` and `tools/neat/README.md`). Existing WebFrame `manager/` app, AppImage builder, and tests are unchanged.
 - Nife.WebFrame ABI v3 window controls and custom title bars: `nifeweb.h`
   bumps `NIFEWEB_ABI_VERSION` to `3` and adds seven `nifeweb_window_*` exports
   (`set_decorations`, `set_title`, `minimize`, `toggle_maximize`, `begin_move`,
