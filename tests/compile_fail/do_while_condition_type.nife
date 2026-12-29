@@ -1,0 +1,9 @@
+// expect-error: E0310
+namespace Bad;
+public i32 Main() {
+    mut i32 n = 0;
+    do {
+        n += 1;
+    } while (n);
+    return n;
+}

@@ -1383,7 +1383,7 @@ private:
             if (s.forStep) countLoopUses(*s.forStep, loop, uses, countAll, excluded);
             return;
         }
-        inLoop = inLoop || s.kind == Stmt::Kind::While;
+        inLoop = inLoop || s.kind == Stmt::Kind::While || s.kind == Stmt::Kind::DoWhile;
         if (s.expr) countLoopUses(*s.expr, inLoop, uses, countAll, excluded);
         if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses, countAll, excluded);
         if (s.elseBranch) countLoopUses(*s.elseBranch, inLoop, uses, countAll, excluded);
@@ -6972,6 +6972,30 @@ private:
                 clearChecks();
                 dropOwners(ownerBase);
                 owners_.resize(ownerBase);
+                nextSlot_ = savedNext;
+                clearCodegenState();
+                --proofSuspend_;
+                break;
+            }
+            case Stmt::Kind::DoWhile: {
+                ++proofSuspend_;
+                clearCodegenState();
+                const int savedNext = nextSlot_;
+                const std::uint32_t bodyLabel = asm_.newLabel();
+                const std::uint32_t condLabel = asm_.newLabel();
+                const std::uint32_t endLabel = asm_.newLabel();
+                asm_.bind(bodyLabel);
+                clearChecks();
+                loops_.push_back({endLabel, condLabel, owners_.size()});
+                if (s.thenBranch) genScope(*s.thenBranch);
+                loops_.pop_back();
+                clearChecks();
+                asm_.bind(condLabel);
+                if (s.expr) emitConditionJumpFalse(*s.expr, endLabel);
+                clearChecks();
+                asm_.jmpLabel(bodyLabel);
+                asm_.bind(endLabel);
+                clearChecks();
                 nextSlot_ = savedNext;
                 clearCodegenState();
                 --proofSuspend_;

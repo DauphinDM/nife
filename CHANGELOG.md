@@ -25,6 +25,12 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Post-tested `do { ... } while (cond);` loops: the block body runs at least
+  once, `continue` jumps to the condition check, `break` exits without checking
+  the condition, body locals stay out of the condition scope, and `do` remains
+  a contextual identifier. Ownership flow covers the backedge, and
+  `alwaysReturns` recognizes returning bodies (`tests/cases/do_while.nife`,
+  four `tests/compile_fail/do_while_*.nife` fixtures).
 - Enum variant discriminants accept any `i32` compile-time constant expression
   (named, qualified, and imported constants, arithmetic/shift/bitwise/ternary
   and numeric-cast expressions) instead of only integer literals. Duplicate

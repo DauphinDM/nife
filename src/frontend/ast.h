@@ -312,7 +312,7 @@ struct MatchArm {
 };
 
 struct Stmt {
-    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, For, Break, Continue, Block, Match, ViewDecl };
+    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, For, DoWhile, Break, Continue, Block, Match, ViewDecl };
     Kind kind = Kind::Block;
     SourceLoc loc;
     Mode mode = Mode::Value;

@@ -2029,6 +2029,17 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         s->thenBranch = parseStatement();
         return s;
     }
+    if (at(TokenKind::Identifier) && peek().text == "do" && peek(1).kind == TokenKind::LBrace) {
+        const Token kw = advance();
+        auto s = makeStmt(Stmt::Kind::DoWhile, kw.loc);
+        s->thenBranch = parseBlock();
+        expect(TokenKind::While, "'while' after do block");
+        expect(TokenKind::LParen, "'(' after 'while'");
+        s->expr = parseExpr();
+        expect(TokenKind::RParen, "')' after do-while condition");
+        expect(TokenKind::Semicolon, "';' after do-while");
+        return s;
+    }
     if (at(TokenKind::Identifier) && peek().text == "for" && peek(1).kind == TokenKind::LParen) {
         const Token kw = advance();
         auto s = makeStmt(Stmt::Kind::For, kw.loc);
