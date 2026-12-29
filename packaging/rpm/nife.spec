@@ -1,5 +1,5 @@
 Name:           nife
-Version:        0.8.3
+Version:        0.8.4
 Release:        1
 Summary:        Compiler for the Nife programming language
 License:        LicenseRef-Nife
@@ -39,6 +39,9 @@ DESTDIR=%{buildroot} cmake --install build
 %{_datadir}/doc/nife
 
 %changelog
+* Wed Dec 30 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.8.4-1
+- Add inline const generic expressions, structural equality for Copy aggregates and fixed arrays, user-defined equality operators for array elements, conditional expressions for Copy aggregates, and README rewrite.
+
 * Tue Dec 29 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.8.3-1
 - Add WebFrame phase 1 and Neat native UI updates, split out the Installation Manager, add const generics, local constants, range patterns, rvalue receivers, and compound field/index assignments.
 

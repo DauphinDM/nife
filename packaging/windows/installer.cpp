@@ -1175,7 +1175,7 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.8.3)\n"
+    L"  <version>     Release id from --list (for example 0.8.4)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
     L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
     L"                Required libraries are included automatically.\n"
@@ -1493,6 +1493,7 @@ struct Layout {
     RECT sidebarScrollTrack{};
     RECT contentViewport{};
     RECT contentScrollTrack{};
+    bool ultraDenseSidebar = false;
     bool denseSidebar = false;
     int sidebarFirst = 0;
     int sidebarVisible = 0;
@@ -1523,14 +1524,15 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     const int sidebarAvail = std::max(0, sidebarBottom - sidebarTop);
     const bool ultraDenseSidebar = !picking && sidebar_count > 8;
     const bool denseSidebar = !picking && sidebar_count > 7;
+    L.ultraDenseSidebar = ultraDenseSidebar;
     L.denseSidebar = denseSidebar;
     const bool compactSidebar = !picking && sidebar_count > 6;
     int sidebarPitch = P(picking ? 50
-                                 : (ultraDenseSidebar ? 52
+                                 : (ultraDenseSidebar ? 48
                                                       : (denseSidebar ? 60
                                                                       : (compactSidebar ? 68 : 78))));
     int sidebarHeight = P(picking ? 44
-                                  : (ultraDenseSidebar ? 46
+                                  : (ultraDenseSidebar ? 44
                                                        : (denseSidebar ? 52
                                                                        : (compactSidebar ? 58 : 68))));
     if (picking && sidebar_count > 0) {
@@ -2871,7 +2873,8 @@ private:
             draw_text(dc, version.id, title_rect, fonts.version, kText);
 
             int x = r.left + L.px(16);
-            const int badge_y = r.top + L.px(L.denseSidebar ? 28 : 37);
+            const int badge_y = r.top + L.px(
+                L.ultraDenseSidebar ? 26 : (L.denseSidebar ? 28 : 37));
             const bool is_def = !default_version.empty() && default_version == version.id;
             const bool is_inst = version_installed[static_cast<size_t>(i)];
             if (is_def) {

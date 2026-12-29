@@ -137,7 +137,7 @@ objdump -p /tmp/opencode/tauri-port-app-win/tauri-vanilla.exe | grep 'DLL Name'
 All artifacts were written under `/tmp/opencode`; nothing built was committed.
 
 - Pack tool compiled cleanly with the command above and reported
-  `nifeweb-pack 0.8.3`.
+  `nifeweb-pack 0.8.4`.
 - `pack` wrote `/tmp/opencode/tauri-vanilla.nwap`: 7295 bytes, 5 entries in
   sorted order (`assets/javascript.svg`, `assets/tauri.svg`, `index.html`,
   `main.js`, `styles.css`), entry index 2 `index.html`, payload offset 208.

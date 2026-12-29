@@ -1,3 +1,9 @@
+nife (0.8.4-1) unstable; urgency=medium
+
+  * Add inline const generic expressions, structural equality for Copy aggregates and fixed arrays, user-defined equality operators for array elements, and conditional expressions for Copy aggregates; rewrite README in project voice.
+
+ -- Nife Maintainers <noreply@users.noreply.github.com>  Wed, 30 Dec 2026 12:00:00 +0000
+
 nife (0.8.3-1) unstable; urgency=medium
 
   * Add WebFrame phase 1 and Neat native UI updates, split out the Installation Manager, add const generics, local constants, range patterns, rvalue receivers, and compound field/index assignments.

@@ -3,12 +3,13 @@
 ## Legacy offline installer
 
 `NifeInstaller.exe` remains an offline Windows x64 component manager. It embeds
-the catalog and all payloads. **0.8.3 is the current version.**
+the catalog and all payloads. **0.8.4 is the current version.**
 “Latest” refers to the newest version in the locally built installer.
 
 | Version | Source | Components in `--list` order |
 | --- | --- | --- |
-| `0.8.3` (Latest) | Current worktree | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
+| `0.8.4` (Latest) | Current worktree | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
+| `0.8.3` | Commit `1488d38` | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
 | `0.8.1` | Commit `5e6571b` | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
 | `0.8.0` | Commit `31d4d92` | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
 | `0.7.0` | Commit `799991c` | `compiler`, individual `lib-*` IDs in catalog order, `examples`, `engine`, `docs` |
@@ -18,11 +19,11 @@ the catalog and all payloads. **0.8.3 is the current version.**
 | `0.5.0` | Commit `569af62` | `compiler`, `libraries`, `examples`, `engine`, `docs` |
 | `0.4.0` | Commit `8f69ed1` | `compiler`, `libraries`, `examples`, `docs` |
 
-Releases `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0` use the individual library picker; `0.5.0` and `0.4.0` expose a single `libraries` bundle. Every release except `0.4.0` includes `engine`.
+Releases `0.8.4`, `0.8.3`, `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1` and `0.6.0` use the individual library picker; `0.5.0` and `0.4.0` expose a single `libraries` bundle. Every release except `0.4.0` includes `engine`. The catalog skips the orphaned `0.8.2` release.
 
 ## Choose libraries in the installer
 
-1. Run `NifeInstaller.exe` without arguments. Select `0.8.3` and check the
+1. Run `NifeInstaller.exe` without arguments. Select `0.8.4` and check the
    install location (default `%LOCALAPPDATA%\Nife`). A new install starts
    with all components checked. An installed version starts with its current
    selection.
@@ -47,14 +48,14 @@ single **Standard libraries** bundle.
 
 Run `NifeInstaller.exe --list` to see the actual IDs for each version.
 The builder reads `lib/catalog.json` and generates `lib-<lowercase-name>`
-IDs. For 0.8.3, 0.8.1, 0.8.0, 0.7.0, 0.6.2, 0.6.1 and 0.6.0, `libraries` is shorthand for every library,
+IDs. For 0.8.4, 0.8.3, 0.8.1, 0.8.0, 0.7.0, 0.6.2, 0.6.1 and 0.6.0, `libraries` is shorthand for every library,
 not a separate payload. `all` selects every component of the requested version.
 
 ```text
 NifeInstaller.exe --list
 NifeInstaller.exe --status <root>
 NifeInstaller.exe --install <root> <version> <components>
-NifeInstaller.exe --install <root> 0.8.3 compiler,lib-json,lib-ppm
+NifeInstaller.exe --install <root> 0.8.4 compiler,lib-json,lib-ppm
 NifeInstaller.exe --repair <root> <version>
 NifeInstaller.exe --default <root> <version>
 NifeInstaller.exe --uninstall <root> <version>
@@ -63,9 +64,9 @@ NifeInstaller.exe --uninstall <root> <version>
 Replace `<root>` with a Windows directory. For example, in `cmd.exe`:
 
 ```bat
-NifeInstaller.exe --install "%LOCALAPPDATA%\Nife" 0.8.3 compiler,lib-json,lib-ppm
+NifeInstaller.exe --install "%LOCALAPPDATA%\Nife" 0.8.4 compiler,lib-json,lib-ppm
 NifeInstaller.exe --status "%LOCALAPPDATA%\Nife"
-"%LOCALAPPDATA%\Nife\0.8.3\bin\nifec.exe" --list-libs
+"%LOCALAPPDATA%\Nife\0.8.4\bin\nifec.exe" --list-libs
 ```
 
 The compiler lists `Graphics`, `Json`, `Ppm` and `Utf8` for this selection.
@@ -84,10 +85,10 @@ Each version has its own `<root>\<version>\` tree:
 
 | Component | Relative path |
 | --- | --- |
-| `compiler` | `bin\nifec.exe`; latest 0.8.3 also adds `bin\nifeweb-pack.exe` and `share\nife\native\windows-x64\nifeweb.dll` |
+| `compiler` | `bin\nifec.exe`; latest 0.8.4 also adds `bin\nifeweb-pack.exe`, `share\nife\native\windows-x64\nifeweb.dll`, `neatui.dll`, `WebView2Loader.dll`, `WebView2-LICENSE.txt`, and `share\nife\webframe\` bridge/bundle files |
 | `lib-*` or legacy `libraries` | `share\nife\lib\*.nife` |
 | `examples` | `share\nife\examples\` and `share\nife\shaders\` |
-| `engine` (0.8.3, 0.8.1, 0.8.0, 0.7.0, 0.6.2, 0.6.1, 0.6.0 and 0.5.0) | `engine\NifeEngine.exe`, `gameplay.dll` and host files |
+| `engine` (0.8.4, 0.8.3, 0.8.1, 0.8.0, 0.7.0, 0.6.2, 0.6.1, 0.6.0 and 0.5.0) | `engine\NifeEngine.exe`, `gameplay.dll` and host files |
 | `docs` | `share\doc\nife\` |
 
 The installer tracks components in `<root>\<version>\.installed\`. The first
@@ -97,17 +98,19 @@ installed compiler, records its version in `<root>\.default`, copies it to
 Open a new terminal to use the updated path. Removing the default compiler
 clears the marker and copy; select another installed compiler explicitly.
 
-`0.8.3` is the only release that includes `nifeweb-pack.exe` and
-`share\nife\native\windows-x64\nifeweb.dll`; earlier versions and legacy
-releases do not include helper files. The `0.8.3` catalog has 48 modules in 10
+`0.8.4` and `0.8.3` include `nifeweb-pack.exe`, `nifeweb.dll`, and
+`neatui.dll`; `0.8.4` also adds the WebView2 loader/license and WebFrame
+bridge/bundle files. Earlier versions and legacy releases do not include
+helper files. The `0.8.4` catalog has 48 modules in 10
 groups (`core` has 2, `containers` has 1, and Graphics has 6, including `WebFrame`). The library
 picker builds its groups and module rows from the catalog and scrolls when
 they exceed the visible area, so adding catalog groups or modules needs no
 fixed picker cap (issue #18, `1a99cfc`).
 The latest compiler payload includes `nifeweb-pack.exe`, the WebView2-backed
-`nifeweb.dll`, its loader and license; previous releases remain unchanged and
-no WebView2 runtime is bundled. `nifec --target windows-x64` stages those
-sidecars beside generated executables.
+`nifeweb.dll`, `neatui.dll`, its loader and license, and WebFrame bridge/bundle
+tools; `0.8.3` keeps its earlier WebFrame/Neat helpers, earlier releases remain
+unchanged, and no WebView2 runtime is bundled. `nifec --target windows-x64`
+stages those sidecars beside generated executables.
 
 ## Build and test from Linux
 
@@ -122,9 +125,9 @@ python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --
 ```
 
 Rebuild `dist/windows/NifeInstaller.exe` after changing the catalog or payload
-sources. The portable builder installs `0.8.3 all` into a temporary Wine root,
+sources. The portable builder installs `0.8.4 all` into a temporary Wine root,
 verifies `bin/nifeweb-pack.exe` runs under Wine and `nifeweb.dll` loads and
-answers its exported symbols, and writes `dist/windows/nife-0.8.3-windows-x64.zip`
+answers its exported symbols, and writes `dist/windows/nife-0.8.4-windows-x64.zip`
 and its checksum. Extract the entire ZIP so the compiler can find its libraries
 and `share\nife\native\windows-x64\nifeweb.dll`.
 

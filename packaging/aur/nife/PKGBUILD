@@ -1,6 +1,6 @@
 # Maintainer: DauphinDM
 pkgname=nife
-pkgver=0.8.3
+pkgver=0.8.4
 pkgrel=1
 pkgdesc="Compiler for the Nife programming language"
 arch=('x86_64')
@@ -9,7 +9,7 @@ license=('LicenseRef-Nife')
 depends=('gcc-libs' 'gtk3' 'webkit2gtk-4.1')
 makedepends=('cmake' 'pkgconf')
 source=("nife-${pkgver}.tar.gz::https://github.com/DauphinDM/nife/releases/download/v${pkgver}/nife-${pkgver}.tar.gz")
-sha256sums=('675fe18bf88136f26ceb5f04f8d9e8a51f86b9e2c023bb5b8dd5dd8c8b764615')
+sha256sums=('d5317fb4ae8107715cf9f0b77f9e98a96cc45e4eea652dcc35a28f4bbafbe66f')
 
 build() {
   cd "${srcdir}/nife-${pkgver}"
