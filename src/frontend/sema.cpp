@@ -6352,11 +6352,6 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
     e.a = std::move(e.args.front());
     e.args.erase(e.args.begin());
     if (!e.a) return failMethodCall(e);
-    if (!placeRoot(e.a.get())) {
-        reportError(e.loc, "E0406",
-                    "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-        return failMethodCall(e);
-    }
     if (currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
         exprRootedAtThis(e.a.get())) {
         const int curIface = currentFunction_->interfaceId;

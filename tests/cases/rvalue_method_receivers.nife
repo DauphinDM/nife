@@ -74,6 +74,8 @@ public i32 Main() {
     // The receiver temporary is evaluated once, before explicit arguments.
     mut i32 calls = 0;
     if (MakeCounted(ref calls, 5).Plus(10) != 21 || calls != 1) { return 13; }
+    if (Score.Score(MakeCounted(ref calls, 4)) != 45 || calls != 2) { return 17; }
+    if (Score.Score(MakeP(2)) + Score.Score(P(3, 4)) != 57) { return 18; }
 
     // Receiver rvalues from match expressions and field reads.
     Maybe<i32> some = Maybe::<i32>.Some(6);

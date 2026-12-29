@@ -1306,6 +1306,20 @@ public i32 Main() { S s = S(3); return A.Score(s) + B.Score(s); }
                 "namespace Good; public interface I { i32 Get(); } public struct S { public i32 x; } "
                 "impl I for S { i32 Get() => this.x; } private S Make() => S(1); "
                 "public i32 Main() => Make().Get();");
+    expectClean("rvalue read-only interface-qualified receiver",
+                "namespace Good; public interface I { i32 Get(); } public struct S { public i32 x; } "
+                "impl I for S { i32 Get() => this.x; } private S Make() => S(1); "
+                "public i32 Main() => I.Get(Make());");
+    expectCode("mut interface-qualified rvalue receiver",
+               "namespace Bad; public interface I { mut void Set(i32 v); } public struct S { public i32 x; } "
+               "impl I for S { mut void Set(i32 v) { this.x = v; } } private S Make() => S(1); "
+               "public i32 Main() { I.Set(Make(), 2); return 0; }",
+               "E0406");
+    expectCode("owned interface-qualified rvalue receiver",
+               "namespace Bad; using std; public interface I { i32 Get(); } "
+               "public struct O { public buffer Data; } impl I for O { i32 Get() => 1; } "
+               "private O Make() => O(Buffer.New(4)); public i32 Main() => I.Get(Make());",
+               "E0406");
     expectCode("mut rvalue interface receiver",
                "namespace Bad; public interface I { mut void Set(i32 v); } public struct S { public i32 x; } "
                "impl I for S { mut void Set(i32 v) { this.x = v; } } private S Make() => S(1); "

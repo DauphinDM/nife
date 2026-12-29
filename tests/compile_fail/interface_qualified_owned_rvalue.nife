@@ -1,0 +1,8 @@
+// expect-error: E0406
+namespace Bad;
+using std;
+public interface I { i32 Get(); }
+public struct O { public buffer Data; }
+impl I for O { i32 Get() => 1; }
+private O Make() => O(Buffer.New(4));
+public i32 Main() => I.Get(Make());
