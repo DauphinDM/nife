@@ -1,0 +1,54 @@
+// expect-exit: 42
+public struct Mask { public i32 V; }
+public Mask operator &(Mask a, Mask b) => Mask(a.V & b.V);
+public Mask operator |(Mask a, Mask b) => Mask(a.V | b.V);
+public Mask operator ^(Mask a, Mask b) => Mask(a.V ^ b.V);
+public Mask operator <<(Mask a, Mask b) => Mask(a.V << b.V);
+public Mask operator >>(Mask a, Mask b) => Mask(a.V >> b.V);
+
+public i32 Main() {
+    mut i32 a = 15;
+    a &= 11;
+    if (a != 11) { return 1; }
+    a |= 4;
+    if (a != 15) { return 2; }
+    a ^= 3;
+    if (a != 12) { return 3; }
+    a <<= 2;
+    if (a != 48) { return 4; }
+    a >>= 1;
+    if (a != 24) { return 5; }
+
+    mut u32 u = 1;
+    u <<= 31;
+    u >>= 31;
+    if (u != 1) { return 6; }
+
+    mut i64 q = 1;
+    q <<= 40;
+    q >>= 38;
+    if (q != 4) { return 7; }
+
+    mut u64 w = 255;
+    w &= 15;
+    if (w != 15) { return 8; }
+    w |= 16;
+    if (w != 31) { return 9; }
+    w ^= 3;
+    if (w != 28) { return 10; }
+    w >>= 2;
+    if (w != 7) { return 11; }
+
+    mut Mask m = Mask(12);
+    m &= Mask(10);
+    if (m.V != 8) { return 12; }
+    m |= Mask(3);
+    if (m.V != 11) { return 13; }
+    m ^= Mask(1);
+    if (m.V != 10) { return 14; }
+    m <<= Mask(2);
+    if (m.V != 40) { return 15; }
+    m >>= Mask(3);
+    if (m.V != 5) { return 16; }
+    return 42;
+}

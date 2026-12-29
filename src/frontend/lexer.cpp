@@ -205,6 +205,83 @@ Token Lexer::lexString() {
                 case '\\': value.push_back('\\'); break;
                 case '"': value.push_back('"'); break;
                 case '0': diags_.error(t.loc, "E0105", "string literal cannot contain NUL"); break;
+                case 'x': {
+                    auto hexValue = [](char c) -> int {
+                        if (c >= '0' && c <= '9') return c - '0';
+                        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+                        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+                        return -1;
+                    };
+                    if (atEnd()) { diags_.error(t.loc, "E0106", "incomplete hex string escape"); break; }
+                    const int hi = hexValue(peek());
+                    if (hi < 0) { diags_.error(t.loc, "E0106", "invalid hex string escape"); break; }
+                    advance();
+                    if (atEnd()) { diags_.error(t.loc, "E0106", "incomplete hex string escape"); break; }
+                    const int lo = hexValue(peek());
+                    if (lo < 0) { diags_.error(t.loc, "E0106", "invalid hex string escape"); break; }
+                    advance();
+                    const int byte = (hi << 4) | lo;
+                    if (byte == 0) diags_.error(t.loc, "E0105", "string literal cannot contain NUL");
+                    else value.push_back(static_cast<char>(byte));
+                    break;
+                }
+                case 'u': {
+                    std::uint64_t code = 0;
+                    int digits = 0;
+                    if (!atEnd() && peek() == '{') {
+                        advance();
+                        while (!atEnd() && peek() != '}') {
+                            const char h = peek();
+                            int v = -1;
+                            if (h >= '0' && h <= '9') v = h - '0';
+                            else if (h >= 'a' && h <= 'f') v = 10 + (h - 'a');
+                            else if (h >= 'A' && h <= 'F') v = 10 + (h - 'A');
+                            if (v < 0 || ++digits > 6) { diags_.error(t.loc, "E0106", "invalid unicode escape"); break; }
+                            code = code * 16 + static_cast<std::uint64_t>(v);
+                            advance();
+                        }
+                        if (atEnd() || peek() != '}' || digits == 0) {
+                            diags_.error(t.loc, "E0106", "invalid unicode escape");
+                            break;
+                        }
+                        advance();
+                    } else {
+                        for (int i = 0; i < 4; ++i) {
+                            if (atEnd()) { diags_.error(t.loc, "E0106", "incomplete unicode escape"); break; }
+                            const char h = peek();
+                            int v = -1;
+                            if (h >= '0' && h <= '9') v = h - '0';
+                            else if (h >= 'a' && h <= 'f') v = 10 + (h - 'a');
+                            else if (h >= 'A' && h <= 'F') v = 10 + (h - 'A');
+                            if (v < 0) { diags_.error(t.loc, "E0106", "invalid unicode escape"); break; }
+                            code = code * 16 + static_cast<std::uint64_t>(v);
+                            advance();
+                        }
+                    }
+                    if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+                        diags_.error(t.loc, "E0106", "invalid unicode scalar value");
+                        break;
+                    }
+                    if (code == 0) {
+                        diags_.error(t.loc, "E0105", "string literal cannot contain NUL");
+                        break;
+                    }
+                    if (code < 0x80) value.push_back(static_cast<char>(code));
+                    else if (code < 0x800) {
+                        value.push_back(static_cast<char>(0xC0 | (code >> 6)));
+                        value.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    } else if (code < 0x10000) {
+                        value.push_back(static_cast<char>(0xE0 | (code >> 12)));
+                        value.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                        value.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    } else {
+                        value.push_back(static_cast<char>(0xF0 | (code >> 18)));
+                        value.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+                        value.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                        value.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    }
+                    break;
+                }
                 default: diags_.error(t.loc, "E0106", "invalid string escape"); break;
             }
         } else {
@@ -260,6 +337,8 @@ std::vector<Token> Lexer::lex() {
         if (c == '!' && n == '=') { emit(TokenKind::BangEq, 2); continue; }
         if (c == '<' && n == '=') { emit(TokenKind::Le, 2); continue; }
         if (c == '>' && n == '=') { emit(TokenKind::Ge, 2); continue; }
+        if (c == '<' && n == '<' && peek(2) == '=') { emit(TokenKind::LtLtEq, 3); continue; }
+        if (c == '>' && n == '>' && peek(2) == '=') { emit(TokenKind::GtGtEq, 3); continue; }
         if (c == '<' && n == '<') { emit(TokenKind::LtLt, 2); continue; }
         if (c == '>' && n == '>') { emit(TokenKind::GtGt, 2); continue; }
         if (c == '=' && n == '>') { emit(TokenKind::Arrow, 2); continue; }
@@ -268,6 +347,9 @@ std::vector<Token> Lexer::lex() {
         if (c == '*' && n == '=') { emit(TokenKind::StarEq, 2); continue; }
         if (c == '/' && n == '=') { emit(TokenKind::SlashEq, 2); continue; }
         if (c == '%' && n == '=') { emit(TokenKind::PercentEq, 2); continue; }
+        if (c == '&' && n == '=') { emit(TokenKind::AmpEq, 2); continue; }
+        if (c == '|' && n == '=') { emit(TokenKind::PipeEq, 2); continue; }
+        if (c == '^' && n == '=') { emit(TokenKind::CaretEq, 2); continue; }
         if (c == ':' && n == ':') { emit(TokenKind::ColonColon, 2); continue; }
 
         switch (c) {

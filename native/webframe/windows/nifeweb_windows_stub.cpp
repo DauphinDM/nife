@@ -1,5 +1,5 @@
 /*
- * Nife.WebFrame unsupported helper stub (ABI version 2).
+ * Nife.WebFrame unsupported helper stub (ABI version 3).
  *
  * Used for the Windows nifeweb.dll build (no WebView2 SDK/runtime in phase
  * 2) and as the Linux fallback when WebKitGTK 4.1/GTK 3 development files
@@ -141,6 +141,51 @@ nifeweb_host_send_buffer(std::uint64_t host, const void *data,
         return NIFEWEB_ERROR_INVALID_ARGUMENT;
     }
     return NIFEWEB_ERROR_UNSUPPORTED;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_set_decorations(std::uint64_t host, std::int32_t decorations) {
+    (void)host;
+    (void)decorations;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_set_title(std::uint64_t host, const char *title) {
+    (void)host;
+    (void)title;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_minimize(std::uint64_t host) {
+    (void)host;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_toggle_maximize(std::uint64_t host) {
+    (void)host;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_begin_move(std::uint64_t host) {
+    (void)host;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_request_close(std::uint64_t host) {
+    (void)host;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_begin_resize(std::uint64_t host, std::int32_t edge) {
+    (void)host;
+    (void)edge;
+    return NIFEWEB_ERROR_INVALID_ARGUMENT;
 }
 
 extern "C" NIFEWEB_API void nifeweb_host_destroy(std::uint64_t host) {

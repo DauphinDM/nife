@@ -23,6 +23,19 @@ def smoke(build, root):
         window.nife.onmessage = text => window.nife.send("echo:" + text);
         window.addEventListener("load", async () => {
             if (window.inlineRan) return window.nife.send("inline script ran");
+            const win = window.nife.window;
+            if (!win || typeof win.minimize !== "function" ||
+                typeof win.maximize !== "function" ||
+                typeof win.toggleMaximize !== "function" ||
+                typeof win.restore !== "function" ||
+                typeof win.close !== "function" ||
+                typeof win.drag !== "function" ||
+                typeof win.resize !== "function")
+                return window.nife.send("window-api-missing");
+            win.resize(-1);
+            win.resize(9);
+            window.nife.send("__nife_window:unknown");
+            window.nife.send("__nife_window:resize:9");
             try {
                 await fetch("https://example.invalid/");
                 window.nife.send("remote fetch succeeded");
@@ -49,13 +62,29 @@ def smoke(build, root):
     send = bind("host_send_buffer", integer, handle, string, integer)
     error = bind("last_error", integer, handle, c.c_void_p, integer)
     destroy = bind("host_destroy", None, handle)
-    assert bind("abi_version", integer)() == 2
+    set_decorations = bind("window_set_decorations", integer, handle, integer)
+    set_title = bind("window_set_title", integer, handle, string)
+    minimize = bind("window_minimize", integer, handle)
+    toggle_maximize = bind("window_toggle_maximize", integer, handle)
+    begin_move = bind("window_begin_move", integer, handle)
+    request_close = bind("window_request_close", integer, handle)
+    begin_resize = bind("window_begin_resize", integer, handle, integer)
+    assert bind("abi_version", integer)() == 3
+    for result in (
+        set_decorations(0, 0), set_decorations(12345, 1), set_decorations(0, 2),
+        set_title(0, b"x"), set_title(12345, None), set_title(12345, b"x"),
+        minimize(0), minimize(12345), toggle_maximize(0), toggle_maximize(12345),
+        begin_move(0), begin_move(12345), request_close(0), request_close(12345),
+        begin_resize(0, 0), begin_resize(12345, -1), begin_resize(12345, 8),
+    ):
+        assert result == -1, result
     buf = c.create_string_buffer(65537)
     host = create(b"WebFrame smoke", 640, 480, str(pack).encode())
     if not host:
         error(0, buf, len(buf))
         raise RuntimeError(buf.value)
     try:
+        assert set_title(host, b"WebFrame smoke") == 0
         for path in (b"../index.html", b"https://example.invalid/", b"missing.html"):
             assert load(host, path) < 0, path
         assert load(host, b"index.html") == 0
