@@ -1,0 +1,5 @@
+// expect-error: E0106
+public i32 Main() {
+    str s = "\x4";
+    return 0;
+}
