@@ -389,17 +389,19 @@ The [vanilla example](../examples/webframe/tauri-vanilla/README.md) still comput
 `lib/Neat.nife` is the optional XML/CSS UI library built on `WebFrame`. A Neat application is described by an XML layout (`app.ui.xml`) and CSS (`app.ui.css`); `tools/neat/neat.py` compiles them into a standard WebFrame project (`webframe.json`, `web/index.html`, `web/app.css`, `web/app.js`, `web/neat-frames.json`) and optionally packs it with `nifeweb-pack`. The Python compiler, `runtime.js`, `base.css`, and usage notes are staged under `share/nife/neat/` and installed by the compiler component; see [tools/neat/README.md](../tools/neat/README.md) for markup, CSS validation, assets, and runtime bridge details.
 
 ```sh
-python3 tools/neat/neat.py build app.ui.xml --css app.ui.css --assets assets -o build/ui --pack build/app.nwap --packer ./build/nifeweb-pack
+python3 tools/neat/neat.py build src/app.ui.xml --css src/app.ui.css --assets assets -o build/ui --pack src/app.ui.nwap --packer ./build/nifeweb-pack
 ./build/nifec --target linux-x64 --lib-dir lib -o build/app src/main.nife
-./build/app build/app.nwap
+./build/app
 ```
 
 ```nife
 using Neat;
-public i32 Main() => Neat.Run("Neat App", 960, 640, "app.nwap");
+public i32 Main() => Neat.Run("Neat App", 960, 640, "src/app.ui.xml", "src/app.ui.css");
 ```
 
-The library exposes `Version`, `Run`, `Open`, `Load`, `Wait`, `Poll`, `PollMessage`, `SendBuffer`, `Send`, `LastError`, `Close`, and the WebFrame event constants. Markup supports layout containers (`row`, `col`, `panel`, `card`, `grid`, `scroll`, `spacer`, `divider`), text (`text`, `label`, `heading`, `badge`), controls (`button`, `input`, `textarea`, `checkbox`, `select`/`option`, `slider`, `progress`), local `image`, and one or more `webview` (alias `webframe`) webpage-loader elements that render as sandboxed iframes. Inline `style` attributes are rejected; CSS rejects `@import`, remote `url(...)`, `javascript:`, `expression()`, and `</style>`. The generated runtime sends JSON events via `window.nife.send` (`event`, `ready`, and `webview` loaded messages) and accepts host `update`, `value`, `class`, `visible`, and `navigate` commands through `window.nife.onmessage`; `action="close"` also requests window close.
+`Neat.Run` and `Neat.Open` take the markup and stylesheet paths. The compiler/editor writes the runtime sidecar pack beside the markup (`app.ui.xml` -> `app.ui.nwap`), and WebFrame resolves that sidecar from the markup argument, so Nife source never references a `.nwap` file. Arc Nife regenerates the sidecar before every Build/Run and the UI editor refreshes it on Save; `neat.py --pack` does the same from a terminal. Low-level `RunPack`/`OpenPack` helpers remain available for callers that manage a pack directly.
+
+The library exposes `Version`, `Run`, `Open`, `RunPack`, `OpenPack`, `Load`, `Wait`, `Poll`, `PollMessage`, `SendBuffer`, `Send`, `LastError`, `Close`, and the WebFrame event constants. Markup supports layout containers (`row`, `col`, `panel`, `card`, `grid`, `scroll`, `spacer`, `divider`), text (`text`, `label`, `heading`, `badge`), controls (`button`, `input`, `textarea`, `checkbox`, `select`/`option`, `slider`, `progress`), local `image`, and one or more `webview` (alias `webframe`) webpage-loader elements that render as sandboxed iframes. Inline `style` attributes are rejected; CSS rejects `@import`, remote `url(...)`, `javascript:`, `expression()`, and `</style>`. The generated runtime sends JSON events via `window.nife.send` (`event`, `ready`, and `webview` loaded messages) and accepts host `update`, `value`, `class`, `visible`, and `navigate` commands through `window.nife.onmessage`; `action="close"` also requests window close.
 
 ### OpenGL
 

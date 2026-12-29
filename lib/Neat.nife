@@ -19,8 +19,18 @@ public i32 EventCloseRequested() => WebFrame.EventCloseRequested();
 public i32 EventLoadFailed() => WebFrame.EventLoadFailed();
 public i32 EventHostError() => WebFrame.EventHostError();
 
-public u64 Open(str title, i32 width, i32 height, str packPath) =>
+// Low-level pack helpers for callers that manage a pack file directly.
+public u64 OpenPack(str title, i32 width, i32 height, str packPath) =>
     WebFrame.Open(title, width, height, packPath);
+public i32 RunPack(str title, i32 width, i32 height, str packPath) =>
+    WebFrame.Run(title, width, height, packPath);
+
+// Open a Neat UI from its markup and stylesheet files. The compiler and Arc
+// editor generate the runtime WebFrame pack beside the markup file
+// (`app.ui.xml` -> `app.ui.nwap`); WebFrame resolves that sidecar from the
+// markup argument, so Nife source references only XML and CSS.
+public u64 Open(str title, i32 width, i32 height, str markupPath, str cssPath) =>
+    WebFrame.Open(title, width, height, markupPath);
 
 public i32 Load(u64 host, str assetPath) => WebFrame.Load(host, assetPath);
 public i32 Wait(u64 host, i32 timeoutMs) => WebFrame.Wait(host, timeoutMs);
@@ -41,8 +51,9 @@ public i32 Send(u64 host, str message) {
     return WebFrame.SendBuffer(host, in data, length);
 }
 
-// Opens the compiled Neat pack, loads its generated index.html, and runs the
-// WebFrame event/message loop until the window closes. Returns the WebFrame.Run
-// status (0 clean close, 2 load failure, 4 open failure, 5 host failure).
-public i32 Run(str title, i32 width, i32 height, str packPath) =>
-    WebFrame.Run(title, width, height, packPath);
+// Opens the Neat UI from its markup and stylesheet paths, loads the generated
+// `app.ui.nwap` sidecar through WebFrame, and runs the event/message loop until
+// the window closes. Returns the WebFrame.Run status (0 clean close, 2 load
+// failure, 4 open failure, 5 host failure).
+public i32 Run(str title, i32 width, i32 height, str markupPath, str cssPath) =>
+    WebFrame.Run(title, width, height, markupPath);
