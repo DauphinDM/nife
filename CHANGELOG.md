@@ -25,6 +25,16 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Built-in compound assignments on numeric struct fields and fixed-array
+  elements (`p.X += 1`, nested members, `p.Arr[i] <<= 1`, `grid[r][c] *= 2`,
+  `inners[1].V += 5`, `this.X += d`). The place base/index is evaluated once
+  with one bounds check, the old value is read before the RHS, and the result
+  is stored to the saved address; bitwise/shift forms stay integer-only and
+  reject float/bool places with `E0323`. User-defined compound operators keep
+  their pure-field/local rules, compound buffer indexing keeps `E0325`, and
+  `opSpelling` now formats compound tokens (`tests/cases/compound_place_assignment.nife`,
+  `compound_field_*`/`compound_index_*`/`buffer_compound` fixtures, updated
+  `array_tests.cpp`).
 - Interface-qualified UFCS calls accept Copy rvalue receivers for read-only
   interface methods (`Named.Score(MakeP(1))`, side-effecting receiver
   evaluated once), sharing the rvalue receiver temporary path. `mut` interface

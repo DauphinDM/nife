@@ -1,0 +1,147 @@
+// expect-exit: 42
+namespace Tests;
+
+public struct Inner {
+    public i32 V;
+    public f64 F;
+}
+
+public struct Box {
+    public Inner In;
+    public [i32; 3] Arr;
+    public mut void Bump(i32 d) {
+        this.In.V += d;
+        this.Arr[0] += d;
+        this.In.F *= 2.0;
+    }
+}
+
+private i32 PickOne(ref i32 calls) {
+    calls += 1;
+    return 1;
+}
+
+private i32 Side(ref i32 calls) {
+    calls += 1;
+    return 25;
+}
+
+private i32 Touch(ref [i32; 2] a) {
+    a[0] += 10;
+    return 1;
+}
+
+private void AddField(ref Inner i) {
+    i.V += 7;
+}
+
+private void Scale(ref [i32; 3] a, i32 k) {
+    a[2] *= k;
+    a[1] <<= 1;
+}
+
+public i32 Main() {
+    mut Box b = Box(Inner(1, 1.5), [10, 20, 30]);
+    b.In.V += 5;
+    if (b.In.V != 6) { return 1; }
+    b.In.V *= 3;
+    if (b.In.V != 18) { return 2; }
+    b.In.V /= 4;
+    if (b.In.V != 4) { return 3; }
+    b.In.V %= 3;
+    if (b.In.V != 1) { return 4; }
+    b.In.V &= 3;
+    b.In.V |= 8;
+    b.In.V ^= 2;
+    if (b.In.V != 11) { return 5; }
+    b.In.V <<= 2;
+    if (b.In.V != 44) { return 6; }
+    b.In.V >>= 1;
+    if (b.In.V != 22) { return 7; }
+
+    b.In.F += 2.5;
+    if (b.In.F != 4.0) { return 8; }
+    b.In.F *= 2.0;
+    if (b.In.F != 8.0) { return 9; }
+    b.In.F /= 4.0;
+    if (b.In.F != 2.0) { return 10; }
+    b.In.F -= 0.5;
+    if (b.In.F != 1.5) { return 11; }
+
+    b.Arr[1] += 5;
+    if (b.Arr[1] != 25) { return 12; }
+    b.Arr[2] <<= 1;
+    if (b.Arr[2] != 60) { return 13; }
+    b.Arr[0] &= 6;
+    b.Arr[1] |= 2;
+    b.Arr[2] ^= 3;
+    b.Arr[0] %= 3;
+    b.Arr[2] /= 3;
+    b.Arr[2] >>= 1;
+    b.Arr[0] *= 5;
+    b.Arr[0] -= 1;
+    if (b.Arr[0] != 9 || b.Arr[1] != 27 || b.Arr[2] != 10) { return 14; }
+
+    b.Bump(3);
+    if (b.In.V != 25 || b.Arr[0] != 12 || b.In.F != 3.0) { return 15; }
+    AddField(ref b.In);
+    Scale(ref b.Arr, 2);
+    if (b.In.V != 32 || b.Arr[1] != 54 || b.Arr[2] != 20) { return 16; }
+
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    for (mut i32 r = 0; r < 2; r += 1) {
+        for (mut i32 c = 0; c < 2; c += 1) {
+            grid[r][c] *= 2;
+        }
+    }
+    grid[1][0] += grid[0][1];
+    grid[0][1] <<= 2;
+    if (grid[0][0] != 2 || grid[0][1] != 16 || grid[1][0] != 10 || grid[1][1] != 8) { return 17; }
+
+    mut i32 calls = 0;
+    mut [i32; 2] a = [1, 2];
+    a[PickOne(ref calls)] += Side(ref calls);
+    if (calls != 2 || a[0] != 1 || a[1] != 27) { return 18; }
+    a[0] += Touch(ref a);
+    if (a[0] != 2) { return 19; }
+
+    mut u32 u = 1;
+    u <<= 31;
+    u >>= 30;
+    if (u != 2) { return 20; }
+    mut [u32; 2] ua = [15, 1];
+    ua[0] &= 7;
+    ua[0] |= 8;
+    ua[0] ^= 3;
+    ua[1] <<= 31;
+    ua[1] >>= 30;
+    if (ua[0] != 12 || ua[1] != 2) { return 21; }
+
+    mut i64 q = 1;
+    q <<= 40;
+    q >>= 38;
+    if (q != 4) { return 22; }
+    mut [u64; 2] w = [15, 1];
+    w[0] &= 7;
+    w[0] |= 16;
+    w[0] ^= 3;
+    w[0] >>= 2;
+    w[1] <<= 40;
+    w[1] >>= 38;
+    if (w[0] != 5 || w[1] != 4) { return 23; }
+
+    mut [f32; 2] fs = [0.5, 1.0];
+    fs[0] += 0.25;
+    fs[1] /= 2.0;
+    mut [f64; 2] fd = [1.0, 2.0];
+    fd[1] /= 4.0;
+    fd[0] -= 0.25;
+    if (fs[0] != 0.75 || fs[1] != 0.5 || fd[0] != 0.75 || fd[1] != 0.5) { return 24; }
+
+    mut [Inner; 2] innerArr = [Inner(1, 1.0), Inner(2, 2.0)];
+    innerArr[1].V += 5;
+    innerArr[0].F -= 0.25;
+    if (innerArr[0].V != 1 || innerArr[0].F != 0.75 || innerArr[1].V != 7) { return 25; }
+
+    return 42;
+}

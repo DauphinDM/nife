@@ -178,7 +178,17 @@ public i32 Main() {
     analyze("public struct S { public [i32; 2] X; } export public i32 Read(S s) => 0;" + main, "E0393");
     analyze("extern(\"libc.so.6\", \"ucrtbase.dll\") void Take([i32; 2] a);" + main, "E0385");
     const std::string head = "public void Main() { mut [i32; 2] a = [0; 2]; ";
-    analyze(head + "a[0] += 1; }", "E0325");
+    analyze(head + "a[0] += 1; a[0] <<= 2; }");
+    analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] += 0.5; }");
+    analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] &= 1; }", "E0323");
+    analyze("public void Main() { mut [bool; 2] a = [true; 2]; a[0] += true; }", "E0323");
+    analyze("public struct P { public i32 X; public f64 F; } "
+            "public i32 Main() { mut P p = P(1, 1.0); p.X += 1; p.X <<= 1; p.F *= 2.0; return p.X; }");
+    analyze("public struct P { public f64 F; } "
+            "public i32 Main() { mut P p = P(1.0); p.F >>= 1; return 0; }", "E0323");
+    analyze("public struct P { public bool B; } "
+            "public i32 Main() { mut P p = P(true); p.B += true; return 0; }", "E0323");
+    analyze("public void Main() { mut buffer b = Buffer.New(4); b[0] += 1; }", "E0325");
     analyze(head + "a; }", "E0336");
     analyze(head + "in i32 v = a[0]; }", "E0609");
     analyze(head + "in [i32; 2] v = a; a = [1; 2]; i32 x = v[0]; }", "E0603");

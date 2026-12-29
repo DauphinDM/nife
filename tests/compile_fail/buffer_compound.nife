@@ -1,0 +1,6 @@
+// expect-error: E0325
+using std;
+public void Main() {
+    mut buffer b = Buffer.New(4);
+    b[0] += 1;
+}
