@@ -8,6 +8,8 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- The MinGW `neatui.dll` is stripped before staging, removing debug sections
+  from every app and release that bundles the Neat helper.
 - Native Neat rendering: layout follows window resizes and text updates, text is
   measured with real font metrics, `<divider>` and `<progress>` fills draw,
   disabled styling clears when a control is enabled, and `class`/`visible`
