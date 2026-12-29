@@ -1,0 +1,14 @@
+// expect-error: E0313
+namespace Bad;
+
+public struct OnlyNe {
+    public i32 X;
+}
+
+public bool operator !=(OnlyNe a, OnlyNe b) => a.X != b.X;
+
+public void Main() {
+    [OnlyNe; 2] a = [OnlyNe(1); 2];
+    [OnlyNe; 2] b = [OnlyNe(1); 2];
+    bool same = a == b;
+}
