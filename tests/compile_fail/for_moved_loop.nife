@@ -1,0 +1,10 @@
+// expect-error: E0600
+namespace Bad;
+using std;
+public i32 Main() {
+    mut buffer data = Buffer.New(4);
+    for (mut i32 i = 0; i < 2; i += 1) {
+        buffer taken = data;
+    }
+    return data[0];
+}

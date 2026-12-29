@@ -25,6 +25,13 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- C-style `for` loops: `for (init; cond; step) body` with optional declaration
+  or expression initializer, optional boolean condition (empty means true),
+  optional step expression, loop-scoped initializer, `continue` running the
+  step, and `break` leaving without it. Contextual `for` keeps `impl ... for`
+  and identifiers intact; ownership flow, generic cloning, closures, guards,
+  owned buffers, and both targets are covered (`tests/cases/for_loops.nife`,
+  five `tests/compile_fail/for_*.nife` diagnostics).
 - Native Neat: `detail` secondary text on buttons and checkboxes (attribute and
   `update` field), checkbox `label-width`, `text-align` on buttons,
   `accent-color`, `detail-color`, `align-self`, and transparent borders.

@@ -220,6 +220,8 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
     if (src.expr) out->expr = cloneExpr(*src.expr, bindings, boundMap);
     if (src.thenBranch) out->thenBranch = cloneStmt(*src.thenBranch, bindings, boundMap);
     if (src.elseBranch) out->elseBranch = cloneStmt(*src.elseBranch, bindings, boundMap);
+    if (src.forInit) out->forInit = cloneStmt(*src.forInit, bindings, boundMap);
+    if (src.forStep) out->forStep = cloneStmt(*src.forStep, bindings, boundMap);
     out->stmts.reserve(src.stmts.size());
     for (const auto& stmt : src.stmts) {
         if (stmt) out->stmts.push_back(cloneStmt(*stmt, bindings, boundMap));
