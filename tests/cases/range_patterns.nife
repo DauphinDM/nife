@@ -78,6 +78,28 @@ private i32 AdjacentExclusive(i32 x) => match (x) {
     _ => 0,
 };
 
+private i32 OpenRange(i32 x) => match (x) {
+    ..-10 => 1,
+    -10..0 => 2,
+    0..Tests.Lo => 3,
+    Tests.Lo.. => 4,
+    _ => 0,
+};
+
+private i32 OpenWide(i64 x) => match (x) {
+    ..=-100 => 1,
+    -99..100 => 2,
+    100.. => 3,
+    _ => 0,
+};
+
+private i32 OpenLocal(i32 x) {
+    const i32 N = 7;
+    return match (x) { ..N => 1, N.. => 2, _ => 3, };
+}
+
+private i32 OpenExhaustive(u32 x) => match (x) { 0.. => 1, };
+
 public i32 Main() {
     if (Classify(-7) != 1 || Classify(-11) != 0) { return 1; }
     if (Classify(0) != 2 || Classify(9) != 2 || Classify(30) != 3) { return 2; }
@@ -123,6 +145,14 @@ public i32 Main() {
         AdjacentExclusive(2) != 2 || AdjacentExclusive(3) != 2 ||
         AdjacentExclusive(4) != 3 || AdjacentExclusive(5) != 3 ||
         AdjacentExclusive(6) != 0) { return 19; }
+
+    if (OpenRange(-11) != 1 || OpenRange(-10) != 2 || OpenRange(-1) != 2) { return 20; }
+    if (OpenRange(0) != 3 || OpenRange(4) != 3 || OpenRange(5) != 4 ||
+        OpenRange(100) != 4) { return 21; }
+    if (OpenWide(-101) != 1 || OpenWide(-100) != 1 || OpenWide(-99) != 2 ||
+        OpenWide(99) != 2 || OpenWide(100) != 3) { return 22; }
+    if (OpenLocal(6) != 1 || OpenLocal(7) != 2 || OpenLocal(-100) != 1) { return 23; }
+    if (OpenExhaustive(0) != 1 || OpenExhaustive(4294967295) != 1) { return 24; }
 
     return 42;
 }

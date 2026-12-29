@@ -1930,6 +1930,14 @@ Pattern Parser::parsePatternPrimary() {
     pattern.loc = peek().loc;
     const int errors = diags_.errorCount();
     const auto parseRangeEnd = [&]() -> bool {
+        if (atPatternEnd()) {
+            if (pattern.rangeInclusive) {
+                errorHere("E0440", "'..=' range pattern requires an end bound");
+                return false;
+            }
+            pattern.rangeOpenEnd = true;
+            return true;
+        }
         if (at(TokenKind::Minus)) {
             advance();
             if (at(TokenKind::Integer)) {
@@ -1966,6 +1974,24 @@ Pattern Parser::parsePatternPrimary() {
         recoverMalformedPattern();
         return false;
     };
+    if (at(TokenKind::DotDot) || at(TokenKind::DotDotEq)) {
+        pattern.kind = Pattern::Kind::Literal;
+        pattern.literalIsRange = true;
+        pattern.rangeOpenStart = true;
+        pattern.rangeInclusive = advance().kind == TokenKind::DotDotEq;
+        if (atPatternEnd()) {
+            errorHere("E0440", "range pattern requires at least one endpoint");
+            pattern.malformed = true;
+            return pattern;
+        }
+        parseRangeEnd();
+        if (!atPatternEnd()) {
+            errorHere("E0440", "unexpected token in match pattern");
+            recoverMalformedPattern();
+        }
+        pattern.malformed = pattern.malformed || diags_.errorCount() != errors;
+        return pattern;
+    }
     if (at(TokenKind::Integer) || at(TokenKind::True) || at(TokenKind::False) || at(TokenKind::Minus) ||
         at(TokenKind::StringLiteral)) {
         pattern.kind = Pattern::Kind::Literal;

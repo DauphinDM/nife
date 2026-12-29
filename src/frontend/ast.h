@@ -279,6 +279,8 @@ struct Pattern {
     std::string literalText;         // String literal/constant bytes.
     // Integer range patterns: literalValue/literalBits hold the low bound.
     bool literalIsRange = false;
+    bool rangeOpenStart = false;
+    bool rangeOpenEnd = false;
     bool rangeInclusive = false;
     bool rangeEndNegated = false;
     bool rangeEndOverflow = false;

@@ -8931,19 +8931,34 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             }
             return false;
         };
-        if (!pattern.rangeStartPath.empty()) {
-            if (!resolveEndpointConstant(pattern.rangeStartPath, pattern.literalBits)) return;
-        } else if (!resolveBound(pattern.literalValue, pattern.literalNegated,
-                                 pattern.literalOverflow, false, pattern.literalBits)) {
+        if (!pattern.literalIsRange) {
+            if (!resolveBound(pattern.literalValue, pattern.literalNegated,
+                              pattern.literalOverflow, false, pattern.literalBits)) {
+                return;
+            }
             return;
         }
-        if (!pattern.literalIsRange) return;
-        if (!pattern.rangeEndPath.empty()) {
-            if (!resolveEndpointConstant(pattern.rangeEndPath, pattern.rangeEndBits)) return;
-        } else if (!resolveBound(pattern.rangeEndValue, pattern.rangeEndNegated,
-                                 pattern.rangeEndOverflow, true, pattern.rangeEndBits)) {
-            return;
+        if (!pattern.rangeOpenStart) {
+            if (!pattern.rangeStartPath.empty()) {
+                if (!resolveEndpointConstant(pattern.rangeStartPath, pattern.literalBits)) return;
+            } else if (!resolveBound(pattern.literalValue, pattern.literalNegated,
+                                     pattern.literalOverflow, false, pattern.literalBits)) {
+                return;
+            }
+        } else {
+            pattern.literalBits = 0;
         }
+        if (!pattern.rangeOpenEnd) {
+            if (!pattern.rangeEndPath.empty()) {
+                if (!resolveEndpointConstant(pattern.rangeEndPath, pattern.rangeEndBits)) return;
+            } else if (!resolveBound(pattern.rangeEndValue, pattern.rangeEndNegated,
+                                     pattern.rangeEndOverflow, true, pattern.rangeEndBits)) {
+                return;
+            }
+        } else {
+            pattern.rangeEndBits = 0;
+        }
+        if (pattern.rangeOpenStart || pattern.rangeOpenEnd) return;
         const auto orderKey = [&](std::uint64_t bits) -> std::uint64_t {
             if (!isSigned(expected)) return bits & (wide ? ~std::uint64_t{0} : 0xFFFFFFFFULL);
             if (wide) return bits ^ 0x8000000000000000ULL;
@@ -9205,12 +9220,19 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             reportError(pattern.loc, "E0422", "unreachable match pattern");
                         }
                     } else if (isInteger(type)) {
-                        const std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
+                        const std::uint64_t domainMax =
+                            is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+                        std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
                         std::uint64_t hi = lo;
                         if (pattern.literalIsRange) {
-                            const std::uint64_t endKey =
-                                literalOrderKey(pattern.rangeEndBits & literalMask);
-                            hi = pattern.rangeInclusive ? endKey : endKey - 1;
+                            if (pattern.rangeOpenStart) lo = 0;
+                            if (pattern.rangeOpenEnd) {
+                                hi = domainMax;
+                            } else {
+                                const std::uint64_t endKey =
+                                    literalOrderKey(pattern.rangeEndBits & literalMask);
+                                hi = pattern.rangeInclusive ? endKey : endKey - 1;
+                            }
                         }
                         bool overlap = false;
                         for (const auto& seen : armRanges) {
@@ -9223,6 +9245,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             reportError(pattern.loc, "E0422", "unreachable match pattern");
                         } else {
                             armRanges.push_back({lo, hi});
+                            if (lo == 0 && hi == domainMax) {
+                                armCatchAll = true;
+                                std::fill(armCovered.begin(), armCovered.end(), 1);
+                            }
                         }
                     } else if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
                         reportError(pattern.loc, "E0422", "unreachable match pattern");

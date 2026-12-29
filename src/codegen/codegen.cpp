@@ -1086,13 +1086,17 @@ private:
                             asm_.cmpImm(x64::Reg::RAX, static_cast<std::int32_t>(bits), false);
                         }
                     };
-                    compareBound(pattern.literalBits);
-                    asm_.jccLabel(sgn ? x64::Cond::L : x64::Cond::B, failure);
-                    compareBound(pattern.rangeEndBits);
-                    asm_.jccLabel(pattern.rangeInclusive
-                                      ? (sgn ? x64::Cond::G : x64::Cond::A)
-                                      : (sgn ? x64::Cond::GE : x64::Cond::AE),
-                                  failure);
+                    if (!pattern.rangeOpenStart) {
+                        compareBound(pattern.literalBits);
+                        asm_.jccLabel(sgn ? x64::Cond::L : x64::Cond::B, failure);
+                    }
+                    if (!pattern.rangeOpenEnd) {
+                        compareBound(pattern.rangeEndBits);
+                        asm_.jccLabel(pattern.rangeInclusive
+                                          ? (sgn ? x64::Cond::G : x64::Cond::A)
+                                          : (sgn ? x64::Cond::GE : x64::Cond::AE),
+                                      failure);
+                    }
                     return;
                 }
                 if (is64Bit(type)) {
