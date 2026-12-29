@@ -33,7 +33,7 @@
 #endif
 
 #ifndef NIFEWEB_PACK_VERSION
-#define NIFEWEB_PACK_VERSION "0.8.1"
+#define NIFEWEB_PACK_VERSION "0.8.2"
 #endif
 
 namespace {

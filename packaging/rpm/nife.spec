@@ -1,5 +1,5 @@
 Name:           nife
-Version:        0.8.1
+Version:        0.8.2
 Release:        1
 Summary:        Compiler for the Nife programming language
 License:        LicenseRef-Nife
@@ -39,6 +39,9 @@ DESTDIR=%{buildroot} cmake --install build
 %{_datadir}/doc/nife
 
 %changelog
+* Tue Dec 29 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.8.2-1
+- Add WebFrame phase 1 and Neat native UI updates, split out the Installation Manager, add const generics, local constants, range patterns, rvalue receivers, and compound field/index assignments.
+
 * Sun Dec 20 2026 Nife Maintainers <noreply@users.noreply.github.com> - 0.8.1-1
 - Add pass 73 vector/fast-return optimizations, payload enums with binding patterns and match expressions, the Arena library with 43 modules in 8 groups, and curated release notes.
 

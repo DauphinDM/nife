@@ -2,12 +2,12 @@
 
 ## Project release configuration
 
-- Version source: root `VERSION` (currently `0.8.1`). It is the base version for both channels; nightly builds do not append a version suffix or change `VERSION`.
+- Version source: root `VERSION` (currently `0.8.2`). It is the base version for both channels; nightly builds do not append a version suffix or change `VERSION`.
 - Changelog source: root `CHANGELOG.md`; `packaging/release_notes.py <tag>` extracts the matching `## [<version>]` section for GitHub release notes. Every stable release must have a non-empty section; nightly release notes extract `## [Unreleased]` and use a fallback notice if that section is missing or empty.
 - Branch model: `main` is stable; stable code advances only for releases, plus workflow-only commits needed to host `.github/workflows/nightly.yml` for scheduled runs (without changing stable code or `VERSION`). `development` is the long-lived integration branch. Specialists create short-lived local `dev/<topic>` branches from `development` (Git disallows `development/<topic>` alongside `development`), merge verified changes into `development`, and remove merged temporary branches. Normal pushes go to `development` only.
 - Default release branch: `main`; promote verified, clean, frozen `development` to `main` by fast-forward only before tagging (see Release procedure).
 - Release channels:
-  - **Stable** (`main`): immutable annotated `v<VERSION>` tags (message `Nife <VERSION>`, for example `v0.8.1` / `Nife 0.8.1`) published by `.github/workflows/release.yml` (`Release`). Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`. Stable release types are stable semver releases only; there is no beta/alpha/RC semver tag. The tag commit must have `VERSION` matching the tag.
+  - **Stable** (`main`): immutable annotated `v<VERSION>` tags (message `Nife <VERSION>`, for example `v0.8.2` / `Nife 0.8.2`) published by `.github/workflows/release.yml` (`Release`). Triggers: pushing any `v*` tag, or `workflow_dispatch` with input `tag`. Stable release types are stable semver releases only; there is no beta/alpha/RC semver tag. The tag commit must have `VERSION` matching the tag.
   - **Nightly** (`development`): rolling lightweight `nightly` tag force-moved to the exact `development` commit built by `.github/workflows/nightly.yml` (`Nightly`). Triggers: daily schedule at `17 3 * * *` UTC and `workflow_dispatch`. Publishes a GitHub prerelease titled `Nife nightly <YYYYMMDD>`, never marked latest, using root `VERSION` as its base version. Nightlies never publish AUR packages, update package indexes, or move stable `v*` tags.
 - Release automation: `.github/workflows/release.yml` (`Release`) for stable tags; `.github/workflows/nightly.yml` (`Nightly`) for the nightly channel.
 
@@ -86,6 +86,6 @@ Verify a nightly before claiming it exists:
 ## Verification rules
 
 - Do not claim a stable release exists until the remote tag, successful Release workflow, GitHub release, and expected assets are verified. Do not claim a nightly exists until the remote `nightly` tag, successful Nightly workflow, prerelease metadata, and expected assets are verified as described in Nightly channel.
-- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.8.0`, and all previously published stable tags/releases untouched; each stable release adds a new annotated `v*` tag. The rolling lightweight `nightly` tag and `nightly` prerelease are the only release objects updated in place.
+- Keep `v0.5.0`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.8.0`, `v0.8.1`, and all previously published stable tags/releases untouched; each stable release adds a new annotated `v*` tag. The rolling lightweight `nightly` tag and `nightly` prerelease are the only release objects updated in place.
 - Stable code on `main` advances only for release commits, promoted by fast-forward from verified, clean, frozen `development`; a workflow-only commit that adds or updates `.github/workflows/nightly.yml` may also be promoted to `main` for schedule events without changing stable code or `VERSION` and must be merged back into `development`. Normal pushes go to `development` only.
 - `main` and stable tag commits must match; rerun checks rather than moving a published stable tag. Nightly is a mutable preview channel and must never be presented as stable or latest.
