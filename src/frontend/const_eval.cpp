@@ -469,8 +469,17 @@ bool ConstEvaluator::finishError(SourceLoc loc, const std::string& code, const s
 
 bool ConstEvaluator::evaluateConstant(const Expr& expr, Type expected, const std::string& namespaceName,
                                       const std::vector<UsingDecl>& usings, ConstValue& out) {
+    return evaluateConstant(expr, expected, namespaceName, usings, out, nullptr);
+}
+
+bool ConstEvaluator::evaluateConstant(
+    const Expr& expr, Type expected, const std::string& namespaceName,
+    const std::vector<UsingDecl>& usings, ConstValue& out,
+    const std::unordered_map<std::string, ConstValue>* localConstants) {
     const bool savedQuiet = quiet_;
+    const auto* savedLocals = activeLocals_;
     quiet_ = true;
+    activeLocals_ = localConstants;
     ConstDecl context;
     context.name = "<constant expression>";
     context.namespaceName = namespaceName;
@@ -479,6 +488,7 @@ bool ConstEvaluator::evaluateConstant(const Expr& expr, Type expected, const std
     ConstValue value;
     const bool ok = evalExpr(expr, expected, value, true, context);
     quiet_ = savedQuiet;
+    activeLocals_ = savedLocals;
     if (!ok || value.type != expected) return false;
     out = std::move(value);
     return true;
@@ -776,8 +786,17 @@ bool ConstEvaluator::evalExpr(const Expr& e, Type expected, ConstValue& out, boo
             out.bits = 0;
             out.text = e.name;
             return finish(out, expected, e.loc);
-        case Expr::Kind::Var:
+        case Expr::Kind::Var: {
+            if (activeLocals_) {
+                const auto found = activeLocals_->find(e.name);
+                if (found != activeLocals_->end()) {
+                    out = found->second;
+                    if (out.type == Type::Error) return false;
+                    return finish(out, expected, e.loc);
+                }
+            }
             return evalReference(e.name, e, expected, out, traps, context, false);
+        }
         case Expr::Kind::Member: {
             const std::string path = qualifiedPath(e);
             if (path.empty()) {

@@ -768,6 +768,8 @@ struct Sema::OwnershipFlow {
             case Stmt::Kind::ExprStmt:
                 if (s.expr) expression(*s.expr);
                 break;
+            case Stmt::Kind::ConstDecl:
+                break;
             case Stmt::Kind::VarDecl: {
                 if (s.expr) expression(*s.expr);
                 if (program.isMove(s.declaredType) && s.localSlot >= 0) {

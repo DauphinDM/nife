@@ -18,7 +18,7 @@ public:
     bool analyze();
 
 private:
-    enum class LocalKind { Value, OwnedParam, BorrowedParam, Binding, View, Capture };
+    enum class LocalKind { Value, OwnedParam, BorrowedParam, Binding, View, Capture, Const };
 
     struct LocalInfo {
         Type type = Type::Error;
@@ -30,6 +30,7 @@ private:
         bool frameEnv = false;
         int ownerSlot = -1;
         BoundProvenance provenance;
+        ConstValue constantValue;
     };
 
     struct PlaceInfo {
@@ -414,6 +415,7 @@ private:
     Type finishType(Expr& expr, Type actual, Type expected, SourceLoc loc);
     Type checkPair(Expr& a, Expr& b, Type expected);
     const LocalInfo* findLocal(const std::string& name) const;
+    std::unordered_map<std::string, ConstValue> visibleLocalConstants() const;
     bool checkIntLiteralRange(const Expr& expr, Type target, bool negated);
     bool hasLocalNonConstantSymbol(const std::string& name) const;
     bool alwaysReturns(const Stmt& stmt) const;

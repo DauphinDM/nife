@@ -6748,6 +6748,8 @@ private:
             case Stmt::Kind::Block:
                 genScope(s);
                 break;
+            case Stmt::Kind::ConstDecl:
+                break;
             case Stmt::Kind::VarDecl: {
                 if (s.declaredType.isAggregate()) {
                     const int savedNext = nextSlot_;

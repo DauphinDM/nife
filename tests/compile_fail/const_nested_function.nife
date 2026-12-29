@@ -1,5 +1,0 @@
-// expect-error: E0460
-public i32 Main() {
-    const i32 X = 1;
-    return X;
-}

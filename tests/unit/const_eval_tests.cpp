@@ -181,8 +181,19 @@ public i32 Main() => I;
         }
     }
 
-    if (!expectDiagnostic("nested constant",
-                          {"public i32 Main() { const i32 X = 1; return X; }"}, "E0460") ||
+    {
+        Diagnostics localDiags;
+        Program localProgram;
+        if (!analyze({"public i32 Main() { const i32 N = 2; mut [i32; N] a = [1; N]; const i32 M = N * 2; return a[0] + M == 5 ? 42 : 1; }"},
+                     localDiags, localProgram)) {
+            std::cerr << "local constants failed\n";
+            dumpDiagnostics(localDiags);
+            return 1;
+        }
+    }
+    if (!expectDiagnostic("local nonconstant initializer",
+                          {"public i32 Main() { i32 x = 1; const i32 X = x; return X; }"},
+                          "E0461") ||
         !expectDiagnostic("export modifier",
                           {"export const i32 A = 1; public i32 Main() => A;"}, "E0460") ||
         !expectDiagnostic("missing initializer",
