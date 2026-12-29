@@ -180,6 +180,40 @@ void testPrivacy() {
     analyzeFiles({def, "namespace App; using Lib; " + use}, "E0442");
 }
 
+void testRanges() {
+    const std::string clean = R"(
+        namespace Rng;
+        public enum Tok { Num(i32), Other }
+        public struct Pair { public i32 X; public i32 Y; }
+        private i32 A(i32 x) => match (x) {
+            -10..=-5 => 1,
+            0..=9 => 2,
+            10..20 => 3,
+            _ => 0,
+        };
+        private i32 B(i64 x) => match (x) { -1000000000000..=-1 => 1, 0..1000000000000 => 2, _ => 0 };
+        private i32 C(u64 x) => match (x) { 0..=9 => 1, 10..=4294967296 => 2, _ => 0 };
+        private i32 D(Tok t) => match (t) { Tok.Num(100..=199) => 1, Tok.Other => 2, else => 0 };
+        private i32 E(Pair p) => match (p) { Pair { X: 1..=5, Y: 10..20 } => 1, _ => 0 };
+        private i32 F<T>(T unused, i32 x) => match (x) { 0..=9 => 1, _ => 0 };
+        public i32 Main() => 0;
+    )";
+    analyzeFiles({clean});
+    const std::string prefix = "namespace Rng; private i32 F(i32 x) => ";
+    analyzeFiles({prefix + "match (x) { 5..=4 => 1, _ => 0 };"}, "E0440");
+    analyzeFiles({prefix + "match (x) { 5..5 => 1, _ => 0 };"}, "E0440");
+    analyzeFiles({prefix + "match (x) { 1..=3 => 1, 2 => 2, _ => 0 };"}, "E0422");
+    analyzeFiles({prefix + "match (x) { 2 => 1, 1..=3 => 2, _ => 0 };"}, "E0422");
+    analyzeFiles({prefix + "match (x) { 0..=99999999999999999999999 => 1, _ => 0 };"}, "E0302");
+    analyzeFiles({prefix + "match (x) { ..=5 => 1, _ => 0 };"}, "E0440");
+    analyzeFiles({prefix + "match (x) { 0..=1 | 1..=2 => 1, _ => 0 };"}, "E0422");
+    analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { -1..=3 => 1, _ => 0 };"}, "E0310");
+    analyzeFiles({"namespace Rng; private i32 F(bool b) => match (b) { true..=false => 1, _ => 0 };"}, "E0440");
+    analyzeFiles({R"(namespace Rng; private i32 F(str s) => match (s) { "a"..="z" => 1, _ => 0 };)"}, "E0440");
+    analyzeFiles({R"(namespace Rng; public struct P { public i32 X; } private i32 F(P p) => match (p) { P { X: 1..=2 } => 1, _ => 0 }; public i32 Main() => 0;)"});
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 1..=3 if x > 1 => 1, 2..=4 => 2, _ => 0 }; public i32 Main() => 0;"});
+}
+
 void testProvenance() {
     const std::string defs = R"(
         namespace Prov;
@@ -214,5 +248,6 @@ int main() {
     testCoverage();
     testProvenance();
     testPrivacy();
+    testRanges();
     return failures == 0 ? 0 : 1;
 }

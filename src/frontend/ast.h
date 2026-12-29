@@ -277,6 +277,13 @@ struct Pattern {
     std::uint64_t literalValue = 0;  // Parsed token value (bool: 0/1).
     std::uint64_t literalBits = 0;   // Sema-resolved two's-complement bits at the scrutinee width.
     std::string literalText;         // String literal/constant bytes.
+    // Integer range patterns: literalValue/literalBits hold the low bound.
+    bool literalIsRange = false;
+    bool rangeInclusive = false;
+    bool rangeEndNegated = false;
+    bool rangeEndOverflow = false;
+    std::uint64_t rangeEndValue = 0;  // Parsed end token magnitude.
+    std::uint64_t rangeEndBits = 0;   // Sema-resolved end bits at scrutinee width.
 };
 
 struct ClosureCapture {

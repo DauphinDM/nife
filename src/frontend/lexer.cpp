@@ -128,7 +128,8 @@ Token Lexer::lexNumber() {
     if (!anyDigit) {
         diags_.error(t.loc, "E0102", "integer literal has no digits");
     }
-    const bool floating = base == 10 && (peek() == '.' || peek() == 'e' || peek() == 'E');
+    const bool floating =
+        base == 10 && ((peek() == '.' && peek(1) != '.') || peek() == 'e' || peek() == 'E');
     if (floating) {
         auto digit = [](char c) { return c >= '0' && c <= '9'; };
         auto digits = [&] {
@@ -351,6 +352,11 @@ std::vector<Token> Lexer::lex() {
         if (c == '|' && n == '=') { emit(TokenKind::PipeEq, 2); continue; }
         if (c == '^' && n == '=') { emit(TokenKind::CaretEq, 2); continue; }
         if (c == ':' && n == ':') { emit(TokenKind::ColonColon, 2); continue; }
+        if (c == '.' && n == '.') {
+            if (peek(2) == '=') emit(TokenKind::DotDotEq, 3);
+            else emit(TokenKind::DotDot, 2);
+            continue;
+        }
 
         switch (c) {
             case '+': emit(TokenKind::Plus, 1); break;

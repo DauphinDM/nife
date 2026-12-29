@@ -8806,37 +8806,66 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             return;
         }
         if (!isInteger(expected)) {
-            reportError(pattern.loc, "E0310", "integer literal pattern cannot match type '" + typeName(expected) + "'");
-            return;
-        }
-        if (pattern.literalOverflow) {
-            reportError(pattern.loc, "E0302", "integer literal does not fit in 64 bits");
+            reportError(pattern.loc, "E0310",
+                        pattern.literalIsRange
+                            ? "integer range pattern cannot match type '" + typeName(expected) + "'"
+                            : "integer literal pattern cannot match type '" + typeName(expected) + "'");
             return;
         }
         const bool wide = is64Bit(expected);
-        const std::uint64_t value = pattern.literalValue;
-        if (isSigned(expected)) {
-            const std::uint64_t limit = pattern.literalNegated
-                ? (wide ? 0x8000000000000000ULL : 0x80000000ULL)
-                : (wide ? 0x7FFFFFFFFFFFFFFFULL : 0x7FFFFFFFULL);
-            if (value > limit) {
-                reportError(pattern.loc, "E0302", "integer literal out of range for '" + typeName(expected) + "'");
-                return;
+        const auto resolveBound = [&](std::uint64_t value, bool negated, bool overflow,
+                                      bool isEnd, std::uint64_t& bitsOut) {
+            if (overflow) {
+                reportError(pattern.loc, "E0302", "integer literal does not fit in 64 bits");
+                return false;
             }
-            std::uint64_t bits = pattern.literalNegated ? (std::uint64_t{0} - value) : value;
-            if (!wide) bits &= 0xFFFFFFFFULL;
-            pattern.literalBits = bits;
-        } else {
-            if (pattern.literalNegated) {
+            if (isSigned(expected)) {
+                const std::uint64_t limit = negated
+                    ? (wide ? 0x8000000000000000ULL : 0x80000000ULL)
+                    : (wide ? 0x7FFFFFFFFFFFFFFFULL : 0x7FFFFFFFULL);
+                if (value > limit) {
+                    reportError(pattern.loc, "E0302",
+                                std::string(isEnd ? "range end" : "range start") +
+                                    " literal out of range for '" + typeName(expected) + "'");
+                    return false;
+                }
+                std::uint64_t bits = negated ? (std::uint64_t{0} - value) : value;
+                if (!wide) bits &= 0xFFFFFFFFULL;
+                bitsOut = bits;
+                return true;
+            }
+            if (negated) {
                 reportError(pattern.loc, "E0310",
                             "negative literal pattern cannot match unsigned type '" + typeName(expected) + "'");
-                return;
+                return false;
             }
             if (wide ? value > 0xFFFFFFFFFFFFFFFFULL : value > 0xFFFFFFFFULL) {
-                reportError(pattern.loc, "E0302", "integer literal out of range for '" + typeName(expected) + "'");
-                return;
+                reportError(pattern.loc, "E0302",
+                            std::string(isEnd ? "range end" : "range start") +
+                                " literal out of range for '" + typeName(expected) + "'");
+                return false;
             }
-            pattern.literalBits = value;
+            bitsOut = value;
+            return true;
+        };
+        if (!resolveBound(pattern.literalValue, pattern.literalNegated, pattern.literalOverflow,
+                          false, pattern.literalBits)) {
+            return;
+        }
+        if (!pattern.literalIsRange) return;
+        if (!resolveBound(pattern.rangeEndValue, pattern.rangeEndNegated, pattern.rangeEndOverflow,
+                          true, pattern.rangeEndBits)) {
+            return;
+        }
+        const auto orderKey = [&](std::uint64_t bits) -> std::uint64_t {
+            if (!isSigned(expected)) return bits & (wide ? ~std::uint64_t{0} : 0xFFFFFFFFULL);
+            if (wide) return bits ^ 0x8000000000000000ULL;
+            return (bits & 0xFFFFFFFFULL) ^ 0x80000000ULL;
+        };
+        const std::uint64_t startKey = orderKey(pattern.literalBits);
+        const std::uint64_t endKey = orderKey(pattern.rangeEndBits);
+        if (pattern.rangeInclusive ? startKey > endKey : startKey >= endKey) {
+            reportError(pattern.loc, "E0440", "range pattern is empty");
         }
         return;
     }
@@ -9039,6 +9068,14 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     const std::uint64_t literalMask = is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
     std::unordered_set<std::uint64_t> seenLiterals;
     std::unordered_set<std::string> seenStrings;
+    struct NumericRange { std::uint64_t lo; std::uint64_t hi; };
+    std::vector<NumericRange> seenRanges;
+    const auto literalOrderKey = [&](std::uint64_t bits) -> std::uint64_t {
+        const bool wide = is64Bit(type);
+        if (!isSigned(type)) return bits & (wide ? ~std::uint64_t{0} : 0xFFFFFFFFULL);
+        if (wide) return bits ^ 0x8000000000000000ULL;
+        return (bits & 0xFFFFFFFFULL) ^ 0x80000000ULL;
+    };
     bool seenTrue = false;
     bool seenFalse = false;
     bool seenElse = false;
@@ -9058,6 +9095,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             auto armCovered = covered;
             auto armLiterals = seenLiterals;
             auto armStrings = seenStrings;
+            auto armRanges = seenRanges;
             bool armTrue = seenTrue;
             bool armFalse = seenFalse;
             bool armCatchAll = catchAll;
@@ -9078,6 +9116,22 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     if (type == Type::Str) {
                         if (!armStrings.insert(pattern.literalText).second) {
                             reportError(pattern.loc, "E0422", "unreachable match pattern");
+                        }
+                    } else if (isInteger(type)) {
+                        const std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
+                        const std::uint64_t hi = pattern.literalIsRange
+                            ? literalOrderKey(pattern.rangeEndBits & literalMask) : lo;
+                        bool overlap = false;
+                        for (const auto& seen : armRanges) {
+                            if (lo <= seen.hi && seen.lo <= hi) {
+                                overlap = true;
+                                break;
+                            }
+                        }
+                        if (overlap) {
+                            reportError(pattern.loc, "E0422", "unreachable match pattern");
+                        } else {
+                            armRanges.push_back({lo, hi});
                         }
                     } else if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
                         reportError(pattern.loc, "E0422", "unreachable match pattern");
@@ -9160,6 +9214,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 catchAll = armCatchAll;
                 seenLiterals = std::move(armLiterals);
                 seenStrings = std::move(armStrings);
+                seenRanges = std::move(armRanges);
                 seenTrue = armTrue;
                 seenFalse = armFalse;
                 if (type == Type::Bool && seenTrue && seenFalse) covered[0] = 1;
