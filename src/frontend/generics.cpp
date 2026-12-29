@@ -106,6 +106,8 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     out->rangeEndOverflow = src.rangeEndOverflow;
     out->rangeEndValue = src.rangeEndValue;
     out->rangeEndBits = src.rangeEndBits;
+    out->rangeStartPath = src.rangeStartPath;
+    out->rangeEndPath = src.rangeEndPath;
     for (const auto& arg : src.typeArgs) {
         out->typeArgs.push_back(substituteTypeParams(arg, bindings));
         out->provenance.typeArgs.push_back(provenanceForTemplateType(arg, boundMap));
