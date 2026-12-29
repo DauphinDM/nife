@@ -229,38 +229,76 @@ public bool IsValid(str text) {
     return IsValidBytes(in bytes);
 }
 
-private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
+private bool RangeEnd(in buffer source, i32 start, i32 length, ref i32 end) {
     i32 n = Buffer.Length(in source);
+    if (start < 0 || length < 0 || start > n - length) { return false; }
+    end = start + length;
+    return true;
+}
+
+private i32 DecodeUtf8(in buffer data, i32 end, i32 offset, ref i32 scalar) {
+    if (offset < 0 || offset >= end) { return -1; }
+    i32 lead = data[offset];
+    if (lead < 128) {
+        scalar = lead;
+        return 1;
+    }
+    if (lead < 0xC2 || lead > 0xF4) { return -1; }
+    i32 width = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
+    if (width > end - offset) { return -1; }
+    mut i32 value = lead & (127 >> width);
+    mut i32 i = 1;
+    while (i < width) {
+        i32 next = data[offset + i];
+        if ((next & 192) != 128) { return -1; }
+        value = (value << 6) | (next & 63);
+        i += 1;
+    }
+    if (Utf8.Width(value) != width) { return -1; }
+    scalar = value;
+    return width;
+}
+
+public bool IsValidRange(in buffer text, i32 start, i32 length) {
+    mut i32 end = 0;
+    if (!RangeEnd(in text, start, length, ref end)) { return false; }
+    i32 begin = Buffer.SkipJsonSpace(in text, start, end);
+    i32 valueEnd = Value(in text, begin, end, 0);
+    if (valueEnd < 0) { return false; }
+    return Buffer.SkipJsonSpace(in text, valueEnd, end) == end;
+}
+
+private bool FindKeyRange(in buffer source, i32 begin, i32 end, in buffer key, ref i32 offset, ref i32 length) {
     i32 keyLength = Buffer.Length(in key);
-    mut i32 root = 0;
-    if (n > 0) {
-        i32 first = source[0];
+    mut i32 root = begin;
+    if (begin < end) {
+        i32 first = source[begin];
         if (first != 123) {
             if (first > 32 || (first != 32 && first != 9 && first != 10 && first != 13)) {
                 return false;
             }
-            root = Buffer.SkipJsonSpace(in source, 0, n);
+            root = Buffer.SkipJsonSpace(in source, begin, end);
         }
     }
-    if (root >= n || source[root] != 123) { return false; }
+    if (root >= end || source[root] != 123) { return false; }
     mut i32 i = root + 1;
-    if (i < n) {
+    if (i < end) {
         i32 open = source[i];
         if (open != 34 && open != 125) {
             if (open > 32 || (open != 32 && open != 9 && open != 10 && open != 13)) {
                 return false;
             }
-            i = Buffer.SkipJsonSpace(in source, i, n);
+            i = Buffer.SkipJsonSpace(in source, i, end);
         }
     }
-    while (i < n && source[i] != 125) {
+    while (i < end && source[i] != 125) {
         if (source[i] != 34) { return false; }
         mut i32 pos = i + 1;
         mut i32 j = 0;
         mut bool matched = true;
         mut bool closed = false;
-        while (pos < n) {
-            if (n - pos >= 4) {
+        while (pos < end) {
+            if (end - pos >= 4) {
                 u32 w = Buffer.Read32(in source, pos) as u32;
                 u32 zq = w ^ 0x22222222;
                 u32 zb = w ^ 0x5C5C5C5C;
@@ -287,13 +325,13 @@ private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 le
             }
             if (byte < 32) { return false; }
             if (byte == 92) {
-                mut i32 actual = Escape(in source, ref pos, n);
+                mut i32 actual = Escape(in source, ref pos, end);
                 if (actual < 0) { return false; }
                 if (matched) {
                     if (actual >= 0xD800 && actual <= 0xDBFF) {
-                        if (pos < n && source[pos] == 92) {
+                        if (pos < end && source[pos] == 92) {
                             pos += 1;
-                            i32 low = Escape(in source, ref pos, n);
+                            i32 low = Escape(in source, ref pos, end);
                             if (low < 0) { return false; }
                             if (low >= 0xDC00 && low <= 0xDFFF) {
                                 actual = 65536 + (actual - 0xD800) * 1024 + low - 0xDC00;
@@ -317,7 +355,7 @@ private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 le
                 }
             } else if (byte >= 128) {
                 mut i32 actual = 0;
-                i32 width = Utf8.Decode(in source, pos - 1, ref actual);
+                i32 width = DecodeUtf8(in source, end, pos - 1, ref actual);
                 if (width < 0) { return false; }
                 pos += width - 1;
                 if (matched) {
@@ -341,61 +379,61 @@ private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 le
             }
         }
         if (!closed) { return false; }
-        i32 end = pos;
+        i32 keyEnd = pos;
         bool isMatch = matched && j == keyLength;
-        mut i32 colon = end;
-        if (colon >= n) { return false; }
+        mut i32 colon = keyEnd;
+        if (colon >= end) { return false; }
         if (source[colon] != 58) {
             i32 c = source[colon];
             if (c > 32 || (c != 32 && c != 9 && c != 10 && c != 13)) { return false; }
-            colon = Buffer.SkipJsonSpace(in source, colon, n);
-            if (colon >= n || source[colon] != 58) { return false; }
+            colon = Buffer.SkipJsonSpace(in source, colon, end);
+            if (colon >= end || source[colon] != 58) { return false; }
         }
         mut i32 start = colon + 1;
-        if (start < n) {
+        if (start < end) {
             i32 c = source[start];
             if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
-                start = Buffer.SkipJsonSpace(in source, start, n);
+                start = Buffer.SkipJsonSpace(in source, start, end);
             }
         }
-        if (start >= n) { return false; }
+        if (start >= end) { return false; }
         mut i32 next = 0;
         i32 ec = source[start];
         if (ec == 116) {
-            if (n - start >= 4 && Buffer.Read32(in source, start) == 0x65757274) {
+            if (end - start >= 4 && Buffer.Read32(in source, start) == 0x65757274) {
                 next = start + 4;
             } else {
                 return false;
             }
         } else if (ec == 102) {
-            if (n - start >= 5 && Buffer.Read32(in source, start + 1) == 0x65736C61 && source[start + 4] == 101) {
+            if (end - start >= 5 && Buffer.Read32(in source, start + 1) == 0x65736C61 && source[start + 4] == 101) {
                 next = start + 5;
             } else {
                 return false;
             }
         } else if (ec == 110) {
-            if (n - start >= 4 && Buffer.Read32(in source, start) == 0x6C6C756E) {
+            if (end - start >= 4 && Buffer.Read32(in source, start) == 0x6C6C756E) {
                 next = start + 4;
             } else {
                 return false;
             }
         } else if (ec >= 48 && ec <= 57) {
-            if (n - start <= 1) {
+            if (end - start <= 1) {
                 next = start + 1;
             } else {
                 i32 nx = source[start + 1];
                 if (nx != 46 && nx != 69 && nx != 101 && (nx < 48 || nx > 57)) {
                     next = start + 1;
                 } else {
-                    next = NumberEnd(in source, start, n);
+                    next = NumberEnd(in source, start, end);
                 }
             }
         } else if (ec == 45) {
-            next = NumberEnd(in source, start, n);
+            next = NumberEnd(in source, start, end);
         } else if (ec == 34) {
-            next = Buffer.JsonStringEnd(in source, start, n);
+            next = Buffer.JsonStringEnd(in source, start, end);
         } else {
-            next = Value(in source, start, n, 1);
+            next = Value(in source, start, end, 1);
         }
         if (next < 0) { return false; }
         if (isMatch) {
@@ -404,28 +442,32 @@ private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 le
             return true;
         }
         i = next;
-        if (i < n) {
+        if (i < end) {
             i32 c = source[i];
             if (c != 44 && c != 125) {
                 if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
-                    i = Buffer.SkipJsonSpace(in source, i, n);
+                    i = Buffer.SkipJsonSpace(in source, i, end);
                 }
             }
         }
-        if (i >= n) { return false; }
+        if (i >= end) { return false; }
         if (source[i] == 44) {
             i += 1;
-            if (i < n) {
+            if (i < end) {
                 i32 c = source[i];
                 if (c != 34 && c != 125) {
                     if (c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13)) {
-                        i = Buffer.SkipJsonSpace(in source, i, n);
+                        i = Buffer.SkipJsonSpace(in source, i, end);
                     }
                 }
             }
         }
     }
     return false;
+}
+
+private bool FindKey(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
+    return FindKeyRange(in source, 0, Buffer.Length(in source), in key, ref offset, ref length);
 }
 
 public bool TryGetBytes(in buffer source, in buffer key, ref i32 offset, ref i32 length) {
@@ -440,6 +482,173 @@ public bool TryGetValidBytes(in buffer source, in buffer key, ref i32 offset, re
 public bool TryGet(in buffer source, str key, ref i32 offset, ref i32 length) {
     buffer name = Str.ToBuffer(key);
     return TryGetBytes(in source, in name, ref offset, ref length);
+}
+
+public bool TryGetField(in buffer source, i32 start, i32 length, str key, ref i32 offset, ref i32 outLength) {
+    buffer name = Str.ToBuffer(key);
+    return TryGetFieldBytes(in source, start, length, in name, ref offset, ref outLength);
+}
+
+public bool TryGetFieldBytes(in buffer source, i32 start, i32 length, in buffer key, ref i32 offset, ref i32 outLength) {
+    mut i32 end = 0;
+    if (!RangeEnd(in source, start, length, ref end)) { return false; }
+    if (!IsValidRange(in source, start, length)) { return false; }
+    return FindKeyRange(in source, start, end, in key, ref offset, ref outLength);
+}
+
+public bool TryGetFieldValidBytes(in buffer source, i32 start, i32 length, in buffer key, ref i32 offset, ref i32 outLength) {
+    mut i32 end = 0;
+    if (!RangeEnd(in source, start, length, ref end)) { return false; }
+    return FindKeyRange(in source, start, end, in key, ref offset, ref outLength);
+}
+
+private bool ArrayScan(in buffer source, i32 start, i32 end, i32 index, ref i32 offset, ref i32 length, ref i32 count) {
+    mut i32 i = Buffer.SkipJsonSpace(in source, start, end);
+    if (i >= end || source[i] != 91) { return false; }
+    i += 1;
+    i = Buffer.SkipJsonSpace(in source, i, end);
+    if (i >= end) { return false; }
+    if (source[i] == 93) {
+        if (Buffer.SkipJsonSpace(in source, i + 1, end) != end || index >= 0) { return false; }
+        count = 0;
+        return true;
+    }
+    mut i32 total = 0;
+    mut i32 foundOffset = 0;
+    mut i32 foundLength = 0;
+    mut bool found = false;
+    while (i < end) {
+        i32 itemStart = i;
+        i32 next = Value(in source, itemStart, end, 1);
+        if (next < 0) { return false; }
+        if (total == index) {
+            foundOffset = itemStart;
+            foundLength = next - itemStart;
+            found = true;
+        }
+        total += 1;
+        i = Buffer.SkipJsonSpace(in source, next, end);
+        if (i >= end) { return false; }
+        i32 sep = source[i];
+        if (sep == 93) {
+            if (Buffer.SkipJsonSpace(in source, i + 1, end) != end) { return false; }
+            count = total;
+            if (index >= 0) {
+                if (!found) { return false; }
+                offset = foundOffset;
+                length = foundLength;
+            }
+            return true;
+        }
+        if (sep != 44) { return false; }
+        i = Buffer.SkipJsonSpace(in source, i + 1, end);
+        if (i >= end || source[i] == 93) { return false; }
+    }
+    return false;
+}
+
+public bool ArrayLengthBytes(in buffer source, i32 start, i32 length, ref i32 count) {
+    if (!IsValidRange(in source, start, length)) { return false; }
+    return ArrayLengthValidBytes(in source, start, length, ref count);
+}
+
+public bool ArrayLengthValidBytes(in buffer source, i32 start, i32 length, ref i32 count) {
+    mut i32 end = 0;
+    if (!RangeEnd(in source, start, length, ref end)) { return false; }
+    mut i32 itemOffset = 0;
+    mut i32 itemLength = 0;
+    mut i32 total = 0;
+    if (!ArrayScan(in source, start, end, -1, ref itemOffset, ref itemLength, ref total)) { return false; }
+    count = total;
+    return true;
+}
+
+public bool ArrayItemBytes(in buffer source, i32 start, i32 length, i32 index, ref i32 offset, ref i32 outLength) {
+    if (index < 0) { return false; }
+    if (!IsValidRange(in source, start, length)) { return false; }
+    return ArrayItemValidBytes(in source, start, length, index, ref offset, ref outLength);
+}
+
+public bool ArrayItemValidBytes(in buffer source, i32 start, i32 length, i32 index, ref i32 offset, ref i32 outLength) {
+    if (index < 0) { return false; }
+    mut i32 end = 0;
+    if (!RangeEnd(in source, start, length, ref end)) { return false; }
+    mut i32 total = 0;
+    mut i32 foundOffset = 0;
+    mut i32 foundLength = 0;
+    if (!ArrayScan(in source, start, end, index, ref foundOffset, ref foundLength, ref total)) { return false; }
+    offset = foundOffset;
+    outLength = foundLength;
+    return true;
+}
+
+public i32 DecodeStringBytes(in buffer source, i32 start, i32 length, ref buffer dest) {
+    mut i32 end = 0;
+    if (!RangeEnd(in source, start, length, ref end)) { return -1; }
+    if (length < 2 || source[start] != 34) { return -1; }
+    if (Buffer.JsonStringEnd(in source, start, end) != end) { return -1; }
+    mut i32 i = start + 1;
+    mut i32 required = 0;
+    while (i < end - 1) {
+        i32 byte = source[i];
+        i += 1;
+        if (byte == 92) {
+            mut i32 actual = Escape(in source, ref i, end);
+            if (actual < 0) { return -1; }
+            if (actual >= 0xD800 && actual <= 0xDBFF) {
+                if (end - i < 2 || source[i] != 92 || source[i + 1] != 117) { return -1; }
+                i += 1;
+                i32 low = Escape(in source, ref i, end);
+                if (low < 0 || low < 0xDC00 || low > 0xDFFF) { return -1; }
+                actual = 65536 + (actual - 0xD800) * 1024 + low - 0xDC00;
+            } else if (actual >= 0xDC00 && actual <= 0xDFFF) {
+                return -1;
+            }
+            i32 width = Utf8.Width(actual);
+            if (width < 0) { return -1; }
+            required += width;
+        } else if (byte < 32) {
+            return -1;
+        } else if (byte < 128) {
+            required += 1;
+        } else {
+            mut i32 scalar = 0;
+            i32 width = DecodeUtf8(in source, end, i - 1, ref scalar);
+            if (width < 0) { return -1; }
+            i += width - 1;
+            required += width;
+        }
+    }
+    if (required > Buffer.Length(in dest)) { return -1; }
+    i = start + 1;
+    mut i32 out = 0;
+    while (i < end - 1) {
+        i32 byte = source[i];
+        i += 1;
+        if (byte == 92) {
+            mut i32 actual = Escape(in source, ref i, end);
+            if (actual >= 0xD800 && actual <= 0xDBFF) {
+                i += 1;
+                i32 low = Escape(in source, ref i, end);
+                actual = 65536 + (actual - 0xD800) * 1024 + low - 0xDC00;
+            }
+            out += Utf8.Encode(ref dest, out, actual);
+        } else if (byte < 128) {
+            dest[out] = byte;
+            out += 1;
+        } else {
+            mut i32 scalar = 0;
+            i32 width = DecodeUtf8(in source, end, i - 1, ref scalar);
+            mut i32 k = 0;
+            while (k < width) {
+                dest[out + k] = source[i - 1 + k];
+                k += 1;
+            }
+            out += width;
+            i += width - 1;
+        }
+    }
+    return out;
 }
 
 public i32 Quote(str text, ref buffer dest) {

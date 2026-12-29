@@ -122,6 +122,12 @@ void nifeinstall_destroy(uint64_t h);
 
 ## Current status
 
+Native Neat manager follow-up: `manager-native/` adds a Linux-first native
+GTK 3 Installation Manager using `Neat` XML/CSS and the existing
+`libnifeinstall.so` helper, with `packaging/linux/build_native_manager.py` and
+`tests/neat_manager.py`; see `plans/native-manager.md`. The WebFrame
+`manager/` app, AppImage builder, and existing tests remain unchanged.
+
 Implementation is integrated on `development` through `e429781` (see `plans/webframe-completion.md`); no manager assets or version tags have been published since `v0.8.1`. Full default Linux Release CTest passes 31/31 (1336.25 s, Wine + isolated Xvfb). Linux manager helper fixtures pass, a live GitHub download installed Nife `0.8.1` with `Ppm` and its `Graphics` dependency, and a fresh isolated-Xvfb click-through of the rebuilt `NifeManager-WF.AppImage` installed fixture release `0.8.1` through the shared UI. Windows builds `NifeInstallationManager.exe` plus `NifeManagerHost.exe` (shared Nife WebFrame host/UI), `manager.nwap`, `nifeinstall.dll`, `nifeweb.dll`, `WebView2Loader.dll`, and `WebView2-LICENSE.txt`; setup deploys both scopes. Native Windows CI run `50967441240` passed `webview2`, `manager-build`, and `manager` (`tests/manager_webview2.py`), and manager/setup lifecycle is checked under Wine. Native Windows UAC/interactive manager verification remains unverified.
 
 Earlier status: manager/setup integration, Linux manager AppImage IPC click-through, Windows manager GUI fixture install under Wine, ABI v2 bridge checks, and full default CTest (28/28, 1318.78 s). Native Windows UAC/runtime remained unverified at that point.

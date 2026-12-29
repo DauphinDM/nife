@@ -752,21 +752,29 @@ void buildUi(WinHost &host) {
 
 void applyCommand(WinHost &host, const HostCommand &command) {
     if (command.kind == "class" || command.kind == "visible") {
-        Node *node = findById(*host.doc, command.id);
-        if (!node) return;
+        std::vector<Node *> targets;
+        auto addTarget = [&](Node *node) {
+            if (node && std::find(targets.begin(), targets.end(), node) == targets.end())
+                targets.push_back(node);
+        };
+        if (!command.id.empty()) addTarget(findById(*host.doc, command.id));
+        for (const auto &id : command.ids) addTarget(findById(*host.doc, id));
+        if (targets.empty()) return;
         captureState(host);
-        if (command.kind == "class") {
-            std::vector<std::string> classes = splitClasses(node->getAttr("class"));
-            for (const auto &name : command.remove_classes)
-                classes.erase(std::remove(classes.begin(), classes.end(), name), classes.end());
-            for (const auto &name : command.add_classes)
-                if (std::find(classes.begin(), classes.end(), name) == classes.end()) classes.push_back(name);
-            std::string joined;
-            for (const auto &name : classes) joined += (joined.empty() ? "" : " ") + name;
-            node->setAttr("class", joined);
-        } else {
-            node->has_hidden_override = true;
-            node->hidden_override = !command.visible;
+        for (Node *node : targets) {
+            if (command.kind == "class") {
+                std::vector<std::string> classes = splitClasses(node->getAttr("class"));
+                for (const auto &name : command.remove_classes)
+                    classes.erase(std::remove(classes.begin(), classes.end(), name), classes.end());
+                for (const auto &name : command.add_classes)
+                    if (std::find(classes.begin(), classes.end(), name) == classes.end()) classes.push_back(name);
+                std::string joined;
+                for (const auto &name : classes) joined += (joined.empty() ? "" : " ") + name;
+                node->setAttr("class", joined);
+            } else {
+                node->has_hidden_override = true;
+                node->hidden_override = !command.visible;
+            }
         }
         applyStyles(*host.doc);
         layoutDocument(*host.doc, host.width, host.height);
@@ -781,7 +789,8 @@ void applyCommand(WinHost &host, const HostCommand &command) {
     if (command.kind == "update" && command.has_text) {
         node->text = command.text;
         auto widget = host.widgets.find(node);
-        if (widget != host.widgets.end() && widget->second && node->tag == "button")
+        if (widget != host.widgets.end() && widget->second &&
+            (node->tag == "button" || node->tag == "checkbox"))
             SetWindowTextW(widget->second, wide(node->text).c_str());
         InvalidateRect(host.hwnd, nullptr, TRUE);
     } else if (command.kind == "value") {
@@ -803,6 +812,11 @@ void applyCommand(WinHost &host, const HostCommand &command) {
                     if (selected >= 0) SendMessageW(widget, CB_SETCURSEL, selected, 0);
                 } else if (node->tag == "slider") {
                     try { SendMessageW(widget, TBM_SETPOS, TRUE, std::stoi(command.value)); } catch (...) {}
+                } else if (node->tag == "progress") {
+                    int max = 100, value = 0;
+                    try { max = std::max(1, std::stoi(node->getAttr("max", "100"))); } catch (...) { max = 100; }
+                    try { value = std::stoi(command.value); } catch (...) { value = 0; }
+                    SendMessageW(widget, PBM_SETPOS, std::clamp(value, 0, max), 0);
                 }
             }
             if (command.has_checked && node->tag == "checkbox")

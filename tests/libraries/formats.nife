@@ -454,5 +454,254 @@ public i32 Main() {
     if (Json.TryGetBytes(in compactBad, in keyN, ref offset, ref length) || offset != 123 || length != 456) {
         return 158;
     }
+    buffer rangeDoc = Str.ToBuffer(" \t{\"a\":1} \n");
+    if (!Json.IsValidRange(in rangeDoc, 2, 7) || !Json.IsValidRange(in rangeDoc, 0, 11) ||
+        !Json.IsValidRange(in rangeDoc, 0, 9) || !Json.IsValidRange(in rangeDoc, 2, 8) ||
+        !Json.IsValidRange(in rangeDoc, 2, 9) || !Json.IsValidRange(in rangeDoc, 7, 1)) { return 161; }
+    if (Json.IsValidRange(in rangeDoc, 2, 6) || Json.IsValidRange(in rangeDoc, 3, 1) ||
+        Json.IsValidRange(in rangeDoc, 3, 0) || Json.IsValidRange(in rangeDoc, 2, 10) ||
+        Json.IsValidRange(in rangeDoc, -1, 3) || Json.IsValidRange(in rangeDoc, 0, -1) ||
+        Json.IsValidRange(in rangeDoc, 0, 12) || Json.IsValidRange(in rangeDoc, 11, 0) ||
+        Json.IsValidRange(in rangeDoc, 12, 0) || Json.IsValidRange(in rangeDoc, 2147483647, 0)) { return 162; }
+    buffer junkDoc = Str.ToBuffer("{\"a\":1} x");
+    if (!Json.IsValidRange(in junkDoc, 0, 7) || !Json.IsValidRange(in junkDoc, 0, 8) ||
+        Json.IsValidRange(in junkDoc, 0, 9)) { return 163; }
+    mut buffer rangeUtf = Str.ToBuffer("{\"a\":1}x");
+    rangeUtf[7] = 255;
+    mut buffer badRange = Str.ToBuffer("\"x\"");
+    badRange[1] = 255;
+    if (!Json.IsValidRange(in rangeUtf, 0, 7) || Json.IsValidRange(in rangeUtf, 0, 8) ||
+        Json.IsValidRange(in badRange, 0, 3)) { return 164; }
+    buffer fieldDoc = Str.ToBuffer("{\"wrap\": {\"a\":1,\"\\u006e\":[10,20],\"雪\\uD83D\\uDE00\":{\"x\":\"y\"}} ,\"tail\":true}");
+    offset = 111;
+    length = 222;
+    if (!Json.TryGetField(in fieldDoc, 9, 52, "n", ref offset, ref length) ||
+        offset != 25 || length != 7 || fieldDoc[offset] != 91) { return 165; }
+    if (!Json.TryGetField(in fieldDoc, 9, 52, "a", ref offset, ref length) || offset != 14 || length != 1) { return 166; }
+    if (!Json.TryGetField(in fieldDoc, 9, 52, "雪😀", ref offset, ref length) || offset != 51 || length != 9) { return 167; }
+    if (!Json.TryGetField(in fieldDoc, 8, 54, "n", ref offset, ref length) || offset != 25 || length != 7) { return 168; }
+    offset = 333;
+    length = 444;
+    if (Json.TryGetField(in fieldDoc, 9, 52, "x", ref offset, ref length) ||
+        offset != 333 || length != 444) { return 169; }
+    if (Json.TryGetField(in fieldDoc, 9, 52, "tail", ref offset, ref length) ||
+        offset != 333 || length != 444) { return 170; }
+    if (Json.TryGetField(in fieldDoc, 8, 52, "n", ref offset, ref length) ||
+        offset != 333 || length != 444) { return 171; }
+    if (Json.TryGetField(in fieldDoc, 8, 55, "n", ref offset, ref length) ||
+        offset != 333 || length != 444) { return 172; }
+    if (Json.TryGetField(in fieldDoc, -1, 10, "n", ref offset, ref length) ||
+        Json.TryGetField(in fieldDoc, 9, -1, "n", ref offset, ref length) ||
+        Json.TryGetField(in fieldDoc, 9, 100, "n", ref offset, ref length) ||
+        offset != 333 || length != 444) { return 173; }
+    buffer keyX = Str.ToBuffer("x");
+    buffer keyXue = Str.ToBuffer("雪😀");
+    buffer keyA = Str.ToBuffer("a");
+    if (!Json.TryGetFieldBytes(in fieldDoc, 9, 52, in keyN, ref offset, ref length) ||
+        offset != 25 || length != 7) { return 174; }
+    if (!Json.TryGetFieldBytes(in fieldDoc, 8, 54, in keyXue, ref offset, ref length) ||
+        offset != 51 || length != 9) { return 175; }
+    offset = 333;
+    length = 444;
+    if (Json.TryGetFieldBytes(in fieldDoc, 9, 52, in keyX, ref offset, ref length) ||
+        offset != 333 || length != 444) { return 176; }
+    if (!Json.TryGetFieldValidBytes(in fieldDoc, 9, 52, in keyN, ref offset, ref length) ||
+        offset != 25 || length != 7) { return 177; }
+    if (!Json.TryGetFieldValidBytes(in fieldDoc, 8, 54, in keyXue, ref offset, ref length) ||
+        offset != 51 || length != 9) { return 178; }
+    offset = 333;
+    length = 444;
+    if (Json.TryGetFieldValidBytes(in fieldDoc, 9, 52, in keyX, ref offset, ref length) ||
+        offset != 333 || length != 444) { return 179; }
+    buffer nonObj = Str.ToBuffer("[1,2]");
+    if (Json.TryGetField(in nonObj, 0, 5, "a", ref offset, ref length) ||
+        Json.TryGetFieldBytes(in nonObj, 0, 5, in keyN, ref offset, ref length) ||
+        Json.TryGetFieldValidBytes(in nonObj, 0, 5, in keyN, ref offset, ref length) ||
+        Json.TryGetFieldValidBytes(in fieldDoc, 8, 1, in keyN, ref offset, ref length) ||
+        offset != 333 || length != 444) { return 180; }
+    buffer malformedField = Str.ToBuffer("{\"a\" 1}");
+    if (Json.TryGetFieldValidBytes(in malformedField, 0, 8, in keyA, ref offset, ref length) ||
+        Json.TryGetFieldBytes(in malformedField, 0, 8, in keyA, ref offset, ref length) ||
+        offset != 333 || length != 444) { return 181; }
+    if (Json.TryGetFieldValidBytes(in fieldDoc, -1, 10, in keyN, ref offset, ref length) ||
+        Json.TryGetFieldValidBytes(in fieldDoc, 9, -1, in keyN, ref offset, ref length) ||
+        Json.TryGetFieldValidBytes(in fieldDoc, 9, 100, in keyN, ref offset, ref length) ||
+        Json.TryGetFieldValidBytes(in fieldDoc, 75, 1, in keyN, ref offset, ref length) ||
+        offset != 333 || length != 444) { return 182; }
+    buffer arrDoc = Str.ToBuffer("{\"a\":[1, \"two\", {\"k\":[3,4]}, [true,null], [], {\"z\":-5.5e2}],\"b\":2}");
+    if (!Json.TryGetField(in arrDoc, 0, 66, "a", ref offset, ref length) || offset != 5 || length != 54) { return 183; }
+    mut i32 count = 777;
+    if (!Json.ArrayLengthBytes(in arrDoc, 5, 54, ref count) || count != 6) { return 184; }
+    count = 777;
+    if (!Json.ArrayLengthValidBytes(in arrDoc, 5, 54, ref count) || count != 6) { return 185; }
+    offset = 901;
+    length = 902;
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 0, ref offset, ref length) || offset != 6 || length != 1) { return 186; }
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 1, ref offset, ref length) || offset != 9 || length != 5) { return 187; }
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 2, ref offset, ref length) || offset != 16 || length != 11) { return 188; }
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 3, ref offset, ref length) || offset != 29 || length != 11) { return 189; }
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 4, ref offset, ref length) || offset != 42 || length != 2) { return 190; }
+    if (!Json.ArrayItemBytes(in arrDoc, 5, 54, 5, ref offset, ref length) || offset != 46 || length != 12) { return 191; }
+    offset = 901;
+    length = 902;
+    if (Json.ArrayItemBytes(in arrDoc, 5, 54, 6, ref offset, ref length) ||
+        Json.ArrayItemBytes(in arrDoc, 5, 54, -1, ref offset, ref length) ||
+        Json.ArrayItemBytes(in arrDoc, 5, 54, 2147483647, ref offset, ref length) ||
+        offset != 901 || length != 902) { return 192; }
+    if (!Json.ArrayItemValidBytes(in arrDoc, 5, 54, 1, ref offset, ref length) || offset != 9 || length != 5) { return 193; }
+    if (!Json.ArrayItemValidBytes(in arrDoc, 5, 54, 5, ref offset, ref length) || offset != 46 || length != 12) { return 194; }
+    offset = 901;
+    length = 902;
+    if (Json.ArrayItemValidBytes(in arrDoc, 5, 54, 6, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in arrDoc, 5, 54, -1, ref offset, ref length) ||
+        offset != 901 || length != 902) { return 195; }
+    if (!Json.TryGetField(in arrDoc, 16, 11, "k", ref offset, ref length) || offset != 21 || length != 5) { return 196; }
+    if (!Json.ArrayLengthBytes(in arrDoc, 21, 5, ref count) || count != 2) { return 197; }
+    if (!Json.ArrayItemBytes(in arrDoc, 21, 5, 1, ref offset, ref length) || offset != 24 || length != 1) { return 198; }
+    if (!Json.ArrayItemValidBytes(in arrDoc, 21, 5, 0, ref offset, ref length) || offset != 22 || length != 1) { return 199; }
+    if (!Json.ArrayLengthBytes(in arrDoc, 29, 11, ref count) || count != 2) { return 200; }
+    if (!Json.ArrayItemBytes(in arrDoc, 29, 11, 0, ref offset, ref length) || offset != 30 || length != 4) { return 201; }
+    if (!Json.ArrayItemBytes(in arrDoc, 29, 11, 1, ref offset, ref length) || offset != 35 || length != 4) { return 202; }
+    offset = 901;
+    length = 902;
+    if (Json.ArrayItemBytes(in arrDoc, 29, 11, 2, ref offset, ref length) || offset != 901 || length != 902) { return 203; }
+    if (!Json.TryGetField(in arrDoc, 46, 12, "z", ref offset, ref length) || offset != 51 || length != 6) { return 204; }
+    count = 777;
+    offset = 901;
+    length = 902;
+    if (Json.ArrayLengthBytes(in arrDoc, 46, 12, ref count) || count != 777 ||
+        Json.ArrayLengthValidBytes(in arrDoc, 46, 12, ref count) || count != 777 ||
+        Json.ArrayItemBytes(in arrDoc, 46, 12, 0, ref offset, ref length) || offset != 901 || length != 902 ||
+        Json.ArrayItemValidBytes(in arrDoc, 46, 12, 0, ref offset, ref length) || offset != 901 || length != 902) { return 205; }
+    count = 777;
+    if (!Json.ArrayLengthBytes(in arrDoc, 42, 2, ref count) || count != 0) { return 206; }
+    count = 777;
+    if (!Json.ArrayLengthValidBytes(in arrDoc, 42, 2, ref count) || count != 0) { return 207; }
+    offset = 901;
+    length = 902;
+    if (Json.ArrayItemBytes(in arrDoc, 42, 2, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in arrDoc, 42, 2, 0, ref offset, ref length) ||
+        offset != 901 || length != 902) { return 208; }
+    buffer wsArr = Str.ToBuffer(" \t[ 7 ,\n{\"a\":[]} ] \r");
+    if (!Json.ArrayLengthBytes(in wsArr, 0, 20, ref count) || count != 2) { return 209; }
+    if (!Json.ArrayItemBytes(in wsArr, 0, 20, 0, ref offset, ref length) || offset != 4 || length != 1) { return 210; }
+    if (!Json.ArrayItemBytes(in wsArr, 0, 20, 1, ref offset, ref length) || offset != 8 || length != 8) { return 211; }
+    if (!Json.TryGetField(in wsArr, 8, 8, "a", ref offset, ref length) || offset != 13 || length != 2) { return 212; }
+    count = 777;
+    if (!Json.ArrayLengthValidBytes(in wsArr, 0, 20, ref count) || count != 2) { return 213; }
+    if (!Json.ArrayItemValidBytes(in wsArr, 0, 20, 1, ref offset, ref length) || offset != 8 || length != 8) { return 214; }
+    buffer badArr = Str.ToBuffer("[1,2,]");
+    count = 777;
+    offset = 901;
+    length = 902;
+    if (Json.ArrayLengthBytes(in badArr, 0, 6, ref count) || count != 777 ||
+        Json.ArrayLengthValidBytes(in badArr, 0, 6, ref count) || count != 777 ||
+        Json.ArrayItemBytes(in badArr, 0, 6, 0, ref offset, ref length) || offset != 901 || length != 902 ||
+        Json.ArrayItemValidBytes(in badArr, 0, 6, 0, ref offset, ref length) || offset != 901 || length != 902) { return 215; }
+    buffer trailArr = Str.ToBuffer("[1] x");
+    if (Json.ArrayLengthBytes(in trailArr, 0, 5, ref count) || count != 777 ||
+        Json.ArrayLengthValidBytes(in trailArr, 0, 5, ref count) || count != 777 ||
+        Json.ArrayItemBytes(in trailArr, 0, 5, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in trailArr, 0, 5, 0, ref offset, ref length) ||
+        offset != 901 || length != 902) { return 216; }
+    buffer objOnly = Str.ToBuffer("{\"a\":1}");
+    if (Json.ArrayLengthBytes(in objOnly, 0, 7, ref count) || count != 777 ||
+        Json.ArrayLengthValidBytes(in objOnly, 0, 7, ref count) || count != 777 ||
+        Json.ArrayItemBytes(in objOnly, 0, 7, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in objOnly, 0, 7, 0, ref offset, ref length) ||
+        offset != 901 || length != 902) { return 217; }
+    buffer openArr = Str.ToBuffer("[1,2");
+    if (Json.ArrayLengthBytes(in openArr, 0, 4, ref count) ||
+        Json.ArrayLengthValidBytes(in openArr, 0, 4, ref count) ||
+        Json.ArrayItemBytes(in openArr, 0, 4, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in openArr, 0, 4, 0, ref offset, ref length) ||
+        count != 777 || offset != 901 || length != 902) { return 218; }
+    if (Json.ArrayLengthBytes(in arrDoc, -1, 5, ref count) ||
+        Json.ArrayLengthValidBytes(in arrDoc, -1, 5, ref count) ||
+        Json.ArrayLengthBytes(in arrDoc, 5, -1, ref count) ||
+        Json.ArrayLengthValidBytes(in arrDoc, 5, -1, ref count) ||
+        Json.ArrayLengthBytes(in arrDoc, 5, 62, ref count) ||
+        Json.ArrayLengthValidBytes(in arrDoc, 5, 62, ref count) ||
+        Json.ArrayItemBytes(in arrDoc, -1, 5, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in arrDoc, -1, 5, 0, ref offset, ref length) ||
+        Json.ArrayItemBytes(in arrDoc, 5, 62, 0, ref offset, ref length) ||
+        Json.ArrayItemValidBytes(in arrDoc, 5, 62, 0, ref offset, ref length) ||
+        count != 777 || offset != 901 || length != 902) { return 219; }
+    buffer decodeDoc = Str.ToBuffer("{\"s\":\"line\\nquote\\\"slash\\\\solidus\\/\\u0041\\u96ea\\uD83D\\uDE00\",\"raw\":\"雪😀\",\"empty\":\"\",\"ctl\":\"\\b\\f\\r\\t\",\"nul\":\"x\\u0000y\",\"lone\":\"\\uD800\",\"low\":\"\\uDC00\",\"badpair\":\"\\uD83D\\u0041\"}");
+    mut buffer decodeDest = Buffer.New(64);
+    size = Json.DecodeStringBytes(in decodeDoc, 5, 55, ref decodeDest);
+    if (size != 33 || !Same(in decodeDest, size, "line\nquote\"slash\\solidus/A雪😀")) { return 220; }
+    size = Json.DecodeStringBytes(in decodeDoc, 67, 9, ref decodeDest);
+    if (size != 7 || !Same(in decodeDest, size, "雪😀")) { return 221; }
+    mut buffer emptyDest = Buffer.New(0);
+    size = Json.DecodeStringBytes(in decodeDoc, 85, 2, ref emptyDest);
+    if (size != 0) { return 222; }
+    size = Json.DecodeStringBytes(in decodeDoc, 85, 2, ref decodeDest);
+    if (size != 0) { return 223; }
+    Reset(ref decodeDest, 118);
+    size = Json.DecodeStringBytes(in decodeDoc, 94, 10, ref decodeDest);
+    if (size != 4 || decodeDest[0] != 8 || decodeDest[1] != 12 || decodeDest[2] != 13 ||
+        decodeDest[3] != 9 || decodeDest[4] != 118) { return 224; }
+    Reset(ref decodeDest, 118);
+    size = Json.DecodeStringBytes(in decodeDoc, 111, 10, ref decodeDest);
+    if (size != 3 || decodeDest[0] != 120 || decodeDest[1] != 0 || decodeDest[2] != 121 ||
+        decodeDest[3] != 118) { return 225; }
+    mut buffer decodeShort = Buffer.New(5);
+    Reset(ref decodeShort, 118);
+    if (Json.DecodeStringBytes(in decodeDoc, 5, 55, ref decodeShort) != -1 ||
+        !Filled(in decodeShort, 0, 118)) { return 226; }
+    mut buffer decodeExact = Buffer.New(33);
+    size = Json.DecodeStringBytes(in decodeDoc, 5, 55, ref decodeExact);
+    if (size != 33 || !Same(in decodeExact, size, "line\nquote\"slash\\solidus/A雪😀")) { return 227; }
+    mut buffer nonEmptyZero = Buffer.New(0);
+    if (Json.DecodeStringBytes(in decodeDoc, 67, 9, ref nonEmptyZero) != -1) { return 228; }
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in decodeDoc, 129, 8, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 229; }
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in decodeDoc, 144, 8, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 230; }
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in decodeDoc, 163, 14, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 231; }
+    buffer plainTok = Str.ToBuffer("abc");
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in plainTok, 0, 3, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 232; }
+    buffer trailTok = Str.ToBuffer("\"ok\" ");
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in trailTok, 0, 5, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 233; }
+    size = Json.DecodeStringBytes(in trailTok, 0, 4, ref decodeDest);
+    if (size != 2 || !Same(in decodeDest, 2, "ok")) { return 234; }
+    buffer leadTok = Str.ToBuffer(" \"ok\"");
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in leadTok, 0, 5, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 235; }
+    size = Json.DecodeStringBytes(in leadTok, 1, 4, ref decodeDest);
+    if (size != 2 || !Same(in decodeDest, 2, "ok")) { return 236; }
+    buffer badEsc = Str.ToBuffer("\"a\\q\"");
+    buffer truncEsc = Str.ToBuffer("\"a\\u12\"");
+    buffer ctrlTok = Str.ToBuffer("\"a\nb\"");
+    mut buffer badUtfTok = Str.ToBuffer("\"x\"");
+    badUtfTok[1] = 255;
+    buffer openTok = Str.ToBuffer("\"abc");
+    buffer innerQuoteTok = Str.ToBuffer("\"a\"b\"");
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in badEsc, 0, 6, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in truncEsc, 0, 8, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in ctrlTok, 0, 5, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in badUtfTok, 0, 3, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in openTok, 0, 4, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in innerQuoteTok, 0, 5, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 237; }
+    Reset(ref decodeDest, 118);
+    if (Json.DecodeStringBytes(in trailTok, -1, 4, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in trailTok, 0, -1, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in trailTok, 0, 6, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in trailTok, 5, 0, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in trailTok, 6, 0, ref decodeDest) != -1 ||
+        Json.DecodeStringBytes(in trailTok, 4, 2, ref decodeDest) != -1 ||
+        !Filled(in decodeDest, 0, 118)) { return 238; }
     return 0;
 }

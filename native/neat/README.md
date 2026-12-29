@@ -36,6 +36,14 @@ header, 1024-byte max event, kinds 1..5 (`LOAD_STARTED`, `LOAD_FINISHED`,
 `{"neat":"ready","version":1}` message. Native controls emit the existing JSON
 `event` messages; optional embeds emit `webview` loaded messages. Host sends
 accept `update`, `value`, `class`, `visible`, and `navigate` JSON commands.
+`update` sets `text` on text/label/heading/badge nodes and on button and
+checkbox labels. `value` sets `value` on inputs/textareas/selects/sliders and
+on `<progress>` (`value` clamped to `0..max` using the node's `max`
+attribute, default 100), toggles checkbox `checked`, and updates `disabled`
+on buttons, checkboxes, progress bars, and other controls. `class` (`add`/`remove` arrays) and `visible` target
+`id` and/or an optional `ids` array of ids, applying to every matched node
+with a single state capture and rebuild. `navigate` sets `src` for a
+`webview`/`webframe`.
 
 Call all functions for one host from the thread that created it (GTK/Win32
 window affinity). `host_destroy` tears down the window and any embedded

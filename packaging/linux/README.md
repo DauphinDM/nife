@@ -27,6 +27,30 @@ repair, default-version switching, and uninstall are also manual actions. The
 default root is `$XDG_DATA_HOME/nife` or `~/.local/share/nife`. The current
 published `v0.8.1` release does not yet include this manager AppImage.
 
+## Native Nife Installation Manager (Neat)
+
+The native manager under `manager-native/` renders XML/CSS natively with GTK 3
+through `libneatui.so` and uses the same `libnifeinstall.so` helper, without
+WebKitGTK, WebFrame, or a `.nwap` pack. Build a portable app directory
+(no network required) with:
+
+```sh
+cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+python3 packaging/linux/build_native_manager.py --build-dir build-native
+```
+
+This writes `dist/linux/nife-installation-manager-native/` with
+`nife-installation-manager-native`, `AppRun`, desktop entry, icon,
+`app.ui.xml`, `app.ui.css`, `libneatui.so`, and `libnifeinstall.so`. The script
+validates helper exports, `$ORIGIN` linkage, required UI ids, and rejects any
+WebFrame helper/pack artifact. Use `--output DIR` for another location and
+`--skip-build` with an existing build directory. An optional
+`--appimage OUT --appimagetool TOOL` path uses a caller-supplied cached/pinned
+`appimagetool`; it never downloads tools. Build/test details and limits are in
+[`manager-native/README.md`](../../manager-native/README.md).
+
+The existing WebFrame manager AppImage above remains unchanged and supported.
+
 ## Install selected libraries from source
 
 Use a fresh prefix for a minimal installation. CMake adds components to the

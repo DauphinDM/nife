@@ -1835,6 +1835,7 @@ bool parseHostCommand(std::string_view json, HostCommand &out) {
             if (valid) target.push_back(item.string);
         }
     };
+    readList("ids", out.ids);
     readList("add", out.add_classes);
     readList("remove", out.remove_classes);
     return true;

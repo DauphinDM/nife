@@ -723,22 +723,30 @@ gboolean onWindowConfigure(GtkWidget *, GdkEvent *event, gpointer data) {
 
 void applyCommand(GtkHost &host, const HostCommand &command) {
     if (command.kind == "class" || command.kind == "visible") {
-        Node *node = findById(*host.doc, command.id);
-        if (!node) return;
+        std::vector<Node *> targets;
+        auto addTarget = [&](Node *node) {
+            if (node && std::find(targets.begin(), targets.end(), node) == targets.end())
+                targets.push_back(node);
+        };
+        if (!command.id.empty()) addTarget(findById(*host.doc, command.id));
+        for (const auto &id : command.ids) addTarget(findById(*host.doc, id));
+        if (targets.empty()) return;
         captureNodeState(host);
-        if (command.kind == "class") {
-            std::vector<std::string> classes = splitClasses(node->getAttr("class"));
-            for (const auto &name : command.remove_classes)
-                classes.erase(std::remove(classes.begin(), classes.end(), name), classes.end());
-            for (const auto &name : command.add_classes) {
-                if (std::find(classes.begin(), classes.end(), name) == classes.end()) classes.push_back(name);
+        for (Node *node : targets) {
+            if (command.kind == "class") {
+                std::vector<std::string> classes = splitClasses(node->getAttr("class"));
+                for (const auto &name : command.remove_classes)
+                    classes.erase(std::remove(classes.begin(), classes.end(), name), classes.end());
+                for (const auto &name : command.add_classes) {
+                    if (std::find(classes.begin(), classes.end(), name) == classes.end()) classes.push_back(name);
+                }
+                std::string joined;
+                for (const auto &name : classes) joined += (joined.empty() ? "" : " ") + name;
+                node->setAttr("class", joined);
+            } else {
+                node->has_hidden_override = true;
+                node->hidden_override = !command.visible;
             }
-            std::string joined;
-            for (const auto &name : classes) joined += (joined.empty() ? "" : " ") + name;
-            node->setAttr("class", joined);
-        } else {
-            node->has_hidden_override = true;
-            node->hidden_override = !command.visible;
         }
         applyStyles(*host.doc);
         layoutDocument(*host.doc, host.width, host.height);
@@ -755,7 +763,7 @@ void applyCommand(GtkHost &host, const HostCommand &command) {
         auto labelIt = host.labels.find(node);
         if (labelIt != host.labels.end() && GTK_IS_LABEL(labelIt->second))
             gtk_label_set_text(GTK_LABEL(labelIt->second), node->text.c_str());
-        else if (node->tag == "button") {
+        else if (node->tag == "button" || node->tag == "checkbox") {
             auto widgetIt = host.widgets.find(node);
             if (widgetIt != host.widgets.end() && GTK_IS_BUTTON(widgetIt->second))
                 gtk_button_set_label(GTK_BUTTON(widgetIt->second), node->text.c_str());
@@ -789,6 +797,15 @@ void applyCommand(GtkHost &host, const HostCommand &command) {
             if (command.has_checked && GTK_IS_TOGGLE_BUTTON(widget))
                 gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(widget), command.checked);
             if (command.has_disabled) gtk_widget_set_sensitive(widget, !command.disabled);
+        }
+        if (command.has_value && node->tag == "progress") {
+            auto widgetIt = host.widgets.find(node);
+            if (widgetIt != host.widgets.end() && widgetIt->second && GTK_IS_PROGRESS_BAR(widgetIt->second)) {
+                double max = 100.0, value = 0.0;
+                try { max = std::max(1.0, std::stod(node->getAttr("max", "100"))); } catch (...) { max = 100.0; }
+                try { value = std::stod(command.value); } catch (...) { value = 0.0; }
+                gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(widgetIt->second), std::clamp(value / max, 0.0, 1.0));
+            }
         }
         if (command.has_disabled) {
             auto widgetIt = host.widgets.find(node);
