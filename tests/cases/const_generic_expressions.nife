@@ -1,0 +1,68 @@
+// expect-exit: 42
+namespace Tests;
+
+public const i32 Base = 4;
+public const i32 Mask = 3;
+
+public i32 Add<const N: i32>() => N;
+
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+    public i32 Times<const M: i32>() => N * M;
+}
+
+public enum Vec<const N: i32> {
+    Empty,
+    Data([i32; N]),
+    public i32 Len() => N;
+}
+
+private i32 Next<const N: i32>() => Add::<N + 1>();
+
+private i32 Make<const N: i32>() {
+    Buf<N + 1> b = Buf::<N + 1>([1; N + 1]);
+    Vec<N + 2> ev = Vec::<N + 2>.Empty;
+    if (ev.Len() != N + 2) { return 99; }
+    return b.Len();
+}
+
+private i32 TakeConst(Buf<1 + 2> b) => b.Len();
+
+private i32 Peek<const N: i32>(Buf<N + 1> b) => N;
+
+public i32 Main() {
+    if (Add::<2 + 3>() != 5) { return 1; }
+    if (Add::<(2 + 3) * 4>() != 20) { return 2; }
+    if (Add::<10 - 3>() != 7) { return 3; }
+    if (Add::<20 / 4>() != 5) { return 4; }
+    if (Add::<17 % 5>() != 2) { return 5; }
+    if (Add::<5 & 3>() != 1) { return 6; }
+    if (Add::<5 | 2>() != 7) { return 7; }
+    if (Add::<5 ^ 1>() != 4) { return 8; }
+    if (Add::<1 << 3>() != 8) { return 9; }
+    if (Add::<-5 + 2>() != -3) { return 10; }
+    if (Add::<~0>() != -1) { return 11; }
+    if (Add::<Base * 2 + 1>() != 9) { return 12; }
+    if (Add::<Tests.Base * 2>() != 8) { return 13; }
+    if (Add::<2 * 3 + 4 * 5>() != 26) { return 14; }
+    if (Add::<Mask * Mask>() != 9) { return 15; }
+    if (Next::<4>() != 5) { return 16; }
+    if (Make::<3>() != 4) { return 17; }
+
+    [i32; 3] arr = [1, 2, 3];
+    Buf<1 + 2> b = Buf::<1 + 2>(arr);
+    if (b.Len() != 3) { return 18; }
+    if (b.Times::<2 + 1>() != 9) { return 19; }
+    if (TakeConst(b) != 3) { return 20; }
+    if (Peek::<2>(b) != 2) { return 21; }
+
+    Buf<Base * 2> big = Buf::<Base * 2>([0; Base * 2]);
+    if (big.Len() != 8) { return 22; }
+    const i32 K = 3;
+    if (Add::<K * 2>() != 6) { return 23; }
+    if (Add::<K + Base>() != 7) { return 24; }
+    Vec<1 + 2> v = Vec.Data(arr);
+    if (v.Len() != 3) { return 25; }
+    return 42;
+}

@@ -13,7 +13,7 @@ namespace nife {
 struct Expr;
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate, ConstInt, ConstParam };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate, ConstInt, ConstParam, ConstExpr };
 
     Kind kind = Kind::Error;
     int structId = -1;
@@ -26,6 +26,8 @@ struct Type {
     std::shared_ptr<Expr> arrayLengthExpr;  // Parser-only unresolved length; cleared by resolveType.
     std::int64_t constValue = 0;            // ConstInt concrete value (i32 range).
     bool arrayLengthHasConstParam = false;  // Parser-only: length expression references a const parameter.
+    std::shared_ptr<Expr> constArgExpr;       // ConstExpr: deferred inline const generic argument expression.
+    bool constArgHasConstParam = false;       // Parser-only: constArgExpr references a const parameter.
 
     static const Type Error;
     static const Type Void;
@@ -84,6 +86,14 @@ struct Type {
         return t;
     }
 
+    static Type constExpr(std::shared_ptr<Expr> expr, bool hasConstParam) {
+        Type t;
+        t.kind = Kind::ConstExpr;
+        t.constArgExpr = std::move(expr);
+        t.constArgHasConstParam = hasConstParam;
+        return t;
+    }
+
     static Type arrayType(Type element, std::uint32_t length) {
         Type t;
         t.kind = Kind::Array;
@@ -109,6 +119,7 @@ struct Type {
     bool isTypeParam() const { return kind == Kind::TypeParam; }
     bool isConstParam() const { return kind == Kind::ConstParam; }
     bool isConstInt() const { return kind == Kind::ConstInt; }
+    bool isConstExpr() const { return kind == Kind::ConstExpr; }
     bool hasTypeArgs() const { return !isArray() && (!typeArgs.empty() || hasExplicitTypeArgs); }
 
     bool operator==(const Type& other) const {
@@ -117,22 +128,24 @@ struct Type {
                arrayLengthExpr == other.arrayLengthExpr &&
                arrayLength == other.arrayLength && typeArgs == other.typeArgs &&
                constValue == other.constValue &&
-               arrayLengthHasConstParam == other.arrayLengthHasConstParam;
+               arrayLengthHasConstParam == other.arrayLengthHasConstParam &&
+               constArgExpr == other.constArgExpr &&
+               constArgHasConstParam == other.constArgHasConstParam;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
 
-inline const Type Type::Error{Type::Kind::Error, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::Void{Type::Kind::Void, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::Bool{Type::Kind::Bool, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::I32{Type::Kind::I32, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::I64{Type::Kind::I64, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::U32{Type::Kind::U32, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::U64{Type::Kind::U64, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::F32{Type::Kind::F32, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::F64{Type::Kind::F64, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::Str{Type::Kind::Str, -1, {}, -1, {}, false, 0, -1, {}};
-inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::Error{Type::Kind::Error, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::Void{Type::Kind::Void, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::Bool{Type::Kind::Bool, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::I32{Type::Kind::I32, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::I64{Type::Kind::I64, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::U32{Type::Kind::U32, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::U64{Type::Kind::U64, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::F32{Type::Kind::F32, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::F64{Type::Kind::F64, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::Str{Type::Kind::Str, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
+inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}, -1, {}, false, 0, -1, {}, 0, false, {}, false};
 
 enum class Mode { Value, In, Ref };
 
@@ -167,6 +180,7 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
         case Type::Kind::ConstInt: return std::to_string(t.constValue);
         case Type::Kind::ConstParam: return t.name.empty() ? "<const>" : t.name;
+        case Type::Kind::ConstExpr: return "<const expr>";
         case Type::Kind::Struct:
         case Type::Kind::Enum:
         case Type::Kind::PayloadEnum: {

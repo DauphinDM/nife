@@ -3512,6 +3512,57 @@ private i32 R<const N: i32>() {
 public i32 Main() => R::<4>();
 )", "E0506");
 
+    expectClean("inline const generic expressions", R"(
+namespace CG;
+public const i32 Base = 4;
+public i32 Add<const N: i32>() => N;
+public struct Buf<const N: i32> { public i32 Len() => N; public i32 V; }
+private i32 Next<const N: i32>() => Add::<N + 1>();
+private i32 Make<const N: i32>(Buf<N + 1> b) => b.Len() + Next::<N>();
+public i32 Main() {
+    const i32 K = 3;
+    Buf<1 + 2> b = Buf::<1 + 2>(0);
+    return Add::<(2 + 3) * 4>() + Add::<Base * 2 + 1>() + Add::<K * 2>() +
+           b.Len() + Make::<2>(Buf::<3>(0));
+}
+)");
+    expectCode("inline const expression nonconstant", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() { i32 x = 2; return F::<x + 1>(); }
+)", "E0901");
+    expectCode("inline const expression divide by zero", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 / 0>();
+)", "E0901");
+    expectCode("inline const expression wrong type", R"(
+namespace CG;
+public const str S = "x";
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<S + 1>();
+)", "E0901");
+    expectCode("inline const expression uninferable pattern", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Peek<const N: i32>(Buf<N + 1> b) => N;
+public i32 Main() {
+    [i32; 4] a = [1, 2, 3, 4];
+    Buf<4> b = Buf::<4>(a);
+    return Peek(b);
+}
+)", "E0902");
+    expectCode("inline const expression mismatch", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Take(Buf<1 + 2> b) => 0;
+public i32 Main() {
+    [i32; 4] a = [1, 2, 3, 4];
+    Buf<4> b = Buf::<4>(a);
+    return Take(b);
+}
+)", "E0310");
+
     Program program;
     const Type four = Type::constInt(4);
     const Type five = Type::constInt(5);
@@ -3545,6 +3596,27 @@ public i32 Main() => R::<4>();
               substituted.arrayLengthExpr->kind == Expr::Kind::IntLit &&
               substituted.arrayLengthExpr->intValue == 4,
           "substitution replaces const parameters in array length expressions");
+    Expr sumExpr;
+    sumExpr.kind = Expr::Kind::Binary;
+    sumExpr.op = TokenKind::Plus;
+    auto lhs = std::make_unique<Expr>();
+    lhs->kind = Expr::Kind::Var;
+    lhs->name = "N";
+    auto rhs = std::make_unique<Expr>();
+    rhs->kind = Expr::Kind::IntLit;
+    rhs->intValue = 1;
+    sumExpr.a = std::move(lhs);
+    sumExpr.b = std::move(rhs);
+    Type exprArg = Type::constExpr(std::make_shared<Expr>(std::move(sumExpr)), true);
+    check(exprArg.isConstExpr() && typeContainsTypeParam(exprArg),
+          "const expression argument tracks pending const parameter");
+    Type substitutedExpr = substituteTypeParams(exprArg, bindings);
+    check(substitutedExpr.isConstExpr() && substitutedExpr.constArgExpr &&
+              substitutedExpr.constArgExpr->kind == Expr::Kind::Binary &&
+              substitutedExpr.constArgExpr->a &&
+              substitutedExpr.constArgExpr->a->kind == Expr::Kind::IntLit &&
+              substitutedExpr.constArgExpr->a->intValue == 4,
+          "substitution replaces const parameter inside expression argument");
 }
 
 int main() {

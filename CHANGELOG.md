@@ -6,6 +6,19 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+### Added
+
+- Inline constant-expression arguments in const generic positions:
+  `F::<2 + 3>()`, `Buf<Base * 2 + 1>`, `Add::<N + 1>()`,
+  `(2 + 3) * 4`, unary `+ - ~`, binary `+ - * / % & | ^ <<`,
+  named/local/qualified constants, generic template bodies, method calls,
+  enum/struct type arguments, and type lookahead for declarations. Expressions
+  evaluate through the constant evaluator (E0901 on invalid/nonconstant/
+  type/overflow errors); non-invertible expression patterns require explicit
+  args (E0902) and concrete expression patterns are type-checked
+  (`const_generic_expressions.nife`, 7 `const_generic_expr_*` fixtures,
+  `generics_tests.cpp`, docs/plan).
+
 ## [0.8.3] - 2026-12-29
 
 ### Fixed

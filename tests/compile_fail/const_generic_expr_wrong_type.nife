@@ -1,0 +1,3 @@
+// expect-error: E0901
+namespace Bad;
+public const str S = "x"; public i32 F<const N: i32>() => N; public i32 Main() => F::<S + 1>();
