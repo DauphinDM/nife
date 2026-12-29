@@ -1,5 +1,5 @@
 /*
- * Nife.WebFrame native helper C ABI (version 2).
+ * Nife.WebFrame native helper C ABI (version 3).
  *
  * Frozen contract between Nife extern declarations and the native helper
  * library (libnifeweb.so on Linux, nifeweb.dll on Windows). Only scalar
@@ -7,8 +7,9 @@
  * buffers cross this boundary. No callbacks, aggregates, or helper-owned
  * pointers are returned.
  *
- * Version 2 adds the minimal JS <-> host message bridge while keeping all
- * version 1 entry points and semantics unchanged.
+ * Version 2 added the minimal JS <-> host message bridge. Version 3 adds
+ * window title/decorations and native window control operations while keeping
+ * all version 1 and 2 entry points and semantics unchanged.
  */
 #ifndef NIFEWEB_H
 #define NIFEWEB_H
@@ -33,7 +34,7 @@
 extern "C" {
 #endif
 
-#define NIFEWEB_ABI_VERSION 2u
+#define NIFEWEB_ABI_VERSION 3u
 
 /* Return codes (non-positive i32 values). */
 #define NIFEWEB_OK 0
@@ -62,7 +63,7 @@ extern "C" {
 #define NIFEWEB_EVENT_CLOSE_REQUESTED 4u
 #define NIFEWEB_EVENT_HOST_ERROR 5u
 
-/* Must equal NIFEWEB_ABI_VERSION (2). */
+/* Must equal NIFEWEB_ABI_VERSION (3). */
 NIFEWEB_API int32_t nifeweb_abi_version(void);
 
 /*
@@ -133,6 +134,52 @@ NIFEWEB_API int32_t nifeweb_host_poll_message(uint64_t host, char *out,
  */
 NIFEWEB_API int32_t nifeweb_host_send_buffer(uint64_t host, const void *data,
                                              int32_t length);
+
+/*
+ * Set whether the window uses system decorations: 1 = system title bar and
+ * borders, 0 = frameless/custom title bar. Invalid handles, closed hosts, or
+ * decorations other than 0/1 return -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_set_decorations(uint64_t host,
+                                                   int32_t decorations);
+
+/*
+ * Set the native window title from a UTF-8 string (up to 4096 bytes, no NUL).
+ * Invalid handles or titles return -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_set_title(uint64_t host,
+                                             const char *title);
+
+/*
+ * Minimize the window. Invalid handles return -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_minimize(uint64_t host);
+
+/*
+ * Toggle the window between maximized and restored. Invalid handles return
+ * -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_toggle_maximize(uint64_t host);
+
+/*
+ * Begin a native window move drag (for a custom title bar). Invalid handles
+ * return -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_begin_move(uint64_t host);
+
+/*
+ * Queue a CLOSE_REQUESTED event and hide the window without destroying the
+ * host handle, matching the native window close path. Invalid handles return
+ * -1; success returns 0. Repeated requests are idempotent.
+ */
+NIFEWEB_API int32_t nifeweb_window_request_close(uint64_t host);
+
+/*
+ * Begin a native window resize drag. Edge codes: 0 left, 1 right, 2 top,
+ * 3 bottom, 4 top-left, 5 top-right, 6 bottom-left, 7 bottom-right.
+ * Invalid handles or edges return -1; success returns 0.
+ */
+NIFEWEB_API int32_t nifeweb_window_begin_resize(uint64_t host, int32_t edge);
 
 /*
  * Destroy the window/view, unmap the pack, release queues and unregister the

@@ -1,17 +1,40 @@
-# Nife.WebFrame native helper (ABI v2)
+# Nife.WebFrame native helper (ABI v3)
 
 Internal notes for the frozen C ABI (`nifeweb.h`), Linux WebKitGTK 4.1 + GTK 3
 backend (`linux/nifeweb_linux.cpp`), Windows WebView2 backend
 (`windows/nifeweb_windows.cpp`, `windows/webview2_com.h`), shared NWPK v1 pack
 codec (`nifeweb_pack.{h,cpp}`), and `cmake/WebFrame.cmake`.
 
-## Native helper C ABI (version 1)
+## Native helper C ABI (version 3)
 
 `nifeweb.h` is the frozen contract. Only scalar integers, UTF-8 NUL-terminated
 input strings, and caller-owned byte buffers cross the boundary. No callbacks,
 struct-by-value, helper-owned pointers, or returned allocated memory exist.
 All exports catch C++ exceptions and return error codes; handle values are
 validated against a live-handle registry before use.
+
+ABI v3 keeps all v1/v2 entry points and semantics and adds seven window-control
+exports (`nifeweb_window_*`), each returning `0` on success and `-1` for
+invalid handles, arguments, or closed/unavailable windows:
+
+| Export | Behavior |
+| --- | --- |
+| `nifeweb_window_set_decorations(host, decorations)` | `1` selects system title bar/borders, `0` frameless/custom title bar; other values return `-1`. |
+| `nifeweb_window_set_title(host, title)` | Sets the native window title from UTF-8 up to 4096 bytes; null, invalid UTF-8, or oversized titles return `-1`. |
+| `nifeweb_window_minimize(host)` | Minimizes/iconifies the window. |
+| `nifeweb_window_toggle_maximize(host)` | Toggles between maximized and restored. |
+| `nifeweb_window_begin_move(host)` | Starts a native move drag (for custom title bars). |
+| `nifeweb_window_request_close(host)` | Hides the window and queues `CLOSE_REQUESTED` through the close path without destroying the host handle; repeated calls are idempotent. |
+| `nifeweb_window_begin_resize(host, edge)` | Starts a native resize drag; edges are `0` left, `1` right, `2` top, `3` bottom, `4` top-left, `5` top-right, `6` bottom-left, `7` bottom-right; other values return `-1`. |
+
+The injected JS bridge exposes `window.nife.window` with `minimize()`,
+`maximize()`, `toggleMaximize()`, `restore()`, `close()`, `drag()`, and
+`resize(edge)`. Methods post internal messages with the reserved
+`__nife_window:<action>` prefix through the existing page-to-helper channel.
+Both native message handlers intercept that exact prefix before enqueueing to
+the host message queue; unknown actions and invalid resize edges are dropped
+and never appear in `nifeweb_host_poll_message`. `close()` requests native
+close (hiding plus `CLOSE_REQUESTED`) instead of relying on JS `window.close()`.
 
 Error codes (`i32`):
 
@@ -48,7 +71,7 @@ Header (16 bytes): `u32 total_size` (includes header, `16..1024`), `u16 kind`,
 | `LOAD_STARTED` | `1` | UTF-8 asset path bytes (no NUL) |
 | `LOAD_FINISHED` | `2` | UTF-8 asset path bytes (no NUL) |
 | `LOAD_FAILED` | `3` | little-endian `i32` error code + UTF-8 message |
-| `CLOSE_REQUESTED` | `4` | empty (window close or JS `window.close`) |
+| `CLOSE_REQUESTED` | `4` | empty (window close, `nifeweb_window_request_close`, or JS `window.nife.window.close()`) |
 | `HOST_ERROR` | `5` | UTF-8 message (e.g. web process crash) |
 
 `host_load` validates the canonical relative path against the pack, then asks
@@ -64,7 +87,7 @@ and `events_dropped` increments.
 `nifeweb_metrics` writes a compact deterministic-key-order object:
 
 ```json
-{"abi_version":1,"asset_requests":0,"asset_bytes":0,"asset_rejects":0,
+{"abi_version":3,"asset_requests":0,"asset_bytes":0,"asset_rejects":0,
  "asset_copies":0,"events_queued":0,"events_dropped":0,"pack_entries":0,
  "pack_bytes":0,"pack_open_ns":0,"load_start_ns":0,"load_finish_ns":0}
 ```
@@ -114,6 +137,13 @@ and `events_dropped` increments.
 - Pack open uses `open(O_RDONLY|O_CLOEXEC|O_NOFOLLOW)`, rejects symlinks,
   non-regular files, and files over 64 MiB, checks `fstat` identity/size,
   maps `PROT_READ|MAP_PRIVATE`, and validates with `parsePack`.
+- Window controls use `gtk_window_set_decorated`, `gtk_window_set_title`,
+  `gtk_window_iconify`, `gtk_window_maximize`/`gtk_window_unmaximize`, and
+  `gtk_window_begin_move_drag`/`gtk_window_begin_resize_drag` with button 1,
+  the current event time, and the root pointer position from
+  `gdk_device_get_position`. Drag/resize deiconify first; JS `restore()`
+  deiconifies and unmaximizes. Request close hides the GTK window and queues
+  `CLOSE_REQUESTED` without destroying the handle.
 - `host_destroy` destroys the window/view, drains the context, releases the
   WebKit context, clears the queue, releases the mapping, and unregisters the
   handle; repeated calls are ignored.
@@ -180,7 +210,15 @@ caller writes them atomically.
   bounded UTF-8 bridge as Linux. Packs containing `neat-frames.json` opt into
   `frame-src 'self' https: http:` and remote http(s)/data subframe requests in
   the WebView2 helper while top-level navigation stays restricted to pack
-  entries. Native Windows WebView2 smoke tests run in
+  entries. Window controls use `SetWindowTextW`, `ShowWindow` (`SW_MINIMIZE`,
+  `SW_MAXIMIZE`/`SW_RESTORE`, toggle via `IsZoomed`), `ReleaseCapture` plus
+  `SendMessageW(..., WM_NCLBUTTONDOWN, HTCAPTION, 0)` for move, and
+  `WM_NCLBUTTONDOWN` with `HTLEFT`/`HTRIGHT`/`HTTOP`/`HTBOTTOM` and corner hit
+  codes for resize. Frameless mode keeps `WS_THICKFRAME`/`WS_MINIMIZEBOX`/
+  `WS_MAXIMIZEBOX`, removes `WS_CAPTION`, handles `WM_NCCALCSIZE` to make the
+  client area fill the window, and re-applies WebView2 bounds after decoration
+  changes; `request_close` uses the existing `Host::close()` hide+event path.
+  Native Windows WebView2 smoke tests run in
   `.github/workflows/webframe-windows.yml`; the Linux/Wine fixtures still cover
   pack, ABI, and isolated runtime checks.
 - Variables exposed to root CMake: `NIFE_WEBFRAME_SOURCE_DIR`,

@@ -1,6 +1,22 @@
 {
   global:
-    nifeweb_*;
+    nifeweb_abi_version;
+    nifeweb_host_create;
+    nifeweb_host_load;
+    nifeweb_host_wait;
+    nifeweb_poll_event;
+    nifeweb_host_poll_message;
+    nifeweb_host_send_buffer;
+    nifeweb_last_error;
+    nifeweb_metrics;
+    nifeweb_host_destroy;
+    nifeweb_window_set_decorations;
+    nifeweb_window_set_title;
+    nifeweb_window_minimize;
+    nifeweb_window_toggle_maximize;
+    nifeweb_window_begin_move;
+    nifeweb_window_request_close;
+    nifeweb_window_begin_resize;
   local:
     *;
 };

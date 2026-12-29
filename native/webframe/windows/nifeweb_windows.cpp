@@ -16,11 +16,27 @@ using Clock = std::chrono::steady_clock;
 constexpr size_t queueBytes = 2 * 1024 * 1024;
 constexpr wchar_t bridge[] = LR"JS(
 if (window === window.top && location.protocol === "nife:" && location.host === "app") {
-    window.nife = {send(value) {
+    const post = value => {
         const text = String(value);
         if (text.length && text.length <= 65536 && !text.includes("\0"))
             window.chrome.webview.postMessage(text);
-    }};
+    };
+    window.nife = {
+        send(value) { post(value); },
+        window: {
+            minimize() { post("__nife_window:minimize"); },
+            maximize() { post("__nife_window:maximize"); },
+            toggleMaximize() { post("__nife_window:toggleMaximize"); },
+            restore() { post("__nife_window:restore"); },
+            close() { post("__nife_window:close"); },
+            drag() { post("__nife_window:drag"); },
+            resize(edge) {
+                if (typeof edge !== "number" || edge !== Math.floor(edge) || edge < 0 || edge > 7)
+                    return;
+                post("__nife_window:resize:" + edge);
+            }
+        }
+    };
 }
 )JS";
 constexpr wchar_t headersBase[] =
@@ -181,6 +197,7 @@ struct Host : std::enable_shared_from_this<Host> {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     bool closed = false, loaded = false, loading = false, allowRemoteFrames = false;
+    bool decorations = true;
     UINT64 navigation = 0;
     std::string path, error;
     std::deque<std::string> events, messages;
@@ -237,9 +254,96 @@ struct Host : std::enable_shared_from_this<Host> {
             controller->put_Bounds(bounds);
     }
 
+    void setDecorations(int value) {
+        decorations = value != 0;
+        LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+        if (decorations)
+            style |= WS_OVERLAPPEDWINDOW;
+        else
+            style = (style & ~WS_CAPTION) | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        SetWindowLongPtrW(window, GWL_STYLE, style);
+        SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        resize();
+    }
+
+    void minimize() {
+        if (window)
+            ShowWindow(window, SW_MINIMIZE);
+    }
+
+    void toggleMaximize() {
+        if (window)
+            ShowWindow(window, IsZoomed(window) ? SW_RESTORE : SW_MAXIMIZE);
+    }
+
+    void maximize() {
+        if (window)
+            ShowWindow(window, SW_MAXIMIZE);
+    }
+
+    void restore() {
+        if (window)
+            ShowWindow(window, SW_RESTORE);
+    }
+
+    void beginMove() {
+        if (!window)
+            return;
+        ReleaseCapture();
+        SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
+
+    void beginResize(int edge) {
+        if (!window)
+            return;
+        int hit = 0;
+        switch (edge) {
+        case 0: hit = HTLEFT; break;
+        case 1: hit = HTRIGHT; break;
+        case 2: hit = HTTOP; break;
+        case 3: hit = HTBOTTOM; break;
+        case 4: hit = HTTOPLEFT; break;
+        case 5: hit = HTTOPRIGHT; break;
+        case 6: hit = HTBOTTOMLEFT; break;
+        case 7: hit = HTBOTTOMRIGHT; break;
+        default: return;
+        }
+        ReleaseCapture();
+        POINT point{};
+        GetCursorPos(&point);
+        SendMessageW(window, WM_NCLBUTTONDOWN, WPARAM(hit),
+                     MAKELPARAM(point.x, point.y));
+    }
+
+    void windowMessage(std::string_view action) {
+        if (closed)
+            return;
+        try {
+            if (action == "minimize")
+                minimize();
+            else if (action == "maximize")
+                maximize();
+            else if (action == "toggleMaximize")
+                toggleMaximize();
+            else if (action == "restore")
+                restore();
+            else if (action == "close")
+                close();
+            else if (action == "drag")
+                beginMove();
+            else if (action.size() == 8 && action.rfind("resize:", 0) == 0 &&
+                     action[7] >= '0' && action[7] <= '7')
+                beginResize(action[7] - '0');
+        } catch (...) {
+        }
+    }
+
     static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         auto *host = reinterpret_cast<Host *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (host) {
+            if (msg == WM_NCCALCSIZE && w && !host->decorations)
+                return 0;
             if (msg == WM_SIZE)
                 host->resize();
             if (msg == WM_MOVE && host->controller)
@@ -433,14 +537,22 @@ struct Host : std::enable_shared_from_this<Host> {
             h.loading = false;
         });
         listen(&ICoreWebView2::add_WebMessageReceived, [](Host &h, auto *args) {
-            if (h.closed || h.messages.size() >= 64)
+            if (h.closed)
                 return;
             Text source, message;
             if (FAILED(args->get_Source(&source.value)) || !h.asset(source) ||
                 FAILED(args->TryGetWebMessageAsString(&message.value)))
                 return;
             auto text = message.utf8();
-            if (text.empty() || h.incoming + text.size() > queueBytes)
+            if (text.empty())
+                return;
+            constexpr std::string_view prefix = "__nife_window:";
+            if (text.size() >= prefix.size() &&
+                std::string_view(text).compare(0, prefix.size(), prefix) == 0) {
+                h.windowMessage(std::string_view(text).substr(prefix.size()));
+                return;
+            }
+            if (h.messages.size() >= 64 || h.incoming + text.size() > queueBytes)
                 return;
             h.messages.push_back(std::move(text));
             h.incoming += h.messages.back().size();
@@ -605,7 +717,7 @@ int32_t nifeweb_metrics(uint64_t id, char *out, int32_t capacity) try {
     if (!h)
         return NIFEWEB_ERROR_INVALID_ARGUMENT;
     using std::to_string;
-    return writeText("{\"abi_version\":2,\"asset_requests\":" + to_string(h->requests) +
+    return writeText("{\"abi_version\":3,\"asset_requests\":" + to_string(h->requests) +
                          ",\"asset_bytes\":" + to_string(h->served) + ",\"asset_rejects\":" +
                          to_string(h->rejects) + ",\"asset_copies\":" + to_string(h->copies) +
                          ",\"events_queued\":" + to_string(h->queued) +
@@ -669,6 +781,96 @@ int32_t nifeweb_host_send_buffer(uint64_t id, const void *data, int32_t length) 
         return failure(h, NIFEWEB_ERROR_INTERNAL, "WebView2 send failed");
     ++h->sends;
     h->outgoing += length;
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+bool hostWindow(const std::shared_ptr<Host> &host) {
+    return host && !host->closed && host->window;
+}
+
+int32_t nifeweb_window_set_decorations(uint64_t id, int32_t decorations) try {
+    auto host = lookup(id);
+    if (!hostWindow(host) || (decorations != 0 && decorations != 1))
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    host->setDecorations(decorations);
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_set_title(uint64_t id, const char *title) try {
+    auto host = lookup(id);
+    if (!hostWindow(host) || !title)
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    const size_t length = std::strlen(title);
+    if (length > 4096)
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    std::wstring value;
+    if (length > 0) {
+        const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title,
+                                             int(length), nullptr, 0);
+        if (!size)
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        value.resize(size_t(size));
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title, int(length),
+                                 value.data(), size))
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    if (!SetWindowTextW(host->window, value.c_str()))
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_minimize(uint64_t id) try {
+    auto host = lookup(id);
+    if (!hostWindow(host))
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    host->minimize();
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_toggle_maximize(uint64_t id) try {
+    auto host = lookup(id);
+    if (!hostWindow(host))
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    host->toggleMaximize();
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_begin_move(uint64_t id) try {
+    auto host = lookup(id);
+    if (!hostWindow(host))
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    host->beginMove();
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_request_close(uint64_t id) try {
+    auto host = lookup(id);
+    if (!host || !host->window)
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    if (!host->closed)
+        host->close();
+    return NIFEWEB_OK;
+} catch (...) {
+    return NIFEWEB_ERROR_INTERNAL;
+}
+
+int32_t nifeweb_window_begin_resize(uint64_t id, int32_t edge) try {
+    auto host = lookup(id);
+    if (!hostWindow(host) || edge < 0 || edge > 7)
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    host->beginResize(edge);
     return NIFEWEB_OK;
 } catch (...) {
     return NIFEWEB_ERROR_INTERNAL;

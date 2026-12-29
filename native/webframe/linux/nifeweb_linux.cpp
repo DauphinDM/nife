@@ -1,5 +1,5 @@
 /*
- * Nife.WebFrame Linux helper: WebKitGTK 4.1 + GTK 3 backend (ABI version 2).
+ * Nife.WebFrame Linux helper: WebKitGTK 4.1 + GTK 3 backend (ABI version 3).
  *
  * Serves a validated NWPK v1 asset pack read-only over a private nife://
  * scheme handler, exposes the frozen nifeweb_* C ABI, pumps events through a
@@ -54,10 +54,21 @@ constexpr const char *kBridgeScript =
     "(function(){"
     "var nife=window.nife;"
     "if(nife===null||typeof nife!==\"object\"){nife={};}"
-    "nife.send=function(message){"
+    "var post=function(message){"
     "if(typeof message!==\"string\"){message=String(message);}"
     "if(!message.length||message.length>65536){return;}"
     "window.webkit.messageHandlers.nife.postMessage(message);"
+    "};"
+    "nife.send=function(message){post(message);};"
+    "nife.window={"
+    "minimize:function(){post(\"__nife_window:minimize\");},"
+    "maximize:function(){post(\"__nife_window:maximize\");},"
+    "toggleMaximize:function(){post(\"__nife_window:toggleMaximize\");},"
+    "restore:function(){post(\"__nife_window:restore\");},"
+    "close:function(){post(\"__nife_window:close\");},"
+    "drag:function(){post(\"__nife_window:drag\");},"
+    "resize:function(edge){if(typeof edge!==\"number\"||edge!==Math.floor(edge)||"
+    "edge<0||edge>7){return;}post(\"__nife_window:resize:\"+edge);}"
     "};"
     "window.nife=nife;"
     "window.__nifeReceive=function(message){"
@@ -610,6 +621,194 @@ void destroySchemeData(gpointer data) {
     delete static_cast<SchemeData *>(data);
 }
 
+bool windowAvailable(const Host &host) noexcept {
+    return !host.shutting_down && !host.close_requested &&
+           host.window != nullptr && host.view != nullptr;
+}
+
+void rootPointerPosition(GtkWidget *widget, gint &x, gint &y) noexcept {
+    x = 0;
+    y = 0;
+    if (widget == nullptr) {
+        return;
+    }
+    GdkDisplay *display = gtk_widget_get_display(widget);
+    GdkSeat *seat = display != nullptr ? gdk_display_get_default_seat(display)
+                                       : nullptr;
+    GdkDevice *pointer = seat != nullptr ? gdk_seat_get_pointer(seat) : nullptr;
+    if (pointer != nullptr) {
+        gdk_device_get_position(pointer, nullptr, &x, &y);
+    }
+}
+
+GdkWindowEdge gdkEdgeFor(std::int32_t edge) noexcept {
+    switch (edge) {
+    case 0:
+        return GDK_WINDOW_EDGE_WEST;
+    case 1:
+        return GDK_WINDOW_EDGE_EAST;
+    case 2:
+        return GDK_WINDOW_EDGE_NORTH;
+    case 3:
+        return GDK_WINDOW_EDGE_SOUTH;
+    case 4:
+        return GDK_WINDOW_EDGE_NORTH_WEST;
+    case 5:
+        return GDK_WINDOW_EDGE_NORTH_EAST;
+    case 6:
+        return GDK_WINDOW_EDGE_SOUTH_WEST;
+    case 7:
+        return GDK_WINDOW_EDGE_SOUTH_EAST;
+    default:
+        return GDK_WINDOW_EDGE_NORTH;
+    }
+}
+
+void requestWindowClose(Host &host) noexcept {
+    host.page_loaded = false;
+    try {
+        if (!host.close_requested) {
+            host.close_requested = true;
+            host.queue.push(
+                makeEvent(NIFEWEB_EVENT_CLOSE_REQUESTED, nullptr, 0));
+        }
+    } catch (...) {
+    }
+    if (host.window != nullptr) {
+        gtk_widget_hide(host.window);
+    }
+}
+
+std::int32_t windowSetTitle(Host &host, const char *title) {
+    if (!windowAvailable(host) || title == nullptr) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    const std::size_t length = std::strlen(title);
+    if (length > kMaxTitleBytes ||
+        !nifeweb::isValidUtf8NoNul(
+            {reinterpret_cast<const std::uint8_t *>(title), length})) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_set_title(GTK_WINDOW(host.window), title);
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowSetDecorations(Host &host, std::int32_t decorations) {
+    if (!windowAvailable(host) || (decorations != 0 && decorations != 1)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_set_decorated(GTK_WINDOW(host.window),
+                             decorations != 0 ? TRUE : FALSE);
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowMinimize(Host &host) {
+    if (!windowAvailable(host)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_iconify(GTK_WINDOW(host.window));
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowMaximize(Host &host) {
+    if (!windowAvailable(host)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_deiconify(GTK_WINDOW(host.window));
+    if (!gtk_window_is_maximized(GTK_WINDOW(host.window))) {
+        gtk_window_maximize(GTK_WINDOW(host.window));
+    }
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowToggleMaximize(Host &host) {
+    if (!windowAvailable(host)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_deiconify(GTK_WINDOW(host.window));
+    if (gtk_window_is_maximized(GTK_WINDOW(host.window))) {
+        gtk_window_unmaximize(GTK_WINDOW(host.window));
+    } else {
+        gtk_window_maximize(GTK_WINDOW(host.window));
+    }
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowRestore(Host &host) {
+    if (!windowAvailable(host)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_deiconify(GTK_WINDOW(host.window));
+    if (gtk_window_is_maximized(GTK_WINDOW(host.window))) {
+        gtk_window_unmaximize(GTK_WINDOW(host.window));
+    }
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowBeginMove(Host &host) {
+    if (!windowAvailable(host)) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_deiconify(GTK_WINDOW(host.window));
+    gint x = 0;
+    gint y = 0;
+    rootPointerPosition(host.window, x, y);
+    gtk_window_begin_move_drag(GTK_WINDOW(host.window), 1, x, y,
+                               gtk_get_current_event_time());
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowBeginResize(Host &host, std::int32_t edge) {
+    if (!windowAvailable(host) || edge < 0 || edge > 7) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    gtk_window_deiconify(GTK_WINDOW(host.window));
+    gint x = 0;
+    gint y = 0;
+    rootPointerPosition(host.window, x, y);
+    gtk_window_begin_resize_drag(GTK_WINDOW(host.window), gdkEdgeFor(edge), 1,
+                                 x, y, gtk_get_current_event_time());
+    return NIFEWEB_OK;
+}
+
+std::int32_t windowRequestClose(Host &host) {
+    if (host.shutting_down || host.window == nullptr || host.view == nullptr) {
+        return NIFEWEB_ERROR_INVALID_ARGUMENT;
+    }
+    requestWindowClose(host);
+    return NIFEWEB_OK;
+}
+
+bool handleWindowMessage(Host &host, const char *data,
+                         std::size_t size) noexcept {
+    constexpr std::string_view prefix = "__nife_window:";
+    if (size < prefix.size() ||
+        std::memcmp(data, prefix.data(), prefix.size()) != 0) {
+        return false;
+    }
+    const std::string_view action(data + prefix.size(), size - prefix.size());
+    try {
+        if (action == "minimize") {
+            (void)windowMinimize(host);
+        } else if (action == "maximize") {
+            (void)windowMaximize(host);
+        } else if (action == "toggleMaximize") {
+            (void)windowToggleMaximize(host);
+        } else if (action == "restore") {
+            (void)windowRestore(host);
+        } else if (action == "close") {
+            (void)windowRequestClose(host);
+        } else if (action == "drag") {
+            (void)windowBeginMove(host);
+        } else if (action.size() == 8 && action.rfind("resize:", 0) == 0 &&
+                   action[7] >= '0' && action[7] <= '7') {
+            (void)windowBeginResize(host, action[7] - '0');
+        }
+    } catch (...) {
+    }
+    return true;
+}
+
 void releaseSharedMapping(gpointer data) {
     delete static_cast<std::shared_ptr<PackMapping> *>(data);
 }
@@ -785,7 +984,11 @@ void onScriptMessage(WebKitUserContentManager *manager,
             nifeweb::isValidUtf8NoNul(
                 {static_cast<const std::uint8_t *>(data),
                  static_cast<std::size_t>(size)})) {
-            host->messages.push({static_cast<const char *>(data), size});
+            const char *text = static_cast<const char *>(data);
+            if (handleWindowMessage(*host, text, size)) {
+                return;
+            }
+            host->messages.push({text, size});
         }
     } catch (...) {
         host->setError("failed to queue WebFrame message");
@@ -798,15 +1001,7 @@ gboolean onWindowDelete(GtkWidget *widget, GdkEvent *event,
     (void)event;
     Host *host = static_cast<Host *>(user_data);
     if (host != nullptr) {
-        host->page_loaded = false;
-        try {
-            if (!host->close_requested) {
-                host->close_requested = true;
-                host->queue.push(
-                    makeEvent(NIFEWEB_EVENT_CLOSE_REQUESTED, nullptr, 0));
-            }
-        } catch (...) {
-        }
+        requestWindowClose(*host);
     }
     return FALSE;
 }
@@ -981,18 +1176,7 @@ void onViewClose(WebKitWebView *view, gpointer user_data) {
     if (host == nullptr) {
         return;
     }
-    host->page_loaded = false;
-    try {
-        if (!host->close_requested) {
-            host->close_requested = true;
-            host->queue.push(
-                makeEvent(NIFEWEB_EVENT_CLOSE_REQUESTED, nullptr, 0));
-        }
-    } catch (...) {
-    }
-    if (host->window != nullptr) {
-        gtk_widget_hide(host->window);
-    }
+    requestWindowClose(*host);
 }
 
 void onWebProcessTerminated(WebKitWebView *view,
@@ -1422,7 +1606,7 @@ nifeweb_metrics(std::uint64_t handle, char *out, std::int32_t capacity) {
         const std::uint64_t packBytes =
             host->pack != nullptr ? host->pack->size : 0;
         const std::string json =
-            "{\"abi_version\":2,\"asset_requests\":" +
+            "{\"abi_version\":3,\"asset_requests\":" +
             std::to_string(host->asset_requests) +
             ",\"asset_bytes\":" + std::to_string(host->asset_bytes) +
             ",\"asset_rejects\":" + std::to_string(host->asset_rejects) +
@@ -1528,6 +1712,98 @@ nifeweb_host_send_buffer(std::uint64_t handle, const void *data,
     } catch (const std::exception &error) {
         setTlsError(std::string("nifeweb_host_send_buffer: ") + error.what());
         return NIFEWEB_ERROR_INTERNAL;
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_set_decorations(std::uint64_t handle,
+                               std::int32_t decorations) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowSetDecorations(*host, decorations);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_set_title(std::uint64_t handle, const char *title) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowSetTitle(*host, title);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_minimize(std::uint64_t handle) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowMinimize(*host);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_toggle_maximize(std::uint64_t handle) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowToggleMaximize(*host);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_begin_move(std::uint64_t handle) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowBeginMove(*host);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_request_close(std::uint64_t handle) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowRequestClose(*host);
+    } catch (...) {
+        return NIFEWEB_ERROR_INTERNAL;
+    }
+}
+
+extern "C" NIFEWEB_API std::int32_t
+nifeweb_window_begin_resize(std::uint64_t handle, std::int32_t edge) {
+    try {
+        const auto host = lookupHost(handle);
+        if (host == nullptr) {
+            return NIFEWEB_ERROR_INVALID_ARGUMENT;
+        }
+        return windowBeginResize(*host, edge);
     } catch (...) {
         return NIFEWEB_ERROR_INTERNAL;
     }
