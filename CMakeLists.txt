@@ -119,7 +119,9 @@ if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
                 set(_sdk_arg "-DNIFE_WEBVIEW2_NUPKG=${NIFE_WEBVIEW2_NUPKG}")
             endif()
             add_custom_target(nifeweb_windows ALL
-                COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_SOURCE_DIR}" -B "${_cross_dir}"
+                COMMAND "${CMAKE_COMMAND}" -E env
+                    "CFLAGS=" "CXXFLAGS=" "CPPFLAGS=" "LDFLAGS="
+                    "${CMAKE_COMMAND}" -S "${CMAKE_SOURCE_DIR}" -B "${_cross_dir}"
                     -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_BUILD_TYPE=Release
                     "-DCMAKE_CXX_COMPILER=${NIFE_WEBFRAME_MINGW_CXX}"
                     -DBUILD_TESTING=OFF ${_sdk_arg}

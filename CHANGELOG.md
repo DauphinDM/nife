@@ -10,6 +10,9 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- Arch packaging builds clear host `CFLAGS`/`CXXFLAGS`/`CPPFLAGS`/`LDFLAGS` for
+  the MinGW WebView2 cross-build, so `makepkg` linker flags no longer break the
+  Windows helper configure step.
 - The MinGW `neatui.dll` is stripped before staging, removing debug sections
   from every app and release that bundles the Neat helper.
 - Native Neat rendering: layout follows window resizes and text updates, text is
