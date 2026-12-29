@@ -1,0 +1,11 @@
+// expect-exit: 42
+using std;
+public i32 Main() {
+    if ("\x41\x42\x43" != "ABC") { return 1; }
+    if ("\u0044\u0045" != "DE") { return 2; }
+    if ("\u{46}\u{47}" != "FG") { return 3; }
+    if (Str.Length("\u{1F600}") != 4) { return 4; }
+    if (Str.ByteAt("\u{1F600}", 0) != 240 || Str.ByteAt("\u{1F600}", 3) != 128) { return 5; }
+    if ("caf\u{00E9}" != "café") { return 6; }
+    return 42;
+}
