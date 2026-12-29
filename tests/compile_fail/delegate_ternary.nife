@@ -1,0 +1,14 @@
+// expect-error: E0337
+namespace Bad;
+
+public delegate i32 Bin(i32 x, i32 y);
+
+private i32 Add(i32 a, i32 b) => a + b;
+private i32 Sub(i32 a, i32 b) => a - b;
+
+public i32 Main() {
+    Bin a = Add;
+    Bin b = Sub;
+    Bin c = true ? a : b;
+    return c(1, 2);
+}

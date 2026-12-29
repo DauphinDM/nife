@@ -8,6 +8,16 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Copy aggregate conditional expressions: `cond ? a : b` now produces Copy
+  structs, Copy payload enums, and Copy fixed arrays (including nested arrays
+  and array-literal branches with expected/opposite-side types). The condition
+  evaluates once, only the selected branch runs, branches copy into a stack
+  result temporary, and fields/elements/methods work on the result. Move
+  aggregates report `E0703`, buffers keep `E0375`, void branches `E0314`, and
+  delegates remain `E0337` (`aggregate_ternary.nife`,
+  `ternary_move_struct`/`ternary_move_array`/`delegate_ternary` fixtures,
+  `array_tests.cpp`, `payload_enum_tests.cpp`, docs/plan; retired
+  `struct_ternary`/`enum_payload_ternary` E0337 fixtures).
 - Structural `==`/`!=` equality for matching Copy fixed arrays: numeric
   (including IEEE float NaN/±0 semantics), `bool`, scalar enum, `str` content
   equality, nested arrays, and array literals on either side of a comparison.
