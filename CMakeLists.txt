@@ -295,9 +295,14 @@ if(BUILD_TESTING)
                         --nifec $<TARGET_FILE:nifec>
                         --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
                         --build-dir "$<TARGET_FILE_DIR:nifec>")
+            add_test(NAME neat_manager
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/neat_manager.py
+                        --nifec $<TARGET_FILE:nifec>
+                        --build-dir "$<TARGET_FILE_DIR:nifec>")
             set_tests_properties(webframe_pack webframe_abi PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
             set_tests_properties(webframe PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
             set_tests_properties(neat_runtime PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+            set_tests_properties(neat_manager PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
         endif()
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
