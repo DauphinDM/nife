@@ -146,6 +146,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     out->indirect = false;
     out->take = false;
     out->constant = src.constant;
+    out->rvalueReceiver = src.rvalueReceiver;
     out->builtin.clear();
     out->intValue = src.intValue;
     out->intOverflow = src.intOverflow;

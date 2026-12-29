@@ -2,7 +2,7 @@
 namespace Bad;
 public struct S {
     public i32 X;
-    public U Pick<U>(U x) => x;
+    public mut U Pick<U>(U x) => x;
 }
 private S Make() => S(0);
 public i32 Main() {

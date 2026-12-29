@@ -558,9 +558,15 @@ public i32 Main() {
                "namespace Bad; public struct P { public i32 X; public mut void Set(i32 v) { X = v; } } "
                "public struct R { public P Min; } public i32 Main() { R r = R(P(1)); r.Min.Set(2); return 0; }",
                "E0405");
-    expectCode("rvalue method receiver",
-               "namespace Bad; public struct P { public i32 X; public i32 Get() => X; } "
-               "private P Make() => P(1); public i32 Main() => Make().Get();", "E0406");
+    {
+        Diagnostics diags;
+        analyze("namespace Good; public struct P { public i32 X; public i32 Get() => X; } "
+                "private P Make() => P(1); public i32 Main() => Make().Get();", diags);
+        check(!diags.hasErrors(), "read-only method on rvalue Copy struct should analyze cleanly");
+    }
+    expectCode("mut method on rvalue receiver",
+               "namespace Bad; public struct P { public i32 X; public mut void Set(i32 v) { X = v; } } "
+               "private P Make() => P(1); public i32 Main() { Make().Set(2); return 0; }", "E0406");
     {
         Diagnostics diags;
         analyze("namespace Bad; public struct P { public i32 X; } "

@@ -378,7 +378,7 @@ public i32 Main() {
                "E0405");
     expectCode("method still rejects rvalue receiver",
                bad +
-                   "public struct P { public i32 X; public i32 Read(in P o) => X + o.X; } "
+                   "public struct P { public i32 X; public mut i32 Read(in P o) => X + o.X; } "
                    "private P Make() => P(1); "
                    "public i32 Main() { mut P q = P(2); return Make().Read(q); }",
                "E0406");

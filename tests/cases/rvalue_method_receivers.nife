@@ -1,0 +1,93 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public struct P {
+    public i32 X;
+    public i32 Y;
+    public i32 Sum() => X + Y;
+    public i32 Plus(i32 d) => X + Y + d;
+    public mut void Set(i32 v) { X = v; }
+    public U Pick<U>(U v) => v;
+    public P Next() => P(X + 1, Y + 1);
+}
+
+public struct Line {
+    public P A;
+    public P B;
+    public i32 Total() => A.Sum() + B.Sum();
+}
+
+public enum Color {
+    Red,
+    Blue,
+    public i32 Code() => match (this) { Color.Red => 3, Color.Blue => 7, };
+    public mut void MakeBlue() { this = Color.Blue; }
+    public U Pick<U>(U v) => v;
+}
+
+public enum Maybe<T> {
+    None,
+    Some(T),
+    public T UnwrapOr(T f) => match (this) { Maybe.Some(v) => v, Maybe.None => f, };
+    public i32 Tag() => 9;
+}
+
+public enum Note {
+    Text(str),
+    public i32 Size() => match (this) { Note.Text(s) => Str.Length(s), };
+}
+
+public interface Score {
+    i32 Score();
+}
+
+impl Score for P {
+    i32 Score() => X * 10 + Y;
+}
+
+private P MakeP(i32 x) => P(x, x + 1);
+private Color MakeColor() => Color.Blue;
+private Maybe<i32> MakeMaybe(i32 v) => Maybe::<i32>.Some(v);
+private Line MakeLine(i32 a) => Line(MakeP(a), MakeP(a + 10));
+
+private P MakeCounted(ref i32 calls, i32 x) {
+    calls += 1;
+    return P(x, x + 1);
+}
+
+public i32 Main() {
+    if (MakeP(3).Sum() != 7) { return 1; }
+    if (P(5, 6).Plus(10) != 21) { return 2; }
+    if (MakeP(2).Next().Sum() != 7) { return 3; }
+    if (MakeP(2).Pick::<i64>(42) != 42) { return 4; }
+    if (MakeP(2).Pick(5) != 5) { return 5; }
+    if (MakeP(1).Score() != 12) { return 6; }
+    if (MakeLine(1).B.Score() != 122 || MakeLine(1).Total() != 26) { return 7; }
+
+    if (Color.Red.Code() != 3 || MakeColor().Code() != 7) { return 8; }
+    if (Color.Red.Pick::<i64>(4) != 4) { return 9; }
+    if (Maybe::<i32>.Some(8).UnwrapOr(0) != 8) { return 10; }
+    if (Maybe::<i32>.None.Tag() != 9 || MakeMaybe(5).UnwrapOr(0) != 5) { return 11; }
+    if (Note.Text("hello").Size() != 5) { return 12; }
+
+    // The receiver temporary is evaluated once, before explicit arguments.
+    mut i32 calls = 0;
+    if (MakeCounted(ref calls, 5).Plus(10) != 21 || calls != 1) { return 13; }
+
+    // Receiver rvalues from match expressions and field reads.
+    Maybe<i32> some = Maybe::<i32>.Some(6);
+    P picked = match (some) {
+        Maybe.Some(v) => P(v, v + 1),
+        Maybe.None => P(0, 0),
+    };
+    if (picked.Sum() != 13) { return 14; }
+    if (match (some) { Maybe.Some(v) => P(v, v), Maybe.None => P(0, 0) }.Sum() != 12) { return 15; }
+
+    mut i32 sum = 0;
+    for (mut i32 i = 0; i < 3; i += 1) {
+        sum += MakeP(i).Score();
+    }
+    if (sum != 36) { return 16; }
+    return 42;
+}

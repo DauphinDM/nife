@@ -275,6 +275,7 @@ struct Expr {
     bool indirect = false;
     bool take = false;
     bool constant = false;
+    bool rvalueReceiver = false;  // Method receiver argument staged from a Copy rvalue temporary.
     std::string builtin;
     std::uint64_t intValue = 0;
     bool intOverflow = false;
