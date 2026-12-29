@@ -71,6 +71,10 @@ constexpr const char *kContentSecurityPolicy =
     "default-src 'self'; script-src 'self'; style-src 'self'; "
     "img-src 'self' data:; connect-src 'none'; object-src 'none'; "
     "frame-src 'none'; base-uri 'none'; form-action 'none'";
+constexpr const char *kFrameContentSecurityPolicy =
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "img-src 'self' data:; connect-src 'none'; object-src 'none'; "
+    "frame-src 'self' https: http:; base-uri 'none'; form-action 'none'";
 
 thread_local std::string g_last_startup_error;
 
@@ -519,6 +523,7 @@ struct Host {
     bool load_active = false;
     bool page_loaded = false;
     bool bridge_registered = false;
+    bool allow_remote_frames = false;
     bool close_requested = false;
     bool shutting_down = false;
     std::string pending_load_path;
@@ -610,7 +615,8 @@ void releaseSharedMapping(gpointer data) {
 }
 
 SoupMessageHeaders *createResponseHeaders(std::size_t length,
-                                          const char *contentType) {
+                                          const char *contentType,
+                                          bool allowRemoteFrames) {
     SoupMessageHeaders *headers =
         soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
     if (headers == nullptr) {
@@ -620,7 +626,8 @@ SoupMessageHeaders *createResponseHeaders(std::size_t length,
         soup_message_headers_replace(headers, "Content-Type", contentType);
     }
     soup_message_headers_replace(headers, "Content-Security-Policy",
-                                 kContentSecurityPolicy);
+                                 allowRemoteFrames ? kFrameContentSecurityPolicy
+                                                   : kContentSecurityPolicy);
     soup_message_headers_replace(headers, "X-Content-Type-Options", "nosniff");
     soup_message_headers_replace(headers, "Cache-Control", "no-store");
     const std::string lengthText = std::to_string(length);
@@ -646,7 +653,7 @@ void finishSchemeError(WebKitURISchemeRequest *request, guint status,
             webkit_uri_scheme_response_set_content_type(
                 response, "text/plain; charset=utf-8");
             SoupMessageHeaders *headers = createResponseHeaders(
-                0, "text/plain; charset=utf-8");
+                0, "text/plain; charset=utf-8", false);
             if (headers != nullptr) {
                 /* set_http_headers takes ownership of headers. */
                 webkit_uri_scheme_response_set_http_headers(response, headers);
@@ -734,7 +741,7 @@ void onSchemeRequest(WebKitURISchemeRequest *request, gpointer user_data) {
         const char *contentType = nifeweb::mimeType(entry->mime);
         webkit_uri_scheme_response_set_content_type(response, contentType);
         SoupMessageHeaders *headers =
-            createResponseHeaders(bytes.size(), contentType);
+            createResponseHeaders(bytes.size(), contentType, host->allow_remote_frames);
         if (headers == nullptr) {
             g_object_unref(response);
             reject(500, "Internal Server Error");
@@ -904,10 +911,15 @@ gboolean onDecidePolicy(WebKitWebView *view, WebKitPolicyDecision *decision,
                 request != nullptr ? webkit_uri_request_get_uri(request)
                                    : nullptr;
             std::string path;
+            const std::string_view uriView(uri != nullptr ? uri : "");
+            const bool remoteHttp =
+                uriView.rfind("http://", 0) == 0 || uriView.rfind("https://", 0) == 0;
             if (uri != nullptr && host->pack != nullptr &&
                 parseNifeAssetUri(uri, path) &&
                 host->pack->view.find(path) != nullptr) {
                 host->pending_load_path = path;
+                webkit_policy_decision_use(decision);
+            } else if (remoteHttp && host->allow_remote_frames) {
                 webkit_policy_decision_use(decision);
             } else {
                 webkit_policy_decision_ignore(decision);
@@ -936,6 +948,12 @@ gboolean onDecidePolicy(WebKitWebView *view, WebKitPolicyDecision *decision,
             std::string path;
             if (host->pack != nullptr && parseNifeAssetUri(uriView, path) &&
                 host->pack->view.find(path) != nullptr) {
+                webkit_policy_decision_use(decision);
+            } else if (host->allow_remote_frames &&
+                       (uriView.rfind("http://", 0) == 0 ||
+                        uriView.rfind("https://", 0) == 0) &&
+                       !webkit_response_policy_decision_is_main_frame_main_resource(
+                           WEBKIT_RESPONSE_POLICY_DECISION(decision))) {
                 webkit_policy_decision_use(decision);
             } else {
                 webkit_policy_decision_ignore(decision);
@@ -1161,6 +1179,9 @@ nifeweb_host_create(const char *title, std::int32_t width, std::int32_t height,
             auto mapping = std::make_shared<PackMapping>();
             openPackMapping(pack_path, *mapping);
             host->pack = std::move(mapping);
+            host->allow_remote_frames =
+                host->pack != nullptr &&
+                host->pack->view.find("neat-frames.json") != nullptr;
         } catch (const std::exception &error) {
             host->pack_open_ns = static_cast<std::uint64_t>(
                 std::max<std::int64_t>(0, monotonicNs() - openStart));

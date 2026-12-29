@@ -61,12 +61,12 @@ def check_catalog():
         graph[name] = set(requires)
         check(len(graph[name]) == len(requires), f"{name}: duplicate dependency")
 
-    check(len(catalog) == 47, f"expected 47 catalog modules, got {len(catalog)}")
+    check(len(catalog) == 48, f"expected 48 catalog modules, got {len(catalog)}")
     check(len(groups) == 10, f"expected 10 catalog groups, got {sorted(groups)}")
     check(max(len(names) for names in groups.values()) <= 6,
           f"catalog group exceeds 6 modules: {groups}")
-    check(len(groups.get("Graphics", [])) == 5,
-          f"expected 5 Graphics modules, got {groups.get('Graphics', [])}")
+    check(len(groups.get("Graphics", [])) == 6,
+          f"expected 6 Graphics modules, got {groups.get('Graphics', [])}")
     files = {path.stem for path in LIB.glob("*.nife")}
     check(files == graph.keys(), f"catalog/source mismatch: {sorted(files ^ graph.keys())}")
     for name, requires in graph.items():
@@ -90,7 +90,7 @@ def check_groups(names):
             check(name in names, f"{group}: unknown library {name}")
             check(re.search(rf"\b{name}\.\w+(?:::<[^()]+>)?\s*\(", source), f"{group}: no qualified call to {name}")
         covered.update(used)
-    missing = set(names) - covered - {"Graphics", "Window", "OpenGL", "Vulkan", "WebFrame"}
+    missing = set(names) - covered - {"Graphics", "Window", "OpenGL", "Vulkan", "WebFrame", "Neat"}
     check(not missing, f"libraries without group tests: {sorted(missing)}")
 
 

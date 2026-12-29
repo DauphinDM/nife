@@ -1,0 +1,48 @@
+// Nife.Neat optional XML/CSS UI library runtime helpers.
+//
+// Neat markup (`*.ui.xml` + `*.ui.css`) is compiled by `tools/neat/neat.py`
+// into a Nife.WebFrame asset project and packed with `nifeweb-pack`. This
+// module wraps the ABI v2 Nife.WebFrame host and text bridge for host-side
+// code; the generated page communicates events as JSON text messages through
+// `window.nife.send(...)` and accepts update commands on `window.nife.onmessage`.
+namespace Neat;
+using std;
+using WebFrame;
+
+public i32 Version() => 1;
+
+public i32 MessageMaxSize() => WebFrame.MessageMaxSize();
+public i32 EventMaxSize() => WebFrame.EventMaxSize();
+public i32 EventHeaderSize() => WebFrame.EventHeaderSize();
+public i32 EventLoadFinished() => WebFrame.EventLoadFinished();
+public i32 EventCloseRequested() => WebFrame.EventCloseRequested();
+public i32 EventLoadFailed() => WebFrame.EventLoadFailed();
+public i32 EventHostError() => WebFrame.EventHostError();
+
+public u64 Open(str title, i32 width, i32 height, str packPath) =>
+    WebFrame.Open(title, width, height, packPath);
+
+public i32 Load(u64 host, str assetPath) => WebFrame.Load(host, assetPath);
+public i32 Wait(u64 host, i32 timeoutMs) => WebFrame.Wait(host, timeoutMs);
+public i32 Poll(u64 host, ref buffer out, i32 capacity) => WebFrame.Poll(host, ref out, capacity);
+public i32 PollMessage(u64 host, ref buffer out, i32 capacity) =>
+    WebFrame.PollMessage(host, ref out, capacity);
+public i32 SendBuffer(u64 host, in buffer message, i32 length) =>
+    WebFrame.SendBuffer(host, in message, length);
+public i32 LastError(u64 host, ref buffer out, i32 capacity) =>
+    WebFrame.LastError(host, ref out, capacity);
+public void Close(u64 host) { WebFrame.Close(host); }
+
+// Convenience UTF-8 text send for host -> page Neat commands or JSON messages.
+public i32 Send(u64 host, str message) {
+    i32 length = Str.Length(message);
+    if (length > WebFrame.MessageMaxSize()) { return -1; }
+    buffer data = Str.ToBuffer(message);
+    return WebFrame.SendBuffer(host, in data, length);
+}
+
+// Opens the compiled Neat pack, loads its generated index.html, and runs the
+// WebFrame event/message loop until the window closes. Returns the WebFrame.Run
+// status (0 clean close, 2 load failure, 4 open failure, 5 host failure).
+public i32 Run(str title, i32 width, i32 height, str packPath) =>
+    WebFrame.Run(title, width, height, packPath);
