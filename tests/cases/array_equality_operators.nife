@@ -1,0 +1,106 @@
+// expect-exit: 42
+namespace Tests;
+
+using std;
+
+public struct Key {
+    public i32 Id;
+    public i32 Tag;
+}
+
+// Custom equality intentionally ignores Tag to prove arrays call the operator.
+public bool operator ==(Key a, Key b) => a.Id == b.Id;
+
+public struct Both {
+    public i32 V;
+}
+
+public bool operator ==(Both a, Both b) => a.V == b.V;
+public bool operator !=(Both a, Both b) => a.V != b.V;
+
+public struct OnlyNe {
+    public i32 V;
+}
+
+public bool operator !=(OnlyNe a, OnlyNe b) => a.V != b.V;
+
+public enum Boxed { Empty, Value(i32), Pair(i32, i32) }
+
+public bool operator ==(Boxed a, Boxed b) {
+    return match (a) {
+        Boxed.Empty => match (b) { Boxed.Empty => true, else => false },
+        Boxed.Value(x) => match (b) { Boxed.Value(y) => x == y, else => false },
+        Boxed.Pair(x, y) => match (b) { Boxed.Pair(p, q) => x == p && y == q, else => false },
+    };
+}
+
+private [Key; 2] MakeKeys(ref i32 calls, i32 base) {
+    calls += 1;
+    return [Key(base, 0), Key(base + 1, 0)];
+}
+
+public i32 Main() {
+    [Key; 2] k1 = [Key(1, 10), Key(2, 20)];
+    [Key; 2] k2 = [Key(1, 99), Key(2, 88)];
+    [Key; 2] k3 = [Key(1, 10), Key(3, 20)];
+    if (!(k1 == k2) || k1 != k2) { return 1; }
+    if (k1 == k3 || !(k1 != k3)) { return 2; }
+    if (!(k1 == [Key(1, 0), Key(2, 0)])) { return 3; }
+    if (!([Key(1, 7), Key(2, 7)] == k1)) { return 4; }
+    if (k1 == [Key(1, 0), Key(3, 0)]) { return 5; }
+    if (!(k1 == k1)) { return 6; }
+
+    [[Key; 2]; 2] n1 = [[Key(1, 1), Key(2, 2)], [Key(3, 3), Key(4, 4)]];
+    [[Key; 2]; 2] n2 = [[Key(1, 8), Key(2, 8)], [Key(3, 8), Key(4, 8)]];
+    [[Key; 2]; 2] n3 = [[Key(1, 1), Key(2, 2)], [Key(3, 3), Key(5, 4)]];
+    if (!(n1 == n2) || n1 != n2) { return 7; }
+    if (n1 == n3 || !(n1 != n3)) { return 8; }
+
+    [Boxed; 3] b1 = [Boxed.Empty, Boxed.Value(7), Boxed.Pair(1, 2)];
+    [Boxed; 3] b2 = [Boxed.Empty, Boxed.Value(7), Boxed.Pair(1, 2)];
+    [Boxed; 3] b3 = [Boxed.Empty, Boxed.Value(8), Boxed.Pair(1, 2)];
+    [Boxed; 3] b4 = [Boxed.Empty, Boxed.Value(7), Boxed.Pair(2, 1)];
+    if (!(b1 == b2) || b1 != b2) { return 9; }
+    if (b1 == b3 || !(b1 != b3)) { return 10; }
+    if (b1 == b4 || !(b1 != b4)) { return 11; }
+    [Boxed; 2] blit = [Boxed.Value(1), Boxed.Empty];
+    if (!(blit == [Boxed.Value(1), Boxed.Empty])) { return 12; }
+
+    mut i32 calls = 0;
+    [Key; 2] generated = MakeKeys(ref calls, 20);
+    [Key; 2] expected = [Key(20, 5), Key(21, 6)];
+    if (!(generated == expected)) { return 13; }
+    if (calls != 1) { return 14; }
+    if (!(MakeKeys(ref calls, 30) == MakeKeys(ref calls, 30))) { return 15; }
+    if (calls != 3) { return 16; }
+
+    mut [Key; 70] big1 = [Key(1, 0); 70];
+    mut [Key; 70] big2 = [Key(1, 1); 70];
+    if (!(big1 == big2)) { return 17; }
+    big2[69] = Key(5, 0);
+    if (big1 == big2 || !(big1 != big2)) { return 18; }
+    big2[69] = Key(1, 7);
+    if (!(big1 == big2)) { return 19; }
+
+    [Both; 2] x1 = [Both(1), Both(2)];
+    [Both; 2] x2 = [Both(1), Both(2)];
+    [Both; 2] x3 = [Both(1), Both(3)];
+    if (!(x1 == x2) || x1 != x2) { return 21; }
+    if (x1 == x3 || !(x1 != x3)) { return 22; }
+    [[Both; 2]; 2] nested = [[Both(1), Both(2)], [Both(3), Both(4)]];
+    [[Both; 2]; 2] nested2 = [[Both(1), Both(2)], [Both(3), Both(4)]];
+    [[Both; 2]; 2] nested3 = [[Both(1), Both(2)], [Both(3), Both(5)]];
+    if (!(nested == nested2) || nested != nested2) { return 23; }
+    if (nested == nested3 || !(nested != nested3)) { return 24; }
+
+    [OnlyNe; 2] ne1 = [OnlyNe(1), OnlyNe(2)];
+    [OnlyNe; 2] ne2 = [OnlyNe(1), OnlyNe(2)];
+    [OnlyNe; 2] ne3 = [OnlyNe(1), OnlyNe(3)];
+    if (ne1 != ne2) { return 25; }
+    if (!(ne1 != ne3)) { return 26; }
+
+    bool same = k1 == k2;
+    bool diff = k1 != k3;
+    if (!same || !diff) { return 20; }
+    return 42;
+}

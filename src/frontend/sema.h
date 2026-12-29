@@ -227,6 +227,7 @@ private:
                                   const Type* target, const Function& caller) const;
     bool hasOperatorKind(const std::string& kind) const;
     bool isOperatorValueType(const Type& type) const;
+    bool resolveArrayEquality(Expr& e, const Type& type, bool inequality);
     Type finishOperatorCall(Expr& out, int functionIndex,
                             std::vector<std::unique_ptr<Expr>> operands,
                             const std::string& display, SourceLoc loc, bool operandsChecked);

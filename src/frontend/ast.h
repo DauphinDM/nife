@@ -337,6 +337,8 @@ struct Expr {
     std::vector<Type> typeArgs;
     bool hasExplicitTypeArgs = false;
     int symbol = -1;
+    int arrayEqualityOp = -1;  // Resolved user-defined element equality/inequality operator.
+    bool arrayEqualityOpNegated = false;  // True when array `!=` uses an explicit element `operator !=`.
     int field = -1;
     int enumId = -1;
     int variant = -1;

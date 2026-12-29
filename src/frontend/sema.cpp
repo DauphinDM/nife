@@ -26,12 +26,6 @@ bool isOutput(std::string_view name) {
     return name == "Console.Write" || name == "Console.WriteLine";
 }
 
-bool arrayEqualitySupported(const Type& type) {
-    if (type.isArray()) return arrayEqualitySupported(type.arrayElement());
-    return type == Type::Str || type == Type::Bool || isNumeric(type) ||
-           type.kind == Type::Kind::Enum;
-}
-
 bool isBuiltin(std::string_view name) {
     return name.starts_with("std.") && (isOutput(name.substr(4)) || findBuiltin(name.substr(4)));
 }
@@ -2322,6 +2316,59 @@ bool Sema::isConversionEndpointType(const Type& type) const {
     return isOperatorValueType(type);
 }
 
+bool Sema::resolveArrayEquality(Expr& e, const Type& type, bool inequality) {
+    e.arrayEqualityOp = -1;
+    e.arrayEqualityOpNegated = false;
+    const Type* leaf = &type;
+    while (leaf->isArray()) leaf = &leaf->arrayElement();
+    if (*leaf == Type::Error) return false;
+    if (*leaf == Type::Str || *leaf == Type::Bool || isNumeric(*leaf) ||
+        leaf->kind == Type::Kind::Enum) {
+        return true;
+    }
+    if ((leaf->kind == Type::Kind::Struct || leaf->isPayloadEnum()) && currentFunction_) {
+        const OperatorLookup ne =
+            inequality ? lookupOperator("Ne", {*leaf, *leaf}, nullptr, *currentFunction_)
+                       : OperatorLookup{};
+        if (inequality && ne.status == OperatorLookup::Status::Found) {
+            e.arrayEqualityOp = ne.functionIndex;
+            e.arrayEqualityOpNegated = true;
+            return true;
+        }
+        if (inequality && ne.status == OperatorLookup::Status::Private) {
+            reportError(e.loc, "E0404", "array element operator '!=' is private");
+            return false;
+        }
+        if (inequality && ne.status == OperatorLookup::Status::Ambiguous) {
+            reportError(e.loc, "E0482",
+                        "ambiguous array element operator '!=' for operands '" +
+                            typeName(*leaf) + "', '" + typeName(*leaf) + "'");
+            return false;
+        }
+        const OperatorLookup eq =
+            lookupOperator("Eq", {*leaf, *leaf}, nullptr, *currentFunction_);
+        if (eq.status == OperatorLookup::Status::Found) {
+            e.arrayEqualityOp = eq.functionIndex;
+            return true;
+        }
+        if (eq.status == OperatorLookup::Status::Private) {
+            reportError(e.loc, "E0404", "array element operator '==' is private");
+            return false;
+        }
+        if (eq.status == OperatorLookup::Status::Ambiguous) {
+            reportError(e.loc, "E0482",
+                        "ambiguous array element operator '==' for operands '" +
+                            typeName(*leaf) + "', '" + typeName(*leaf) + "'");
+            return false;
+        }
+    }
+    reportError(e.loc, "E0313",
+                "array equality requires Copy arrays of numeric, bool, scalar enum, str, "
+                "nested comparable arrays, or nominal elements with an accessible "
+                "'operator ==' (or 'operator !=' for '!=')");
+    return false;
+}
+
 void Sema::resolveOperators() {
     for (auto& up : program_.operators) {
         if (!up) continue;
@@ -2632,8 +2679,18 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
     const bool numericOp = comparison || op == TokenKind::Plus || op == TokenKind::Minus ||
                            op == TokenKind::Star || op == TokenKind::Slash;
     const std::string spelling = opSpelling(op);
-    Type lhs = checkExpr(*e.a, Type::Error);
-    Type rhs = checkExpr(*e.b, Type::Error);
+    Type lhs = Type::Error;
+    Type rhs = Type::Error;
+    if (equality && isArrayLiteral(*e.a) && !isArrayLiteral(*e.b)) {
+        rhs = checkExpr(*e.b, Type::Error);
+        lhs = checkExpr(*e.a, rhs.isArray() ? rhs : Type::Error);
+    } else if (equality && isArrayLiteral(*e.b) && !isArrayLiteral(*e.a)) {
+        lhs = checkExpr(*e.a, Type::Error);
+        rhs = checkExpr(*e.b, lhs.isArray() ? lhs : Type::Error);
+    } else {
+        lhs = checkExpr(*e.a, Type::Error);
+        rhs = checkExpr(*e.b, Type::Error);
+    }
     if (lhs == Type::Error || rhs == Type::Error) {
         return (equality || comparison) ? Type::Bool : Type::Error;
     }
@@ -2715,9 +2772,8 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             }
             if (target.isAggregate() && program_.isMove(target)) {
                 reportError(e.loc, "E0703", "equality requires Copy values");
-            } else if (target.isArray() && !arrayEqualitySupported(target)) {
-                reportError(e.loc, "E0313",
-                            "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
+            } else if (target.isArray()) {
+                resolveArrayEquality(e, target, op == TokenKind::BangEq);
             } else if (target.isPayloadEnum() ||
                        (!isNumeric(target) && target != Type::Bool && !target.isEnum() &&
                         !target.isArray())) {
@@ -2741,10 +2797,7 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             e.args.push_back(std::move(e.a));
             e.args.push_back(std::move(e.b));
         } else if (target.isArray()) {
-            if (!arrayEqualitySupported(target)) {
-                reportError(e.loc, "E0313",
-                            "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
-            }
+            resolveArrayEquality(e, target, op == TokenKind::BangEq);
         } else if (target != Type::Error &&
                    (target.isPayloadEnum() ||
                     (!isNumeric(target) && target != Type::Bool && !target.isEnum()))) {
@@ -8505,10 +8558,7 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.args.push_back(std::move(e.a));
                     e.args.push_back(std::move(e.b));
                 } else if (t.isArray()) {
-                    if (!arrayEqualitySupported(t)) {
-                        reportError(e.loc, "E0313",
-                                    "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
-                    }
+                    resolveArrayEquality(e, t, e.op == TokenKind::BangEq);
                 } else if (t != Type::Error &&
                            (t.isPayloadEnum() || (!isNumeric(t) && t != Type::Bool && !t.isEnum()))) {
                     reportError(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");

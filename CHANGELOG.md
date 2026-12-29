@@ -12,11 +12,21 @@ extracted by `packaging/release_notes.py`.
   (including IEEE float NaN/±0 semantics), `bool`, scalar enum, `str` content
   equality, nested arrays, and array literals on either side of a comparison.
   Operands evaluate once left-to-right and elements compare in loops with
-  early mismatch exit; Move arrays keep `E0703`, arrays of structs/payload
-  enums `E0313`, and mismatched types/lengths `E0310` (`array_equality.nife`,
+  early mismatch exit; Move arrays keep `E0703`, arrays of nominal elements
+  without a usable equality operator `E0313`, and mismatched types/lengths
+  `E0310` (`array_equality.nife`,
   `array_equality_move`/`_struct`/`_payload_enum`/`_mismatch` fixtures,
   `array_tests.cpp`, docs/plan; retired `array_equality.nife` rejection
   fixture).
+- Array equality for Copy struct and payload-enum elements with an accessible
+  user-defined equality operator: array `==` resolves `operator ==`, array
+  `!=` uses explicit element `operator !=` when present and otherwise derives
+  from `operator ==`, matching operator import/privacy/ambiguity lookup
+  (`E0404`, `E0482`, `E0313`). Element operators run per compared element in
+  nested arrays and loops, and array-literal operands on either side work even
+  when user-defined equality operators exist in the program
+  (`array_equality_operators.nife`, `array_equality_operator_missing` fixture,
+  `array_tests.cpp`, `operator_tests.cpp`, docs/plan).
 - Inline constant-expression arguments in const generic positions:
   `F::<2 + 3>()`, `Buf<Base * 2 + 1>`, `Add::<N + 1>()`,
   `(2 + 3) * 4`, unary `+ - ~`, binary `+ - * / % & | ^ <<`,

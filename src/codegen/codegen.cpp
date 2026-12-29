@@ -780,7 +780,8 @@ private:
     }
 
     void emitArrayCompare(const Type& arrayType, int leftPtrSlot, int rightPtrSlot,
-                          std::uint32_t mismatchLabel) {
+                          std::uint32_t mismatchLabel, int elementOp,
+                          bool elementOpNegated) {
         using enum x64::Reg;
         const int savedNext = nextSlot_;
         const Type& element = arrayType.arrayElement();
@@ -790,6 +791,17 @@ private:
         int rightCur = nextSlot_++;
         int countSlot = nextSlot_++;
         maxSlots_ = std::max(maxSlots_, nextSlot_);
+        int leftTemp = -1;
+        int rightTemp = -1;
+        const bool nominalElement =
+            element.kind == Type::Kind::Struct || element.isPayloadEnum();
+        if (nominalElement) {
+            const int elementSlots = std::max(1, static_cast<int>((stride + 7u) / 8u));
+            leftTemp = nextSlot_;
+            reserveSlots(elementSlots);
+            rightTemp = nextSlot_;
+            reserveSlots(elementSlots);
+        }
         loadSlot(R10, leftPtrSlot, Type::U64);
         storeSlot(R10, leftCur);
         loadSlot(R10, rightPtrSlot, Type::U64);
@@ -808,7 +820,8 @@ private:
             storeSlot(R10, childLeft);
             loadSlot(R10, rightCur, Type::U64);
             storeSlot(R10, childRight);
-            emitArrayCompare(element, childLeft, childRight, mismatchLabel);
+            emitArrayCompare(element, childLeft, childRight, mismatchLabel, elementOp,
+                             elementOpNegated);
         } else if (element == Type::Str) {
             loadSlot(R10, leftCur, Type::U64);
             asm_.movLoad(R11, R10, 0, true);
@@ -823,6 +836,38 @@ private:
             asm_.cmpImm(RAX, 0, false);
             asm_.jccLabel(x64::Cond::E, mismatchLabel);
             invalidateForCall();
+        } else if (nominalElement) {
+            if (elementOp < 0) {
+                throw std::logic_error("array nominal equality requires resolved element operator symbol");
+            }
+            loadSlot(R11, leftCur, Type::U64);
+            asm_.lea(R10, RBP, structBaseDisp(leftTemp, element));
+            emitCopyBytes(R10, R11, stride);
+            loadSlot(R11, rightCur, Type::U64);
+            asm_.lea(R10, RBP, structBaseDisp(rightTemp, element));
+            emitCopyBytes(R10, R11, stride);
+            Expr call;
+            call.kind = Expr::Kind::Call;
+            call.type = Type::Bool;
+            call.symbol = elementOp;
+            auto leftArg = std::make_unique<Expr>();
+            leftArg->kind = Expr::Kind::Var;
+            leftArg->type = element;
+            leftArg->symbol = leftTemp;
+            auto rightArg = std::make_unique<Expr>();
+            rightArg->kind = Expr::Kind::Var;
+            rightArg->type = element;
+            rightArg->symbol = rightTemp;
+            call.args.push_back(std::move(leftArg));
+            call.args.push_back(std::move(rightArg));
+            emitAggregateCall(call);
+            if (elementOpNegated) {
+                asm_.testRr(RAX, false);
+                asm_.jccLabel(x64::Cond::NE, mismatchLabel);
+            } else {
+                asm_.cmpImm(RAX, 0, false);
+                asm_.jccLabel(x64::Cond::E, mismatchLabel);
+            }
         } else {
             loadSlot(R10, leftCur, Type::U64);
             loadField(RAX, R10, 0, element);
@@ -874,7 +919,8 @@ private:
         const std::uint32_t mismatch = asm_.newLabel();
         const std::uint32_t equalLabel = asm_.newLabel();
         const std::uint32_t endLabel = asm_.newLabel();
-        emitArrayCompare(type, leftPtrSlot, rightPtrSlot, mismatch);
+        emitArrayCompare(type, leftPtrSlot, rightPtrSlot, mismatch, e.arrayEqualityOp,
+                         e.arrayEqualityOpNegated);
         asm_.jmpLabel(equalLabel);
         asm_.bind(mismatch);
         asm_.movRi(RAX, e.op == TokenKind::EqEq ? 0 : 1, false);

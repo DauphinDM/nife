@@ -557,6 +557,100 @@ public i32 Main() { V v = V(1); return v as i32; }
                              "E0404")) {
             return 1;
         }
+        const std::string arrayLibA = R"(
+namespace AA;
+using Types;
+public bool operator ==(V a, V b) => a.N == b.N;
+)";
+        const std::string arrayLibB = R"(
+namespace BB;
+using Types;
+public bool operator ==(V a, V b) => a.N == b.N;
+)";
+        const std::string mainArrayUse = R"(
+using Types;
+using AA;
+public i32 Main() {
+    [V; 2] a = [V(1), V(2)];
+    [V; 2] b = [V(1), V(2)];
+    return a == b ? 42 : 1;
+}
+)";
+        Program importedArray;
+        if (!expectMultiClean("imported operator array equality", {types, arrayLibA, mainArrayUse},
+                              &importedArray)) {
+            return 1;
+        }
+        {
+            Diagnostics diags;
+            const MachineModule module =
+                Codegen(importedArray, diags, Target::LinuxX64, false).generate();
+            if (diags.hasErrors() || !hasSymbolContaining(module, "AA.$op$Eq$")) {
+                std::cerr << "imported operator array symbols missing\n";
+                return 1;
+            }
+        }
+        const std::string mainArrayAmbiguous = R"(
+using Types;
+using AA;
+using BB;
+public i32 Main() {
+    [V; 2] a = [V(1), V(2)];
+    [V; 2] b = [V(1), V(2)];
+    return a == b ? 42 : 1;
+}
+)";
+        if (!expectMultiCode("ambiguous operator array equality",
+                             {types, arrayLibA, arrayLibB, mainArrayAmbiguous}, "E0482")) {
+            return 1;
+        }
+        const std::string arrayPrivA = R"(
+namespace PP;
+using Types;
+private bool operator ==(V a, V b) => a.N == b.N;
+)";
+        const std::string mainArrayPriv = R"(
+using Types;
+using PP;
+public i32 Main() {
+    [V; 2] a = [V(1), V(2)];
+    [V; 2] b = [V(1), V(2)];
+    return a == b ? 42 : 1;
+}
+)";
+        if (!expectMultiCode("private imported operator array equality",
+                             {types, arrayPrivA, mainArrayPriv}, "E0404")) {
+            return 1;
+        }
+    }
+
+    {
+        const std::string source = R"(
+public struct V { public i32 N; }
+public bool operator ==(V a, V b) => a.N == b.N;
+public bool operator !=(V a, V b) => a.N != b.N;
+public i32 Main() {
+    [V; 2] a = [V(1), V(2)];
+    [V; 2] b = [V(1), V(3)];
+    return a != b ? 42 : 1;
+}
+)";
+        for (auto target : {Target::LinuxX64, Target::WindowsX64}) {
+            Diagnostics diags;
+            Program program;
+            analyzeSource(source, diags, program);
+            if (diags.hasErrors()) {
+                std::cerr << "array explicit != source failed\n";
+                dump(diags);
+                return 1;
+            }
+            const MachineModule module = Codegen(program, diags, target, false).generate();
+            if (diags.hasErrors() || !hasSymbolContaining(module, "$op$Ne$") ||
+                hasSymbolContaining(module, "$op$Eq$")) {
+                std::cerr << "array explicit != must use Ne directly\n";
+                return 1;
+            }
+        }
     }
 
     const std::vector<std::pair<std::string, std::string>> syntaxDiagnostics = {

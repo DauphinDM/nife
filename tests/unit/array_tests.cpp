@@ -185,6 +185,22 @@ public i32 Main() {
     analyze("public void Main() { [[f64; 2]; 2] x = [[0.0, 1.0]; 2]; bool s = x == x; }");
     analyze("public struct P { public i32 X; } public void Main() { [P; 2] a = [P(1); 2]; bool s = a == a; }", "E0313");
     analyze("public enum O { A, B(i32) } public void Main() { [O; 2] a = [O.A; 2]; bool s = a == a; }", "E0313");
+    analyze("public struct P { public i32 X; } public bool operator ==(P a, P b) => a.X == b.X; "
+            "public void Main() { [P; 2] a = [P(1); 2]; [P; 2] b = [P(1), P(2)]; bool s = a == b; bool d = a != b; }");
+    analyze("public struct P { public i32 X; } public bool operator ==(P a, P b) => a.X == b.X; "
+            "public void Main() { [[P; 2]; 2] a = [[P(1), P(2)], [P(3), P(4)]]; "
+            "[[P; 2]; 2] b = [[P(1), P(2)], [P(3), P(4)]]; bool s = a != b; }");
+    analyze("public enum O { A, B(i32) } public bool operator ==(O a, O b) => true; "
+            "public void Main() { [O; 2] a = [O.A; 2]; [O; 2] b = [O.A, O.B(1)]; bool s = a == b; }");
+    analyze("public struct Q { public i32 X; } public bool operator !=(Q a, Q b) => a.X != b.X; "
+            "public void Main() { [Q; 2] a = [Q(1); 2]; bool s = a != a; }");
+    analyze("public struct Q { public i32 X; } public bool operator !=(Q a, Q b) => a.X != b.X; "
+            "public void Main() { [Q; 2] a = [Q(1); 2]; bool s = a == a; }", "E0313");
+    analyze("public struct A { public i32 X; } public struct B { public i32 X; } "
+            "public bool operator ==(B a, B b) => a.X == b.X; "
+            "public void Main() { [A; 2] a = [A(1); 2]; bool s = a == a; }", "E0313");
+    analyze("public enum C { A, B } public bool operator ==(C a, C b) => false; "
+            "public void Main() { [C; 2] a = [C.A, C.B]; bool s = a == a; }");
     analyze("using std; public void Main() { [buffer; 1] a = [Buffer.New(1)]; bool s = a == a; }", "E0703");
     analyze("public void Main() { [i32; 2] a = [1; 2]; [i32; 3] b = [1; 3]; bool s = a == b; }", "E0310");
     analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] += 0.5; }");
