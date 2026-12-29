@@ -1,0 +1,157 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public const i32 Limit = 10;
+public const i32 LimitNext = 11;
+public const bool Flag = true;
+public const bool NotFlag = false;
+public const u64 BigU64 = 10000000000000000000;
+public const i64 BigI64 = -5000000000;
+
+public enum Shape {
+    Dot,
+    Line(i32, i32),
+    Label(str, i32),
+}
+
+private bool CheckGuard(i32 n) => n > 0;
+
+private bool Bump(ref i32 counter, i32 target) {
+    counter += 1;
+    return counter == target;
+}
+
+private i32 Classify(i32 n) {
+    match (n) {
+        0 => { return 100; }
+        1 | 2 => { return 101; }
+        -1 => { return 102; }
+        Tests.Limit => { return 103; }
+        Tests.LimitNext | 12 => { return 104; }
+        -2147483648 => { return 105; }
+        else => { return 99; }
+    }
+}
+
+private i32 Guarded(i32 n) {
+    match (n) {
+        1 if CheckGuard(n) => { return 1; }
+        1 if n < 0 => { return 2; }
+        1 => { return 3; }
+        2 => { return 4; }
+        else => { return 5; }
+    }
+}
+
+private i32 BoolCode(bool b) {
+    match (b) {
+        true => { return 1; }
+        false => { return 0; }
+    }
+}
+
+private i32 BoolConst(bool b) {
+    match (b) {
+        Tests.Flag => { return 10; }
+        Tests.NotFlag => { return 20; }
+    }
+}
+
+private i32 ShapeCode(Shape s) {
+    match (s) {
+        Shape.Dot => { return 0; }
+        Shape.Line(0, 0) => { return 1; }
+        Shape.Line(1, y) => { return 10 + y; }
+        Shape.Line(x, y) => { return 100 + x + y; }
+        Shape.Label(name, n) => { return n + Str.Length(name); }
+    }
+}
+
+private i32 Expr(i32 n) => match (n) {
+    0 => 10,
+    5 | 6 => 20,
+    Tests.Limit => 30,
+    else => n,
+};
+
+private i64 Wide(i64 n) => match (n) {
+    -5000000000 => 1,
+    5000000000 => 2,
+    else => 0,
+};
+
+private u64 WideU(u64 n) => match (n) {
+    18000000000000000000 => 1,
+    Tests.BigU64 => 2,
+    else => 0,
+};
+
+private i32 Typed(bool b) => match (b) {
+    x => 7,
+};
+
+private i32 BoolExpr(bool b) => match (b) {
+    false => 4,
+    else => true ? 5 : 6,
+};
+
+public i32 Main() {
+    if (Classify(0) != 100 || Classify(2) != 101 || Classify(-1) != 102) { return 1; }
+    if (Classify(10) != 103 || Classify(11) != 104 || Classify(12) != 104) { return 2; }
+    if (Classify(-2147483648) != 105 || Classify(3) != 99) { return 3; }
+    if (Guarded(1) != 1 || Guarded(2) != 4 || Guarded(3) != 5) { return 4; }
+    if (BoolCode(true) != 1 || BoolCode(false) != 0) { return 5; }
+    if (BoolConst(true) != 10 || BoolConst(false) != 20) { return 6; }
+    if (ShapeCode(Shape.Dot) != 0) { return 7; }
+    if (ShapeCode(Shape.Line(0, 0)) != 1 || ShapeCode(Shape.Line(1, 4)) != 14) { return 8; }
+    if (ShapeCode(Shape.Line(3, 4)) != 107) { return 9; }
+    if (ShapeCode(Shape.Label("ab", 5)) != 7) { return 10; }
+    if (Expr(0) != 10 || Expr(6) != 20 || Expr(10) != 30 || Expr(7) != 7) { return 11; }
+    if (Wide(-5000000000) != 1 || Wide(5000000000) != 2 || Wide(7) != 0) { return 12; }
+    if (WideU(18000000000000000000) != 1 || WideU(10000000000000000000) != 2
+        || WideU(1) != 0) { return 13; }
+    if (Typed(true) != 7 || BoolExpr(false) != 4 || BoolExpr(true) != 5) { return 14; }
+
+    // Guards on scalar matches see outer mutable state and can fall through to later arms.
+    mut i32 calls = 0;
+    mut i32 result = 0;
+    for (mut i32 i = 0; i < 3; i += 1) {
+        match (i) {
+            0 => { result += 1; }
+            1 if calls == 0 => { calls += 1; result += 10; }
+            1 => { result += 100; }
+            else => { result += 1000; }
+        }
+    }
+    if (calls != 1 || result != 1011) { return 15; }
+
+    // A false guard falls through to a later arm for the same literal, in source order.
+    mut i32 guardCalls = 0;
+    mut i32 picked = 0;
+    match (1) {
+        1 if guardCalls > 0 => { picked = 1; }
+        1 => { picked = 2; }
+        else => { picked = 3; }
+    }
+    if (guardCalls != 0 || picked != 2) { return 18; }
+    match (4) {
+        4 if Bump(ref guardCalls, 2) => { picked = 10; }
+        4 if Bump(ref guardCalls, 2) => { picked = 20; }
+        else => { picked = 30; }
+    }
+    if (guardCalls != 2 || picked != 20) { return 19; }
+
+    // Or-pattern with a wildcard alternative is irrefutable.
+    match (99) {
+        0 | _ => { result += 1; }
+    }
+    if (result != 1012) { return 16; }
+
+    // Binding exposes the scalar scrutinee and typed ascriptions still work.
+    match (5) {
+        v: i32 => { result += v; }
+    }
+    if (result != 1017) { return 17; }
+    return 42;
+}

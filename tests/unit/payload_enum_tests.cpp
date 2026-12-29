@@ -1297,11 +1297,12 @@ public i32 Main() => 0;
                    "private i32 F(Result r) { match (r) { Result.Ok(Result.Ok(a, b), s) => return 1; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
                    "public i32 Main() => 0;", "E0310");
-    expectCode("literal binding",
-               prelude + colorResult +
-                   "private i32 F(Result r) { match (r) { Result.Ok(1, s) => return 1; "
-                   "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0440");
+    expectClean("nested literal payload pattern",
+                prelude + colorResult +
+                    "private i32 F(Result r) { match (r) { Result.Ok(1, s) => return 1; "
+                    "Result.Ok(other, s) => return other; "
+                    "Result.Err(e) => return e; Result.None => return 0; } } "
+                    "public i32 Main() => 0;");
     expectClean("typed binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(a: i32, s) => return a; "
@@ -1447,8 +1448,8 @@ public i32 Main() => 0;
                    "Result.Err(e) => { } Result.None => { } } return x; } "
                    "public i32 Main() => F(Result.None);", "E0321");
 
-    expectCode("non-enum match expression scrutinee",
-               prelude + "private i32 F(i32 n) => match (n) { else => 0 }; "
+    expectCode("non-scalar match expression scrutinee",
+               prelude + "private i32 F(f64 n) => match (n) { else => 0 }; "
                "public i32 Main() => 0;", "E0420");
     expectCode("foreign payload enum pattern",
                prelude + colorResult + "public enum Shape { Circle(i32), Dot } "

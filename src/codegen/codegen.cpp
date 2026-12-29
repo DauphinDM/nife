@@ -956,7 +956,7 @@ private:
         } else {
             reserveSlots(1);
             genExpr(value);
-            asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(slot), false);
+            asm_.movStore(x64::Reg::RAX, x64::Reg::RBP, slotDisp(slot), is64Bit(type));
         }
         return slot;
     }
@@ -1029,6 +1029,20 @@ private:
                     const auto& layout = def.fields.at(static_cast<std::size_t>(field.fieldIndex));
                     emitPattern(*field.pattern, address + layout.offset, failure);
                 }
+                return;
+            }
+            case Pattern::Kind::Literal: {
+                if (!isInteger(type) && type != Type::Bool) {
+                    throw std::logic_error("invalid literal match pattern");
+                }
+                loadField(x64::Reg::RAX, x64::Reg::RBP, disp, type);
+                if (is64Bit(type)) {
+                    asm_.movRi(x64::Reg::R10, pattern.literalBits, true);
+                    asm_.cmpRr(x64::Reg::RAX, x64::Reg::R10, true);
+                } else {
+                    asm_.cmpImm(x64::Reg::RAX, static_cast<std::int32_t>(pattern.literalBits), false);
+                }
+                asm_.jccLabel(x64::Cond::NE, failure);
                 return;
             }
             case Pattern::Kind::Or:
