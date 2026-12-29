@@ -1,0 +1,8 @@
+// expect-error: E0313
+namespace Bad;
+public struct P { public i32 X; }
+public void Main() {
+    [P; 2] a = [P(1), P(2)];
+    [P; 2] b = [P(1), P(2)];
+    bool same = a == b;
+}

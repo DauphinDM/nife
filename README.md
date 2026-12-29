@@ -186,7 +186,7 @@ More commands: [tests/README.md](tests/README.md).
 ## Limits
 
 - No optimizing IR, general register allocator, variadic native calls, classes, user-defined destructors, or general lifetime annotations.
-- Owned structs and fixed arrays move as whole values. Individual owned fields and elements can be borrowed or replaced, but cannot be moved out or dropped separately.
+- Owned structs and fixed arrays move as whole values. Individual owned fields and elements can be borrowed or replaced, but cannot be moved out or dropped separately. Matching Copy arrays support structural `==`/`!=` (numeric, bool, scalar enum, `str`, and nested comparable array elements; array literals on either side); Move arrays report `E0703`, arrays of structs/payload enums report `E0313`, and mismatched array types/lengths report `E0310`.
 - Generic type arguments and enum payloads must be Copy. Constants are top-level or block-scoped numeric/`bool`/`str` values only; const generics accept only `i32` parameters with literal/negative/named-constant/local-constant/const-parameter/inline-expression arguments and conservative `[T; N]` inference (constant array lengths, repeat counts, and patterns are also supported). Generic declarations cannot be `export` or `extern`. Arrays, Move values, enums, `bool`, `str`, and non-numeric structs cannot cross the C ABI.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through Wine.
 

@@ -1,0 +1,78 @@
+// expect-exit: 42
+namespace Tests;
+
+using std;
+
+public enum Color { Red, Blue, Green }
+
+public struct Pair {
+    public i32 A;
+    public i32 B;
+}
+
+private i32 Next(ref i32 calls, i32 value) {
+    calls += 1;
+    return value;
+}
+
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    [i32; 3] b = [1, 2, 3];
+    [i32; 3] c = [1, 9, 3];
+    if (!(a == b) || a != b) { return 1; }
+    if (a == c || !(a != c)) { return 2; }
+    if (a != [1, 2, 3] || [1, 2, 3] != a) { return 3; }
+    if (!(a == [1, 2, 3]) || !([1, 2, 3] == a)) { return 4; }
+
+    [i32; 1] one = [1];
+    [i32; 1] one2 = [1];
+    if (!(one == one2)) { return 5; }
+
+    [[i32; 2]; 2] n1 = [[1, 2], [3, 4]];
+    [[i32; 2]; 2] n2 = [[1, 2], [3, 4]];
+    [[i32; 2]; 2] n3 = [[1, 2], [3, 5]];
+    if (!(n1 == n2) || n1 == n3) { return 6; }
+
+    [str; 2] s1 = ["ab", "cd"];
+    [str; 2] s2 = ["ab", "cd"];
+    [str; 2] s3 = ["ab", "ce"];
+    if (!(s1 == s2) || s1 == s3) { return 7; }
+
+    [bool; 3] f1 = [true, false, true];
+    [bool; 3] f2 = [true, false, true];
+    [bool; 3] f3 = [true, true, true];
+    if (!(f1 == f2) || f1 == f3) { return 8; }
+
+    [Color; 2] e1 = [Color.Red, Color.Green];
+    [Color; 2] e2 = [Color.Red, Color.Green];
+    [Color; 2] e3 = [Color.Blue, Color.Green];
+    if (!(e1 == e2) || e1 == e3) { return 9; }
+
+    [f64; 2] z1 = [0.0, 1.5];
+    [f64; 2] z2 = [-0.0, 1.5];
+    [f64; 2] nan1 = [0.0 / 0.0, 1.0];
+    [f64; 2] nan2 = [0.0 / 0.0, 1.0];
+    if (!(z1 == z2) || nan1 == nan2 || !(nan1 != nan2)) { return 10; }
+    [f32; 2] fa = [1.5, 2.5];
+    [f32; 2] fb = [1.5, 2.5];
+    if (!(fa == fb)) { return 11; }
+
+    mut i32 calls = 0;
+    [i32; 2] x1 = [Next(ref calls, 1), Next(ref calls, 2)];
+    [i32; 2] x2 = [1, 2];
+    if (!(x1 == x2)) { return 12; }
+    if (calls != 2) { return 13; }
+
+    mut [i64; 70] big1 = [0; 70];
+    mut [i64; 70] big2 = [0; 70];
+    big1[69] = 7;
+    big2[69] = 7;
+    if (!(big1 == big2)) { return 14; }
+    big2[69] = 8;
+    if (big1 == big2) { return 15; }
+
+    bool same = a == b;
+    bool diff = a != c;
+    if (!same || !diff) { return 17; }
+    return 42;
+}

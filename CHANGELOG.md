@@ -8,6 +8,15 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Structural `==`/`!=` equality for matching Copy fixed arrays: numeric
+  (including IEEE float NaN/±0 semantics), `bool`, scalar enum, `str` content
+  equality, nested arrays, and array literals on either side of a comparison.
+  Operands evaluate once left-to-right and elements compare in loops with
+  early mismatch exit; Move arrays keep `E0703`, arrays of structs/payload
+  enums `E0313`, and mismatched types/lengths `E0310` (`array_equality.nife`,
+  `array_equality_move`/`_struct`/`_payload_enum`/`_mismatch` fixtures,
+  `array_tests.cpp`, docs/plan; retired `array_equality.nife` rejection
+  fixture).
 - Inline constant-expression arguments in const generic positions:
   `F::<2 + 3>()`, `Buf<Base * 2 + 1>`, `Add::<N + 1>()`,
   `(2 + 3) * 4`, unary `+ - ~`, binary `+ - * / % & | ^ <<`,

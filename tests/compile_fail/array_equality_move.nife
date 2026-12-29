@@ -1,0 +1,8 @@
+// expect-error: E0703
+namespace Bad;
+using std;
+public void Main() {
+    [buffer; 1] a = [Buffer.New(1)];
+    [buffer; 1] b = [Buffer.New(1)];
+    bool same = a == b;
+}
