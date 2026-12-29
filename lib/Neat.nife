@@ -1,59 +1,224 @@
-// Nife.Neat optional XML/CSS UI library runtime helpers.
+// Nife.Neat optional native XML/CSS UI library.
 //
-// Neat markup (`*.ui.xml` + `*.ui.css`) is compiled by `tools/neat/neat.py`
-// into a Nife.WebFrame asset project and packed with `nifeweb-pack`. This
-// module wraps the ABI v2 Nife.WebFrame host and text bridge for host-side
-// code; the generated page communicates events as JSON text messages through
-// `window.nife.send(...)` and accepts update commands on `window.nife.onmessage`.
+// Neat markup (`*.ui.xml`) and CSS (`*.ui.css`) are parsed by the native
+// `libneatui.so` / `neatui.dll` helper, which renders GTK 3 or Win32 controls
+// directly. No WebFrame library or asset pack is required by the Neat UI
+// itself; optional <webview>/<webframe> elements embed the platform WebView.
 namespace Neat;
 using std;
-using WebFrame;
+
+extern("libneatui.so", "neatui.dll") i32 neatui_abi_version();
+extern("libneatui.so", "neatui.dll") u64 neatui_host_create(str title, i32 width, i32 height, str markupPath, str cssPath);
+extern("libneatui.so", "neatui.dll") i32 neatui_host_load(u64 host, str assetPath);
+extern("libneatui.so", "neatui.dll") i32 neatui_host_wait(u64 host, i32 timeoutMs);
+extern("libneatui.so", "neatui.dll") i32 neatui_poll_event(u64 host, ref buffer out, i32 capacity);
+extern("libneatui.so", "neatui.dll") i32 neatui_host_poll_message(u64 host, ref buffer out, i32 capacity);
+extern("libneatui.so", "neatui.dll") i32 neatui_host_send_buffer(u64 host, in buffer message, i32 length);
+extern("libneatui.so", "neatui.dll") i32 neatui_last_error(u64 host, ref buffer out, i32 capacity);
+extern("libneatui.so", "neatui.dll") i32 neatui_metrics(u64 host, ref buffer out, i32 capacity);
+extern("libneatui.so", "neatui.dll") void neatui_host_destroy(u64 host);
 
 public i32 Version() => 1;
 
-public i32 MessageMaxSize() => WebFrame.MessageMaxSize();
-public i32 EventMaxSize() => WebFrame.EventMaxSize();
-public i32 EventHeaderSize() => WebFrame.EventHeaderSize();
-public i32 EventLoadFinished() => WebFrame.EventLoadFinished();
-public i32 EventCloseRequested() => WebFrame.EventCloseRequested();
-public i32 EventLoadFailed() => WebFrame.EventLoadFailed();
-public i32 EventHostError() => WebFrame.EventHostError();
+public i32 MessageMaxSize() => 65536;
+public i32 EventHeaderSize() => 16;
+public i32 EventMaxSize() => 1024;
+public i32 EventLoadStarted() => 1;
+public i32 EventLoadFinished() => 2;
+public i32 EventLoadFailed() => 3;
+public i32 EventCloseRequested() => 4;
+public i32 EventHostError() => 5;
 
-// Low-level pack helpers for callers that manage a pack file directly.
-public u64 OpenPack(str title, i32 width, i32 height, str packPath) =>
-    WebFrame.Open(title, width, height, packPath);
-public i32 RunPack(str title, i32 width, i32 height, str packPath) =>
-    WebFrame.Run(title, width, height, packPath);
-
-// Open a Neat UI from its markup and stylesheet files. The compiler and Arc
-// editor generate the runtime WebFrame pack beside the markup file
-// (`app.ui.xml` -> `app.ui.nwap`); WebFrame resolves that sidecar from the
-// markup argument, so Nife source references only XML and CSS.
-public u64 Open(str title, i32 width, i32 height, str markupPath, str cssPath) =>
-    WebFrame.Open(title, width, height, markupPath);
-
-public i32 Load(u64 host, str assetPath) => WebFrame.Load(host, assetPath);
-public i32 Wait(u64 host, i32 timeoutMs) => WebFrame.Wait(host, timeoutMs);
-public i32 Poll(u64 host, ref buffer out, i32 capacity) => WebFrame.Poll(host, ref out, capacity);
-public i32 PollMessage(u64 host, ref buffer out, i32 capacity) =>
-    WebFrame.PollMessage(host, ref out, capacity);
-public i32 SendBuffer(u64 host, in buffer message, i32 length) =>
-    WebFrame.SendBuffer(host, in message, length);
-public i32 LastError(u64 host, ref buffer out, i32 capacity) =>
-    WebFrame.LastError(host, ref out, capacity);
-public void Close(u64 host) { WebFrame.Close(host); }
-
-// Convenience UTF-8 text send for host -> page Neat commands or JSON messages.
-public i32 Send(u64 host, str message) {
-    i32 length = Str.Length(message);
-    if (length > WebFrame.MessageMaxSize()) { return -1; }
-    buffer data = Str.ToBuffer(message);
-    return WebFrame.SendBuffer(host, in data, length);
+// Opens a native Neat UI from its XML markup and CSS stylesheet. Returns 0 on
+// invalid dimensions, ABI mismatch, or helper failure; startup error text is
+// available from LastError(0, ...).
+public u64 Open(str title, i32 width, i32 height, str markupPath, str cssPath) {
+    if (width <= 0 || height <= 0) { return 0; }
+    if (Str.Length(markupPath) == 0 || Str.Length(cssPath) == 0) { return 0; }
+    mut u64 host = 0;
+    unsafe {
+        if (neatui_abi_version() == 1) {
+            host = neatui_host_create(title, width, height, markupPath, cssPath);
+        }
+    }
+    return host;
 }
 
-// Opens the Neat UI from its markup and stylesheet paths, loads the generated
-// `app.ui.nwap` sidecar through WebFrame, and runs the event/message loop until
-// the window closes. Returns the WebFrame.Run status (0 clean close, 2 load
-// failure, 4 open failure, 5 host failure).
-public i32 Run(str title, i32 width, i32 height, str markupPath, str cssPath) =>
-    WebFrame.Run(title, width, height, markupPath);
+// Compatibility no-op: the native helper loads markup and CSS during Open.
+public i32 Load(u64 host, str assetPath) {
+    if (host == 0 || Str.Length(assetPath) == 0) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_host_load(host, assetPath); }
+    return result;
+}
+
+// Blocking event-driven wait: 1 event/message pending, 0 timeout, negative
+// error. Negative timeouts and host 0 are rejected with -1.
+public i32 Wait(u64 host, i32 timeoutMs) {
+    if (host == 0 || timeoutMs < 0) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_host_wait(host, timeoutMs); }
+    return result;
+}
+
+// Polls one event frame into caller memory. capacity must be at least the
+// 16-byte header and no larger than the buffer length.
+public i32 Poll(u64 host, ref buffer event, i32 capacity) {
+    if (host == 0 || capacity < 16 || capacity > Buffer.Length(in event)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_poll_event(host, ref event, capacity); }
+    return result;
+}
+
+// Polls one UTF-8 JSON message emitted by native controls or embedded views.
+public i32 PollMessage(u64 host, ref buffer out, i32 capacity) {
+    if (host == 0 || capacity <= 0 || capacity > Buffer.Length(in out)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_host_poll_message(host, ref out, capacity); }
+    return result;
+}
+
+// Sends a UTF-8 JSON host command (update, value, class, visible, navigate).
+public i32 SendBuffer(u64 host, in buffer message, i32 length) {
+    if (host == 0 || length < 0 || length > Buffer.Length(in message) || length > MessageMaxSize()) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_host_send_buffer(host, in message, length); }
+    return result;
+}
+
+// Writes NUL-terminated UTF-8 error text. host 0 reads the thread-local
+// startup error. capacity must be positive and no larger than the buffer.
+public i32 LastError(u64 host, ref buffer out, i32 capacity) {
+    if (capacity <= 0 || capacity > Buffer.Length(in out)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_last_error(host, ref out, capacity); }
+    return result;
+}
+
+// Writes deterministic UTF-8 JSON helper metrics into caller memory.
+public i32 Metrics(u64 host, ref buffer out, i32 capacity) {
+    if (host == 0 || capacity <= 0 || capacity > Buffer.Length(in out)) { return -1; }
+    mut i32 result = 0;
+    unsafe { result = neatui_metrics(host, ref out, capacity); }
+    return result;
+}
+
+public void Close(u64 host) {
+    unsafe { neatui_host_destroy(host); }
+}
+
+// Convenience UTF-8 text send for host -> native UI commands or JSON messages.
+public i32 Send(u64 host, str message) {
+    i32 length = Str.Length(message);
+    if (length > MessageMaxSize()) { return -1; }
+    buffer data = Str.ToBuffer(message);
+    return SendBuffer(host, in data, length);
+}
+
+private bool ValidFrame(in buffer event) {
+    i32 length = Buffer.Length(in event);
+    if (length < 16) { return false; }
+    i32 total = Buffer.Read32(in event, 0);
+    if (total < 16 || total > 1024 || total > length) { return false; }
+    u32 flags = ((Buffer.Read32(in event, 4) as u32) >> 16) & 0xFFFF;
+    return flags == 0;
+}
+
+public bool EventValid(in buffer event) => ValidFrame(in event);
+
+public i32 EventSize(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 0);
+}
+
+public i32 EventKind(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 4) & 0xFFFF;
+}
+
+public i32 EventFlags(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return ((Buffer.Read32(in event, 4) as u32) >> 16) as i32;
+}
+
+public u64 EventRequestId(in buffer event) {
+    if (!ValidFrame(in event)) { return 0; }
+    u32 low = Buffer.Read32(in event, 8) as u32;
+    u32 high = Buffer.Read32(in event, 12) as u32;
+    return (low as u64) | ((high as u64) << 32);
+}
+
+public i32 EventPayloadSize(in buffer event) {
+    if (!ValidFrame(in event)) { return -1; }
+    return Buffer.Read32(in event, 0) - 16;
+}
+
+public i32 EventPayloadByte(in buffer event, i32 index) {
+    if (!ValidFrame(in event)) { return -1; }
+    i32 size = Buffer.Read32(in event, 0) - 16;
+    if (index < 0 || index >= size) { return -1; }
+    return Buffer.ReadByte(in event, 16 + index);
+}
+
+// Opens the Neat UI from its markup and stylesheet paths and runs the native
+// event/message loop until the window closes. Returns 0 clean close, 2 load
+// failure, 4 open failure, or 5 host error. Always closes the host.
+public i32 Run(str title, i32 width, i32 height, str markupPath, str cssPath) {
+    u64 host = Open(title, width, height, markupPath, cssPath);
+    if (host == 0) { return 4; }
+    i32 loaded = Load(host, "index.html");
+    if (loaded != 0) {
+        Close(host);
+        return 2;
+    }
+    mut buffer event = Buffer.New(EventMaxSize());
+    mut buffer ignored = Buffer.New(MessageMaxSize() + 1);
+    mut i32 status = 0;
+    mut bool running = true;
+    while (running) {
+        i32 waited = Wait(host, 1000);
+        if (waited < 0) {
+            status = 5;
+            break;
+        }
+        if (waited == 0) { continue; }
+        while (PollMessage(host, ref ignored, MessageMaxSize() + 1) > 0) {}
+        mut bool draining = true;
+        while (draining) {
+            i32 written = Poll(host, ref event, EventMaxSize());
+            if (written < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (written == 0) {
+                draining = false;
+                continue;
+            }
+            i32 size = EventSize(in event);
+            i32 kind = EventKind(in event);
+            if (size < 0 || size > written || kind < 0) {
+                status = 5;
+                draining = false;
+                running = false;
+                continue;
+            }
+            if (kind == EventCloseRequested()) {
+                status = 0;
+                draining = false;
+                running = false;
+            } else if (kind == EventLoadFailed()) {
+                status = 2;
+                draining = false;
+                running = false;
+            } else if (kind == EventHostError()) {
+                status = 5;
+                draining = false;
+                running = false;
+            }
+        }
+    }
+    Close(host);
+    return status;
+}

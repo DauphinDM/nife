@@ -45,6 +45,6 @@
   {"name":"OpenGL",     "group":"Graphics",     "description":"SDL2 contexts and OpenGL rendering", "requires":[]},
   {"name":"Vulkan",     "group":"Graphics",     "description":"Vulkan 1.0 window and offscreen rendering", "requires":[]},
   {"name":"WebFrame",   "group":"Graphics",     "description":"OS WebView windows and nife:// asset packs", "requires":[]},
-  {"name":"Neat",       "group":"Graphics",     "description":"XML/CSS declarative UI compiler/runtime helpers over WebFrame", "requires":["WebFrame"]},
+  {"name":"Neat",       "group":"Graphics",     "description":"Native XML/CSS declarative UI toolkit (GTK 3/Win32)", "requires":[]},
   {"name":"Stack",      "group":"containers",   "description":"Growable generic stack for Copy values", "requires":[]}
 ]

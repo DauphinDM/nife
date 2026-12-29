@@ -156,7 +156,7 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
     run(configure, verbose=args.verbose, what="cmake configure (nifec)")
     targets = ["nifec"]
     if webframe:
-        targets += ["nifeweb", "nifeweb-pack"]
+        targets += ["nifeweb", "neatui", "nifeweb-pack"]
     run(["cmake", "--build", str(build_dir), "--target", *targets, "-j", "2"],
         verbose=args.verbose, what=f"cmake build ({' '.join(targets)})")
     built = build_dir / "nifec.exe"
@@ -207,7 +207,21 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
         for symbol in symbols:
             if symbol not in helper_bytes:
                 raise BuildError(f"nifeweb.dll is missing exported symbol {symbol.decode()}")
-        extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest}
+        neat_built = build_dir / "neatui.dll"
+        if not neat_built.is_file():
+            raise BuildError(f"neatui.dll was not produced at {neat_built}")
+        neat_dest = dest.parent / "neatui.dll"
+        shutil.copy2(neat_built, neat_dest)
+        run(["x86_64-w64-mingw32-strip", "--strip-all", str(neat_dest)],
+            verbose=args.verbose, what="strip neatui.dll")
+        if neat_dest.read_bytes()[:2] != b"MZ" or neat_dest.stat().st_size < 1_024:
+            raise BuildError(f"neatui.dll looks invalid: {neat_dest}")
+        neat_bytes = neat_dest.read_bytes()
+        for symbol in (b"neatui_abi_version", b"neatui_host_create", b"neatui_host_poll_message",
+                       b"neatui_host_send_buffer", b"neatui_host_destroy"):
+            if symbol not in neat_bytes:
+                raise BuildError(f"neatui.dll is missing exported symbol {symbol.decode()}")
+        extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest, "neatui": neat_dest}
         if tree == REPO:
             for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
                 extras[name] = build_dir / name
@@ -583,8 +597,10 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
                  webframe_tools["nifeweb-pack"].read_bytes()),
                 ("share/nife/native/windows-x64/nifeweb.dll",
                  webframe_tools["nifeweb"].read_bytes()),
+                ("share/nife/native/windows-x64/neatui.dll",
+                 webframe_tools["neatui"].read_bytes()),
             ])
-            compiler_description = "nifec.exe, nifeweb-pack.exe, and the WebFrame native helper."
+            compiler_description = "nifec.exe, nifeweb-pack.exe, and the WebFrame and Neat native helpers."
             if current:
                 for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
                     compiler_files.append((f"share/nife/native/windows-x64/{name}",

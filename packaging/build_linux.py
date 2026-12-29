@@ -262,9 +262,11 @@ def elf_needed(path: Path) -> set[str]:
 def check_webframe(prefix: Path, work: Path) -> None:
     tool = prefix / "bin/nifeweb-pack"
     helper = prefix / "share/nife/native/linux-x64/libnifeweb.so"
-    for path, label in ((tool, "nifeweb-pack"), (helper, "Linux WebFrame helper")):
+    neat_helper = prefix / "share/nife/native/linux-x64/libneatui.so"
+    for path, label in ((tool, "nifeweb-pack"), (helper, "Linux WebFrame helper"),
+                        (neat_helper, "Linux Neat helper")):
         if not path.is_file():
-            raise SystemExit(f"staged WebFrame payload missing {label}: {path}")
+            raise SystemExit(f"staged payload missing {label}: {path}")
     version = run([tool, "--version"], capture=True).stdout.strip()
     if version != f"nifeweb-pack {VERSION}":
         raise SystemExit(
@@ -309,6 +311,17 @@ def check_webframe(prefix: Path, work: Path) -> None:
             raise SystemExit("installed nifec did not stage libnifeweb.so from the native layout")
         if staged.read_bytes() != helper.read_bytes():
             raise SystemExit("staged libnifeweb.so differs from the installed helper")
+        neat_probe = cwd / "neat_probe.nife"
+        neat_probe.write_text(
+            "namespace NeatProbe;\n"
+            "using Neat;\n"
+            "public i32 Main() { return Neat.Load(0, \"x\"); }\n",
+            encoding="utf-8",
+        )
+        run([prefix / "bin/nifec", "--target", "linux-x64", "--native-dir",
+             str(prefix / "share/nife/native/linux-x64"), "-o", cwd / "neat_probe", neat_probe], cwd=cwd)
+        if not (cwd / "libneatui.so").is_file():
+            raise SystemExit("installed nifec did not stage libneatui.so")
 
 
 def check_libraries(prefix: Path, work: Path) -> None:
@@ -365,7 +378,7 @@ class Stager:
         run(configure)
         run([
             "cmake", "--build", str(candidate),
-            "--target", "nifec", "nifeweb", "nifeweb-pack", "--parallel",
+            "--target", "nifec", "nifeweb", "neatui", "nifeweb-pack", "--parallel",
         ])
         for name in ("nifec", "nifeweb-pack"):
             if not (candidate / name).is_file():
@@ -396,6 +409,7 @@ class Stager:
             "share/doc/nife/plans/README.md",
             "bin/nifeweb-pack",
             "share/nife/native/linux-x64/libnifeweb.so",
+            "share/nife/native/linux-x64/libneatui.so",
         ]
         missing = [rel for rel in required if not (prefix / rel).is_file()]
         if missing:
@@ -816,6 +830,7 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
             '"$out/bin/nifec" --list-libs',
             f'test "$("$out/bin/nifeweb-pack" --version)" = "nifeweb-pack {VERSION}"',
             'test -f "$out/share/nife/native/linux-x64/libnifeweb.so"',
+            'test -f "$out/share/nife/native/linux-x64/libneatui.so"',
             '"$out/bin/nifec" --target linux-x64 -o /tmp/codec "$out/share/nife/examples/codec.nife"',
             'test "$(/tmp/codec base64 nife)" = bmlmZQ==',
         ])

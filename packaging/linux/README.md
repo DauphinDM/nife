@@ -55,7 +55,7 @@ and GTK 3 development packages (Debian/Ubuntu: `libwebkit2gtk-4.1-dev`,
 `libgtk-3-dev`; Fedora: `webkit2gtk4.1-devel`, `gtk3-devel`; Arch:
 `pkgconf`, `webkit2gtk-4.1`, `gtk3`). The builder reconfigures the selected
 build directory with `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, builds `nifec`,
-`nifeweb`, and `nifeweb-pack`, and fails instead of packaging the unsupported
+`nifeweb`, `neatui`, and `nifeweb-pack`, and fails instead of packaging the unsupported
 helper stub. Installed Linux packages depend on the system runtime
 (`libwebkit2gtk-4.1-0` and `libgtk-3-0`/`libgtk-3-0t64`; RPM `webkit2gtk4.1`
 and `gtk3`; Arch `webkit2gtk-4.1` and `gtk3`; Nix `webkitgtk_4_1` and `gtk3`),
@@ -113,9 +113,9 @@ conductor refreshes it with `--update-aur-checksum` once source changes settle.
 During CMake staging the builder compares installed modules with `lib/*.nife`,
 checks `--list-libs` and compiles a `Graphics` probe outside the source tree.
 It also verifies `bin/nifeweb-pack`, `share/nife/native/linux-x64/libnifeweb.so`,
-the helper's dynamic `libwebkit2gtk-4.1.so.0`/`libgtk-3.so.0` dependencies
-(rejecting the stub), and compiles a `WebFrame` probe that stages the installed
-helper; `nifeweb-pack create`/`pack` are exercised without a display. To
+`share/nife/native/linux-x64/libneatui.so`, the WebFrame helper's dynamic
+`libwebkit2gtk-4.1.so.0`/`libgtk-3.so.0` dependencies (rejecting the stub),
+and compiles `WebFrame` and `Neat` probes that stage the installed helpers; `nifeweb-pack create`/`pack` are exercised without a display. To
 inspect the resulting packages separately:
 
 ```sh
@@ -125,6 +125,7 @@ tar -xzf dist/linux/nife-0.8.1-linux-x64.tar.gz -C "$check"
 "$check/nife-0.8.1-linux-x64/bin/nifec" --list-libs
 "$check/nife-0.8.1-linux-x64/bin/nifeweb-pack" --version
 test -f "$check/nife-0.8.1-linux-x64/share/nife/native/linux-x64/libnifeweb.so"
+test -f "$check/nife-0.8.1-linux-x64/share/nife/native/linux-x64/libneatui.so"
 
 tar --zstd -xf dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst -C "$check"
 "$check/usr/bin/nifec" --list-libs

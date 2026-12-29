@@ -351,7 +351,7 @@ bool prepareNativeStaging(const fs::path& outputPath, const std::vector<std::str
         }
         if (seen.insert(library).second) libraries.push_back(library);
     }
-    if (seen.contains("nifeweb.dll")) {
+    if (seen.contains("nifeweb.dll") || seen.contains("neatui.dll")) {
         for (const char* file : {"WebView2Loader.dll", "WebView2-LICENSE.txt"}) {
             if (seen.insert(file).second) libraries.emplace_back(file);
         }

@@ -1,0 +1,14 @@
+{
+  global:
+    neatui_abi_version;
+    neatui_host_create;
+    neatui_host_load;
+    neatui_host_wait;
+    neatui_poll_event;
+    neatui_host_poll_message;
+    neatui_host_send_buffer;
+    neatui_last_error;
+    neatui_metrics;
+    neatui_host_destroy;
+  local: *;
+};
