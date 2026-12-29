@@ -25,6 +25,12 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Enum variant discriminants accept any `i32` compile-time constant expression
+  (named, qualified, and imported constants, arithmetic/shift/bitwise/ternary
+  and numeric-cast expressions) instead of only integer literals. Duplicate
+  values, non-i32/non-constant expressions, and overflow keep `E0414`;
+  payload and generic enum templates resolve before instantiation
+  (`tests/cases/enum_constants.nife`, seven `tests/compile_fail/enum_const_*.nife`).
 - C-style `for` loops: `for (init; cond; step) body` with optional declaration
   or expression initializer, optional boolean condition (empty means true),
   optional step expression, loop-scoped initializer, `continue` running the

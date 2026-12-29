@@ -1,0 +1,5 @@
+// expect-error: E0414
+namespace Bad;
+public const i64 Big = 1;
+public enum Choice { First = Big }
+public i32 Main() => 0;

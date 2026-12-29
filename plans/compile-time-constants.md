@@ -13,8 +13,9 @@ concrete implementation decisions and verification evidence.
   numeric casts.
 - Sema substitutes typed literal AST nodes; no runtime storage, symbols, ABI,
   layout, or initialization.
-- No local/struct/enum constants, no const discriminants/patterns/array lengths,
-  and no const generics (issue #19).
+- No local/struct/enum constants, no const patterns/array lengths, and no const
+  generics (issue #19). `i32` constant expressions in enum discriminants landed
+  later; see [enum constant discriminants](enum-constant-discriminants.md).
 
 ## Current findings
 

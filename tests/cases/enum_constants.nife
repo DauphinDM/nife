@@ -1,0 +1,62 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public const i32 Base = 10;
+public const i32 Next = Base * 2 + 1;
+public const i32 Flags = (Base << 2) | 1;
+private const i32 Hidden = 3;
+
+public enum Kind {
+    Alpha = Base,
+    Beta = Next,
+    Gamma,
+    Neg = -Hidden,
+    Shift = 1 << 5,
+    Hex = 0x40,
+    Cast = 3.9 as i32,
+    Cond = Base > 5 ? 70 : 1,
+}
+
+public enum Wrap<T> {
+    Empty = Base + 1,
+    Full(T),
+}
+
+public delegate i32 KindCode(Kind kind);
+
+private i32 Code(Kind k) {
+    match (k) {
+        Kind.Alpha => { return 1; }
+        Kind.Beta => { return 2; }
+        Kind.Gamma => { return 3; }
+        Kind.Neg => { return 4; }
+        Kind.Shift => { return 5; }
+        Kind.Hex => { return 6; }
+        Kind.Cast => { return 7; }
+        Kind.Cond => { return 8; }
+    }
+}
+
+private i32 Unwrap(Wrap<i32> w) {
+    match (w) {
+        Wrap.Full(v) => { return v; }
+        Wrap.Empty => { return -1; }
+    }
+}
+
+public i32 Main() {
+    if (Code(Kind.Alpha) != 1 || Code(Kind.Beta) != 2 || Code(Kind.Gamma) != 3) { return 1; }
+    if (Code(Kind.Neg) != 4 || Code(Kind.Shift) != 5 || Code(Kind.Hex) != 6) { return 2; }
+    if (Code(Kind.Cast) != 7 || Code(Kind.Cond) != 8) { return 3; }
+    if (Kind.Alpha == Kind.Beta || Kind.Gamma == Kind.Cond) { return 4; }
+    Kind chosen = Kind.Hex;
+    Kind other = chosen == Kind.Hex ? Kind.Neg : Kind.Alpha;
+    if (Code(other) != 4) { return 5; }
+    Wrap<i32> full = Wrap::<i32>.Full(44);
+    Wrap<i32> empty = Wrap::<i32>.Empty;
+    if (Unwrap(full) != 44 || Unwrap(empty) != -1) { return 6; }
+    KindCode fn = (Kind k) => Code(k);
+    if (fn(Kind.Cast) != 7) { return 7; }
+    return 42;
+}

@@ -379,6 +379,7 @@ struct EnumVariant {
     std::string name;
     std::int32_t value = 0;
     bool hasExplicitValue = false;
+    std::unique_ptr<Expr> explicitValueExpr;
     SourceLoc loc;
     std::vector<Type> payloadTypes;
     std::vector<std::uint32_t> payloadOffsets;

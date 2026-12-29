@@ -1,0 +1,6 @@
+// expect-error: E0414
+namespace Bad;
+public const i32 Base = 2;
+public const i32 Target = 7;
+public enum Choice { First = Base * 3 + 1, Second = Target }
+public i32 Main() => 0;

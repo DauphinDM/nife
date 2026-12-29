@@ -41,6 +41,10 @@ public:
     const ConstValue& value(int index) const;
     bool hasValue(int index) const;
     bool isConstantType(const Type& type) const;
+    // Evaluates an i32 constant expression in an enum's namespace/usings without
+    // reporting evaluator diagnostics; callers map failures to their own code.
+    bool evaluateDiscriminant(const Expr& expr, const std::string& namespaceName,
+                              const std::vector<UsingDecl>& usings, std::int32_t& out);
 
 private:
     struct State {
@@ -75,6 +79,7 @@ private:
     std::vector<unsigned char> valid_;
     std::vector<unsigned char> duplicate_;
     std::vector<unsigned char> typeOk_;
+    bool quiet_ = false;
 };
 
 }

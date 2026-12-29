@@ -1,0 +1,4 @@
+// expect-error: E0414
+namespace Bad;
+public enum Choice { First = Missing }
+public i32 Main() => 0;
