@@ -45,6 +45,9 @@ public:
     // reporting evaluator diagnostics; callers map failures to their own code.
     bool evaluateDiscriminant(const Expr& expr, const std::string& namespaceName,
                               const std::vector<UsingDecl>& usings, std::int32_t& out);
+    // Quietly evaluates any constant expression of the expected type in a declaration context.
+    bool evaluateConstant(const Expr& expr, Type expected, const std::string& namespaceName,
+                          const std::vector<UsingDecl>& usings, ConstValue& out);
 
 private:
     struct State {

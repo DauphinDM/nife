@@ -44,20 +44,41 @@ void testParser() {
     check(!diags.hasErrors() && p.functions.size() == 1, "parse nested array function");
     if (p.functions.size() == 1) {
         const auto& fn = *p.functions.front();
-        check(fn.returnType == Type::arrayType(Type::arrayType(Type::I32, 2), 2), "nested return type");
+        check(fn.returnType.isArray() && fn.returnType.arrayLengthExpr &&
+                  fn.returnType.arrayElement().isArray() && fn.returnType.arrayElement().arrayLengthExpr,
+              "nested return type");
         const auto* lit = fn.body && fn.body->stmts.size() == 1 ? fn.body->stmts[0]->expr.get() : nullptr;
         check(lit && lit->kind == Expr::Kind::ArrayLit && lit->args.size() == 2 &&
               lit->args[0]->kind == Expr::Kind::ArrayLit && lit->args[0]->args.size() == 2 &&
-              lit->args[1]->kind == Expr::Kind::ArrayRepeat && lit->args[1]->intValue == 2 &&
+              lit->args[1]->kind == Expr::Kind::ArrayRepeat && lit->args[1]->arrayCountExpr &&
+              lit->args[1]->arrayCountExpr->kind == Expr::Kind::IntLit &&
+              lit->args[1]->arrayCountExpr->intValue == 2 &&
               lit->args[1]->a && lit->args[1]->a->intValue == 3, "list and repeat AST");
     }
-    for (const std::string length : {"", "0", "-1", "N", "1.5", "1 + 1", "2147483648"}) {
-        for (const auto& source : {"private [i32; " + length + "] F() => [1];",
-                                   "private [i32; 1] F() => [1; " + length + "];"}) {
-            Diagnostics bad;
-            parse(source, bad);
-            expectCode(bad, "E0700", source);
-        }
+    // Constant array lengths/repeat counts parse as deferred expressions.
+    Diagnostics deferred;
+    Program expr = parse(R"(
+public const i32 N = 2;
+private [i32; N + 1] Row() => [1, 2, 3];
+private [i32; 2] Fill() => [0; N];
+public i32 Main() => 0;
+)", deferred);
+    check(!deferred.hasErrors() && expr.functions.size() == 3, "constant array lengths parse");
+    if (expr.functions.size() == 3) {
+        const auto& row = *expr.functions[0];
+        const auto& fill = *expr.functions[1];
+        check(row.returnType.isArray() && row.returnType.arrayLength == 0 && row.returnType.arrayLengthExpr,
+              "array length expression deferred to sema");
+        const auto* repeat = fill.body && fill.body->stmts.size() == 1 ? fill.body->stmts[0]->expr.get() : nullptr;
+        check(repeat && repeat->kind == Expr::Kind::ArrayRepeat && repeat->arrayCountExpr,
+              "repeat count expression deferred to sema");
+    }
+    for (const auto& source : {"private [i32; ] F() => [1];",
+                               "private [i32; 1] F() => [1; ];",
+                               "private [i32; 2 F() => [1];"}) {
+        Diagnostics bad;
+        parse(source, bad);
+        check(bad.hasErrors(), std::string("malformed array type rejected: ") + source);
     }
 }
 
@@ -139,6 +160,14 @@ public i32 Main() {
 )");
     const std::string main = " public i32 Main() => 0;";
     analyze("public struct Huge { public [[i32; 1024]; 524288] Data; }" + main, "E0700");
+    analyze("public const i32 Good = 3; private [i32; Good * 2 + 1] Row() => [1, 2, 3, 4, 5, 6, 7];" + main);
+    analyze("private [i32; 2] Fill() => [0; 1 + 1];" + main);
+    for (const std::string length : {"0", "-1", "N", "1.5", "2147483648"}) {
+        analyze("private [i32; " + length + "] Bad() => [1, 2];" + main, "E0700");
+    }
+    for (const std::string count : {"0", "-1", "N", "1.5", "2147483648"}) {
+        analyze("private [i32; 1] Bad() => [1; " + count + "];" + main, "E0701");
+    }
     analyze("private void Consume([[buffer; 1]; 2] a) { drop a; }" + main);
     analyze("private [[buffer; 1]; 2] Bad([buffer; 1] a) => [a; 2];" + main, "E0703");
     for (const std::string literal : {"[]", "[1]", "[1, 2, 3]", "[1; 3]"}) {

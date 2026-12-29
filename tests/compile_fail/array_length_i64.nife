@@ -1,0 +1,5 @@
+// expect-error: E0700
+public const i64 Big = 2;
+public void Main() {
+    [i32; Big] data = [1, 2];
+}

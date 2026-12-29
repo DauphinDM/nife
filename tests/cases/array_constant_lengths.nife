@@ -1,0 +1,82 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public const i32 N = 3;
+public const i32 M = N * 2 + 1;
+private const i32 Rows = 2;
+public const i32 ZeroSeed = N - N;
+
+public struct Rec {
+    public [i32; N] Data;
+    public i32 Sum() {
+        mut i32 total = 0;
+        for (mut i32 i = 0; i < N; i += 1) {
+            total += Data[i];
+        }
+        return total;
+    }
+}
+
+public struct Batch<T> {
+    public [T; N] Items;
+    public T First() => Items[0];
+}
+
+public enum Event<T> {
+    Values([T; N], T),
+}
+
+private [i32; N] MakeRow(i32 base) => [base, base + 1, base + 2];
+
+private i32 SumRow([i32; N] row) => row[0] + row[1] + row[2];
+
+private i32 SumBig([i32; M] row) {
+    mut i32 total = 0;
+    for (mut i32 i = 0; i < M; i += 1) {
+        total += row[i];
+    }
+    return total;
+}
+
+private i32 SumMatrix([[i32; N]; Rows] grid) {
+    mut i32 total = 0;
+    for (mut i32 r = 0; r < Rows; r += 1) {
+        for (mut i32 c = 0; c < N; c += 1) {
+            total += grid[r][c];
+        }
+    }
+    return total;
+}
+
+private i32 RowLen([i32; Tests.N] row) => Tests.N + row[0];
+
+public i32 Main() {
+    [i32; N] row = MakeRow(10);
+    if (row[0] != 10 || row[2] != 12 || SumRow(row) != 33) { return 1; }
+
+    [i32; M] big = [1, 2, 3, 4, 5, 6, 7];
+    if (SumBig(big) != 28) { return 2; }
+
+    Rec rec = Rec(row);
+    if (rec.Sum() != 33 || rec.Data[1] != 11) { return 3; }
+
+    [[i32; N]; Rows] grid = [row, MakeRow(20)];
+    if (grid[1][2] != 22 || grid[0][1] != 11 || SumMatrix(grid) != 96) { return 4; }
+
+    [i32; N > 2 ? N + 1 : 1] cond = [1, 2, 3, 4];
+    if (cond[3] != 4 || RowLen(row) != 13) { return 5; }
+
+    Batch<i32> batch = Batch::<i32>([6, 7, 8]);
+    if (batch.First() != 6 || batch.Items[2] != 8) { return 6; }
+    Event<i32> event = Event::<i32>.Values([41, 42, 43], 9);
+    i32 picked = match (event) {
+        Event.Values(items, seed) => items[1] + seed,
+    };
+    if (picked != 51) { return 7; }
+
+    mut [i32; N] mutableRow = [7; N];
+    mutableRow[1] = 9;
+    if (mutableRow[0] != 7 || mutableRow[1] != 9 || mutableRow[2] != 7) { return 8; }
+    return 42;
+}

@@ -467,19 +467,27 @@ bool ConstEvaluator::finishError(SourceLoc loc, const std::string& code, const s
     return false;
 }
 
-bool ConstEvaluator::evaluateDiscriminant(const Expr& expr, const std::string& namespaceName,
-                                          const std::vector<UsingDecl>& usings, std::int32_t& out) {
+bool ConstEvaluator::evaluateConstant(const Expr& expr, Type expected, const std::string& namespaceName,
+                                      const std::vector<UsingDecl>& usings, ConstValue& out) {
     const bool savedQuiet = quiet_;
     quiet_ = true;
     ConstDecl context;
-    context.name = "<enum discriminant>";
+    context.name = "<constant expression>";
     context.namespaceName = namespaceName;
     context.usings = usings;
     context.loc = expr.loc;
     ConstValue value;
-    const bool ok = evalExpr(expr, Type::I32, value, true, context);
+    const bool ok = evalExpr(expr, expected, value, true, context);
     quiet_ = savedQuiet;
-    if (!ok || value.type != Type::I32) return false;
+    if (!ok || value.type != expected) return false;
+    out = std::move(value);
+    return true;
+}
+
+bool ConstEvaluator::evaluateDiscriminant(const Expr& expr, const std::string& namespaceName,
+                                          const std::vector<UsingDecl>& usings, std::int32_t& out) {
+    ConstValue value;
+    if (!evaluateConstant(expr, Type::I32, namespaceName, usings, value)) return false;
     out = static_cast<std::int32_t>(static_cast<std::uint32_t>(value.bits));
     return true;
 }

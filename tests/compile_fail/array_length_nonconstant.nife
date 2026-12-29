@@ -1,0 +1,5 @@
+// expect-error: E0700
+private i32 Len() => 2;
+public void Main() {
+    [i32; Len()] data = [1, 2];
+}

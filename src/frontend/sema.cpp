@@ -1320,6 +1320,26 @@ void Sema::checkImplContracts() {
 Type Sema::resolveType(Type type, const std::string& namespaceName,
                        const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument) {
     if (type.isArray()) {
+        if (type.arrayLengthExpr) {
+            if (!constEval_) {
+                reportError(loc, "E0700", "array length constant cannot be resolved here");
+                return Type::Error;
+            }
+            ConstValue length;
+            if (!constEval_->evaluateConstant(*type.arrayLengthExpr, Type::I32, namespaceName,
+                                              usings, length)) {
+                reportError(loc, "E0700", "array length must be an i32 constant expression");
+                return Type::Error;
+            }
+            const std::int32_t resolved =
+                static_cast<std::int32_t>(static_cast<std::uint32_t>(length.bits));
+            type.arrayLengthExpr.reset();
+            if (resolved <= 0) {
+                reportError(loc, "E0700", "array length must be a positive i32 constant");
+                return Type::Error;
+            }
+            type.arrayLength = static_cast<std::uint32_t>(resolved);
+        }
         Type& element = type.arrayElement();
         element = resolveType(element, namespaceName, usings, loc, typeArgument);
         if (element == Type::Error) return Type::Error;
@@ -7521,6 +7541,26 @@ Type Sema::checkExpr(Expr& e, Type expected) {
         }
         case Expr::Kind::ArrayLit:
         case Expr::Kind::ArrayRepeat: {
+            if (e.kind == Expr::Kind::ArrayRepeat && e.arrayCountExpr) {
+                if (!constEval_ || !currentFunction_) {
+                    reportError(e.loc, "E0700", "array repeat count cannot be resolved here");
+                    break;
+                }
+                ConstValue repeatCount;
+                if (!constEval_->evaluateConstant(*e.arrayCountExpr, Type::I32,
+                                                  currentFunction_->namespaceName,
+                                                  currentFunction_->usings, repeatCount)) {
+                    reportError(e.loc, "E0701", "array repeat count must be an i32 constant expression");
+                    break;
+                }
+                const std::int32_t resolved =
+                    static_cast<std::int32_t>(static_cast<std::uint32_t>(repeatCount.bits));
+                if (resolved <= 0) {
+                    reportError(e.loc, "E0701", "array repeat count must be a positive i32 constant");
+                    break;
+                }
+                e.intValue = static_cast<std::uint64_t>(resolved);
+            }
             const auto count = e.kind == Expr::Kind::ArrayRepeat ? e.intValue : e.args.size();
             if (!expected.isArray() || count != expected.arrayLength) {
                 reportError(e.loc, "E0701", expected.isArray()
@@ -9661,8 +9701,6 @@ bool Sema::analyze() {
 
     validateAndRegisterTemplates();
     resolveImports();
-    resolveDelegates();
-    validateEnums();
     constEval_ = std::make_unique<ConstEvaluator>(
         program_, diags_,
         [this](Type type, const std::string& namespaceName,
@@ -9682,6 +9720,8 @@ bool Sema::analyze() {
         }
     }
     constEval_->evaluateAll();
+    resolveDelegates();
+    validateEnums();
     for (auto& up : program_.enums) resolveEnumDiscriminants(*up);
     for (auto& up : program_.enumTemplates) resolveEnumDiscriminants(*up);
     for (auto& up : program_.enums) {

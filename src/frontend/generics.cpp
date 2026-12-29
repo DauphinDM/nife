@@ -155,6 +155,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     if (src.a) out->a = cloneExpr(*src.a, bindings, boundMap);
     if (src.b) out->b = cloneExpr(*src.b, bindings, boundMap);
     if (src.c) out->c = cloneExpr(*src.c, bindings, boundMap);
+    out->arrayCountExpr = src.arrayCountExpr;
     out->args.reserve(src.args.size());
     for (const auto& arg : src.args) {
         if (arg) out->args.push_back(cloneExpr(*arg, bindings, boundMap));
