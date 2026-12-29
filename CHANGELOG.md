@@ -25,6 +25,17 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Integer range patterns in `match`: inclusive `low..=high` and exclusive
+  `low..high` over `i32`/`i64`/`u32`/`u64` literal endpoints (negative bounds
+  on signed types), usable top-level, in or-patterns, match expressions, guards,
+  and nested payload/struct subpatterns. Endpoints use literal signedness/
+  width checks (`E0310`/`E0302`); empty ranges (`5..=4`, `5..5`), bool/string
+  ranges, and open-ended forms report `E0440`; overlapping literals/ranges in
+  reachable arms report `E0422`; full-width signed/unsigned comparisons emit
+  at the scrutinee width (`tests/cases/range_patterns.nife`, 9
+  `range_pattern_*` compile-fail fixtures, extended `pattern_match_tests.cpp`,
+  docs/plan). Lexer emits `..`/`..=` without treating `1..=2` as a malformed
+  float literal.
 - Const generic parameters for fixed-array lengths (issue #19 first slice):
   `const N: i32` on generic functions, structs, enums, and struct/enum methods,
   including own method const parameters (`Size<const N: i32>`, `Pair<T,

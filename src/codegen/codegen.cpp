@@ -1074,6 +1074,27 @@ private:
                     throw std::logic_error("invalid literal match pattern");
                 }
                 loadField(x64::Reg::RAX, x64::Reg::RBP, disp, type);
+                if (pattern.literalIsRange) {
+                    if (!isInteger(type)) throw std::logic_error("invalid range match pattern");
+                    const bool wide = is64Bit(type);
+                    const bool sgn = isSigned(type);
+                    const auto compareBound = [&](std::uint64_t bits) {
+                        if (wide) {
+                            asm_.movRi(x64::Reg::R10, bits, true);
+                            asm_.cmpRr(x64::Reg::RAX, x64::Reg::R10, true);
+                        } else {
+                            asm_.cmpImm(x64::Reg::RAX, static_cast<std::int32_t>(bits), false);
+                        }
+                    };
+                    compareBound(pattern.literalBits);
+                    asm_.jccLabel(sgn ? x64::Cond::L : x64::Cond::B, failure);
+                    compareBound(pattern.rangeEndBits);
+                    asm_.jccLabel(pattern.rangeInclusive
+                                      ? (sgn ? x64::Cond::G : x64::Cond::A)
+                                      : (sgn ? x64::Cond::GE : x64::Cond::AE),
+                                  failure);
+                    return;
+                }
                 if (is64Bit(type)) {
                     asm_.movRi(x64::Reg::R10, pattern.literalBits, true);
                     asm_.cmpRr(x64::Reg::RAX, x64::Reg::R10, true);

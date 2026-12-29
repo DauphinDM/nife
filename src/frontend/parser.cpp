@@ -1957,6 +1957,34 @@ Pattern Parser::parsePatternPrimary() {
             pattern.literalValue = lit.intValue;
             pattern.literalOverflow = lit.intOverflow;
         }
+        if (at(TokenKind::DotDot) || at(TokenKind::DotDotEq)) {
+            if (pattern.literalIsBool || pattern.literalIsString) {
+                errorHere("E0440", "range pattern bounds must be integer literals");
+                recoverMalformedPattern();
+            } else {
+                pattern.literalIsRange = true;
+                pattern.rangeInclusive = advance().kind == TokenKind::DotDotEq;
+                if (at(TokenKind::Minus)) {
+                    advance();
+                    if (at(TokenKind::Integer)) {
+                        const Token end = advance();
+                        pattern.rangeEndNegated = true;
+                        pattern.rangeEndValue = end.intValue;
+                        pattern.rangeEndOverflow = end.intOverflow;
+                    } else {
+                        errorHere("E0440", "expected integer literal after '-' in range pattern");
+                        recoverMalformedPattern();
+                    }
+                } else if (at(TokenKind::Integer)) {
+                    const Token end = advance();
+                    pattern.rangeEndValue = end.intValue;
+                    pattern.rangeEndOverflow = end.intOverflow;
+                } else {
+                    errorHere("E0440", "expected integer literal after range operator");
+                    recoverMalformedPattern();
+                }
+            }
+        }
         if (!atPatternEnd()) {
             errorHere("E0440", "unexpected token in match pattern");
             recoverMalformedPattern();

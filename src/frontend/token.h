@@ -75,6 +75,8 @@ enum class TokenKind {
     ColonColon,
     Arrow,
     Dot,
+    DotDot,
+    DotDotEq,
     Comma,
     Semicolon,
     LParen,
