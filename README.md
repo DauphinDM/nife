@@ -107,7 +107,7 @@ The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-load
 
 `Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`. `Neat` has no Nife library dependencies: it renders XML+CSS UI markup and CSS natively through its own GTK 3/Win32 helper (`libneatui.so`/`neatui.dll`) and does not require `WebFrame` or asset packs. Optional repeatable `webview`/`webframe` elements embed the platform WebView. `WebFrame` remains a separate low-level library for WebView pages and `.nwap` packs; its ABI v3 helper supports custom/frameless title bars and native window controls on Linux and Windows (`lib/WebFrame.nife` window wrappers plus `window.nife.window`), see [lib/README.md](lib/README.md#webframe-window-controls) and [tools/neat/README.md](tools/neat/README.md)/[plans/neat-native-ui.md](plans/neat-native-ui.md). The Arc Nife plugin adds a drag-and-drop Neat UI editor and project creator on top of the same markup.
 
-A native Linux Installation Manager built on `Neat` lives in [`manager-native/`](manager-native/README.md): it opens a GTK 3 window from `app.ui.xml` + `app.ui.css`, talks to `libnifeinstall.so`, and has no WebFrame dependency or `.nwap` pack. Build a portable app directory with `python3 packaging/linux/build_native_manager.py --build-dir build`; the existing WebFrame `manager/` app and its AppImage builder remain unchanged.
+The Nife Installation Manager is maintained separately at [DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager). It is not built or packaged by Nife releases.
 
 ## Examples
 

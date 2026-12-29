@@ -3,53 +3,11 @@
 `0.8.1` is the current version. Run these commands from the
 repository root. Linux binary packages include the full library catalog.
 
-## Nife Installation Manager AppImage
+## Installation Manager
 
-Build the graphical release and library manager with:
-
-```sh
-python3 packaging/linux/build_manager.py --build-dir build-manager
-```
-
-This produces `dist/appimage/NifeInstallationManager-0.8.1-x86_64.AppImage`.
-The AppImage embeds the manager UI pack and Nife host, and uses the installed
-system WebKitGTK 4.1 + GTK 3 runtime; it does not bundle WebKit, Chromium, or
-Node. The manager helper additionally requires system libcurl, libarchive,
-GLib, and json-c runtime libraries. Build dependencies include
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libcurl4-openssl-dev`,
-`libarchive-dev`, `libglib2.0-dev`, and `libjson-c-dev` on Debian/Ubuntu.
-
-On launch, the manager checks stable and nightly GitHub releases. On a fresh
-install it selects newest stable release by default; nightly remains available
-as a preview. Choose a release, pick components and libraries (dependencies
-are included), then click Install or Modify. Downloads are verified against GitHub's SHA-256 asset digest;
-repair, default-version switching, and uninstall are also manual actions. The
-default root is `$XDG_DATA_HOME/nife` or `~/.local/share/nife`. The current
-published `v0.8.1` release does not yet include this manager AppImage.
-
-## Native Nife Installation Manager (Neat)
-
-The native manager under `manager-native/` renders XML/CSS natively with GTK 3
-through `libneatui.so` and uses the same `libnifeinstall.so` helper, without
-WebKitGTK, WebFrame, or a `.nwap` pack. Build a portable app directory
-(no network required) with:
-
-```sh
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-python3 packaging/linux/build_native_manager.py --build-dir build-native
-```
-
-This writes `dist/linux/nife-installation-manager-native/` with
-`nife-installation-manager-native`, `AppRun`, desktop entry, icon,
-`app.ui.xml`, `app.ui.css`, `libneatui.so`, and `libnifeinstall.so`. The script
-validates helper exports, `$ORIGIN` linkage, required UI ids, and rejects any
-WebFrame helper/pack artifact. Use `--output DIR` for another location and
-`--skip-build` with an existing build directory. An optional
-`--appimage OUT --appimagetool TOOL` path uses a caller-supplied cached/pinned
-`appimagetool`; it never downloads tools. Build/test details and limits are in
-[`manager-native/README.md`](../../manager-native/README.md).
-
-The existing WebFrame manager AppImage above remains unchanged and supported.
+The Nife Installation Manager is maintained separately at
+[DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager)
+and is not built or packaged by this repository.
 
 ## Install selected libraries from source
 
