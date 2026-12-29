@@ -211,14 +211,18 @@ def check_install(args, root):
     tool_name = "nifeweb-pack.exe" if windows_host else "nifeweb-pack"
     helper_target = "windows-x64" if windows_host else "linux-x64"
     helper_name = "nifeweb.dll" if windows_host else "libnifeweb.so"
+    neat_name = "neatui.dll" if windows_host else "libneatui.so"
 
     def check_native_payload(prefix):
         tool = prefix / "bin" / tool_name
         helper = prefix / "share" / "nife" / "native" / helper_target / helper_name
+        neat_helper = prefix / "share" / "nife" / "native" / helper_target / neat_name
         if not tool.is_file() or tool.stat().st_size <= 1024:
             raise RuntimeError(f"compiler component missing nifeweb-pack: {tool}")
         if not helper.is_file() or helper.stat().st_size <= 1024:
             raise RuntimeError(f"compiler component missing native helper: {helper}")
+        if not neat_helper.is_file() or neat_helper.stat().st_size <= 1024:
+            raise RuntimeError(f"compiler component missing Neat native helper: {neat_helper}")
         version = subprocess.check_output([tool, "--version"], text=True, timeout=15).strip()
         if not version.startswith("nifeweb-pack "):
             raise RuntimeError(f"unexpected installed nifeweb-pack --version: {version!r}")
@@ -268,6 +272,20 @@ def check_install(args, root):
     staged_helper = installed_out / helper_name
     if not staged_helper.is_file() or staged_helper.read_bytes() != installed_helper.read_bytes():
         raise RuntimeError("installed compiler did not stage helper from installed native layout")
+    neat_source = root / "installed_neat.nife"
+    neat_source.write_text(
+        'namespace InstalledNeat;\nusing Neat;\npublic i32 Main() { return Neat.Load(0, "x"); }\n',
+        encoding="utf-8",
+    )
+    neat_out = root / "installed neat out"
+    neat_out.mkdir()
+    subprocess.run(
+        [full / "bin" / args.nifec.name, "--target", target, "-o", neat_out / output_name,
+         neat_source],
+        cwd=root, check=True, timeout=30,
+    )
+    if not (neat_out / neat_name).is_file():
+        raise RuntimeError("installed compiler did not stage Neat helper")
 
 
 def main():

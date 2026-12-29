@@ -54,10 +54,8 @@ def main():
         assets.mkdir()
         (assets / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>\n', encoding="utf-8")
         out = work / "ui"
-        pack = work / "app.ui.nwap"
         run([sys.executable, str(NEAT), "build", str(xml), "--css", str(css),
-             "--assets", str(assets), "-o", str(out), "--pack", str(pack),
-             "--packer", str(args.nifeweb_pack)])
+             "--assets", str(assets), "-o", str(out)])
         manifest = json.loads((out / "webframe.json").read_text(encoding="utf-8"))
         assert manifest == {"name": "Neat Demo", "entry": "index.html", "width": 900, "height": 600}, manifest
         html = (out / "web" / "index.html").read_text(encoding="utf-8")
@@ -78,26 +76,34 @@ def main():
         assert "neat: \"webview\"" in app_js and "querySelector(\"iframe\")" in app_js
         assert (out / "web" / "neat-frames.json").read_text(encoding="utf-8") == '{"frames":true}\n'
         assert (out / "web" / "assets" / "logo.svg").read_bytes() == (assets / "logo.svg").read_bytes()
-        info = json.loads(run([str(args.nifeweb_pack), "inspect", str(pack), "--json"]).stdout)
-        paths = [entry["path"] for entry in info["entries"]]
-        assert paths == ["app.css", "app.js", "assets/logo.svg", "index.html", "neat-frames.json"], paths
 
-        # Neat source references only markup and stylesheet paths; the generated
-        # sidecar pack is resolved from the markup path by the WebFrame helper.
+        # Neat source references only markup and stylesheet paths. The native
+        # runtime helper is staged, with no WebFrame helper dependency.
         app = work / "app.nife"
         app.write_text(
             'using Neat;\npublic i32 Main() => Neat.Run("Neat Demo", 900, 600, "app.ui.xml", "app.ui.css");\n',
             encoding="utf-8",
         )
+        linux_out = work / "linux-out"
+        linux_out.mkdir()
         run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
-             "-o", str(work / "app"), str(app)])
-        lowlevel = work / "pack.nife"
-        lowlevel.write_text(
-            'using Neat;\npublic i32 Main() => Neat.RunPack("Pack Demo", 900, 600, "app.ui.nwap");\n',
-            encoding="utf-8",
-        )
-        run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
-             "-o", str(work / "pack-app"), str(lowlevel)])
+             "-o", str(linux_out / "app"), str(app)])
+        assert (linux_out / "libneatui.so").is_file(), "libneatui.so was not staged"
+        assert not (linux_out / "libnifeweb.so").exists(), "Neat must not stage libnifeweb"
+        windows_out = work / "windows-out"
+        windows_out.mkdir()
+        run([str(args.nifec), "--target", "windows-x64", "--lib-dir", str(ROOT / "lib"),
+             "-o", str(windows_out / "app.exe"), str(app)])
+        assert (windows_out / "neatui.dll").is_file(), "neatui.dll was not staged"
+        assert not (windows_out / "nifeweb.dll").exists(), "Neat must not stage nifeweb.dll"
+
+        catalog = json.loads((ROOT / "lib" / "catalog.json").read_text(encoding="utf-8"))
+        neat_entry = next(item for item in catalog if item["name"] == "Neat")
+        assert neat_entry["requires"] == [], neat_entry
+        neat_source = (ROOT / "lib" / "Neat.nife").read_text(encoding="utf-8")
+        assert "using WebFrame" not in neat_source and "nifeweb_" not in neat_source
+        assert "RunPack" not in neat_source and "OpenPack" not in neat_source
+        assert "neatui_host_create" in neat_source
 
         strict = work / "strict.ui.xml"
         strict.write_text('''<ui title="Strict" class="root-extra" theme="light">
@@ -161,7 +167,7 @@ def main():
             proc = subprocess.run([sys.executable, str(NEAT), "build", str(xml), "--css", str(bad_css),
                                    "-o", str(work / name)], capture_output=True, text=True, timeout=60)
             assert proc.returncode != 0, f"forbidden CSS should fail: {name}"
-    print("neat: compiler, pack, assets, multiple WebFrame elements, and Neat library checks passed")
+    print("neat: compiler validation, native helper staging, catalog independence, and Neat library checks passed")
     return 0
 
 if __name__ == "__main__":

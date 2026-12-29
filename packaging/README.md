@@ -42,15 +42,18 @@ GitHub releases on launch and install only when requested. The manager assets
 are present in development workflows; published `v0.8.1` assets remain unchanged.
 
 Linux packages build and stage the real WebFrame helper
-`share/nife/native/linux-x64/libnifeweb.so`, the `bin/nifeweb-pack` tool, and
-the `WebFrame` library. Packaging configures CMake with
+`share/nife/native/linux-x64/libnifeweb.so`, the native Neat helper
+`share/nife/native/linux-x64/libneatui.so`, the `bin/nifeweb-pack` tool, and the
+`WebFrame`/`Neat` libraries. Packaging configures CMake with
 `-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON`, so it fails instead of shipping the
-unsupported stub. The helper links the system WebKitGTK 4.1 and GTK 3 runtime
-declared by the Debian, RPM, Arch, and Nix recipes; no WebKit/Chromium or Node
+unsupported stub. The WebFrame helper and optional Neat embeds link the system
+WebKitGTK 4.1 and GTK 3 runtime declared by the Debian, RPM, Arch, and Nix
+recipes; Neat's own controls are native GTK 3, no WebKit/Chromium or Node
 engine is bundled. The Windows compiler component includes `bin\nifeweb-pack.exe`,
-`share\nife\native\windows-x64\nifeweb.dll`, `WebView2Loader.dll`, and
-`WebView2-LICENSE.txt`; the installed Evergreen WebView2 runtime is a system
-prerequisite, and legacy releases are unchanged.
+`share\nife\native\windows-x64\nifeweb.dll`, `neatui.dll` (Win32 native Neat),
+`WebView2Loader.dll`, and `WebView2-LICENSE.txt`; the installed Evergreen
+WebView2 runtime is a system prerequisite for WebFrame and optional embeds, and
+legacy releases are unchanged.
 
 ## Choosing libraries
 

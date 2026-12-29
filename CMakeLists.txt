@@ -66,6 +66,7 @@ target_compile_options(nife_core PRIVATE ${nife_warning_flags})
 target_compile_options(nifec PRIVATE ${nife_warning_flags})
 
 include(cmake/WebFrame.cmake)
+include(cmake/Neat.cmake)
 include(cmake/InstallationManager.cmake)
 
 add_executable(nifeweb-pack
@@ -123,11 +124,11 @@ if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
                     -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_BUILD_TYPE=Release
                     "-DCMAKE_CXX_COMPILER=${NIFE_WEBFRAME_MINGW_CXX}"
                     -DBUILD_TESTING=OFF ${_sdk_arg}
-                COMMAND "${CMAKE_COMMAND}" --build "${_cross_dir}" --target nifeweb
+                COMMAND "${CMAKE_COMMAND}" --build "${_cross_dir}" --target nifeweb neatui
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${_cross_stage}"
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "${_cross_dir}/nifeweb.dll" "${_cross_dir}/WebView2Loader.dll"
-                    "${_cross_dir}/WebView2-LICENSE.txt" "${_cross_stage}"
+                    "${_cross_dir}/nifeweb.dll" "${_cross_dir}/neatui.dll"
+                    "${_cross_dir}/WebView2Loader.dll" "${_cross_dir}/WebView2-LICENSE.txt" "${_cross_stage}"
                 VERBATIM
             )
         elseif(NOT _windows_mode STREQUAL "auto")

@@ -1,5 +1,10 @@
 # Neat UI library and Arc UI editor (M9)
 
+> Historical design record: Neat no longer uses WebFrame or `.nwap` packs at
+> runtime. The current native GTK 3/Win32 architecture is in
+> [neat-native-ui.md](neat-native-ui.md). The markup, Arc editor, and optional
+> embed requirements below still describe the product surface.
+
 Status: implemented on `feature/neat-ui` (Nife) and `feature/ui-editor` (Arc
 Nife). This document records the research, design, assumptions, and verification
 for the optional XML+CSS UI layer and its drag-and-drop editor.

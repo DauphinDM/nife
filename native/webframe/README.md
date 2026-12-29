@@ -107,8 +107,8 @@ and `events_dropped` increments.
   the pack; new-window actions and the `create` signal are denied; response
   policy allows only pack entries and `data:`; permission requests are
   denied. Window `delete-event` and WebView `close` queue `CLOSE_REQUESTED`.
-  Packs containing `neat-frames.json` (written by the optional Neat UI
-  compiler) opt into `frame-src 'self' https: http:` and remote http(s)
+  Packs containing `neat-frames.json` opt into `frame-src 'self' https: http:`
+  and remote http(s)
   subframe navigation/responses while main-frame remote responses remain
   denied; all other packs keep the `frame-src 'none'` policy.
 - Pack open uses `open(O_RDONLY|O_CLOEXEC|O_NOFOLLOW)`, rejects symlinks,

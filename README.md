@@ -103,7 +103,7 @@ The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-load
 | Media | Color, Image, Ppm, Audio, Wav |
 | Graphics | Graphics, Window, OpenGL, Vulkan, WebFrame, Neat |
 
-`Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`; optional `Neat` depends on `WebFrame` (the native WebKitGTK/WebView2 host). `Neat` compiles XML+CSS UI markup into a WebFrame pack, including repeatable `webview`/`webframe` elements for embedded sites; see [tools/neat/README.md](tools/neat/README.md) and [plans/neat-ui.md](plans/neat-ui.md). The Arc Nife plugin adds a drag-and-drop Neat UI editor and project creator on top of the same format.
+`Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`. `Neat` has no Nife library dependencies: it renders XML+CSS UI markup and CSS natively through its own GTK 3/Win32 helper (`libneatui.so`/`neatui.dll`) and does not require `WebFrame` or asset packs. Optional repeatable `webview`/`webframe` elements embed the platform WebView. `WebFrame` remains a separate low-level library for WebView pages and `.nwap` packs; see [tools/neat/README.md](tools/neat/README.md) and [plans/neat-native-ui.md](plans/neat-native-ui.md). The Arc Nife plugin adds a drag-and-drop Neat UI editor and project creator on top of the same markup.
 
 ## Examples
 

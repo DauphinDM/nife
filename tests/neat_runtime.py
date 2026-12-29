@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real WebKitGTK/WebFrame smoke test for Neat embedded webpage frames."""
+"""Real native Neat runtime smoke test (GTK 3 + optional WebKitGTK embeds)."""
 import argparse
 import ctypes
 import http.server
@@ -15,8 +15,6 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NEAT = ROOT / "tools" / "neat" / "neat.py"
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 class SkipCheck(Exception):
@@ -50,36 +48,50 @@ def run(cmd, cwd=None, env=None, timeout=60):
 
 
 def helper_for(build_dir: Path) -> Path:
-    helper = build_dir / "share" / "nife" / "native" / "linux-x64" / "libnifeweb.so"
+    helper = build_dir / "share" / "nife" / "native" / "linux-x64" / "libneatui.so"
     if not helper.is_file():
-        raise SkipCheck(f"staged Linux helper is missing: {helper}")
+        raise SkipCheck(f"staged Linux Neat helper is missing: {helper}")
     try:
         needed = subprocess.run(["readelf", "-d", str(helper)], capture_output=True, text=True).stdout
     except OSError:
         needed = ""
-    if "libwebkit2gtk-4.1.so.0" not in needed or "libgtk-3.so.0" not in needed:
-        raise SkipCheck("staged libnifeweb.so is not a WebKitGTK/GTK backend")
+    if "libgtk-3.so.0" not in needed:
+        raise SkipCheck("staged libneatui.so is not a GTK 3 backend")
     try:
         ctypes.CDLL(str(helper))
     except OSError as exc:
-        raise SkipCheck(f"WebKitGTK/GTK runtime unavailable: {exc}") from exc
+        raise SkipCheck(f"GTK 3 runtime unavailable: {exc}") from exc
     return helper
 
 
 def app_source(port: int) -> str:
     ready = '"neat":"ready"'
-    loaded = '"event":"loaded"'
-    id_one = '"id":"one"'
-    id_two = '"id":"two"'
+    loaded_one = '"event":"loaded","id":"one"'
+    loaded_two = '"event":"loaded","id":"two"'
     three = "/three"
-    navigate = json.dumps({"neat": "navigate", "id": "two", "src": f"http://127.0.0.1:{port}/three"}, separators=(",", ":"))
+    commands = [
+        json.dumps({"neat": "update", "id": "title", "text": "Updated"}),
+        json.dumps({"neat": "value", "id": "name", "value": "Ada"}),
+        json.dumps({"neat": "value", "id": "enabled", "checked": False}),
+        json.dumps({"neat": "class", "id": "card", "add": ["highlight"]}),
+        json.dumps({"neat": "visible", "id": "name", "visible": False}),
+        json.dumps({"neat": "navigate", "id": "two", "src": f"http://127.0.0.1:{port}/three"}, separators=(",", ":")),
+    ]
+
     def nife(value: str) -> str:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    command_sends = "\n".join(
+        f"            if (Neat.Send(host, {nife(command)}) != 0) {{ Neat.Close(host); return 6; }}"
+        for command in commands
+    )
     return f'''using std;
 using Neat;
 
 public i32 Main() {{
-    u64 host = Neat.Open("Neat Runtime Probe", 800, 600, "app.ui.xml", "app.ui.css");
+    str markup = Args.Get(0);
+    str css = Args.Get(1);
+    u64 host = Neat.Open("Neat Runtime Probe", 900, 680, markup, css);
     if (host == 0) {{ return 4; }}
     if (Neat.Load(host, "index.html") != 0) {{ Neat.Close(host); return 2; }}
     mut buffer message = Buffer.New(Neat.MessageMaxSize() + 1);
@@ -88,24 +100,25 @@ public i32 Main() {{
     mut i32 loadedOne = 0;
     mut i32 loadedTwo = 0;
     mut i32 loadedThree = 0;
-    mut i32 sentNavigate = 0;
+    mut i32 sentCommands = 0;
     mut i32 loops = 0;
-    while (loops < 80) {{
+    while (loops < 160) {{
         i32 waited = Neat.Wait(host, 100);
         if (waited < 0) {{ Neat.Close(host); return 5; }}
-        while (Neat.Poll(host, ref event, Neat.EventMaxSize()) > 0) {{}}
+        while (Neat.Poll(host, ref event, Neat.EventMaxSize()) > 0) {{
+            if (Neat.EventKind(in event) == Neat.EventHostError()) {{ Neat.Close(host); return 7; }}
+        }}
         while (Neat.PollMessage(host, ref message, Neat.MessageMaxSize() + 1) > 0) {{
             if (Buffer.Find(in message, {nife(ready)}, 0) >= 0) {{ ready = 1; }}
-            if (Buffer.Find(in message, {nife(loaded)}, 0) >= 0) {{
-                if (Buffer.Find(in message, {nife(id_one)}, 0) >= 0) {{ loadedOne = 1; }}
-                if (Buffer.Find(in message, {nife(id_two)}, 0) >= 0) {{
-                    if (Buffer.Find(in message, {nife(three)}, 0) >= 0) {{ loadedThree = 1; }}
-                    else {{ loadedTwo = 1; }}
-                }}
+            if (Buffer.Find(in message, {nife(loaded_one)}, 0) >= 0) {{ loadedOne = 1; }}
+            if (Buffer.Find(in message, {nife(loaded_two)}, 0) >= 0) {{
+                if (Buffer.Find(in message, {nife(three)}, 0) >= 0) {{ loadedThree = 1; }}
+                else {{ loadedTwo = 1; }}
             }}
         }}
-        if (ready == 1 && loadedOne == 1 && loadedTwo == 1 && sentNavigate == 0) {{
-            if (Neat.Send(host, {nife(navigate)}) == 0) {{ sentNavigate = 1; }}
+        if (ready == 1 && loadedOne == 1 && loadedTwo == 1 && sentCommands == 0) {{
+{command_sends}
+            sentCommands = 1;
         }}
         if (ready == 1 && loadedOne == 1 && loadedTwo == 1 && loadedThree == 1) {{ break; }}
         loops += 1;
@@ -116,7 +129,7 @@ public i32 Main() {{
         Console.Write(" one="); Console.Write(loadedOne);
         Console.Write(" two="); Console.Write(loadedTwo);
         Console.Write(" three="); Console.Write(loadedThree);
-        Console.Write(" sent="); Console.WriteLine(sentNavigate);
+        Console.Write(" sent="); Console.WriteLine(sentCommands);
         return 1;
     }}
     Console.WriteLine("neat-runtime: ok");
@@ -147,6 +160,10 @@ def main():
             print("neat_runtime: skip (no DISPLAY)")
             return 77
         display_prefix = []
+        if env.get("DISPLAY"):
+            for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "MOZ_ENABLE_WAYLAND"):
+                env.pop(name, None)
+            env["GDK_BACKEND"] = "x11"
     else:
         xvfb_run = shutil.which("xvfb-run")
         if not xvfb_run:
@@ -167,30 +184,45 @@ def main():
             work = Path(tmp)
             xml = work / "app.ui.xml"
             xml.write_text(
-                f'''<ui title="Neat Runtime Probe" width="800" height="600">
-  <col>
-    <heading level="1">Neat Runtime</heading>
-    <row>
-      <webframe id="one" src="http://127.0.0.1:{port}/one" title="One" toolbar="true" />
-      <webview id="two" src="http://127.0.0.1:{port}/two" title="Two" />
-    </row>
-  </col>
+                f'''<ui title="Neat Runtime Probe" width="900" height="680" theme="dark">
+  <row class="shell">
+    <panel id="card" class="sidebar">
+      <badge>Native runtime</badge>
+      <heading id="title" level="2">Neat Runtime</heading>
+      <text muted="true">GTK 3 controls with optional embedded views.</text>
+      <input id="name" name="name" placeholder="Name" value="Nife" />
+      <checkbox id="enabled" name="enabled" checked="true">Enabled</checkbox>
+      <slider name="level" min="0" max="10" value="4" />
+      <progress value="3" max="10" />
+      <button id="go" action="run" kind="primary">Run</button>
+    </panel>
+    <col class="content">
+      <row class="frames">
+        <webframe id="one" src="http://127.0.0.1:{port}/one" title="One" toolbar="true" />
+        <webview id="two" src="http://127.0.0.1:{port}/two" title="Two" />
+      </row>
+    </col>
+  </row>
 </ui>
 ''',
                 encoding="utf-8",
             )
             css = work / "app.ui.css"
-            css.write_text(".app { gap: 12px; }\n", encoding="utf-8")
-            project = work / "ui"
-            pack = work / "app.ui.nwap"
-            run([sys.executable, str(NEAT), "build", str(xml), "--css", str(css), "-o", str(project),
-                 "--pack", str(pack), "--packer", str(args.nifeweb_pack)])
+            css.write_text(
+                ".shell { flex: 1; min-height: 0; gap: 16px; }\n"
+                ".sidebar { flex: 0 0 280px; }\n"
+                ".content { flex: 1; min-height: 0; }\n"
+                ".frames { flex: 1; min-height: 0; }\n"
+                ".frames .neat-webview { flex: 1; min-height: 300px; }\n"
+                "button { min-width: 120px; }\n",
+                encoding="utf-8",
+            )
             source = work / "main.nife"
             source.write_text(app_source(port), encoding="utf-8")
             executable = work / "probe"
             run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
                  "--native-dir", str(helper.parent), "-o", str(executable), str(source)], timeout=120)
-            proc = subprocess.run(display_prefix + [str(executable)], cwd=str(work), env=env,
+            proc = subprocess.run(display_prefix + [str(executable), str(xml), str(css)], cwd=str(work), env=env,
                                   capture_output=True, text=True, timeout=60)
             if proc.returncode != 0 or "neat-runtime: ok" not in proc.stdout:
                 raise AssertionError(
@@ -200,13 +232,10 @@ def main():
             hits = Handler.hits
             for path in ("/one", "/two", "/three"):
                 if path not in hits:
-                    raise AssertionError(f"embedded frame did not request {path}: hits={hits}")
-            print(f"neat_runtime: PASS (embedded WebFrame iframes loaded and navigated; hits={hits})")
+                    raise AssertionError(f"embedded view did not request {path}: hits={hits}")
+            print(f"neat_runtime: PASS (native GTK UI, host commands, embedded WebKit views; hits={hits})")
     finally:
         server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-    return 0
 
 
 if __name__ == "__main__":
