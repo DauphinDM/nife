@@ -100,7 +100,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install build tools
-        run: pacman -Syu --noconfirm --needed cmake git python tar gzip pkgconf gtk3 webkit2gtk-4.1
+        run: pacman -Syu --noconfirm --needed cmake git python tar gzip pkgconf gtk3 webkit2gtk-4.1 gcc-libs
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

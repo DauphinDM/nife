@@ -14,7 +14,7 @@ the concrete CLI, interface, and verification surface.
   target `nifeweb_pack` in `cmake/WebFrame.cmake`). Include
   `native/webframe` and `tools/webframe`, use C++20, and apply the project
   warning flags (`-Wall -Wextra -Wpedantic` or `/W4 /permissive- /utf-8`).
-- `NIFEWEB_PACK_VERSION` defaults to `0.8.2`; pass
+- `NIFEWEB_PACK_VERSION` defaults to `0.8.3`; pass
   `-DNIFEWEB_PACK_VERSION="${NIFE_VERSION}"` so `nifeweb-pack --version`
   tracks `VERSION`.
 - Install the executable as `bin/nifeweb-pack` (Windows:

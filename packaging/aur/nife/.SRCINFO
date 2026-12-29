@@ -1,6 +1,6 @@
 pkgbase = nife
 	pkgdesc = Compiler for the Nife programming language
-	pkgver = 0.8.2
+	pkgver = 0.8.3
 	pkgrel = 1
 	url = https://github.com/DauphinDM/nife
 	arch = x86_64
@@ -10,7 +10,7 @@ pkgbase = nife
 	depends = gcc-libs
 	depends = gtk3
 	depends = webkit2gtk-4.1
-	source = nife-0.8.2.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.8.2/nife-0.8.2.tar.gz
-	sha256sums = c1159e712afa802f6ebecf53b3b6d3204ffbaf5c07a874aa3e06074ba3fbe03e
+	source = nife-0.8.3.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.8.3/nife-0.8.3.tar.gz
+	sha256sums = 675fe18bf88136f26ceb5f04f8d9e8a51f86b9e2c023bb5b8dd5dd8c8b764615
 
 pkgname = nife

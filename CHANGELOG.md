@@ -6,10 +6,13 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
-## [0.8.2] - 2026-12-29
+## [0.8.3] - 2026-12-29
 
 ### Fixed
 
+- Release and nightly Arch workflows install `gcc-libs` explicitly so
+  `makepkg` dependency validation succeeds in the `archlinux:base-devel`
+  container.
 - Arch packaging builds clear host `CFLAGS`/`CXXFLAGS`/`CPPFLAGS`/`LDFLAGS` for
   the MinGW WebView2 cross-build, so `makepkg` linker flags no longer break the
   Windows helper configure step.
@@ -983,8 +986,8 @@ extracted by `packaging/release_notes.py`.
 - Windows runtime checks are performed under Wine in CI/local tests; AUR
   publication is on hold.
 
-[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.8.2...HEAD
-[0.8.2]: https://github.com/DauphinDM/nife/compare/v0.8.1...v0.8.2
+[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/DauphinDM/nife/compare/v0.8.1...v0.8.3
 [0.8.1]: https://github.com/DauphinDM/nife/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/DauphinDM/nife/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/DauphinDM/nife/compare/v0.6.2...v0.7.0
