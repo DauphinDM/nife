@@ -10,6 +10,8 @@
 
 namespace nife {
 
+struct Expr;
+
 struct Type {
     enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate };
 
@@ -21,6 +23,7 @@ struct Type {
     bool hasExplicitTypeArgs = false;
     std::uint32_t arrayLength = 0;
     int delegateId = -1;
+    std::shared_ptr<Expr> arrayLengthExpr;  // Parser-only unresolved length; cleared by resolveType.
 
     static const Type Error;
     static const Type Void;
@@ -93,22 +96,23 @@ struct Type {
     bool operator==(const Type& other) const {
         return kind == other.kind && structId == other.structId && enumId == other.enumId &&
                delegateId == other.delegateId && name == other.name &&
+               arrayLengthExpr == other.arrayLengthExpr &&
                arrayLength == other.arrayLength && typeArgs == other.typeArgs;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
 
-inline const Type Type::Error{Type::Kind::Error, -1, {}, -1, {}, false};
-inline const Type Type::Void{Type::Kind::Void, -1, {}, -1, {}, false};
-inline const Type Type::Bool{Type::Kind::Bool, -1, {}, -1, {}, false};
-inline const Type Type::I32{Type::Kind::I32, -1, {}, -1, {}, false};
-inline const Type Type::I64{Type::Kind::I64, -1, {}, -1, {}, false};
-inline const Type Type::U32{Type::Kind::U32, -1, {}, -1, {}, false};
-inline const Type Type::U64{Type::Kind::U64, -1, {}, -1, {}, false};
-inline const Type Type::F32{Type::Kind::F32, -1, {}, -1, {}, false};
-inline const Type Type::F64{Type::Kind::F64, -1, {}, -1, {}, false};
-inline const Type Type::Str{Type::Kind::Str, -1, {}, -1, {}, false};
-inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}, -1, {}, false};
+inline const Type Type::Error{Type::Kind::Error, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::Void{Type::Kind::Void, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::Bool{Type::Kind::Bool, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::I32{Type::Kind::I32, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::I64{Type::Kind::I64, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::U32{Type::Kind::U32, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::U64{Type::Kind::U64, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::F32{Type::Kind::F32, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::F64{Type::Kind::F64, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::Str{Type::Kind::Str, -1, {}, -1, {}, false, 0, -1, {}};
+inline const Type Type::Buffer{Type::Kind::Buffer, -1, {}, -1, {}, false, 0, -1, {}};
 
 enum class Mode { Value, In, Ref };
 
@@ -136,7 +140,9 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::F64: return "f64";
         case Type::Kind::Str: return "str";
         case Type::Kind::Buffer: return "buffer";
-        case Type::Kind::Array: return "[" + typeName(t.arrayElement()) + "; " + std::to_string(t.arrayLength) + "]";
+        case Type::Kind::Array: return "[" + typeName(t.arrayElement()) + "; " +
+                                       (t.arrayLengthExpr && t.arrayLength == 0 ? std::string("...")
+                                                                                 : std::to_string(t.arrayLength)) + "]";
         case Type::Kind::Delegate: return t.name.empty() ? "<delegate>" : t.name;
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
         case Type::Kind::Struct:
@@ -278,6 +284,7 @@ struct Expr {
     std::unique_ptr<Expr> a;
     std::unique_ptr<Expr> b;
     std::unique_ptr<Expr> c;
+    std::shared_ptr<Expr> arrayCountExpr;  // Parser-only repeat count expression; read by sema.
     std::vector<std::unique_ptr<Expr>> args;
     std::vector<Type> typeArgs;
     bool hasExplicitTypeArgs = false;

@@ -295,38 +295,24 @@ std::string Parser::parseQualifiedName() {
     return result;
 }
 
-std::uint32_t Parser::parseArrayLength() {
-    const bool separated = match(TokenKind::Semicolon);
-    if (separated && at(TokenKind::Integer) && peek(1).kind == TokenKind::RBracket) {
-        const Token& count = advance();
-        advance();
-        if (!count.intOverflow && count.intValue > 0 && count.intValue <= 0x7FFFFFFF &&
-            count.text.find_first_not_of("0123456789_") == std::string::npos) {
-            return static_cast<std::uint32_t>(count.intValue);
-        }
-        errorAt(count, "E0700", "array length must be a positive decimal integer no greater than 2147483647");
-        return 0;
-    }
-    errorHere("E0700", "expected ';' and a positive decimal array length followed by ']'");
-    int parens = 0;
-    while (!atEnd() && !at(TokenKind::RBracket) && !at(TokenKind::Semicolon) &&
-           !at(TokenKind::LBrace) && !at(TokenKind::RBrace) && !at(TokenKind::Eq)) {
-        if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::Eq) break;
-        if (!parens && (at(TokenKind::RParen) || at(TokenKind::Comma))) break;
-        if (at(TokenKind::LParen)) ++parens;
-        if (at(TokenKind::RParen)) --parens;
-        advance();
-    }
-    match(TokenKind::RBracket);
-    return 0;
-}
-
 Type Parser::parseType() {
     if (match(TokenKind::LBracket)) {
         Type element = parseType();
-        const auto length = parseArrayLength();
-        if (!length || element == Type::Error) return Type::Error;
-        return Type::arrayType(std::move(element), length);
+        if (!match(TokenKind::Semicolon)) {
+            errorHere("E0700", "expected ';' before array length");
+            while (!atEnd() && !at(TokenKind::RBracket) && !at(TokenKind::RBrace) && !at(TokenKind::Semicolon)) advance();
+            match(TokenKind::RBracket);
+            return Type::Error;
+        }
+        auto lengthExpr = parseExpr();
+        if (!match(TokenKind::RBracket)) {
+            errorHere("E0700", "expected ']' after array length");
+            return Type::Error;
+        }
+        if (!lengthExpr || element == Type::Error) return Type::Error;
+        Type array = Type::arrayType(std::move(element), 0);
+        array.arrayLengthExpr = std::shared_ptr<Expr>(lengthExpr.release());
+        return array;
     }
     if (!at(TokenKind::Identifier)) {
         errorHere("E0203", "expected type name");
@@ -2442,10 +2428,15 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
         auto e = makeExpr(Expr::Kind::ArrayLit, advance().loc);
         if (match(TokenKind::RBracket)) return e;
         auto first = parseExpr();
-        if (at(TokenKind::Semicolon)) {
+        if (match(TokenKind::Semicolon)) {
             e->kind = Expr::Kind::ArrayRepeat;
             e->a = std::move(first);
-            e->intValue = parseArrayLength();
+            auto count = parseExpr();
+            if (!match(TokenKind::RBracket)) {
+                errorHere("E0200", "expected ']' after array repeat count");
+                return e;
+            }
+            if (count) e->arrayCountExpr = std::shared_ptr<Expr>(count.release());
             return e;
         }
         e->args.push_back(std::move(first));

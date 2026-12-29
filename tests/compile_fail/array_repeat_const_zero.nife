@@ -1,0 +1,5 @@
+// expect-error: E0701
+public const i32 Zero = 0;
+public void Main() {
+    [i32; 2] data = [0; Zero];
+}

@@ -1,0 +1,5 @@
+// expect-error: E0700
+public struct S {
+    public [i32; Missing] Data;
+}
+public void Main() {}

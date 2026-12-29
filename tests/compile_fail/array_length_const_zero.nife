@@ -1,0 +1,5 @@
+// expect-error: E0700
+public const i32 Zero = 0;
+public void Main() {
+    [i32; Zero] data = [1];
+}

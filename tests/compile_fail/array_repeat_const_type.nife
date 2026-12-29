@@ -1,0 +1,5 @@
+// expect-error: E0701
+public const i64 Count = 2;
+public void Main() {
+    [i64; 2] data = [0; Count];
+}

@@ -25,7 +25,6 @@ private:
     std::string parseQualifiedName();
 
     Type parseType();
-    std::uint32_t parseArrayLength();
     void parseTypeArgumentList(std::vector<Type>& typeArgs);
     bool atTypeClosingGt() const;
     bool matchTypeClosingGt();

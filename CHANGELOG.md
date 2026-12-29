@@ -25,6 +25,12 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Compile-time constant expressions in fixed-array type lengths (`[T; N]`,
+  `[T; Base * 2 + 1]`, nested/generic/field/parameter arrays) and array repeat
+  counts (`[value; N]`), resolved in declaration context with `E0700`/`E0701`
+  on invalid or non-positive counts (`tests/cases/array_constant_lengths.nife`,
+  new `array_length_*`/`array_repeat_*` fixtures; the old literal-only
+  `array_length_expr` rejection fixture is removed).
 - String literal and qualified string-constant patterns for `str` scalar
   `match` scrutinees, compared with `Str.Equal`; duplicate decoded strings and
   non-exhaustive `str` matches report `E0422`/`E0423`, and string literal
