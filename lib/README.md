@@ -331,7 +331,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### WebFrame
 
-`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 48 modules in 10 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries; optional `Neat` is the sixth and also has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
+`lib/WebFrame.nife` wraps the ABI v3 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 48 modules in 10 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries; optional `Neat` is the sixth and also has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
 
 `nifeweb-pack` creates the scaffold, packs assets, and inspects packs:
 
@@ -347,14 +347,21 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 | Function | Notes |
 | --- | --- |
-| `Open(str title, i32 width, i32 height, str packPath) -> u64` | Validates dimensions, requires helper ABI version 2, and creates the host/window/WebView and mapped pack. Returns `0` on failure; startup text is available from `LastError(0, ...)`. |
+| `Open(str title, i32 width, i32 height, str packPath) -> u64` | Validates dimensions, requires helper ABI version 3, and creates the host/window/WebView and mapped pack. Returns `0` on failure; startup text is available from `LastError(0, ...)`. |
 | `Load(u64 host, str assetPath) -> i32` | Loads a canonical relative asset path as `nife://app/<assetPath>`. Returns `0` on success, negative on invalid host/path or helper error. |
 | `Wait(u64 host, i32 timeoutMs) -> i32` | Blocking event-driven wait: `1` when events or messages are pending, `0` on timeout, negative on error/policy rejection; no sleep-poll loop. |
 | `Poll(u64 host, ref buffer out, i32 capacity) -> i32` | Pops one event frame into caller memory. Returns bytes written (`> 0`), `0` when empty, or negative (`-5` when the frame does not fit and stays queued). `capacity` must be between 16 and the buffer length. |
 | `PollMessage(u64 host, ref buffer out, i32 capacity) -> i32` | Reads one NUL-terminated UTF-8 message. Returns bytes excluding the terminator, `0` if empty, or `-5` if too small (retry the same message). Capacity must be positive and no larger than the buffer. |
 | `SendBuffer(u64 host, in buffer message, i32 length) -> i32` | Queues the first `length` bytes for the loaded page. Returns `0` on acceptance, not delivery, or a negative error. Length must be `0..65536` and fit the buffer. Do not include a terminator. |
 | `LastError(u64 host, ref buffer out, i32 capacity) -> i32` | Writes NUL-terminated UTF-8 error text and returns bytes excluding the NUL, or negative. `host == 0` reads the thread-local startup error. |
-| `Close(u64 host)` | Destroys the host/window/view and releases the pack mapping. Repeated or invalid handles are ignored. |
+| `Close(u64 host)` | Destroys the host/window/view and releases the pack mapping. Repeated or invalid handles are ignored. Requesting close uses `RequestClose`, not `Close`. |
+| `SetDecorations(u64 host, bool decorations) -> i32` | `true` keeps system decorations (title bar/borders); `false` selects a frameless/custom title bar. Returns `0` on success, `-1` on invalid handle/state or helper error. |
+| `SetTitle(u64 host, str title) -> i32` | Updates the native window title (UTF-8 up to 4096 bytes). Returns `0` on success, `-1` on invalid handle/title or helper error. |
+| `Minimize(u64 host) -> i32` | Minimizes/iconifies the window. Returns `0` on success, `-1` on invalid handle/state. |
+| `ToggleMaximize(u64 host) -> i32` | Toggles between maximized and restored. Returns `0` on success, `-1` on invalid handle/state. |
+| `BeginMove(u64 host) -> i32` | Starts a native move drag for a custom title bar. Returns `0` on success, `-1` on invalid handle/state. Call from a pressed mouse button. |
+| `RequestClose(u64 host) -> i32` | Hides the window and queues `CLOSE_REQUESTED` through the native close path without destroying the host handle; repeated calls are idempotent. Returns `0` on success, `-1` on invalid handle/state. |
+| `BeginResize(u64 host, i32 edge) -> i32` | Starts a native resize drag. Edges: `0` left, `1` right, `2` top, `3` bottom, `4` top-left, `5` top-right, `6` bottom-left, `7` bottom-right. Invalid handles/edges return `-1`; success returns `0`. |
 | `Run(str title, i32 width, i32 height, str packPath) -> i32` | Convenience `Open`/`Load("index.html")`/`Wait`/`Poll`/`Close` loop returning `0` on `CLOSE_REQUESTED`, `2` on synchronous default-entry `Load` failure or `LOAD_FAILED`, `4` if `Open` fails, or `5` on host/error frames. It closes the host before returning `2` on a synchronous `Load` failure. Use `Open` and `Load` directly for a custom entry path; the helper does not auto-load the manifest entry. |
 
 Event frames are little-endian with a 16-byte header: `u32 total_size` (`16..1024`, includes header), `u16 kind`, `u16 flags` (must be `0`), and `u64 request_id` (reserved; phase 1 helpers emit `0`), followed by payload bytes. Asset bytes never travel in event frames. Constants are `EventHeaderSize() == 16`, `EventMaxSize() == 1024`, kinds `EventLoadStarted() == 1`, `EventLoadFinished() == 2`, `EventLoadFailed() == 3` (payload: little-endian `i32` error + UTF-8 message), `EventCloseRequested() == 4`, and `EventHostError() == 5`. `EventValid`, `EventSize`, `EventKind`, `EventFlags`, `EventRequestId`, `EventPayloadSize`, and `EventPayloadByte` decode validated frames; invalid headers return `-1`/`false`/`0` as documented in `lib/WebFrame.nife`. Helper error codes are `0` success, `-1` invalid argument/handle, `-2` unsupported, `-3` pack/I/O/format error, `-4` policy/security rejection, `-5` buffer too small/overflow, and `-6` internal/display error.
@@ -381,6 +388,27 @@ if (count > 0) {
 ```
 
 Both directions accept UTF-8 without embedded NUL, up to `MessageMaxSize()` (65,536 bytes). Allocate 65,537 bytes for polling. Each direction allows at most 64 pending messages and 2 MiB of payload per host. The helper drops empty, invalid, oversized or excess page messages. Host sends may be empty; invalid data returns `-1`, and a full send queue or unavailable page returns `-6`. Register `onmessage` before expecting a reply. The bridge provides no typed commands or authorization; validate requests in the host.
+
+#### WebFrame window controls
+
+ABI v3 injects `window.nife.window` for custom/frameless title bars and OS window controls:
+
+```js
+const bar = document.getElementById("titlebar");
+bar.addEventListener("mousedown", event => {
+    if (event.button === 0) window.nife.window.drag();
+});
+document.getElementById("minimize").addEventListener("click", () => window.nife.window.minimize());
+document.getElementById("maximize").addEventListener("click", () => window.nife.window.toggleMaximize());
+document.getElementById("close").addEventListener("click", () => window.nife.window.close());
+
+const edge = document.getElementById("resize-corner");
+edge.addEventListener("mousedown", event => {
+    if (event.button === 0) window.nife.window.resize(7);
+});
+```
+
+The object exposes `minimize()`, `maximize()`, `toggleMaximize()`, `restore()`, `close()`, `drag()`, and `resize(edge)` with the same edge codes as `BeginResize`. Methods post reserved internal messages prefixed `__nife_window:` through the page-to-helper channel; native handlers intercept that exact prefix before the host message queue, so these actions never appear in `PollMessage` and unknown actions/invalid edges are dropped. `close()` requests native close (hides the window and queues `CLOSE_REQUESTED`) without relying on JS `window.close()`, and the host handle remains valid until `Close` destroys it. On Linux GTK, `SetDecorations(false)` calls `gtk_window_set_decorated(FALSE)` and move/resize drags use `gtk_window_begin_move_drag`/`gtk_window_begin_resize_drag` with the root pointer position. On Windows, `SetDecorations(false)` removes the caption while preserving the resizable frame with `WM_NCCALCSIZE`, and controls use `SetWindowTextW`, `ShowWindow`, and `WM_NCLBUTTONDOWN` hit codes.
 
 The [vanilla example](../examples/webframe/tauri-vanilla/README.md) still computes its greeting locally. Packs remain external and uncompressed. There is no dev reload, multi-window, tray, dialog or updater support. Typed commands, events, binary payloads and explicit capability grants are generated by `tools/webframe_bridge/generate.py`; special method names remain reserved for future APIs. `packaging/webframe/build_bundle.py` packages Linux and Windows app directories and requires WebView2's loader and license on Windows. Matched Linux medians for startup, tree RSS and 64-byte echo are recorded in `benchmarks/webframe/README.md`.
 

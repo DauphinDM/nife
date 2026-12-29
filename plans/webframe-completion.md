@@ -1,5 +1,7 @@
 # WebFrame completion and manager migration (#11, #20)
 
+ABI v3 window controls and custom title bars were added after this completion record; see [webframe-window-controls.md](webframe-window-controls.md). The completion record below remains historical for ABI v2.
+
 At ea2c6ef the Linux manager uses manager/manager.nife and NWPK. Windows ships a Win32 UI and an unsupported WebFrame DLL. Keep WebFrame a component. Preserve ABI 2 and the existing text bridge. No bundled browser, compiler dependencies, public HTTP server, or UI redesign.
 
 ## Assumptions

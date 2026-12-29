@@ -8,6 +8,22 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Nife.WebFrame ABI v3 window controls and custom title bars: `nifeweb.h`
+  bumps `NIFEWEB_ABI_VERSION` to `3` and adds seven `nifeweb_window_*` exports
+  (`set_decorations`, `set_title`, `minimize`, `toggle_maximize`, `begin_move`,
+  `request_close`, `begin_resize`) on Linux WebKitGTK/GTK 3 and Windows
+  WebView2/Win32, with matching `lib/WebFrame.nife` wrappers (`SetDecorations`,
+  `SetTitle`, `Minimize`, `ToggleMaximize`, `BeginMove`, `RequestClose`,
+  `BeginResize`) and `Open` now requiring ABI 3 (`Close` remains destroy). Linux
+  uses GTK window APIs and root-pointer move/resize drags; Windows preserves the
+  resizable frame while removing the caption, handles `WM_NCCALCSIZE`, and uses
+  native move/resize hit-test drags with WebView2 bounds kept in sync. Both
+  helpers inject `window.nife.window` (`minimize`, `maximize`, `toggleMaximize`,
+  `restore`, `close`, `drag`, `resize(edge)`) over reserved
+  `__nife_window:<action>` messages intercepted before the host message queue.
+  Tests cover ABI exports, invalid handles/args, Nife wrapper probes, reserved
+  message interception, and isolated-Xvfb title/decorations/request-close/JS
+  close behavior; see `plans/webframe-window-controls.md`.
 - String byte/Unicode escapes: string literals now accept `\xNN` byte escapes and `\uNNNN` / `\u{H...}` Unicode scalar escapes encoded as UTF-8, rejecting malformed values, surrogates, out-of-range code points, and NUL with `E0105`/`E0106` (`plans/string-unicode-escapes.md`).
 - Compound bitwise/shift assignments: `&=`, `|=`, `^=`, `<<=`, and `>>=` are now lexical tokens, parsed as right-associative assignments, accepted for integer variables (floats report `E0323`) and user-defined `BitAnd`/`BitOr`/`BitXor`/`Shl`/`Shr` operators on Copy nominal places, and lowered through the existing compound-assignment/bitwise codegen paths. Tests cover i32/u32/i64/u64/custom operators and float/mismatch diagnostics (`plans/compound-bitwise-assign.md`).
 - Native Neat UI runtime: `Neat` is now an optional native XML/CSS UI toolkit with no Nife dependency on `WebFrame` and no `.nwap` packs. `lib/Neat.nife` binds the staged `libneatui.so`/`neatui.dll` helper directly (ABI prefix `neatui_`, event/message framing preserved); `Neat.Run`/`Open` take markup and stylesheet paths and helper parsing/rendering happens at runtime. Linux uses GTK 3 controls and the shared flex/grid/CSS engine; Windows uses Win32 controls/GDI. Optional `<webview>`/`<webframe>` markup embeds WebKitGTK on Linux or WebView2 on Windows without importing `WebFrame`; core layout/controls use no web engine. `lib/catalog.json` lists `Neat` with no requires; `cmake/Neat.cmake` builds/stages the helper; `nifec` stages `libneatui.so`/`neatui.dll` and WebView2 sidecars for `neatui.dll`. WebFrame XML sidecar resolution is reverted and WebFrame remains a separate library. `tests/neat.py`, `tests/neat_runtime.py`, and `library_driver.py` cover native helper staging/install and runtime commands/embedded views.

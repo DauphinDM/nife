@@ -40,6 +40,13 @@ EXPORTS = (
     "nifeweb_last_error",
     "nifeweb_metrics",
     "nifeweb_host_destroy",
+    "nifeweb_window_set_decorations",
+    "nifeweb_window_set_title",
+    "nifeweb_window_minimize",
+    "nifeweb_window_toggle_maximize",
+    "nifeweb_window_begin_move",
+    "nifeweb_window_request_close",
+    "nifeweb_window_begin_resize",
 )
 EXTRACTED_TOOLS = Path("/tmp/opencode/tgr-verify/x/usr/bin")
 EXTRACTED_LIBS = Path("/tmp/opencode/tgr-verify/x/usr/lib")
@@ -313,6 +320,26 @@ public i32 Main() {
 """
 
 
+WINDOW_API_PROBE_SOURCE = r"""namespace WindowProbe;
+using std;
+using WebFrame;
+
+public i32 Main() {
+    if (WebFrame.SetDecorations(0, false) != -1) { return 1; }
+    if (WebFrame.SetDecorations(0, true) != -1) { return 2; }
+    if (WebFrame.SetTitle(0, "Window Probe") != -1) { return 3; }
+    if (WebFrame.Minimize(0) != -1) { return 4; }
+    if (WebFrame.ToggleMaximize(0) != -1) { return 5; }
+    if (WebFrame.BeginMove(0) != -1) { return 6; }
+    if (WebFrame.RequestClose(0) != -1) { return 7; }
+    if (WebFrame.BeginResize(0, -1) != -1) { return 8; }
+    if (WebFrame.BeginResize(0, 8) != -1) { return 9; }
+    if (WebFrame.BeginResize(0, 0) != -1) { return 10; }
+    return 0;
+}
+"""
+
+
 def pack_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
                 wine: str | None, wine_env: dict[str, str] | None) -> None:
     log("== webframe pack/tool oracle ==")
@@ -564,6 +591,13 @@ typedef int32_t (*send_buffer_fn)(uint64_t, const void *, int32_t);
 typedef int32_t (*last_fn)(uint64_t, char *, int32_t);
 typedef int32_t (*metrics_fn)(uint64_t, char *, int32_t);
 typedef void (*destroy_fn)(uint64_t);
+typedef int32_t (*set_decorations_fn)(uint64_t, int32_t);
+typedef int32_t (*set_title_fn)(uint64_t, const char *);
+typedef int32_t (*minimize_fn)(uint64_t);
+typedef int32_t (*toggle_maximize_fn)(uint64_t);
+typedef int32_t (*begin_move_fn)(uint64_t);
+typedef int32_t (*request_close_fn)(uint64_t);
+typedef int32_t (*begin_resize_fn)(uint64_t, int32_t);
 
 int main(void) {
     HMODULE module = LoadLibraryA("nifeweb.dll");
@@ -583,12 +617,27 @@ int main(void) {
     last_fn last = (last_fn)GetProcAddress(module, "nifeweb_last_error");
     metrics_fn metrics = (metrics_fn)GetProcAddress(module, "nifeweb_metrics");
     destroy_fn destroy = (destroy_fn)GetProcAddress(module, "nifeweb_host_destroy");
+    set_decorations_fn set_decorations =
+        (set_decorations_fn)GetProcAddress(module, "nifeweb_window_set_decorations");
+    set_title_fn set_title =
+        (set_title_fn)GetProcAddress(module, "nifeweb_window_set_title");
+    minimize_fn minimize = (minimize_fn)GetProcAddress(module, "nifeweb_window_minimize");
+    toggle_maximize_fn toggle_maximize =
+        (toggle_maximize_fn)GetProcAddress(module, "nifeweb_window_toggle_maximize");
+    begin_move_fn begin_move =
+        (begin_move_fn)GetProcAddress(module, "nifeweb_window_begin_move");
+    request_close_fn request_close =
+        (request_close_fn)GetProcAddress(module, "nifeweb_window_request_close");
+    begin_resize_fn begin_resize =
+        (begin_resize_fn)GetProcAddress(module, "nifeweb_window_begin_resize");
     if (!abi || !create || !load || !wait || !poll || !poll_message ||
-        !send_buffer || !last || !metrics || !destroy) {
+        !send_buffer || !last || !metrics || !destroy || !set_decorations ||
+        !set_title || !minimize || !toggle_maximize || !begin_move ||
+        !request_close || !begin_resize) {
         fprintf(stderr, "missing nifeweb export\n");
         return 2;
     }
-    if (abi() != 2) return 3;
+    if (abi() != 3) return 3;
     char err[512];
     if (create("WebFrame", 320, 200, "missing.nwap") != 0) return 5;
     int n = last(0, err, (int32_t)sizeof err);
@@ -611,6 +660,16 @@ int main(void) {
     if (send_buffer(12345, NULL, 0) != -1 ||
         send_buffer(12345, "x", -1) != -1 ||
         send_buffer(12345, "x", 65537) != -1) return 25;
+    if (set_decorations(0, 0) != -1 || set_decorations(12345, 0) != -1 ||
+        set_decorations(12345, 2) != -1 || set_decorations(0, 2) != -1) return 26;
+    if (set_title(0, "x") != -1 || set_title(12345, NULL) != -1 ||
+        set_title(12345, "x") != -1) return 27;
+    if (minimize(0) != -1 || minimize(12345) != -1) return 28;
+    if (toggle_maximize(0) != -1 || toggle_maximize(12345) != -1) return 29;
+    if (begin_move(0) != -1 || begin_move(12345) != -1) return 30;
+    if (request_close(0) != -1 || request_close(12345) != -1) return 31;
+    if (begin_resize(0, 0) != -1 || begin_resize(12345, 0) != -1 ||
+        begin_resize(12345, -1) != -1 || begin_resize(12345, 8) != -1) return 32;
     if (last(12345, err, (int32_t)sizeof err) != -1) return 11;
     if (last(0, err, 0) != -5) return 12;
     if (metrics(0, buf, (int32_t)sizeof buf) != -1 ||
@@ -642,7 +701,7 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
 
     exports = elf_defined_exports(linux_helper)
     check(exports == set(EXPORTS), f"Linux helper exports mismatch: {sorted(exports)}")
-    log(f"linux-x64: 10 nifeweb exports verified via nm/readelf: {', '.join(EXPORTS)}")
+    log(f"linux-x64: 17 nifeweb exports verified via nm/readelf: {', '.join(EXPORTS)}")
 
     lib = ctypes.CDLL(str(linux_helper))
     lib.nifeweb_abi_version.restype = ctypes.c_int32
@@ -664,7 +723,21 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
     lib.nifeweb_metrics.restype = ctypes.c_int32
     lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
     lib.nifeweb_host_destroy.restype = None
-    check(lib.nifeweb_abi_version() == 2, "Linux helper ABI version is not 2")
+    lib.nifeweb_window_set_decorations.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+    lib.nifeweb_window_set_decorations.restype = ctypes.c_int32
+    lib.nifeweb_window_set_title.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+    lib.nifeweb_window_set_title.restype = ctypes.c_int32
+    lib.nifeweb_window_minimize.argtypes = [ctypes.c_uint64]
+    lib.nifeweb_window_minimize.restype = ctypes.c_int32
+    lib.nifeweb_window_toggle_maximize.argtypes = [ctypes.c_uint64]
+    lib.nifeweb_window_toggle_maximize.restype = ctypes.c_int32
+    lib.nifeweb_window_begin_move.argtypes = [ctypes.c_uint64]
+    lib.nifeweb_window_begin_move.restype = ctypes.c_int32
+    lib.nifeweb_window_request_close.argtypes = [ctypes.c_uint64]
+    lib.nifeweb_window_request_close.restype = ctypes.c_int32
+    lib.nifeweb_window_begin_resize.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+    lib.nifeweb_window_begin_resize.restype = ctypes.c_int32
+    check(lib.nifeweb_abi_version() == 3, "Linux helper ABI version is not 3")
     error_buf = ctypes.create_string_buffer(512)
     check(lib.nifeweb_host_create(b"X", 0, 100, b"none.nwap") == 0,
           "invalid width unexpectedly created a host")
@@ -696,9 +769,36 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
           lib.nifeweb_host_send_buffer(123456789, small_buf, -1) == -1 and
           lib.nifeweb_host_send_buffer(123456789, small_buf, 65537) == -1,
           "host_send_buffer invalid args must return -1")
+    check(lib.nifeweb_window_set_decorations(0, 0) == -1 and
+          lib.nifeweb_window_set_decorations(123456789, 1) == -1 and
+          lib.nifeweb_window_set_decorations(0, 2) == -1 and
+          lib.nifeweb_window_set_decorations(123456789, -1) == -1,
+          "window_set_decorations invalid handle/arg must return -1")
+    check(lib.nifeweb_window_set_title(0, b"x") == -1 and
+          lib.nifeweb_window_set_title(123456789, b"x") == -1 and
+          lib.nifeweb_window_set_title(123456789, None) == -1 and
+          lib.nifeweb_window_set_title(0, None) == -1,
+          "window_set_title invalid handle/arg must return -1")
+    check(lib.nifeweb_window_minimize(0) == -1 and
+          lib.nifeweb_window_minimize(123456789) == -1,
+          "window_minimize invalid handle must return -1")
+    check(lib.nifeweb_window_toggle_maximize(0) == -1 and
+          lib.nifeweb_window_toggle_maximize(123456789) == -1,
+          "window_toggle_maximize invalid handle must return -1")
+    check(lib.nifeweb_window_begin_move(0) == -1 and
+          lib.nifeweb_window_begin_move(123456789) == -1,
+          "window_begin_move invalid handle must return -1")
+    check(lib.nifeweb_window_request_close(0) == -1 and
+          lib.nifeweb_window_request_close(123456789) == -1,
+          "window_request_close invalid handle must return -1")
+    check(lib.nifeweb_window_begin_resize(0, 0) == -1 and
+          lib.nifeweb_window_begin_resize(123456789, 0) == -1 and
+          lib.nifeweb_window_begin_resize(123456789, -1) == -1 and
+          lib.nifeweb_window_begin_resize(123456789, 8) == -1,
+          "window_begin_resize invalid handle/edge must return -1")
     lib.nifeweb_host_destroy(0)
     lib.nifeweb_host_destroy(123456789)
-    log("linux-x64: ctypes ABI version/error/invalid-handle checks passed")
+    log("linux-x64: ctypes ABI version/error/invalid-handle checks passed (including window controls)")
 
     project, pack = make_demo(pack_tool, abi_root / "demo-work")
     linux_app_dir = abi_root / "linux-app"
@@ -799,6 +899,20 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
           "--shared unexpectedly staged a native helper")
     log("linux-x64: staging missing/identical/conflict/symlink/shared cases passed")
 
+    window_source = abi_root / "window_probe.nife"
+    window_source.write_text(WINDOW_API_PROBE_SOURCE, encoding="utf-8")
+    window_probe_dir = abi_root / "window-probe"
+    window_probe_dir.mkdir()
+    window_linux = window_probe_dir / "app"
+    run_cmd(
+        [nifec, "--target", "linux-x64", "--lib-dir", str(LIB_DIR),
+         "--native-dir", str(linux_stage), "-o", str(window_linux), str(window_source)],
+        abi_root, timeout=60)
+    run_cmd([str(window_linux)], window_probe_dir, timeout=30)
+    check((window_probe_dir / "libnifeweb.so").is_file(),
+          "Nife window API probe did not stage libnifeweb.so")
+    log("linux-x64: Nife WebFrame window API wrapper probe passed (invalid hosts/edges)")
+
     if not windows_helper.is_file():
         if args.require_windows:
             raise AssertionError("--require-windows requested but staged nifeweb.dll was not built")
@@ -861,7 +975,17 @@ def abi_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path,
             abi_root, timeout=60)
     proc = run_cmd([wine, "loader.exe"], windows_app_dir, env=wine_env, timeout=120)
     check(b"webframe-loader: ok" in proc.stdout, "Wine loader did not report success")
-    log("windows-x64: Win32 loader verified all 10 exports and invalid handles under Wine")
+    log("windows-x64: Win32 loader verified all 17 exports and invalid handles under Wine")
+
+    window_probe_dir = abi_root / "window-probe-win"
+    window_probe_dir.mkdir()
+    window_windows = window_probe_dir / "window_probe.exe"
+    run_cmd(
+        [nifec, "--target", "windows-x64", "--lib-dir", str(LIB_DIR),
+         "--native-dir", str(windows_stage), "-o", str(window_windows), str(window_source)],
+        abi_root, timeout=60)
+    run_cmd([wine, "window_probe.exe"], window_probe_dir, env=wine_env, timeout=60)
+    log("windows-x64: Nife WebFrame window API wrapper probe passed under Wine")
 
     proc = run_cmd([wine, "app.exe", str(pack), "--test"], windows_app_dir, env=wine_env,
                    check_status=False, timeout=120)
@@ -912,7 +1036,7 @@ lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
 lib.nifeweb_host_destroy.restype = None
 
 abi = lib.nifeweb_abi_version()
-if abi != 2:
+if abi != 3:
     fail(f"ABI version mismatch: {abi}")
 
 
@@ -1340,7 +1464,7 @@ class PrivateXvfb:
 def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.html",
                            expected_entries: int = 3, min_asset_requests: int = 1) -> None:
     check(info.get("ok") is True, f"runtime probe failed: {info}")
-    check(info.get("abi_version") == 2, "runtime helper ABI version mismatch")
+    check(info.get("abi_version") == 3, "runtime helper ABI version mismatch")
     check(info.get("load_finished") is True and info.get("finished_path") == expected_path,
           f"runtime probe missing LOAD_FINISHED {expected_path}: {info}")
     kinds = [event["kind"] for event in info["events"]]
@@ -1361,7 +1485,7 @@ def validate_runtime_probe(info: dict, pack: Path, expected_path: str = "index.h
     }
     check(info["rejects"] == expected_rejects, f"unexpected reject results: {info['rejects']}")
     metrics = info["metrics"]
-    check(metrics.get("abi_version") == 2, "helper metrics ABI version mismatch")
+    check(metrics.get("abi_version") == 3, "helper metrics ABI version mismatch")
     check(metrics.get("pack_entries") == expected_entries and
           metrics.get("pack_bytes") == pack.stat().st_size,
           f"helper metrics pack counts mismatch: {metrics}")
@@ -1553,7 +1677,7 @@ lib.nifeweb_last_error.restype = ctypes.c_int32
 lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
 lib.nifeweb_host_destroy.restype = None
 
-if lib.nifeweb_abi_version() != 2:
+if lib.nifeweb_abi_version() != 3:
     fail("ABI version mismatch")
 
 
@@ -1673,8 +1797,12 @@ def wait_for(predicate, timeout, label):
 
 wait_for(lambda: any(e["kind"] == 2 and e["payload"] == "index.html" for e in events),
          15, "LOAD_FINISHED")
-wait_for(lambda: "hello from page" in messages, 10, "page hello")
+wait_for(lambda: "hello from page" in messages and
+         "window-api-ready" in messages, 10, "page hello and window api")
+if any(message.startswith("__nife_window:") for message in messages):
+    fail(f"reserved window message leaked into host queue: {messages!r}")
 checks.append("js-to-host")
+checks.append("window-bridge-api")
 
 
 def send_and_expect(data, expected):
@@ -1840,6 +1968,237 @@ print("WEBFRAME_BRIDGE_PROBE_JSON:" + json.dumps({"ok": True, "checks": checks},
 """
 
 
+WINDOW_PROBE_SOURCE = r"""import ctypes
+import json
+import struct
+import sys
+import time
+
+helper_path, pack_path = sys.argv[1], sys.argv[2]
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+try:
+    lib = ctypes.CDLL(helper_path)
+except OSError as exc:
+    fail(f"cannot load helper: {exc}")
+
+lib.nifeweb_abi_version.restype = ctypes.c_int32
+lib.nifeweb_host_create.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p]
+lib.nifeweb_host_create.restype = ctypes.c_uint64
+lib.nifeweb_host_load.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+lib.nifeweb_host_load.restype = ctypes.c_int32
+lib.nifeweb_host_wait.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+lib.nifeweb_host_wait.restype = ctypes.c_int32
+lib.nifeweb_poll_event.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32]
+lib.nifeweb_poll_event.restype = ctypes.c_int32
+lib.nifeweb_last_error.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+lib.nifeweb_last_error.restype = ctypes.c_int32
+lib.nifeweb_metrics.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_int32]
+lib.nifeweb_metrics.restype = ctypes.c_int32
+lib.nifeweb_host_destroy.argtypes = [ctypes.c_uint64]
+lib.nifeweb_host_destroy.restype = None
+lib.nifeweb_window_set_decorations.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+lib.nifeweb_window_set_decorations.restype = ctypes.c_int32
+lib.nifeweb_window_set_title.argtypes = [ctypes.c_uint64, ctypes.c_char_p]
+lib.nifeweb_window_set_title.restype = ctypes.c_int32
+lib.nifeweb_window_minimize.argtypes = [ctypes.c_uint64]
+lib.nifeweb_window_minimize.restype = ctypes.c_int32
+lib.nifeweb_window_toggle_maximize.argtypes = [ctypes.c_uint64]
+lib.nifeweb_window_toggle_maximize.restype = ctypes.c_int32
+lib.nifeweb_window_begin_move.argtypes = [ctypes.c_uint64]
+lib.nifeweb_window_begin_move.restype = ctypes.c_int32
+lib.nifeweb_window_request_close.argtypes = [ctypes.c_uint64]
+lib.nifeweb_window_request_close.restype = ctypes.c_int32
+lib.nifeweb_window_begin_resize.argtypes = [ctypes.c_uint64, ctypes.c_int32]
+lib.nifeweb_window_begin_resize.restype = ctypes.c_int32
+
+if lib.nifeweb_abi_version() != 3:
+    fail("ABI version mismatch")
+
+
+def last_error(handle):
+    buf = ctypes.create_string_buffer(1024)
+    length = lib.nifeweb_last_error(handle, buf, 1024)
+    if length < 0:
+        return f"<error {length}>"
+    return buf.value.decode("utf-8", errors="replace")
+
+
+def metrics(handle):
+    buf = ctypes.create_string_buffer(8192)
+    length = lib.nifeweb_metrics(handle, buf, 8192)
+    if length < 0:
+        return None
+    return json.loads(buf.value.decode("utf-8"))
+
+
+def poll_events(handle):
+    events = []
+    while True:
+        buf = ctypes.create_string_buffer(1024)
+        written = lib.nifeweb_poll_event(handle, ctypes.cast(buf, ctypes.c_void_p), 1024)
+        if written == 0:
+            return events
+        if written < 0:
+            fail(f"poll_event failed: {written}")
+        raw = buf.raw[:written]
+        total, kind, flags, request_id = struct.unpack_from("<IHHQ", raw, 0)
+        if total != written or flags != 0:
+            fail(f"invalid event frame total={total} written={written} flags={flags}")
+        events.append({"kind": int(kind), "total": int(total),
+                       "request_id": int(request_id)})
+
+
+class GList(ctypes.Structure):
+    pass
+
+
+GList._fields_ = [
+    ("data", ctypes.c_void_p),
+    ("next", ctypes.POINTER(GList)),
+    ("prev", ctypes.POINTER(GList)),
+]
+
+gtk = ctypes.CDLL("libgtk-3.so.0")
+gtk.gtk_window_list_toplevels.restype = ctypes.POINTER(GList)
+gtk.gtk_window_get_title.argtypes = [ctypes.c_void_p]
+gtk.gtk_window_get_title.restype = ctypes.c_char_p
+gtk.gtk_window_get_decorated.argtypes = [ctypes.c_void_p]
+gtk.gtk_window_get_decorated.restype = ctypes.c_int
+gtk.gtk_widget_get_visible.argtypes = [ctypes.c_void_p]
+gtk.gtk_widget_get_visible.restype = ctypes.c_int
+
+
+def find_window(title):
+    node = gtk.gtk_window_list_toplevels()
+    while node:
+        window = node.contents.data
+        if gtk.gtk_window_get_title(window) == title:
+            return window
+        node = node.contents.next
+    return None
+
+
+checks = []
+host = lib.nifeweb_host_create(b"Window Probe", 400, 300, pack_path.encode())
+if host == 0:
+    fail("host_create failed: " + last_error(0))
+try:
+    window = find_window(b"Window Probe")
+    if not window:
+        fail("could not find Window Probe GtkWindow")
+    if lib.nifeweb_window_set_decorations(host, 0) != 0:
+        fail("set_decorations(0) failed")
+    if gtk.gtk_window_get_decorated(window):
+        fail("window still decorated after set_decorations(0)")
+    if lib.nifeweb_window_set_decorations(host, 1) != 0:
+        fail("set_decorations(1) failed")
+    if not gtk.gtk_window_get_decorated(window):
+        fail("window not decorated after set_decorations(1)")
+    for bad in (2, -1):
+        if lib.nifeweb_window_set_decorations(host, bad) != -1:
+            fail(f"set_decorations({bad}) must return -1")
+    checks.append("decorations")
+
+    title = "Window Probe ✓ Renamed".encode("utf-8")
+    if lib.nifeweb_window_set_title(host, title) != 0:
+        fail("set_title failed")
+    if gtk.gtk_window_get_title(window) != title:
+        fail(f"window title mismatch: {gtk.gtk_window_get_title(window)!r}")
+    for bad in (None, b"\xff", b"a" * 4097):
+        if lib.nifeweb_window_set_title(host, bad) != -1:
+            fail("invalid set_title must return -1")
+    if gtk.gtk_window_get_title(window) != title:
+        fail("invalid set_title changed the title")
+    checks.append("title")
+
+    for bad in (-1, 8):
+        if lib.nifeweb_window_begin_resize(host, bad) != -1:
+            fail(f"begin_resize({bad}) must return -1")
+    if lib.nifeweb_window_begin_move(host) != 0:
+        fail("begin_move failed")
+    for edge in range(8):
+        if lib.nifeweb_window_begin_resize(host, edge) != 0:
+            fail(f"begin_resize({edge}) failed")
+    if lib.nifeweb_window_toggle_maximize(host) != 0:
+        fail("toggle_maximize failed")
+    if lib.nifeweb_window_toggle_maximize(host) != 0:
+        fail("second toggle_maximize failed")
+    if lib.nifeweb_window_minimize(host) != 0:
+        fail("minimize failed")
+    checks.append("controls")
+
+    info = metrics(host)
+    if info is None or info.get("abi_version") != 3:
+        fail(f"metrics ABI mismatch: {info}")
+    checks.append("metrics")
+
+    close_host = lib.nifeweb_host_create(b"Window Close Probe", 320, 240, pack_path.encode())
+    if close_host == 0:
+        fail("host_create for close probe failed: " + last_error(0))
+    try:
+        close_window = find_window(b"Window Close Probe")
+        if not close_window:
+            fail("could not find Window Close Probe GtkWindow")
+        if lib.nifeweb_window_request_close(close_host) != 0:
+            fail("window_request_close failed")
+        if lib.nifeweb_host_wait(close_host, 3000) != 1:
+            fail("window_request_close did not wake host_wait")
+        events = poll_events(close_host)
+        if sum(event["kind"] == 4 for event in events) != 1:
+            fail(f"window_request_close CLOSE_REQUESTED count mismatch: {events}")
+        if gtk.gtk_widget_get_visible(close_window):
+            fail("window still visible after window_request_close")
+        if metrics(close_host) is None:
+            fail("host handle invalidated by window_request_close")
+        if lib.nifeweb_window_request_close(close_host) != 0:
+            fail("repeated window_request_close failed")
+        if any(event["kind"] == 4 for event in poll_events(close_host)):
+            fail("window_request_close queued duplicate CLOSE_REQUESTED")
+        if lib.nifeweb_window_minimize(close_host) != -1:
+            fail("closed window control must return -1")
+    finally:
+        lib.nifeweb_host_destroy(close_host)
+    if metrics(close_host) is not None:
+        fail("close probe handle survived destroy")
+    checks.append("request-close")
+
+    if lib.nifeweb_host_load(host, b"index.html") != 0:
+        fail("host_load failed: " + last_error(host))
+    close_seen = False
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline and not close_seen:
+        waited = lib.nifeweb_host_wait(host, 100)
+        if waited < 0:
+            fail(f"host_wait failed: {waited}")
+        if waited == 0:
+            continue
+        for event in poll_events(host):
+            if event["kind"] == 4:
+                close_seen = True
+            elif event["kind"] in (3, 5):
+                fail(f"unexpected failure event: {event}")
+    if not close_seen:
+        fail("JS window.nife.window.close() did not queue CLOSE_REQUESTED")
+    if gtk.gtk_widget_get_visible(window):
+        fail("window still visible after JS window close")
+    if metrics(host) is None:
+        fail("host handle invalidated by JS window close")
+    checks.append("js-window-close")
+finally:
+    lib.nifeweb_host_destroy(host)
+if metrics(host) is not None:
+    fail("window probe handle survived destroy")
+checks.append("destroy")
+print("WEBFRAME_WINDOW_PROBE_JSON:" + json.dumps({"ok": True, "checks": checks}, sort_keys=True))
+"""
+
+
 def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Path) -> None:
     log("== webframe Linux runtime smoke ==")
     helper, xvfb, xauth = runtime_prerequisites(build_dir)
@@ -1969,7 +2328,7 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
             "loopback hits=0; local control ok.html loaded)"
         )
 
-        # ABI v2 bridge: JS -> host messages, host -> JS send, bounded caps,
+        # ABI v3 bridge: JS -> host messages, host -> JS send, bounded caps,
         # poll-too-small requeue, reload, close lifecycle, destroy.
         bridge_root = runtime_root / "bridge-probe"
         bridge_root.mkdir()
@@ -1990,6 +2349,18 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
             '  if (!window.nife || typeof window.nife.send !== "function" ||\n'
             '      typeof window.__nifeReceive !== "function") {\n'
             '    status.textContent = "bridge-missing";\n'
+            '    return;\n'
+            '  }\n'
+            '  var win = window.nife.window;\n'
+            '  if (!win || typeof win.minimize !== "function" ||\n'
+            '      typeof win.maximize !== "function" ||\n'
+            '      typeof win.toggleMaximize !== "function" ||\n'
+            '      typeof win.restore !== "function" ||\n'
+            '      typeof win.close !== "function" ||\n'
+            '      typeof win.drag !== "function" ||\n'
+            '      typeof win.resize !== "function") {\n'
+            '    status.textContent = "window-api-missing";\n'
+            '    window.nife.send("window-api-missing");\n'
             '    return;\n'
             '  }\n'
             '  window.nife.onmessage = function (message) {\n'
@@ -2016,6 +2387,11 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
             '  };\n'
             '  status.textContent = "ready";\n'
             '  window.nife.send("hello from page");\n'
+            '  window.nife.send("__nife_window:unknown");\n'
+            '  window.nife.send("__nife_window:resize:9");\n'
+            '  win.resize(-1);\n'
+            '  win.resize(9);\n'
+            '  window.nife.send("window-api-ready");\n'
             '})();\n',
             encoding="utf-8")
         bridge_pack = bridge_root / "bridge.nwap"
@@ -2033,12 +2409,53 @@ def runtime_oracle(args, pack_tool: Path, nifec: Path, build_dir: Path, work: Pa
               f"bridge probe produced no success JSON: {proc.stdout!r} {proc.stderr!r}")
         check(bridge_info.get("checks") == [
             "send-before-load", "invalid-args", "send-during-load",
-            "js-to-host", "escaped-utf8-roundtrip", "poll-too-small-keeps-queued",
-            "empty-host-message", "max-host-message", "js-message-cap",
-            "bounded-host-queue", "reload", "close-lifecycle", "destroy-lifecycle",
+            "js-to-host", "window-bridge-api", "escaped-utf8-roundtrip",
+            "poll-too-small-keeps-queued", "empty-host-message", "max-host-message",
+            "js-message-cap", "bounded-host-queue", "reload", "close-lifecycle",
+            "destroy-lifecycle",
         ], f"unexpected bridge probe checks: {bridge_info}")
-        log("linux-x64: ABI v2 bridge probe passed "
+        log("linux-x64: ABI v3 bridge probe passed "
             f"({len(bridge_info['checks'])} checks: {', '.join(bridge_info['checks'])})")
+
+        # Window controls: native ABI calls plus JS window.nife.window.close().
+        window_root = runtime_root / "window-probe"
+        window_root.mkdir()
+        run_cmd([pack_tool, "create", "window-demo", "--name", "Window Probe"],
+                window_root, timeout=30)
+        window_project = window_root / "window-demo"
+        (window_project / "web" / "index.html").write_text(
+            '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            '<title>Window Probe</title></head><body>'
+            '<script src="app.js"></script></body></html>\n',
+            encoding="utf-8")
+        (window_project / "web" / "app.js").write_text(
+            '"use strict";\n'
+            'window.addEventListener("load", function () {\n'
+            '  if (!window.nife || !window.nife.window) { return; }\n'
+            '  window.nife.window.resize(-1);\n'
+            '  window.nife.window.resize(9);\n'
+            '  window.nife.window.close();\n'
+            '});\n',
+            encoding="utf-8")
+        window_pack = window_root / "window.nwap"
+        run_cmd([pack_tool, "pack", "window-demo", "-o", str(window_pack)],
+                window_root, timeout=30)
+        window_script = runtime_root / "window_probe.py"
+        window_script.write_text(WINDOW_PROBE_SOURCE, encoding="utf-8")
+        proc = run_cmd([sys.executable, str(window_script), str(helper),
+                        str(window_pack)], app_dir, env=env, timeout=120)
+        window_info = None
+        for line in proc.stdout.decode(errors="replace").splitlines():
+            if line.startswith("WEBFRAME_WINDOW_PROBE_JSON:"):
+                window_info = json.loads(line[len("WEBFRAME_WINDOW_PROBE_JSON:"):])
+        check(window_info is not None and window_info.get("ok") is True,
+              f"window probe produced no success JSON: {proc.stdout!r} {proc.stderr!r}")
+        check(window_info.get("checks") == [
+            "decorations", "title", "controls", "metrics",
+            "request-close", "js-window-close", "destroy",
+        ], f"unexpected window probe checks: {window_info}")
+        log("linux-x64: window controls probe passed "
+            f"({len(window_info['checks'])} checks: {', '.join(window_info['checks'])})")
 
 
 def tool_version(args) -> str:
