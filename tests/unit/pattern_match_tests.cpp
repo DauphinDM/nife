@@ -206,6 +206,9 @@ void testRanges() {
             _ => 0,
         };
         private i32 H(i32 x) => match (x) { 0..2 => 1, 2..4 => 2, 4..=5 => 3, _ => 0 };
+        private i32 O(i32 x) => match (x) { ..-10 => 1, -10..0 => 2, 0..Rng.Lo => 3, Rng.Lo.. => 4, _ => 0 };
+        private i32 P(u32 x) => match (x) { 0.. => 1 };
+        private i32 Q(i32 x) { const i32 N = 7; return match (x) { ..N => 1, N.. => 2, _ => 3 }; }
         public i32 Main() => 0;
     )";
     analyzeFiles({clean});
@@ -215,7 +218,6 @@ void testRanges() {
     analyzeFiles({prefix + "match (x) { 1..=3 => 1, 2 => 2, _ => 0 };"}, "E0422");
     analyzeFiles({prefix + "match (x) { 2 => 1, 1..=3 => 2, _ => 0 };"}, "E0422");
     analyzeFiles({prefix + "match (x) { 0..=99999999999999999999999 => 1, _ => 0 };"}, "E0302");
-    analyzeFiles({prefix + "match (x) { ..=5 => 1, _ => 0 };"}, "E0440");
     analyzeFiles({prefix + "match (x) { 0..=1 | 1..=2 => 1, _ => 0 };"}, "E0422");
     analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { -1..=3 => 1, _ => 0 };"}, "E0310");
     analyzeFiles({"namespace Rng; private i32 F(bool b) => match (b) { true..=false => 1, _ => 0 };"}, "E0440");
@@ -226,6 +228,12 @@ void testRanges() {
     analyzeFiles({"namespace Rng; public const str S = \"x\"; private i32 F(i32 x) => match (x) { 0..=S => 1, _ => 0 }; public i32 Main() => 0;"}, "E0310");
     analyzeFiles({"namespace Rng; public const i32 Lo = 9; public const i32 Hi = 5; private i32 F(i32 x) => match (x) { Lo..=Hi => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
     analyzeFiles({"namespace Rng; public const i32 K = 3; private i32 F(i32 x) => match (x) { 1..=5 => 1, K => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { .. => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 5..= => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 0.. => 1, 5 => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { ..=5 => 1, 3.. => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
+    analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { ..=-1 => 1, _ => 0 }; public i32 Main() => 0;"}, "E0310");
+    analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { 0.. => 1 }; public i32 Main() => 0;"});
 }
 
 void testProvenance() {

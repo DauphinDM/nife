@@ -25,6 +25,15 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Open-ended integer range patterns: `..=end` (inclusive upper), `..end`
+  (exclusive upper), and `start..` (lower bound), with literal, named-constant,
+  and local-constant endpoints, nested/or/guard support, signed/unsigned
+  width comparisons, full-domain catch-all coverage, empty/`E0440` open-form
+  validation, and interval overlap `E0422` detection. Retired the old
+  `range_pattern_open_start` rejection fixture; added `range_pattern_open_both`/
+  `_open_exclusive_missing_end`/`_open_overlap`/`_open_end_overlap`/
+  `_open_negative_unsigned` fixtures and extended `range_patterns.nife` +
+  `pattern_match_tests.cpp` (docs/plan).
 - Block-scoped local constants (`const i32 N = 3;` inside functions,
   methods, and blocks): evaluated through the existing constant evaluator with
   earlier local/global constants in scope, materialized as typed literals in

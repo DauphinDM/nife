@@ -101,6 +101,8 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     out->literalBits = src.literalBits;
     out->literalText = src.literalText;
     out->literalIsRange = src.literalIsRange;
+    out->rangeOpenStart = src.rangeOpenStart;
+    out->rangeOpenEnd = src.rangeOpenEnd;
     out->rangeInclusive = src.rangeInclusive;
     out->rangeEndNegated = src.rangeEndNegated;
     out->rangeEndOverflow = src.rangeEndOverflow;
