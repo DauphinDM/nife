@@ -40,7 +40,7 @@ extracted by `packaging/release_notes.py`.
   inferred argument), `E0902` (unbound/non-invertible inference), `E0903`
   (conflicting inference); recursion checks include const tuples (`E0506`) and
   C ABI generic rejection is unchanged (`E0507`)
-  (`tests/cases/const_generics.nife`, 13 `const_generic_*` compile-fail
+  (`tests/cases/const_generics.nife`, 14 `const_generic_*` compile-fail
   fixtures, extended `generics_tests.cpp`, docs/plan).
 - Built-in compound assignments on numeric struct fields and fixed-array
   elements (`p.X += 1`, nested members, `p.Arr[i] <<= 1`, `grid[r][c] *= 2`,
