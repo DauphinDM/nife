@@ -5943,9 +5943,30 @@ bool Sema::prepareMethodReceiver(Expr& e, const Function& method, const std::str
     const Expr* root = placeRoot(e.a.get());
     const LocalInfo* rootInfo = root ? findLocal(root->name) : nullptr;
     if (!root || !rootInfo) {
-        reportError(e.loc, "E0406",
-                    "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-        return false;
+        const Type receiverType = e.a ? e.a->type : Type::Error;
+        const bool copyNominal =
+            (receiverType.kind == Type::Kind::Struct || receiverType.kind == Type::Kind::Enum ||
+             receiverType.kind == Type::Kind::PayloadEnum) &&
+            !program_.isMove(receiverType) && isValidTypeArgument(receiverType);
+        if (method.mutatesReceiver) {
+            reportError(e.loc, "E0406",
+                        "mut method '" + e.name + "' requires an lvalue receiver");
+            return false;
+        }
+        if (!copyNominal) {
+            reportError(e.loc, "E0406",
+                        "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
+            return false;
+        }
+        receiverMode = Mode::In;
+        if (e.a && e.a->mode != Mode::Value && e.a->mode != receiverMode) {
+            reportError(e.a->loc, "E0360",
+                        "receiver mode does not match method '" + e.name + "'");
+        }
+        if (e.a) e.a->mode = receiverMode;
+        e.rvalueReceiver = true;
+        rootSlot = -1;
+        return true;
     }
     if (method.mutatesReceiver && !rootInfo->isMutable) {
         reportError(e.loc, "E0405", "cannot call mut method '" + e.name +
@@ -6450,7 +6471,11 @@ Type Sema::checkMethodCall(Expr& e) {
                 }
             }
         }
-        if (!valueRoot) {
+        const EnumValueLookup receiverEnumValue = lookupEnumValueExpr(*e.a);
+        const bool enumValueReceiver =
+            receiverEnumValue.status == EnumValueLookup::Status::Found ||
+            receiverEnumValue.status == EnumValueLookup::Status::TemplateFound;
+        if (!valueRoot && !enumValueReceiver) {
             const InterfaceLookup ufcs = lookupInterface(receiverPath,
                                                           currentFunction_->namespaceName,
                                                           currentFunction_->usings);
@@ -6600,10 +6625,6 @@ Type Sema::checkMethodCall(Expr& e) {
                 return checkCall(e);
             }
         }
-    }
-    if (!placeRoot(e.a.get())) {
-        reportError(e.loc, "E0406", "method receiver must be an lvalue rooted in a local, parameter, or 'this'");
-        return finishWithError();
     }
     const bool allowDefaultThis =
         currentFunction_ && currentFunction_->methodKind == MethodKind::SynthesizedDefault &&

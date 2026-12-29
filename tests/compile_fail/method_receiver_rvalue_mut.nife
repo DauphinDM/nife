@@ -1,0 +1,5 @@
+// expect-error: E0406
+namespace Bad;
+public struct P { public i32 X; public mut void Set(i32 v) { X = v; } }
+private P Make() => P(1);
+public i32 Main() { Make().Set(2); return 0; }

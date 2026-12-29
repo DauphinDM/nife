@@ -1,0 +1,5 @@
+// expect-error: E0406
+namespace Bad;
+public enum Color { Red, Blue, public mut void Set(Color c) { this = c; } }
+private Color Make() => Color.Red;
+public i32 Main() { Make().Set(Color.Blue); return 0; }

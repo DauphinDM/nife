@@ -865,10 +865,13 @@ public i32 Main() {
                "namespace Bad; public enum Color { Red, public i32 Code() => Red; } "
                "public i32 Main() => 0;",
                "E0321");
-    expectCode("rvalue struct method call remains E0406",
-               "namespace Good; public enum Color { Red, public i32 Code() => 0; } "
-               "public struct Holder { public Color Mode; public i32 Get() => Mode.Code(); } "
-               "public i32 Main() => Holder(Color.Red).Get();", "E0406");
+    expectClean("read-only rvalue struct method call",
+                "namespace Good; public enum Color { Red, public i32 Code() => 0; } "
+                "public struct Holder { public Color Mode; public i32 Get() => Mode.Code(); } "
+                "public i32 Main() => Holder(Color.Red).Get();");
+    expectCode("mut rvalue struct method call still E0406",
+               "namespace Bad; public struct S { public i32 X; public mut void Set(i32 v) { X = v; } } "
+               "public i32 Main() { S(1).Set(2); return 0; }", "E0406");
     expectClean("struct method implicit enum field call resolves",
                 "namespace Good; using std; public enum Color { Red, "
                 "public i32 Code() => 0; } "
@@ -1123,16 +1126,18 @@ void testDiagnostics() {
                 "namespace Good; public enum Color { Red, public i32 Code() => 0; } "
                 "public i32 Main() { Color c = Color.Red; return c.Code(); }");
 
-    expectCode("enum method rvalue constant E0406",
-               "namespace Bad; public enum Color { Red, public i32 Code() => 0; } "
-               "public i32 Main() { return Color.Red.Code(); }", "E0406");
-    expectCode("enum method rvalue constructor E0406",
-               "namespace Bad; public enum Result { Ok(i32), None, public i32 Code() => 0; } "
-               "public i32 Main() { return Result.Ok(1).Code(); }", "E0406");
-    expectCode("enum method rvalue call E0406",
-               "namespace Bad; public enum Color { Red, public i32 Code() => 0; } "
-               "private Color Make() => Color.Red; public i32 Main() { return Make().Code(); }",
-               "E0406");
+    expectClean("enum method rvalue constant",
+                "namespace Good; public enum Color { Red, public i32 Code() => 0; } "
+                "public i32 Main() { return Color.Red.Code(); }");
+    expectClean("enum method rvalue constructor",
+                "namespace Good; public enum Result { Ok(i32), None, public i32 Code() => 0; } "
+                "public i32 Main() { return Result.Ok(1).Code(); }");
+    expectClean("enum method rvalue call",
+                "namespace Good; public enum Color { Red, public i32 Code() => 0; } "
+                "private Color Make() => Color.Red; public i32 Main() { return Make().Code(); }");
+    expectCode("mut enum method rvalue constant E0406",
+               "namespace Bad; public enum Color { Red, Blue, public mut void Set(Color c) { this = c; } } "
+               "public i32 Main() { Color.Red.Set(Color.Blue); return 0; }", "E0406");
     expectCode("enum method type-qualified scalar E0406",
                "namespace Bad; public enum Color { Red, public i32 Code() => 0; } "
                "public i32 Main() => Color.Code();", "E0406");

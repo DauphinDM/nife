@@ -3095,6 +3095,13 @@ private:
             resultSlot = nextSlot_;
             reserveSlots(resultSlots);
         }
+        int receiverTempSlot = -1;
+        if (e.rvalueReceiver && !e.args.empty() && e.args[0]) {
+            const Type& recvType = e.args[0]->type;
+            const std::uint32_t recvBytes = recvType.isAggregate() ? sizeOf(recvType) : 4u;
+            receiverTempSlot = nextSlot_;
+            reserveSlots(std::max(1, static_cast<int>((recvBytes + 7u) / 8u)));
+        }
 
         struct StagedArg {
             int slot = -1;
@@ -3115,6 +3122,24 @@ private:
         for (std::size_t i = 0; i < e.args.size(); ++i) {
             Expr& arg = *e.args[i];
             nextSlot_ = argBlockEnd;
+            if (i == 0 && e.rvalueReceiver && receiverTempSlot >= 0) {
+                const Type& recvType = arg.type;
+                if (recvType.isAggregate()) {
+                    emitStructValue(arg);
+                    asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+                    asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(receiverTempSlot, recvType));
+                    emitCopyBytes(x64::Reg::R10, x64::Reg::R11, sizeOf(recvType));
+                    asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(receiverTempSlot, recvType));
+                } else {
+                    genExpr(arg);
+                    storeSlotTyped(x64::Reg::RAX, receiverTempSlot, recvType);
+                    asm_.lea(x64::Reg::RAX, x64::Reg::RBP, slotDisp(receiverTempSlot));
+                }
+                storeSlot(x64::Reg::RAX, staged[i].slot);
+                nextSlot_ = argBlockEnd;
+                maxSlots_ = std::max(maxSlots_, nextSlot_);
+                continue;
+            }
             if (e.kind == Expr::Kind::DelegateCall && i == 0) {
                 loadSlot(x64::Reg::RAX, delegateEnvSlot, Type::U64);
                 storeSlot(x64::Reg::RAX, staged[i].slot);
@@ -4894,7 +4919,7 @@ private:
                     fromXmm(asm_, x64::Reg::RAX, 0, Type::F64);
                     break;
                 }
-                if (needsAggregateCall(e)) {
+                if (needsAggregateCall(e) || e.rvalueReceiver) {
                     emitAggregateCall(e);
                     break;
                 }

@@ -1255,9 +1255,13 @@ public i32 Main() {
                "public mut void Set<U>(U v) { X = X + 1; } } "
                "public i32 Main() { S s = S(0); s.Set(1); return 0; }",
                "E0405");
-    expectCode("rvalue receiver generic method",
+    expectClean("rvalue receiver generic method",
+                "namespace InferGood; public struct S { public i32 X; "
+                "public U Pick<U>(U x) => x; } private S Make() => S(0); "
+                "public i32 Main() { Make().Pick(1); return 0; }");
+    expectCode("mut rvalue receiver generic method",
                "namespace InferBad; public struct S { public i32 X; "
-               "public U Pick<U>(U x) => x; } private S Make() => S(0); "
+               "public mut U Pick<U>(U x) => x; } private S Make() => S(0); "
                "public i32 Main() { Make().Pick(1); return 0; }",
                "E0406");
     expectCode("readonly receiver assignment in own-parameter method",

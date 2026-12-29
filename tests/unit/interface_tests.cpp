@@ -1302,10 +1302,14 @@ public i32 Main() { S s = S(3); return A.Score(s) + B.Score(s); }
                "public struct S { public i32 x; } impl I for S { mut void Set(i32 v) { this.x = v; } } "
                "public i32 Main() { S s = S(1); s.Set(2); return 0; }",
                "E0405");
-    expectCode("rvalue interface receiver",
-               "namespace Bad; public interface I { i32 Get(); } public struct S { public i32 x; } "
-               "impl I for S { i32 Get() => this.x; } private S Make() => S(1); "
-               "public i32 Main() => Make().Get();",
+    expectClean("rvalue read-only interface receiver",
+                "namespace Good; public interface I { i32 Get(); } public struct S { public i32 x; } "
+                "impl I for S { i32 Get() => this.x; } private S Make() => S(1); "
+                "public i32 Main() => Make().Get();");
+    expectCode("mut rvalue interface receiver",
+               "namespace Bad; public interface I { mut void Set(i32 v); } public struct S { public i32 x; } "
+               "impl I for S { mut void Set(i32 v) { this.x = v; } } private S Make() => S(1); "
+               "public i32 Main() { Make().Set(2); return 0; }",
                "E0406");
     expectCode("interface argument type mismatch",
                "namespace Bad; public interface I { i32 Add(i32 a); } public struct S { public i32 x; } "

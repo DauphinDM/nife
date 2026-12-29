@@ -25,6 +25,15 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Read-only method receivers on Copy rvalues for structs, scalar/payload/generic
+  enums, generic methods, and interface impl dot calls (`Make().Get()`,
+  `P(5).Sum()`, `Color.Red.Code()`, `Result.Ok(1).Code()`,
+  `Maybe::<i32>.Some(8).UnwrapOr(0)`, nested result chains). The receiver
+  temporary is evaluated once and passed by read-only pointer; `mut` methods on
+  rvalues, owned/Move rvalue receivers, and type-qualified calls keep `E0406`
+  (`tests/cases/rvalue_method_receivers.nife`, updated
+  `method_receiver_rvalue_mut`/`enum_method_rvalue_mut`/
+  `interface_rvalue_receiver_mut`/generic fixtures and unit tests).
 - Field reads on Copy struct rvalues (`Make().Y`, nested `MakeLine(1).B.X`,
   constructor/method/match results, generic constructors), evaluating the base
   once; owned/Move rvalue bases still report `E0328`, temporary field
