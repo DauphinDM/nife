@@ -25,6 +25,23 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Const generic parameters for fixed-array lengths (issue #19 first slice):
+  `const N: i32` on generic functions, structs, enums, and struct/enum methods,
+  including own method const parameters (`Size<const N: i32>`, `Pair<T,
+  const N: i32>`, `Vec<const N: i32>`, `Repeat<const M: i32>`). Const values
+  substitute as `i32` literals in array lengths/repeat counts, local types,
+  constant expressions, and runtime expressions; explicit arguments accept
+  integer/negative literals, named `i32` constants, and enclosing const
+  parameter references (`F::<4>`, `F::<-2>`, `F::<K>`, `Buf<3>`,
+  `Vec::<3>.Empty`, `Pair<str, 3>`), and `[T; N]` patterns infer `N` from
+  concrete argument/field/payload array lengths. Kind-tagged `K<u32>:` mangling
+  and specialization keys distinguish values (`K4:`, `K4294967295:`); new
+  diagnostics `E0900` (bad declaration/kind/bounds), `E0901` (bad explicit/
+  inferred argument), `E0902` (unbound/non-invertible inference), `E0903`
+  (conflicting inference); recursion checks include const tuples (`E0506`) and
+  C ABI generic rejection is unchanged (`E0507`)
+  (`tests/cases/const_generics.nife`, 13 `const_generic_*` compile-fail
+  fixtures, extended `generics_tests.cpp`, docs/plan).
 - Built-in compound assignments on numeric struct fields and fixed-array
   elements (`p.X += 1`, nested members, `p.Arr[i] <<= 1`, `grid[r][c] *= 2`,
   `inners[1].V += 5`, `this.X += d`). The place base/index is evaluated once

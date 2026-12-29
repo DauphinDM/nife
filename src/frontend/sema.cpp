@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <limits>
 
 namespace nife {
 
@@ -209,6 +210,7 @@ ProvenanceContext templateProvenanceContext(const std::vector<TypeParam>& params
                                              const BoundProvenance* receiver) {
     ProvenanceContext context;
     for (std::size_t i = 0; i < params.size(); ++i) {
+        if (params[i].isConst) continue;
         BoundProvenance origin = directProvenanceFromBounds(params[i].bounds);
         if (receiver && i < receiver->typeArgs.size()) {
             mergeProvenance(origin, receiver->typeArgs[i]);
@@ -219,6 +221,7 @@ ProvenanceContext templateProvenanceContext(const std::vector<TypeParam>& params
 }
 
 BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceContext& context) {
+    if (type.isConstParam() || type.isConstInt()) return BoundProvenance{};
     if (type.isTypeParam()) {
         const auto it = context.find(type.name);
         if (it == context.end()) return BoundProvenance{};
@@ -259,6 +262,7 @@ BoundProvenance constructedProvenance(const std::vector<TypeParam>& params,
     out.typeArgs.resize(params.size());
     bool any = false;
     for (std::size_t i = 0; i < params.size(); ++i) {
+        if (params[i].isConst) continue;
         const auto it = context.find(params[i].name);
         if (it != context.end()) {
             out.typeArgs[i] = it->second;
@@ -322,7 +326,8 @@ Type Sema::enumTypeFor(int enumId) const {
 
 bool Sema::isValidTypeArgument(const Type& type) const {
     if (type.isArray()) return isValidTypeArgument(type.arrayElement());
-    if (type == Type::Error || type == Type::Void || program_.isMove(type) || type.isTypeParam()) {
+    if (type == Type::Error || type == Type::Void || program_.isMove(type) ||
+        type.isTypeParam() || type.isConstParam() || type.isConstInt()) {
         return false;
     }
     if (isNumeric(type) || type == Type::Bool || type == Type::Str) return true;
@@ -337,14 +342,71 @@ bool Sema::isValidTypeArgument(const Type& type) const {
     return false;
 }
 
-bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
-                                   const std::string& targetKind, const std::string& namespaceName,
+bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
+                                   const std::vector<TypeParam>& params,
+                                   const std::string& targetName, const std::string& targetKind,
+                                   const std::string& namespaceName,
                                    const std::vector<UsingDecl>& usings, SourceLoc loc,
                                    std::vector<Type>& resolved) {
     resolved.clear();
     resolved.reserve(rawArgs.size());
     bool ok = true;
-    for (const auto& raw : rawArgs) {
+    if (rawArgs.size() != params.size()) return false;
+    for (std::size_t i = 0; i < rawArgs.size(); ++i) {
+        const Type& raw = rawArgs[i];
+        const TypeParam& param = params[i];
+        if (param.isConst) {
+            std::int64_t value = 0;
+            bool valid = true;
+            if (raw.isConstInt()) {
+                value = raw.constValue;
+            } else if (raw.isConstParam()) {
+                reportError(loc, "E0901", "const parameter '" + raw.name +
+                                              "' cannot be resolved in this context");
+                valid = false;
+            } else if (raw.kind == Type::Kind::Struct && raw.structId < 0 &&
+                       raw.typeArgs.empty() && !raw.hasExplicitTypeArgs && !raw.name.empty()) {
+                const ConstLookup found =
+                    constEval_ ? constEval_->lookup(raw.name, namespaceName, usings) : ConstLookup{};
+                if (found.status == ConstLookup::Status::Found && found.index >= 0) {
+                    const ConstValue& cv = constEval_->value(found.index);
+                    if (cv.type == Type::I32) {
+                        value = static_cast<std::int32_t>(static_cast<std::uint32_t>(cv.bits));
+                    } else {
+                        reportError(loc, "E0901", "const generic argument '" + raw.name +
+                                                      "' for " + targetKind + " '" + targetName +
+                                                      "' must have type 'i32'");
+                        valid = false;
+                    }
+                } else {
+                    reportError(loc, "E0901", "const generic argument '" + raw.name +
+                                                  "' for " + targetKind + " '" + targetName +
+                                                  "' must be an accessible i32 constant");
+                    valid = false;
+                }
+            } else {
+                reportError(loc, "E0901", "const parameter '" + param.name + "' of " +
+                                              targetKind + " '" + targetName +
+                                              "' requires an i32 constant argument");
+                valid = false;
+            }
+            if (valid && (value < static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+                          value > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()))) {
+                reportError(loc, "E0901", "const generic argument for '" + param.name +
+                                              "' is out of range for 'i32'");
+                valid = false;
+            }
+            if (!valid) ok = false;
+            resolved.push_back(valid ? Type::constInt(value) : Type::Error);
+            continue;
+        }
+        if (raw.isConstInt() || raw.isConstParam()) {
+            reportError(loc, "E0901", "const argument cannot be used for type parameter '" +
+                                          param.name + "' of " + targetKind + " '" + targetName + "'");
+            ok = false;
+            resolved.push_back(Type::Error);
+            continue;
+        }
         Type arg = resolveType(raw, namespaceName, usings, loc, true);
         if (arg == Type::Error) {
             ok = false;
@@ -780,6 +842,7 @@ bool Sema::resolveBoundsForParams(std::vector<TypeParam>& params, const std::str
     }
     bool ok = true;
     for (auto& param : params) {
+        if (param.isConst) continue;
         std::unordered_set<int> seen;
         for (auto& bound : param.bounds) {
             const std::string boundName =
@@ -867,7 +930,7 @@ void Sema::recordBoundObligation(const std::vector<TypeParam>& params,
     if (params.size() != args.size()) return;
     bool anyBound = false;
     for (const auto& param : params) {
-        if (!param.bounds.empty()) {
+        if (!param.isConst && !param.bounds.empty()) {
             anyBound = true;
             break;
         }
@@ -897,6 +960,7 @@ bool Sema::checkBoundObligation(const PendingBoundObligation& obligation) {
         const Type& arg = obligation.args[i];
         if (arg == Type::Error) continue;
         const TypeParam& param = (*obligation.params)[i];
+        if (param.isConst) continue;
         std::unordered_set<int> reportedForParam;
         for (const TypeBound& bound : param.bounds) {
             if (bound.interfaceId < 0 ||
@@ -1339,6 +1403,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             const std::int32_t resolved =
                 static_cast<std::int32_t>(static_cast<std::uint32_t>(length.bits));
             type.arrayLengthExpr.reset();
+            type.arrayLengthHasConstParam = false;
             if (resolved <= 0) {
                 reportError(loc, "E0700", "array length must be a positive i32 constant");
                 return Type::Error;
@@ -1369,6 +1434,16 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     if (type.isTypeParam()) {
         reportError(loc, "E0503", "type parameter '" + type.name +
                                       "' cannot be used as a concrete type");
+        return Type::Error;
+    }
+    if (type.isConstParam()) {
+        reportError(loc, "E0503", "const parameter '" + type.name +
+                                      "' cannot be used as a type");
+        return Type::Error;
+    }
+    if (type.isConstInt()) {
+        reportError(loc, "E0503", "const argument '" + typeName(type) +
+                                      "' cannot be used as a type");
         return Type::Error;
     }
     if (type.kind == Type::Kind::Struct && type.structId >= 0) return type;
@@ -1493,8 +1568,8 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             return Type::Error;
         }
         std::vector<Type> args;
-        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.name, "struct", namespaceName, usings,
-                                     loc, args)) {
+        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "struct",
+                                     namespaceName, usings, loc, args)) {
             return Type::Error;
         }
         const int id = instantiateStructTemplate(foundId, args, loc);
@@ -1524,8 +1599,8 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             return Type::Error;
         }
         std::vector<Type> args;
-        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.name, "enum", namespaceName, usings,
-                                     loc, args)) {
+        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "enum",
+                                     namespaceName, usings, loc, args)) {
             return Type::Error;
         }
         const int id = instantiateEnumTemplate(foundId, args, loc);
@@ -3282,6 +3357,20 @@ bool Sema::validateTypeParams(const std::vector<TypeParam>& params, const std::s
                                                 "' cannot shadow declaration '" + declName + "'");
             ok = false;
         }
+        if (param.isConst) {
+            if (param.constType == Type::Error) {
+                ok = false;
+            } else if (param.constType != Type::I32) {
+                reportError(param.loc, "E0900", "const parameter '" + param.name +
+                                                    "' must have type 'i32'");
+                ok = false;
+            }
+            if (!param.bounds.empty()) {
+                reportError(param.loc, "E0900", "const parameter '" + param.name +
+                                                    "' cannot declare interface bounds");
+                ok = false;
+            }
+        }
     }
     return ok;
 }
@@ -3891,8 +3980,9 @@ int Sema::instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>
     }
     if (!currentFunction_) return -1;
     std::vector<Type> args;
-    if (!resolveConcreteTypeArgs(rawArgs, tmpl.name, "enum", currentFunction_->namespaceName,
-                                 currentFunction_->usings, loc, args)) {
+    if (!resolveConcreteTypeArgs(rawArgs, tmpl.typeParams, tmpl.name, "enum",
+                                 currentFunction_->namespaceName, currentFunction_->usings,
+                                 loc, args)) {
         return -1;
     }
     return instantiateEnumTemplate(templateIndex, args, loc);
@@ -4304,8 +4394,62 @@ void Sema::checkGenericABIBoundary(Function& fn) {
 bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                                const std::string& namespaceName,
                                const std::vector<UsingDecl>& usings, SourceLoc loc,
-                               std::unordered_map<std::string, Type>& bindings, bool& conflict) {
+                               std::unordered_map<std::string, Type>& bindings, bool& conflict,
+                               const std::vector<TypeParam>* params) {
     if (actual == Type::Error) return true;
+    const auto isConstParamName = [&](const std::string& name) {
+        if (!params) return false;
+        for (const auto& param : *params) {
+            if (param.isConst && param.name == name) return true;
+        }
+        return false;
+    };
+    const auto bindConst = [&](const std::string& name, std::uint32_t value) {
+        const Type arg = Type::constInt(static_cast<std::int64_t>(value));
+        const auto it = bindings.find(name);
+        if (it == bindings.end()) {
+            bindings[name] = arg;
+            return true;
+        }
+        if (!(it->second == arg)) {
+            if (!conflict) {
+                reportError(loc, "E0903",
+                            "cannot infer const parameter '" + name + "': conflicting values '" +
+                                typeName(it->second) + "' and '" + typeName(arg) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        return true;
+    };
+    if (pattern.isConstParam()) {
+        if (!actual.isConstInt()) {
+            if (!conflict) {
+                reportError(loc, "E0903", "const parameter '" + pattern.name +
+                                              "' requires an i32 const argument");
+            }
+            conflict = true;
+            return false;
+        }
+        const std::int64_t value = actual.constValue;
+        const Type arg = Type::constInt(value);
+        const auto it = bindings.find(pattern.name);
+        if (it == bindings.end()) {
+            bindings[pattern.name] = arg;
+            return true;
+        }
+        if (!(it->second == arg)) {
+            if (!conflict) {
+                reportError(loc, "E0903",
+                            "cannot infer const parameter '" + pattern.name +
+                                "': conflicting values '" + typeName(it->second) + "' and '" +
+                                typeName(arg) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        return true;
+    }
     if (pattern.isTypeParam()) {
         const auto it = bindings.find(pattern.name);
         if (it == bindings.end()) {
@@ -4325,9 +4469,74 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         return true;
     }
     if (!typeContainsTypeParam(pattern)) return true;
-    if (pattern.isArray() && actual.isArray() && pattern.arrayLength == actual.arrayLength) {
+    if (pattern.isArray()) {
+        if (!actual.isArray()) {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameters from argument of type '" +
+                                typeName(actual) + "' for parameter type '" + typeName(pattern) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        if (pattern.arrayLengthExpr) {
+            if (pattern.arrayLengthExpr->kind == Expr::Kind::Var &&
+                isConstParamName(pattern.arrayLengthExpr->name)) {
+                if (!bindConst(pattern.arrayLengthExpr->name, actual.arrayLength)) return false;
+            } else {
+                std::function<bool(const Expr&)> referencesConstParam = [&](const Expr& expr) {
+                    if (expr.kind == Expr::Kind::Var && isConstParamName(expr.name)) return true;
+                    if (expr.a && referencesConstParam(*expr.a)) return true;
+                    if (expr.b && referencesConstParam(*expr.b)) return true;
+                    if (expr.c && referencesConstParam(*expr.c)) return true;
+                    for (const auto& arg : expr.args) {
+                        if (arg && referencesConstParam(*arg)) return true;
+                    }
+                    return false;
+                };
+                if (referencesConstParam(*pattern.arrayLengthExpr)) {
+                    if (!conflict) {
+                        reportError(loc, "E0902",
+                                    "cannot infer const parameter from array length expression; supply explicit arguments with '::<...>'");
+                    }
+                    conflict = true;
+                    return false;
+                }
+                ConstValue length;
+                if (!constEval_ ||
+                    !constEval_->evaluateConstant(*pattern.arrayLengthExpr, Type::I32,
+                                                  namespaceName, usings, length)) {
+                    if (!conflict) {
+                        reportError(loc, "E0700", "array length must be an i32 constant expression");
+                    }
+                    conflict = true;
+                    return false;
+                }
+                const std::int32_t resolved =
+                    static_cast<std::int32_t>(static_cast<std::uint32_t>(length.bits));
+                if (resolved <= 0 || static_cast<std::uint32_t>(resolved) != actual.arrayLength) {
+                    if (!conflict) {
+                        reportError(loc, "E0505",
+                                    "cannot infer type parameters: array length " +
+                                        std::to_string(resolved) + " does not match '" +
+                                        typeName(actual) + "'");
+                    }
+                    conflict = true;
+                    return false;
+                }
+            }
+        } else if (pattern.arrayLength != actual.arrayLength) {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameters: array length " +
+                                std::to_string(pattern.arrayLength) + " does not match '" +
+                                typeName(actual) + "'");
+            }
+            conflict = true;
+            return false;
+        }
         return unifyGenericPattern(pattern.arrayElement(), actual.arrayElement(), namespaceName,
-                                   usings, loc, bindings, conflict);
+                                   usings, loc, bindings, conflict, params);
     }
     if (pattern.kind == Type::Kind::Struct) {
         if (actual.kind == Type::Kind::Struct && actual.structId >= 0 &&
@@ -4347,7 +4556,7 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
             bool ok = true;
             for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
                 if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
-                                         usings, loc, bindings, conflict)) {
+                                         usings, loc, bindings, conflict, params)) {
                     ok = false;
                 }
             }
@@ -4370,7 +4579,7 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
             bool ok = true;
             for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
                 if (!unifyGenericPattern(pattern.typeArgs[i], actualDef.typeArgs[i], namespaceName,
-                                         usings, loc, bindings, conflict)) {
+                                         usings, loc, bindings, conflict, params)) {
                     ok = false;
                 }
             }
@@ -4390,6 +4599,58 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
     }
     conflict = true;
     return false;
+}
+
+bool Sema::finalizeInferredGenericArgs(const std::vector<TypeParam>& params,
+                                     const std::unordered_map<std::string, Type>& bindings,
+                                     bool argError, SourceLoc loc,
+                                     std::vector<Type>& concreteArgs) {
+    concreteArgs.clear();
+    bool failed = false;
+    for (const auto& param : params) {
+        const auto it = bindings.find(param.name);
+        if (it == bindings.end() || it->second == Type::Error) {
+            if (!argError) {
+                if (param.isConst) {
+                    reportError(loc, "E0902", "cannot infer const parameter '" + param.name +
+                                                  "'; supply explicit arguments with '::<...>'");
+                } else {
+                    reportError(loc, "E0504", "cannot infer type parameter '" + param.name +
+                                                  "'; supply explicit type arguments with '::<...>'");
+                }
+            }
+            failed = true;
+            continue;
+        }
+        if (param.isConst) {
+            if (!it->second.isConstInt()) {
+                reportError(loc, "E0901", "invalid inferred const argument for '" + param.name + "'");
+                failed = true;
+                continue;
+            }
+            const std::int64_t value = it->second.constValue;
+            if (value < static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+                value > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())) {
+                reportError(loc, "E0901", "inferred const argument for '" + param.name +
+                                              "' is out of range for 'i32'");
+                failed = true;
+                continue;
+            }
+            concreteArgs.push_back(Type::constInt(value));
+            continue;
+        }
+        concreteArgs.push_back(it->second);
+        if (!isValidTypeArgument(it->second)) {
+            if (it->second.kind == Type::Kind::Delegate) {
+                reportError(loc, "E0704", "delegate type '" + typeName(it->second) +
+                                              "' is not allowed as a generic type argument");
+            }
+            reportError(loc, "E0503", "invalid inferred type argument for '" + param.name +
+                                            "': type '" + typeName(it->second) + "' is not allowed");
+            failed = true;
+        }
+    }
+    return !failed && concreteArgs.size() == params.size();
 }
 
 Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string& namespaceName,
@@ -5078,8 +5339,8 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
             checkArgsUnchecked();
             return Type::Error;
         }
-        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.name, "function", caller.namespaceName,
-                                     caller.usings, e.loc, concreteArgs)) {
+        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.typeParams, tmpl.name, "function",
+                                     caller.namespaceName, caller.usings, e.loc, concreteArgs)) {
             checkArgsUnchecked();
             return Type::Error;
         }
@@ -5138,38 +5399,17 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
                                 "view '" + arg.name + "' cannot be used where an owned value is required");
                 }
                 unifyGenericPattern(tmpl.params[i].type, arg.type, tmpl.namespaceName,
-                                    tmpl.usings, arg.loc, bindings, conflict);
+                                    tmpl.usings, arg.loc, bindings, conflict, &tmpl.typeParams);
                 validateArgumentMode(arg, true, tmpl.params[i].mode, e.name, borrows);
             } else {
                 validateArgumentMode(arg, false, Mode::Value, e.name, borrows);
             }
         }
     }
-    bool failed = conflict;
-    if (!conflict) {
-        for (const auto& param : tmpl.typeParams) {
-            const auto it = bindings.find(param.name);
-            if (it == bindings.end() || it->second == Type::Error) {
-                if (!argError) {
-                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
-                                                    "'; supply explicit type arguments with '::<...>'");
-                }
-                failed = true;
-                continue;
-            }
-            concreteArgs.push_back(it->second);
-            if (!isValidTypeArgument(it->second)) {
-                if (it->second.kind == Type::Kind::Delegate) {
-                    reportError(e.loc, "E0704", "delegate type '" + typeName(it->second) +
-                                                    "' is not allowed as a generic type argument");
-                }
-                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
-                                                "': type '" + typeName(it->second) + "' is not allowed");
-                failed = true;
-            }
-        }
+    if (conflict) return Type::Error;
+    if (!finalizeInferredGenericArgs(tmpl.typeParams, bindings, argError, e.loc, concreteArgs)) {
+        return Type::Error;
     }
-    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
     const int functionIndex = instantiateFunctionTemplate(templateIndex, concreteArgs, e.loc);
     if (functionIndex < 0) return Type::Error;
     const Function& fn = *program_.functions[static_cast<std::size_t>(functionIndex)];
@@ -5223,8 +5463,8 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
             checkArgsUnchecked();
             return Type::Error;
         }
-        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.name, "struct", caller.namespaceName,
-                                     caller.usings, e.loc, concreteArgs)) {
+        if (!resolveConcreteTypeArgs(e.typeArgs, tmpl.typeParams, tmpl.name, "struct",
+                                     caller.namespaceName, caller.usings, e.loc, concreteArgs)) {
             checkArgsUnchecked();
             return Type::Error;
         }
@@ -5270,7 +5510,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
                 checkValue(arg, Type::Error);
                 if (arg.type != Type::Error) {
                     unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
-                                        arg.loc, bindings, conflict);
+                                        arg.loc, bindings, conflict, &tmpl.typeParams);
                 }
             }
         } else {
@@ -5278,31 +5518,10 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
         }
         if (arg.type == Type::Error) argError = true;
     }
-    bool failed = conflict;
-    if (!conflict) {
-        for (const auto& param : tmpl.typeParams) {
-            const auto it = bindings.find(param.name);
-            if (it == bindings.end() || it->second == Type::Error) {
-                if (!argError) {
-                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
-                                                    "'; supply explicit type arguments with '::<...>'");
-                }
-                failed = true;
-                continue;
-            }
-            concreteArgs.push_back(it->second);
-            if (!isValidTypeArgument(it->second)) {
-                if (it->second.kind == Type::Kind::Delegate) {
-                    reportError(e.loc, "E0704", "delegate type '" + typeName(it->second) +
-                                                    "' is not allowed as a generic type argument");
-                }
-                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
-                                                "': type '" + typeName(it->second) + "' is not allowed");
-                failed = true;
-            }
-        }
+    if (conflict) return Type::Error;
+    if (!finalizeInferredGenericArgs(tmpl.typeParams, bindings, argError, e.loc, concreteArgs)) {
+        return Type::Error;
     }
-    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
     const int id = instantiateStructTemplate(templateIndex, concreteArgs, e.loc);
     if (id < 0) return Type::Error;
     const StructDef& def = *program_.structs[static_cast<std::size_t>(id)];
@@ -5449,37 +5668,16 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
             checkExpr(arg, Type::Error);
             if (arg.type != Type::Error) {
                 unifyGenericPattern(pattern, arg.type, tmpl.namespaceName, tmpl.usings,
-                                    arg.loc, bindings, conflict);
+                                    arg.loc, bindings, conflict, &tmpl.typeParams);
             }
         }
         if (arg.type == Type::Error) argError = true;
     }
-    bool failed = conflict;
+    if (conflict) return Type::Error;
     std::vector<Type> concreteArgs;
-    if (!conflict) {
-        for (const auto& param : tmpl.typeParams) {
-            const auto it = bindings.find(param.name);
-            if (it == bindings.end() || it->second == Type::Error) {
-                if (!argError) {
-                    reportError(e.loc, "E0504", "cannot infer type parameter '" + param.name +
-                                                    "'; supply explicit type arguments with '::<...>'");
-                }
-                failed = true;
-                continue;
-            }
-            concreteArgs.push_back(it->second);
-            if (!isValidTypeArgument(it->second)) {
-                if (it->second.kind == Type::Kind::Delegate) {
-                    reportError(e.loc, "E0704", "delegate type '" + typeName(it->second) +
-                                                    "' is not allowed as a generic type argument");
-                }
-                reportError(e.loc, "E0503", "invalid inferred type argument for '" + param.name +
-                                                "': type '" + typeName(it->second) + "' is not allowed");
-                failed = true;
-            }
-        }
+    if (!finalizeInferredGenericArgs(tmpl.typeParams, bindings, argError, e.loc, concreteArgs)) {
+        return Type::Error;
     }
-    if (failed || concreteArgs.size() != tmpl.typeParams.size()) return Type::Error;
     const int enumId = instantiateEnumTemplate(templateIndex, concreteArgs, e.loc);
     if (enumId < 0) return Type::Error;
     const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumId)];
@@ -6043,7 +6241,7 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
         }
         if (!currentFunction_) return failMethodCall(e);
         std::vector<Type> methodArgs;
-        if (!resolveConcreteTypeArgs(e.typeArgs, methodTmpl.name, "method",
+        if (!resolveConcreteTypeArgs(e.typeArgs, methodTmpl.typeParams, methodTmpl.name, "method",
                                      currentFunction_->namespaceName, currentFunction_->usings,
                                      e.loc, methodArgs)) {
             return failMethodCall(e);
@@ -6106,39 +6304,18 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
             }
             if (arg.type != Type::Error) {
                 unifyGenericPattern(pattern, arg.type, methodTmpl.namespaceName,
-                                    methodTmpl.usings, arg.loc, bindings, conflict);
+                                    methodTmpl.usings, arg.loc, bindings, conflict,
+                                    &methodTmpl.typeParams);
             }
             validateArgumentMode(arg, true, param.mode, e.name, borrows);
         }
     }
-    bool failed = conflict;
+    if (conflict) return Type::Error;
     std::vector<Type> concreteArgs;
-    if (!conflict) {
-        for (const auto& param : methodTmpl.typeParams) {
-            const auto it = bindings.find(param.name);
-            if (it == bindings.end() || it->second == Type::Error) {
-                if (!argError) {
-                    reportError(e.loc, "E0504",
-                                "cannot infer type parameter '" + param.name +
-                                    "'; supply explicit type arguments with '::<...>'");
-                }
-                failed = true;
-                continue;
-            }
-            concreteArgs.push_back(it->second);
-            if (!isValidTypeArgument(it->second)) {
-                if (it->second.kind == Type::Kind::Delegate) {
-                    reportError(e.loc, "E0704", "delegate type '" + typeName(it->second) +
-                                                    "' is not allowed as a generic type argument");
-                }
-                reportError(e.loc, "E0503",
-                            "invalid inferred type argument for '" + param.name +
-                                "': type '" + typeName(it->second) + "' is not allowed");
-                failed = true;
-            }
-        }
+    if (!finalizeInferredGenericArgs(methodTmpl.typeParams, bindings, argError, e.loc,
+                                     concreteArgs)) {
+        return Type::Error;
     }
-    if (failed || concreteArgs.size() != methodTmpl.typeParams.size()) return Type::Error;
     const int methodIndex =
         ownerIsEnum
             ? instantiateEnumMethodTemplate(ownerId, methodTmpl.name, concreteArgs, e.loc)

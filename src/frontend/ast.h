@@ -13,7 +13,7 @@ namespace nife {
 struct Expr;
 
 struct Type {
-    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate };
+    enum class Kind { Error, Void, Bool, I32, I64, U32, U64, F32, F64, Str, Buffer, TypeParam, Struct, Enum, PayloadEnum, Array, Delegate, ConstInt, ConstParam };
 
     Kind kind = Kind::Error;
     int structId = -1;
@@ -24,6 +24,8 @@ struct Type {
     std::uint32_t arrayLength = 0;
     int delegateId = -1;
     std::shared_ptr<Expr> arrayLengthExpr;  // Parser-only unresolved length; cleared by resolveType.
+    std::int64_t constValue = 0;            // ConstInt concrete value (i32 range).
+    bool arrayLengthHasConstParam = false;  // Parser-only: length expression references a const parameter.
 
     static const Type Error;
     static const Type Void;
@@ -68,6 +70,20 @@ struct Type {
         return t;
     }
 
+    static Type constInt(std::int64_t value) {
+        Type t;
+        t.kind = Kind::ConstInt;
+        t.constValue = value;
+        return t;
+    }
+
+    static Type constParam(std::string name) {
+        Type t;
+        t.kind = Kind::ConstParam;
+        t.name = std::move(name);
+        return t;
+    }
+
     static Type arrayType(Type element, std::uint32_t length) {
         Type t;
         t.kind = Kind::Array;
@@ -91,13 +107,17 @@ struct Type {
     bool isEnum() const { return kind == Kind::Enum || kind == Kind::PayloadEnum; }
     bool isPayloadEnum() const { return kind == Kind::PayloadEnum; }
     bool isTypeParam() const { return kind == Kind::TypeParam; }
+    bool isConstParam() const { return kind == Kind::ConstParam; }
+    bool isConstInt() const { return kind == Kind::ConstInt; }
     bool hasTypeArgs() const { return !isArray() && (!typeArgs.empty() || hasExplicitTypeArgs); }
 
     bool operator==(const Type& other) const {
         return kind == other.kind && structId == other.structId && enumId == other.enumId &&
                delegateId == other.delegateId && name == other.name &&
                arrayLengthExpr == other.arrayLengthExpr &&
-               arrayLength == other.arrayLength && typeArgs == other.typeArgs;
+               arrayLength == other.arrayLength && typeArgs == other.typeArgs &&
+               constValue == other.constValue &&
+               arrayLengthHasConstParam == other.arrayLengthHasConstParam;
     }
     bool operator!=(const Type& other) const { return !(*this == other); }
 };
@@ -145,6 +165,8 @@ inline std::string typeName(const Type& t) {
                                                                                  : std::to_string(t.arrayLength)) + "]";
         case Type::Kind::Delegate: return t.name.empty() ? "<delegate>" : t.name;
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
+        case Type::Kind::ConstInt: return std::to_string(t.constValue);
+        case Type::Kind::ConstParam: return t.name.empty() ? "<const>" : t.name;
         case Type::Kind::Struct:
         case Type::Kind::Enum:
         case Type::Kind::PayloadEnum: {
@@ -369,6 +391,8 @@ struct TypeParam {
     std::string name;
     SourceLoc loc;
     std::vector<TypeBound> bounds;
+    bool isConst = false;
+    Type constType = Type::Error;
 };
 
 struct Function;

@@ -1,0 +1,7 @@
+// expect-error: E0902
+namespace Bad;
+public struct S {
+    public i32 X;
+    public i32 F<const N: i32>() => N + X;
+}
+public i32 Main() { S s = S(1); return s.F(); }

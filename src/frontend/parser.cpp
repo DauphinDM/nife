@@ -1,5 +1,6 @@
 #include "frontend/parser.h"
 
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -150,7 +151,15 @@ bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
     scan.advance();
     if (scan.atClosingGt()) return scan.consumeClosingGt();
     for (;;) {
-        if (!scanTypeLookahead(scan)) return false;
+        const bool negativeConst = scan.at(TokenKind::Minus) &&
+                                   scan.pos + 1 < scan.tokens.size() &&
+                                   scan.tokens[scan.pos + 1].kind == TokenKind::Integer;
+        if (scan.at(TokenKind::Integer) || negativeConst) {
+            if (negativeConst) scan.advance();
+            scan.advance();
+        } else if (!scanTypeLookahead(scan)) {
+            return false;
+        }
         if (scan.at(TokenKind::Comma)) {
             scan.advance();
             if (scan.atClosingGt() || scan.at(TokenKind::End)) return false;
@@ -295,6 +304,22 @@ std::string Parser::parseQualifiedName() {
     return result;
 }
 
+template <typename Pred>
+bool exprHasVarMatching(const Expr& e, Pred pred) {
+    if (e.kind == Expr::Kind::Var && pred(e.name)) return true;
+    if (e.a && exprHasVarMatching(*e.a, pred)) return true;
+    if (e.b && exprHasVarMatching(*e.b, pred)) return true;
+    if (e.c && exprHasVarMatching(*e.c, pred)) return true;
+    for (const auto& arg : e.args) {
+        if (arg && exprHasVarMatching(*arg, pred)) return true;
+    }
+    for (const auto& arm : e.matchArms) {
+        if (arm.guard && exprHasVarMatching(*arm.guard, pred)) return true;
+        if (arm.body && exprHasVarMatching(*arm.body, pred)) return true;
+    }
+    return false;
+}
+
 Type Parser::parseType() {
     if (match(TokenKind::LBracket)) {
         Type element = parseType();
@@ -312,6 +337,7 @@ Type Parser::parseType() {
         if (!lengthExpr || element == Type::Error) return Type::Error;
         Type array = Type::arrayType(std::move(element), 0);
         array.arrayLengthExpr = std::shared_ptr<Expr>(lengthExpr.release());
+        array.arrayLengthHasConstParam = exprUsesActiveConstParam(*array.arrayLengthExpr);
         return array;
     }
     if (!at(TokenKind::Identifier)) {
@@ -350,6 +376,9 @@ Type Parser::parseType() {
         hasExplicitTypeArgs = true;
         parseTypeArgumentList(typeArgs);
     }
+    if (!qualified && !hasExplicitTypeArgs && isActiveConstParam(name)) {
+        return Type::constParam(name);
+    }
     if (!qualified && !hasExplicitTypeArgs && isActiveTypeParam(name)) {
         return Type::typeParam(name);
     }
@@ -363,7 +392,9 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
     advance();
     if (!atTypeClosingGt()) {
         for (;;) {
-            if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
+            const bool negativeConst = at(TokenKind::Minus) && peek(1).kind == TokenKind::Integer;
+            if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket) &&
+                !at(TokenKind::Integer) && !negativeConst) {
                 errorHere("E0203", "expected type name");
                 while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
                        !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
@@ -371,6 +402,18 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                        !at(TokenKind::Pipe) && !at(TokenKind::If) && !at(TokenKind::Arrow)) {
                     advance();
                 }
+            } else if (at(TokenKind::Integer) || negativeConst) {
+                const bool negated = match(TokenKind::Minus);
+                const Token num = advance();
+                std::int64_t value = 0;
+                if (num.intOverflow ||
+                    num.intValue > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                    errorAt(num, "E0901", "const generic argument is out of range for 'i32'");
+                } else {
+                    value = static_cast<std::int64_t>(num.intValue);
+                    if (negated) value = -value;
+                }
+                typeArgs.push_back(Type::constInt(value));
             } else {
                 typeArgs.push_back(parseType());
             }
@@ -439,11 +482,23 @@ void Parser::parseTypeParameterList(std::vector<TypeParam>& typeParams) {
                 break;
             }
         } else {
+            const bool isConst =
+                peek().text == "const" && peek(1).kind == TokenKind::Identifier;
+            if (isConst) advance();
             const Token tok = advance();
             TypeParam param;
             param.name = tok.text;
             param.loc = tok.loc;
-            if (match(TokenKind::Colon)) {
+            param.isConst = isConst;
+            if (isConst) {
+                if (!match(TokenKind::Colon)) {
+                    errorAt(tok, "E0900", "const parameter '" + param.name +
+                                               "' requires ': i32'");
+                    param.constType = Type::Error;
+                } else {
+                    param.constType = parseType();
+                }
+            } else if (match(TokenKind::Colon)) {
                 for (;;) {
                     if (!at(TokenKind::Identifier)) {
                         errorHere("E0501", "expected interface name in type parameter bounds");
@@ -510,11 +565,16 @@ void Parser::parseTypeParameterList(std::vector<TypeParam>& typeParams) {
 }
 
 void Parser::applyTypeParams(Type& type, const std::vector<TypeParam>& typeParams) {
+    if (type.isArray() && type.arrayLengthExpr &&
+        exprUsesConstParam(*type.arrayLengthExpr, typeParams)) {
+        type.arrayLengthHasConstParam = true;
+    }
     if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.hasTypeArgs() &&
         type.name.find('.') == std::string::npos) {
         for (const auto& param : typeParams) {
             if (param.name == type.name) {
-                type = Type::typeParam(param.name);
+                type = param.isConst ? Type::constParam(param.name)
+                                     : Type::typeParam(param.name);
                 return;
             }
         }
@@ -524,13 +584,37 @@ void Parser::applyTypeParams(Type& type, const std::vector<TypeParam>& typeParam
 
 bool Parser::isActiveTypeParam(const std::string& name) const {
     for (const auto& active : activeTypeParams_) {
-        if (active == name) return true;
+        if (!active.second && active.first == name) return true;
     }
     return false;
 }
 
+bool Parser::isActiveConstParam(const std::string& name) const {
+    for (const auto& active : activeTypeParams_) {
+        if (active.second && active.first == name) return true;
+    }
+    return false;
+}
+
+bool Parser::exprUsesActiveConstParam(const Expr& expr) const {
+    return exprHasVarMatching(expr, [&](const std::string& name) {
+        return isActiveConstParam(name);
+    });
+}
+
+bool Parser::exprUsesConstParam(const Expr& expr, const std::vector<TypeParam>& params) const {
+    return exprHasVarMatching(expr, [&](const std::string& name) {
+        for (const auto& param : params) {
+            if (param.isConst && param.name == name) return true;
+        }
+        return false;
+    });
+}
+
 void Parser::pushTypeParamScope(const std::vector<TypeParam>& typeParams) {
-    for (const auto& param : typeParams) activeTypeParams_.push_back(param.name);
+    for (const auto& param : typeParams) {
+        activeTypeParams_.push_back({param.name, param.isConst});
+    }
 }
 
 void Parser::popTypeParamScope(std::size_t previousSize) {
@@ -745,7 +829,9 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             Type ownerType = Type::payloadEnumType(-1, def->name);
             if (def->isGeneric()) {
                 for (const auto& typeParam : def->typeParams) {
-                    ownerType.typeArgs.push_back(Type::typeParam(typeParam.name));
+                    ownerType.typeArgs.push_back(typeParam.isConst
+                                                     ? Type::constParam(typeParam.name)
+                                                     : Type::typeParam(typeParam.name));
                 }
             }
             receiver.type = std::move(ownerType);
@@ -957,7 +1043,9 @@ std::unique_ptr<StructDef> Parser::parseStruct(bool isPublic,
             Type ownerType = Type::structType(-1, def->name);
             if (def->isGeneric()) {
                 for (const auto& typeParam : def->typeParams) {
-                    ownerType.typeArgs.push_back(Type::typeParam(typeParam.name));
+                    ownerType.typeArgs.push_back(typeParam.isConst
+                                                     ? Type::constParam(typeParam.name)
+                                                     : Type::typeParam(typeParam.name));
                 }
             }
             receiver.type = std::move(ownerType);

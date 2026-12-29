@@ -1,0 +1,4 @@
+// expect-error: E0507
+namespace Bad;
+export public i32 F<const N: i32>() => N;
+public i32 Main() => 0;

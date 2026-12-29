@@ -3437,6 +3437,116 @@ public i32 Main() { Option<i32> o = Option::<i32>.Bogus; return 0; }
 
 } // namespace
 
+void testConstGenerics() {
+    expectClean("const generic functions and inference", R"(
+namespace CG;
+public const i32 K = 4;
+public i32 Size<const N: i32>() => N * 2;
+private i32 Sum<const N: i32>(in [i32; N] a) {
+    mut i32 total = 0;
+    for (mut i32 i = 0; i < N; i += 1) { total += a[i]; }
+    return total;
+}
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    return Size::<K>() + Size::<-2>() + Sum(a) + Sum::<3>(a);
+}
+)");
+    expectClean("const generic structs, enums, and methods", R"(
+namespace CG;
+public struct Pair<T, const N: i32> {
+    public T First;
+    public [i32; N] Data;
+    public i32 Size() => N;
+    public i32 Own<const M: i32>(in [i32; M] b) => N * 10 + M + b[0];
+}
+public enum Maybe<T, const N: i32> {
+    None,
+    Some(T, [i32; N]),
+    public i32 Size() => N;
+}
+public i32 Main() {
+    [i32; 2] a = [1, 2];
+    Pair<str, 2> p = Pair("x", a);
+    Pair<str, 2> q = Pair::<str, 2>("x", a);
+    Maybe<str, 2> m = Maybe.Some("y", a);
+    return p.Size() + q.Own(a) + m.Size();
+}
+)");
+    expectCode("const generic invalid kind", R"(
+namespace CG;
+public i32 F<const N: i64>() => 0;
+public i32 Main() => F::<1>();
+)", "E0900");
+    expectCode("const generic invalid argument", R"(
+namespace CG;
+public const str S = "x";
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<S>();
+)", "E0901");
+    expectCode("const generic unbound inference", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F();
+)", "E0902");
+    expectCode("const generic conflicting inference", R"(
+namespace CG;
+public i32 F<const N: i32>(in [i32; N] a, in [i32; N] b) => N;
+public i32 Main() {
+    [i32; 2] a = [1, 2];
+    [i32; 3] b = [1, 2, 3];
+    return F(a, b);
+}
+)", "E0903");
+    expectCode("const generic bad array length", R"(
+namespace CG;
+private [i32; N] Make<const N: i32>() => [1; N];
+public i32 Main() { [i32; 2] a = Make::<0>(); return a[0]; }
+)", "E0700");
+    expectCode("const generic recursion different value", R"(
+namespace CG;
+private i32 R<const N: i32>() {
+    if (N == 4) { return R::<3>(); }
+    return N;
+}
+public i32 Main() => R::<4>();
+)", "E0506");
+
+    Program program;
+    const Type four = Type::constInt(4);
+    const Type five = Type::constInt(5);
+    const Type neg = Type::constInt(-1);
+    check(four != five && four == Type::constInt(4), "const integer type equality");
+    check(typeName(four) == "4" && typeName(neg) == "-1", "const integer display name");
+    check(encodeConcreteTypeMangle(four, program) == "K4:",
+          "const generic argument mangle uses 32-bit value");
+    check(encodeConcreteTypeMangle(neg, program) == "K4294967295:",
+          "negative const argument mangle is collision-free");
+    check(genericArgsKey({four}, program) != genericArgsKey({five}, program),
+          "distinct const arguments produce distinct specialization keys");
+    Type boxFour = Type::structType(-1, "Box");
+    boxFour.hasExplicitTypeArgs = true;
+    boxFour.typeArgs = {Type::I32, four};
+    check(encodeConcreteTypeMangle(boxFour, program) == "T3:Box2:IK4:",
+          "mixed type and const arguments encode both kinds");
+    std::unordered_map<std::string, Type> bindings;
+    bindings["N"] = four;
+    Type array = Type::arrayType(Type::I32, 0);
+    auto length = std::make_unique<Expr>();
+    length->kind = Expr::Kind::Var;
+    length->name = "N";
+    array.arrayLengthExpr = std::shared_ptr<Expr>(length.release());
+    array.arrayLengthHasConstParam = true;
+    Type substituted = substituteTypeParams(array, bindings);
+    check(typeContainsTypeParam(array) && !typeContainsTypeParam(
+              substituteTypeParams(Type::arrayType(Type::I32, 4), bindings)),
+          "const parameter arrays are pending while concrete arrays are not");
+    check(substituted.arrayLengthExpr &&
+              substituted.arrayLengthExpr->kind == Expr::Kind::IntLit &&
+              substituted.arrayLengthExpr->intValue == 4,
+          "substitution replaces const parameters in array length expressions");
+}
+
 int main() {
     testLexerAndParser();
     testSubstitutionLayoutAndMethods();
@@ -3450,6 +3560,7 @@ int main() {
     testGenericEnumReviewRegressions();
     testGenericEnumMethods();
     testMatchGuardClones();
+    testConstGenerics();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";
     }

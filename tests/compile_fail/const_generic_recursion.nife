@@ -1,0 +1,7 @@
+// expect-error: E0506
+namespace Bad;
+private i32 R<const N: i32>() {
+    if (N == 4) { return R::<3>(); }
+    return N;
+}
+public i32 Main() => R::<4>();

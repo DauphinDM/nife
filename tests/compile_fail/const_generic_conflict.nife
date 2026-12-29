@@ -1,0 +1,8 @@
+// expect-error: E0903
+namespace Bad;
+public i32 F<const N: i32>(in [i32; N] a, in [i32; N] b) => N;
+public i32 Main() {
+    [i32; 2] a = [1, 2];
+    [i32; 3] b = [1, 2, 3];
+    return F(a, b);
+}
