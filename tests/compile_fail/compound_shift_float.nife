@@ -1,0 +1,6 @@
+// expect-error: E0323
+public i32 Main() {
+    mut f64 x = 8.0;
+    x <<= 1.0;
+    return 0;
+}

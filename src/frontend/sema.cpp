@@ -153,6 +153,11 @@ const char* opSpelling(TokenKind k) {
         case TokenKind::Le: return "<=";
         case TokenKind::Gt: return ">";
         case TokenKind::Ge: return ">=";
+        case TokenKind::AmpEq: return "&=";
+        case TokenKind::PipeEq: return "|=";
+        case TokenKind::CaretEq: return "^=";
+        case TokenKind::LtLtEq: return "<<=";
+        case TokenKind::GtGtEq: return ">>=";
         case TokenKind::Bang: return "!";
         case TokenKind::As: return "as";
         default: return "?";
@@ -2719,6 +2724,11 @@ bool Sema::tryUserCompoundAssign(Expr& e, const Type& lhsType, bool fieldTarget,
         case TokenKind::StarEq: kind = "Mul"; spelling = "*"; break;
         case TokenKind::SlashEq: kind = "Div"; spelling = "/"; break;
         case TokenKind::PercentEq: kind = "Mod"; spelling = "%"; break;
+        case TokenKind::AmpEq: kind = "BitAnd"; spelling = "&"; break;
+        case TokenKind::PipeEq: kind = "BitOr"; spelling = "|"; break;
+        case TokenKind::CaretEq: kind = "BitXor"; spelling = "^"; break;
+        case TokenKind::LtLtEq: kind = "Shl"; spelling = "<<"; break;
+        case TokenKind::GtGtEq: kind = "Shr"; spelling = ">>"; break;
         default: return false;
     }
     if (!hasOperatorKind(kind)) return false;
@@ -2792,12 +2802,16 @@ bool Sema::tryUserCompoundAssign(Expr& e, const Type& lhsType, bool fieldTarget,
         actualOut = Type::Error;
         return true;
     }
+    const bool integerOnly = e.op == TokenKind::PercentEq || e.op == TokenKind::AmpEq ||
+                             e.op == TokenKind::PipeEq || e.op == TokenKind::CaretEq ||
+                             e.op == TokenKind::LtLtEq || e.op == TokenKind::GtGtEq;
     if (fieldTarget) {
         reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+    } else if (integerOnly) {
+        reportError(e.loc, "E0323", std::string("'") + opSpelling(e.op) +
+                                        "' requires an integer variable");
     } else {
-        reportError(e.loc, "E0323", e.op == TokenKind::PercentEq
-                                        ? "'%=' requires an integer variable"
-                                        : "compound assignment requires a numeric variable");
+        reportError(e.loc, "E0323", "compound assignment requires a numeric variable");
     }
     if (rhsType != lhsType) {
         reportError(e.b->loc, "E0310",
@@ -8362,10 +8376,14 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     break;
                 }
             }
+            const bool integerOnly = e.op == TokenKind::PercentEq || e.op == TokenKind::AmpEq ||
+                                     e.op == TokenKind::PipeEq || e.op == TokenKind::CaretEq ||
+                                     e.op == TokenKind::LtLtEq || e.op == TokenKind::GtGtEq;
             if (e.op != TokenKind::Eq && info.type != Type::Error &&
-                (!isNumeric(info.type) || (e.op == TokenKind::PercentEq && isFloat(info.type)))) {
-                reportError(e.loc, "E0323", e.op == TokenKind::PercentEq ? "'%=' requires an integer variable" :
-                                                                          "compound assignment requires a numeric variable");
+                (!isNumeric(info.type) || (integerOnly && isFloat(info.type)))) {
+                reportError(e.loc, "E0323",
+                            integerOnly ? std::string("'") + opSpelling(e.op) + "' requires an integer variable"
+                                        : "compound assignment requires a numeric variable");
             }
             const bool savedRecursiveCapture = allowRecursiveDelegateCapture_;
             if (info.type.kind == Type::Kind::Delegate && info.isMutable &&

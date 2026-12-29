@@ -1,0 +1,5 @@
+// expect-error: E0106
+public i32 Main() {
+    str s = "\u{D800}";
+    return 0;
+}

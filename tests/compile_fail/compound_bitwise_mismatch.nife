@@ -1,0 +1,6 @@
+// expect-error: E0310
+public i32 Main() {
+    mut i32 x = 7;
+    x &= 3 as i64;
+    return 0;
+}

@@ -94,7 +94,9 @@ bool isOperatorSelectorToken(TokenKind k) {
 
 bool isAssignOp(TokenKind k) {
     return k == TokenKind::Eq || k == TokenKind::PlusEq || k == TokenKind::MinusEq ||
-           k == TokenKind::StarEq || k == TokenKind::SlashEq || k == TokenKind::PercentEq;
+           k == TokenKind::StarEq || k == TokenKind::SlashEq || k == TokenKind::PercentEq ||
+           k == TokenKind::AmpEq || k == TokenKind::PipeEq || k == TokenKind::CaretEq ||
+           k == TokenKind::LtLtEq || k == TokenKind::GtGtEq;
 }
 
 struct TypeLookaheadState {
