@@ -1,0 +1,140 @@
+// expect-exit: 42
+namespace Tests;
+
+using std;
+
+public struct Small {
+    public i32 X;
+    public i32 Get() => X;
+}
+
+public struct Mixed {
+    public bool B;
+    public Color C;
+    public str S;
+    public [[i32; 2]; 2] Grid;
+}
+
+public struct Big {
+    public [i64; 70] Data;
+    public i32 Tag;
+}
+
+public enum Color { Red, Blue, Green }
+public enum Boxed { None, Val(i32), Pair(i32, str) }
+
+private Small MakeSmall(ref i32 calls, i32 x) {
+    calls += 1;
+    return Small(x);
+}
+
+private bool NextBool(ref i32 calls, bool value) {
+    calls += 1;
+    return value;
+}
+
+private i32 Take(Small s) => s.X;
+private Small Bounce(Small s) => s;
+
+private Big PickBig(bool left, Big a, Big b) => left ? a : b;
+
+private void Fill(ref Big b, i32 tag, i64 tail) {
+    b.Tag = tag;
+    b.Data[0] = tail;
+    b.Data[69] = tail + 1;
+}
+
+public i32 Main() {
+    Small s1 = Small(1);
+    Small s2 = Small(2);
+    Small s = true ? s1 : s2;
+    if (s.X != 1) { return 1; }
+    Small t = false ? s1 : s2;
+    if (t.X != 2) { return 2; }
+    i32 field = (s.X == 1 ? s2 : s1).X;
+    if (field != 2) { return 3; }
+    i32 called = (false ? s1 : s2).Get();
+    if (called != 2) { return 4; }
+
+    mut Small copy = true ? s1 : s2;
+    copy.X = 9;
+    if (copy.X != 9 || s1.X != 1) { return 5; }
+
+    mut i32 calls = 0;
+    Small a = MakeSmall(ref calls, 5);
+    Small b = MakeSmall(ref calls, 6);
+    if (calls != 2) { return 6; }
+    bool pick = NextBool(ref calls, true);
+    Small chosen = pick ? Bounce(a) : MakeSmall(ref calls, 9);
+    if (chosen.X != 5 || calls != 3) { return 7; }
+    bool pick2 = NextBool(ref calls, false);
+    Small other = pick2 ? MakeSmall(ref calls, 10) : Bounce(b);
+    if (other.X != 6 || calls != 4) { return 8; }
+    i32 taken = Take(calls == 4 ? a : b);
+    if (taken != 5) { return 9; }
+
+    [i32; 3] arr1 = [1, 2, 3];
+    [i32; 3] arr2 = [4, 5, 6];
+    [i32; 3] arr = false ? arr1 : arr2;
+    if (arr[0] != 4 || arr[2] != 6) { return 10; }
+    [i32; 3] lit = false ? [7, 8, 9] : arr1;
+    if (lit[0] != 1 || lit[2] != 3) { return 11; }
+    [i32; 3] lit2 = true ? [7, 8, 9] : arr2;
+    if (lit2[0] != 7 || lit2[2] != 9) { return 12; }
+    [i32; 3] fromExpected = (calls == 4) ? [11, 12, 13] : [14, 15, 16];
+    if (fromExpected[1] != 12) { return 13; }
+    [i32; 2] elementChoice = [true ? 10 : 20, false ? 30 : 40];
+    if (elementChoice[0] != 10 || elementChoice[1] != 40) { return 14; }
+
+    [Small; 2] smalls1 = [s1, s2];
+    [Small; 2] smalls2 = [s2, s1];
+    [Small; 2] smalls = false ? smalls1 : smalls2;
+    if (smalls[0].X != 2 || smalls[1].X != 1) { return 15; }
+
+    Mixed m1 = Mixed(true, Color.Red, "a", [[1, 2], [3, 4]]);
+    Mixed m2 = Mixed(false, Color.Blue, "b", [[5, 6], [7, 8]]);
+    mut Mixed m = !m1.B ? m1 : m2;
+    if (m.C != Color.Blue || m.S != "b" || m.Grid[1][1] != 8) { return 16; }
+    m.C = Color.Green;
+    if (m2.C != Color.Blue) { return 17; }
+
+    [Color; 2] c1 = [Color.Red, Color.Blue];
+    [Color; 2] c2 = [Color.Green, Color.Red];
+    [Color; 2] cs = m.B ? c2 : c1;
+    if (cs[0] != Color.Red || cs[1] != Color.Blue) { return 18; }
+    [[i32; 2]; 2] g1 = [[1, 2], [3, 4]];
+    [[i32; 2]; 2] g2 = [[5, 6], [7, 8]];
+    [[i32; 2]; 2] grid = cs[0] == Color.Green ? g2 : g1;
+    if (grid[1][1] != 4) { return 19; }
+
+    Boxed ba = Boxed.Pair(20, "ok");
+    Boxed bb = Boxed.None;
+    Boxed bc = s.X == 1 ? ba : bb;
+    i32 got = match (bc) {
+        Boxed.Pair(n, text) => text == "ok" ? n : 0,
+        else => 0,
+    };
+    if (got != 20) { return 20; }
+    [Boxed; 2] boxed = true ? [ba, bb] : [bb, ba];
+    i32 boxedGot = match (boxed[0]) {
+        Boxed.Pair(n, text) => text == "ok" ? n : 0,
+        else => 0,
+    };
+    if (boxedGot != 20) { return 21; }
+    Boxed nested = (boxedGot == 20) ? (s.X == 1 ? ba : bb) : bb;
+    i32 nestedGot = match (nested) {
+        Boxed.Pair(n, text) => text == "ok" ? n : 0,
+        else => 0,
+    };
+    if (nestedGot != 20) { return 22; }
+
+    mut Big b1 = Big([0; 70], 0);
+    mut Big b2 = Big([0; 70], 0);
+    Fill(ref b1, 11, 7);
+    Fill(ref b2, 22, 9);
+    Big big = PickBig(false, b1, b2);
+    if (big.Tag != 22 || big.Data[0] != 9 || big.Data[69] != 10) { return 23; }
+    Big b3 = b1.Tag == 11 ? b1 : b2;
+    if (b3.Tag != 11 || b3.Data[69] != 8) { return 24; }
+    return 42;
+}

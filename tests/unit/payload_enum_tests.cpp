@@ -1398,10 +1398,10 @@ public i32 Main() => 0;
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); return a as i32; }",
                "E0315");
-    expectCode("payload enum ternary rejected",
-               prelude + colorResult +
-                   "public i32 Main() { Result a = Result.Ok(1, \"a\"); Result b = Result.None; "
-                   "Result c = 1 == 1 ? a : b; return 0; }", "E0337");
+    expectClean("payload enum ternary allowed",
+                prelude + colorResult +
+                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); Result b = Result.None; "
+                    "Result c = 1 == 1 ? a : b; Result d = 1 == 2 ? a : b; return 0; }");
     expectCode("payload enum member access rejected",
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); return a.X; }",

@@ -8901,8 +8901,10 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             } else if (t == Type::Void) {
                 reportError(e.loc, "E0314", "conditional expression branches must produce a value");
                 actual = Type::Error;
-            } else if (t.isAggregate()) {
-                reportError(e.loc, "E0337", "conditional expressions cannot produce a struct");
+            } else if (t.isAggregate() &&
+                       !(t.kind == Type::Kind::Struct || t.isPayloadEnum() || t.isArray())) {
+                reportError(e.loc, "E0337",
+                            "conditional expressions cannot produce a delegate");
                 actual = Type::Error;
             } else {
                 actual = t;

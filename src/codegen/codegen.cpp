@@ -1352,6 +1352,46 @@ private:
         }
     }
 
+    void emitAggregateTernary(Expr& e) {
+        if (!e.a || !e.b || !e.c) {
+            throw std::logic_error("incomplete conditional expression");
+        }
+        const Type& type = e.type;
+        const std::uint32_t size = sizeOf(type);
+        const int resultSlot = nextSlot_;
+        reserveSlots(std::max(1, static_cast<int>((size + 7u) / 8u)));
+        const int resultEnd = nextSlot_;
+        const std::uint32_t elseLabel = asm_.newLabel();
+        const std::uint32_t endLabel = asm_.newLabel();
+        clearChecks();
+        emitConditionJumpFalse(*e.a, elseLabel);
+        clearChecks();
+        const FlowState start = saveFlow();
+        emitStructValue(*e.b);
+        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+        asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(resultSlot, type));
+        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+        clearChecks();
+        const FlowState thenState = saveFlow();
+        nextSlot_ = resultEnd;
+        asm_.jmpLabel(endLabel);
+        asm_.bind(elseLabel);
+        restoreFlow(start);
+        clearChecks();
+        emitStructValue(*e.c);
+        asm_.movRr(x64::Reg::R11, x64::Reg::RAX, true);
+        asm_.lea(x64::Reg::R10, x64::Reg::RBP, structBaseDisp(resultSlot, type));
+        emitCopyBytes(x64::Reg::R10, x64::Reg::R11, size);
+        clearChecks();
+        const FlowState elseState = saveFlow();
+        nextSlot_ = resultEnd;
+        asm_.bind(endLabel);
+        joinFlow(thenState, elseState);
+        clearChecks();
+        asm_.lea(x64::Reg::RAX, x64::Reg::RBP, structBaseDisp(resultSlot, type));
+        nextSlot_ = resultEnd;
+    }
+
     void finishReturn(bool hasValue, int aggregateSlot = -1) {
         clearChecks();
         const bool spillScalar = hasValue && aggregateSlot < 0 && !owners_.empty();
@@ -1514,6 +1554,12 @@ private:
                     throw std::logic_error("scalar match expression is not an aggregate value");
                 }
                 emitMatchExpression(e);
+                break;
+            case Expr::Kind::Ternary:
+                if (!e.type.isAggregate()) {
+                    throw std::logic_error("scalar conditional expression is not an aggregate value");
+                }
+                emitAggregateTernary(e);
                 break;
             case Expr::Kind::Call:
                 if (!e.type.isAggregate()) throw std::logic_error("call is not a struct value");
@@ -5186,6 +5232,9 @@ private:
                 break;
             }
             case Expr::Kind::Ternary: {
+                if (e.type.isAggregate()) {
+                    throw std::logic_error("aggregate conditional expression requires emitStructValue");
+                }
                 const std::uint32_t elseLabel = asm_.newLabel();
                 const std::uint32_t endLabel = asm_.newLabel();
                 clearChecks();

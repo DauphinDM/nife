@@ -201,6 +201,18 @@ public i32 Main() {
             "public void Main() { [A; 2] a = [A(1); 2]; bool s = a == a; }", "E0313");
     analyze("public enum C { A, B } public bool operator ==(C a, C b) => false; "
             "public void Main() { [C; 2] a = [C.A, C.B]; bool s = a == a; }");
+    analyze("public struct P { public i32 X; } public void Main() { P a = P(1); P b = P(2); "
+            "P c = true ? a : b; P d = false ? a : b; }");
+    analyze("public void Main() { [i32; 2] a = [1, 2]; [i32; 2] b = true ? a : [3, 4]; "
+            "[i32; 2] c = false ? [5, 6] : a; }");
+    analyze("public struct P { public i32 X; } public void Main() { [P; 2] a = [P(1), P(2)]; "
+            "[P; 2] b = [P(3), P(4)]; [P; 2] c = true ? a : b; }");
+    analyze("public void Main() { [[i32; 2]; 2] a = [[1, 2], [3, 4]]; "
+            "[[i32; 2]; 2] b = false ? a : [[5, 6], [7, 8]]; }");
+    analyze("using std; public void Main() { [buffer; 1] a = [Buffer.New(1)]; "
+            "[buffer; 1] b = [Buffer.New(2)]; [buffer; 1] c = true ? a : b; }", "E0703");
+    analyze("using std; public struct O { public buffer B; } public void Main() { "
+            "O a = O(Buffer.New(1)); O b = O(Buffer.New(2)); O c = true ? a : b; }", "E0703");
     analyze("using std; public void Main() { [buffer; 1] a = [Buffer.New(1)]; bool s = a == a; }", "E0703");
     analyze("public void Main() { [i32; 2] a = [1; 2]; [i32; 3] b = [1; 3]; bool s = a == b; }", "E0310");
     analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] += 0.5; }");
