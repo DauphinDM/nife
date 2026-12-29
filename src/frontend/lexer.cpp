@@ -260,6 +260,8 @@ std::vector<Token> Lexer::lex() {
         if (c == '!' && n == '=') { emit(TokenKind::BangEq, 2); continue; }
         if (c == '<' && n == '=') { emit(TokenKind::Le, 2); continue; }
         if (c == '>' && n == '=') { emit(TokenKind::Ge, 2); continue; }
+        if (c == '<' && n == '<' && peek(2) == '=') { emit(TokenKind::LtLtEq, 3); continue; }
+        if (c == '>' && n == '>' && peek(2) == '=') { emit(TokenKind::GtGtEq, 3); continue; }
         if (c == '<' && n == '<') { emit(TokenKind::LtLt, 2); continue; }
         if (c == '>' && n == '>') { emit(TokenKind::GtGt, 2); continue; }
         if (c == '=' && n == '>') { emit(TokenKind::Arrow, 2); continue; }
@@ -268,6 +270,9 @@ std::vector<Token> Lexer::lex() {
         if (c == '*' && n == '=') { emit(TokenKind::StarEq, 2); continue; }
         if (c == '/' && n == '=') { emit(TokenKind::SlashEq, 2); continue; }
         if (c == '%' && n == '=') { emit(TokenKind::PercentEq, 2); continue; }
+        if (c == '&' && n == '=') { emit(TokenKind::AmpEq, 2); continue; }
+        if (c == '|' && n == '=') { emit(TokenKind::PipeEq, 2); continue; }
+        if (c == '^' && n == '=') { emit(TokenKind::CaretEq, 2); continue; }
         if (c == ':' && n == ':') { emit(TokenKind::ColonColon, 2); continue; }
 
         switch (c) {
