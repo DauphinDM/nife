@@ -79,8 +79,7 @@ def app_source(port: int) -> str:
 using Neat;
 
 public i32 Main() {{
-    str pack = Args.Get(0);
-    u64 host = Neat.Open("Neat Runtime Probe", 800, 600, pack);
+    u64 host = Neat.Open("Neat Runtime Probe", 800, 600, "app.ui.xml", "app.ui.css");
     if (host == 0) {{ return 4; }}
     if (Neat.Load(host, "index.html") != 0) {{ Neat.Close(host); return 2; }}
     mut buffer message = Buffer.New(Neat.MessageMaxSize() + 1);
@@ -180,16 +179,18 @@ def main():
 ''',
                 encoding="utf-8",
             )
+            css = work / "app.ui.css"
+            css.write_text(".app { gap: 12px; }\n", encoding="utf-8")
             project = work / "ui"
-            pack = work / "app.nwap"
-            run([sys.executable, str(NEAT), "build", str(xml), "-o", str(project),
+            pack = work / "app.ui.nwap"
+            run([sys.executable, str(NEAT), "build", str(xml), "--css", str(css), "-o", str(project),
                  "--pack", str(pack), "--packer", str(args.nifeweb_pack)])
             source = work / "main.nife"
             source.write_text(app_source(port), encoding="utf-8")
             executable = work / "probe"
             run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
                  "--native-dir", str(helper.parent), "-o", str(executable), str(source)], timeout=120)
-            proc = subprocess.run(display_prefix + [str(executable), str(pack)], cwd=str(work), env=env,
+            proc = subprocess.run(display_prefix + [str(executable)], cwd=str(work), env=env,
                                   capture_output=True, text=True, timeout=60)
             if proc.returncode != 0 or "neat-runtime: ok" not in proc.stdout:
                 raise AssertionError(

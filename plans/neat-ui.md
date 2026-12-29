@@ -46,9 +46,13 @@ for the optional XML+CSS UI layer and its drag-and-drop editor.
   `true/false/1/0/yes/no/on/off`; no inline `style` attributes; CSS rejects
   `@import`, `</style`, `javascript:`, `expression()`, and remote `url(...)`.
 - `lib/Neat.nife` wraps the ABI v2 `WebFrame` host functions (`Version`, `Run`,
-  `Open`, `Load`, `Wait`, `Poll`, `PollMessage`, `SendBuffer`, `Send`,
-  `LastError`, `Close`, event constants). `Send` builds a UTF-8 buffer and
-  forwards to `WebFrame.SendBuffer` for host-to-page Neat commands.
+  `Open`, `RunPack`, `OpenPack`, `Load`, `Wait`, `Poll`, `PollMessage`,
+  `SendBuffer`, `Send`, `LastError`, `Close`, event constants). `Run`/`Open`
+  accept markup and stylesheet paths; the WebFrame helpers resolve a `*.xml`
+  argument to the generated sidecar pack (`app.ui.xml` -> `app.ui.nwap`).
+  `RunPack`/`OpenPack` are low-level helpers for direct pack callers. `Send`
+  builds a UTF-8 buffer and forwards to `WebFrame.SendBuffer` for host-to-page
+  Neat commands.
 
 ### Runtime bridge
 
@@ -113,15 +117,19 @@ for the optional XML+CSS UI layer and its drag-and-drop editor.
     before/inside containers, selection, property inspector for common and
     per-tag attributes, text editor, CSS editor, live sandboxed preview,
     up/down/duplicate/remove actions, project folder input, Save, and Create App.
-  - `Create App` writes `src/main.nife` using `Neat.Run`, plus README, XML/CSS,
-    `ui/webframe.json`, generated `ui/web/*`, and `app.nwap`, then refreshes the
-    workspace and opens `src/main.nife` when available.
+  - `Create App` writes `src/main.nife` using `Neat.Run` with only the markup
+    and stylesheet paths, plus README, XML/CSS, `ui/webframe.json`, generated
+    `ui/web/*`, and the sidecar pack `src/app.ui.nwap`, then refreshes the
+    workspace and opens `src/main.nife` when available. Arc's compile path
+    recompiles referenced `Neat.Run`/`Neat.Open` markup+stylesheet pairs before
+    invoking `nifec`, so text edits and preset sources rebuild the sidecar
+    automatically.
 - Wiring: `scripts/build.mjs` includes `65-neat.js`; `src/90-activate.js`
   registers panel `ui-editor` (“Neat UI Editor”), command `ui-editor`
   (“Nife: Open UI Editor”), toolbar action `ui-editor` (distinct `layout` icon
   fallback), and disposes the controller on deactivate.
 - Editor packs include generated HTML/CSS/JS/marker only; automatic copying of
-  arbitrary workspace binary assets into `app.nwap` is not implemented in Arc
+  arbitrary workspace binary assets into `app.ui.nwap` is not implemented in Arc
   yet (use `neat.py --assets DIR` for local images when packing externally).
   `image` src is still validated as a safe relative path.
 

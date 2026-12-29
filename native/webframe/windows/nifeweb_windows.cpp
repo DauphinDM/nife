@@ -523,6 +523,18 @@ int failure(const std::shared_ptr<Host> &host, int code, const char *reason) {
 
 int32_t nifeweb_abi_version() { return NIFEWEB_ABI_VERSION; }
 
+std::wstring resolvePackPath(const std::wstring &path) {
+    if (path.size() < 4) return path;
+    std::wstring ext = path.substr(path.size() - 4);
+    for (wchar_t &ch : ext) {
+        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+    }
+    if (ext != L".xml") return path;
+    std::wstring resolved = path;
+    resolved.replace(resolved.size() - 4, 4, L".nwap");
+    return resolved;
+}
+
 uint64_t nifeweb_host_create(const char *title, int32_t width, int32_t height,
                              const char *pack_path) {
     try {
@@ -530,7 +542,7 @@ uint64_t nifeweb_host_create(const char *title, int32_t width, int32_t height,
             height > 16384 || !pack_path || !*pack_path || std::strlen(pack_path) > 131072)
             throw std::runtime_error("Invalid title, dimensions or pack path");
         auto host = std::make_shared<Host>();
-        host->openPack(wide(pack_path).c_str());
+        host->openPack(resolvePackPath(wide(pack_path)).c_str());
         host->create(wide(title).c_str(), width, height);
         auto id = nextId++;
         hosts.emplace(id, std::move(host));

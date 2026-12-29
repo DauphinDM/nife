@@ -54,7 +54,7 @@ def main():
         assets.mkdir()
         (assets / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>\n', encoding="utf-8")
         out = work / "ui"
-        pack = work / "app.nwap"
+        pack = work / "app.ui.nwap"
         run([sys.executable, str(NEAT), "build", str(xml), "--css", str(css),
              "--assets", str(assets), "-o", str(out), "--pack", str(pack),
              "--packer", str(args.nifeweb_pack)])
@@ -82,11 +82,22 @@ def main():
         paths = [entry["path"] for entry in info["entries"]]
         assert paths == ["app.css", "app.js", "assets/logo.svg", "index.html", "neat-frames.json"], paths
 
-        # Optional Neat library compiles a host app with the generated pack default.
+        # Neat source references only markup and stylesheet paths; the generated
+        # sidecar pack is resolved from the markup path by the WebFrame helper.
         app = work / "app.nife"
-        app.write_text('using Neat;\npublic i32 Main() => Neat.Run("Neat Demo", 900, 600, "app.nwap");\n', encoding="utf-8")
+        app.write_text(
+            'using Neat;\npublic i32 Main() => Neat.Run("Neat Demo", 900, 600, "app.ui.xml", "app.ui.css");\n',
+            encoding="utf-8",
+        )
         run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
              "-o", str(work / "app"), str(app)])
+        lowlevel = work / "pack.nife"
+        lowlevel.write_text(
+            'using Neat;\npublic i32 Main() => Neat.RunPack("Pack Demo", 900, 600, "app.ui.nwap");\n',
+            encoding="utf-8",
+        )
+        run([str(args.nifec), "--target", "linux-x64", "--lib-dir", str(ROOT / "lib"),
+             "-o", str(work / "pack-app"), str(lowlevel)])
 
         strict = work / "strict.ui.xml"
         strict.write_text('''<ui title="Strict" class="root-extra" theme="light">

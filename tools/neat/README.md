@@ -6,17 +6,19 @@ compiles `*.ui.xml` + optional `*.ui.css` into a normal WebFrame asset project
 it with `nifeweb-pack`.
 
 ```sh
-python3 tools/neat/neat.py build app.ui.xml --css app.ui.css -o build/neat --pack app.nwap
-nifec --target linux-x64 -o build/app app.nife
-./build/app app.nwap
+python3 tools/neat/neat.py build src/app.ui.xml --css src/app.ui.css -o build/neat --pack src/app.ui.nwap
+nifec --target linux-x64 --lib-dir lib -o build/app src/main.nife
+./build/app
 ```
 
-`app.nife` uses the optional `Neat` library:
+`src/main.nife` uses the optional `Neat` library and references only the markup and stylesheet:
 
 ```nife
 using Neat;
-public i32 Main() => Neat.Run("Neat App", 960, 640, "app.nwap");
+public i32 Main() => Neat.Run("Neat App", 960, 640, "src/app.ui.xml", "src/app.ui.css");
 ```
+
+The compiler writes the runtime sidecar pack beside the markup (`src/app.ui.xml` -> `src/app.ui.nwap`). The WebFrame helper resolves that sidecar when `Neat.Run`/`Neat.Open` passes the markup path; Nife source never names the pack. Arc Nife rebuilds the sidecar before Build/Run, the UI editor refreshes it on Save, and `neat.py --pack` builds it from the terminal. `--pack` should target the matching sidecar path. Advanced callers that manage a pack directly can use `Neat.RunPack`/`Neat.OpenPack`.
 
 ## Markup
 

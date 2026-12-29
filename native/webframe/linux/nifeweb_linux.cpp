@@ -328,6 +328,20 @@ struct PackMapping {
     }
 };
 
+std::string resolvePackPath(const char *path) {
+    std::string resolved(path != nullptr ? path : "");
+    if (resolved.size() >= 4) {
+        std::string ext = resolved.substr(resolved.size() - 4);
+        for (char &ch : ext) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        if (ext == ".xml") {
+            resolved.replace(resolved.size() - 4, 4, ".nwap");
+        }
+    }
+    return resolved;
+}
+
 void openPackMapping(const char *path, PackMapping &mapping) {
     if (path == nullptr || path[0] == '\0') {
         throw std::runtime_error("pack path is empty");
@@ -1177,7 +1191,8 @@ nifeweb_host_create(const char *title, std::int32_t width, std::int32_t height,
         const std::int64_t openStart = monotonicNs();
         try {
             auto mapping = std::make_shared<PackMapping>();
-            openPackMapping(pack_path, *mapping);
+            const std::string resolvedPack = resolvePackPath(pack_path);
+            openPackMapping(resolvedPack.c_str(), *mapping);
             host->pack = std::move(mapping);
             host->allow_remote_frames =
                 host->pack != nullptr &&
