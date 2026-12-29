@@ -1,0 +1,882 @@
+namespace ManagerCore;
+using std;
+using Json;
+using Numbers;
+
+public const i32 MaxReleases = 8;
+public const i32 StandardSlots = 5;
+public const i32 LibrarySlots = 48;
+public const i32 MaxComponents = 53;
+public const i32 MaxPending = 16;
+
+public const i32 PendingNone = 0;
+public const i32 PendingSnapshot = 1;
+public const i32 PendingRefresh = 2;
+public const i32 PendingCatalog = 3;
+public const i32 PendingInstall = 4;
+public const i32 PendingRepair = 5;
+public const i32 PendingUninstall = 6;
+public const i32 PendingSetDefault = 7;
+public const i32 PendingOpenFolder = 8;
+
+public const i32 CatalogNone = 0;
+public const i32 CatalogLoading = 1;
+public const i32 CatalogReady = 2;
+public const i32 CatalogError = 3;
+
+public const i32 ModeInstall = 0;
+public const i32 ModeModify = 1;
+
+public struct Span {
+    public i32 Offset;
+    public i32 Length;
+}
+
+public struct ReleaseSlot {
+    public bool Valid;
+    public bool Nightly;
+    public bool Installed;
+    public bool IsDefault;
+    public bool HasCompiler;
+    public bool Shown;
+    public Span Id;
+    public Span Title;
+    public Span Notes;
+}
+
+public struct ComponentSlot {
+    public bool Valid;
+    public bool Installed;
+    public bool Selected;
+    public bool Shown;
+    public bool Standard;
+    public bool IsLibrary;
+    public Span Id;
+    public Span Name;
+    public Span Description;
+}
+
+public struct Pending {
+    public bool Active;
+    public i32 Id;
+    public i32 Kind;
+    public i32 Slot;
+    public i32 Mode;
+}
+
+public struct State {
+    public [ReleaseSlot; 8] Releases;
+    public i32 SelectedSlot;
+    public i32 ClassSlot;
+    public [ComponentSlot; 53] Components;
+    public i32 ValidComponents;
+    public i32 SelectedComponents;
+    public i32 CatalogState;
+    public i32 CatalogSlot;
+    public i32 CatalogOverflow;
+    public [Pending; 16] Pending;
+    public i32 NextId;
+    public bool SnapshotLoaded;
+    public bool RootValid;
+    public Span Root;
+    public bool DefaultPresent;
+    public Span DefaultVersion;
+    public bool BannerShown;
+    public bool UninstallArmed;
+    public i32 UninstallTicks;
+    public i32 ReleasesLen;
+    public i32 SnapshotLen;
+    public i32 CatalogLen;
+    public bool Started;
+    public bool StatusLocked;
+    public bool HelperReady;
+}
+
+public Span EmptySpan() => Span(0, 0);
+
+public ReleaseSlot EmptyRelease() => ReleaseSlot(false, false, false, false, false, false, EmptySpan(), EmptySpan(), EmptySpan());
+
+public ComponentSlot EmptyComponent() => ComponentSlot(false, false, false, false, false, false, EmptySpan(), EmptySpan(), EmptySpan());
+
+public Pending EmptyPending() => Pending(false, 0, PendingNone, -1, ModeInstall);
+
+public State NewState() {
+    mut [ComponentSlot; 53] components = [EmptyComponent(); 53];
+    mut i32 i = 0;
+    while (i < StandardSlots) {
+        components[i].Standard = true;
+        components[i].Shown = true;
+        i += 1;
+    }
+    return State([EmptyRelease(); 8], -1, -1, components, 0, 0, CatalogNone, -1, 0,
+                 [EmptyPending(); 16], 1, false, false, EmptySpan(), false, EmptySpan(),
+                 false, false, 0, 0, 0, 0, false, false, false);
+}
+
+public bool AppendText(ref buffer out, ref i32 pos, str text) {
+    i32 count = Str.Length(text);
+    i32 capacity = Buffer.Length(in out);
+    if (pos < 0 || count < 0 || pos > capacity - count) { return false; }
+    mut i32 i = 0;
+    while (i < count) {
+        out[pos + i] = text[i];
+        i += 1;
+    }
+    pos += count;
+    return true;
+}
+
+public bool AppendInt(ref buffer out, ref i32 pos, i32 value) {
+    i32 capacity = Buffer.Length(in out);
+    if (pos < 0 || pos >= capacity) { return false; }
+    i32 written = Numbers.FormatI32(value, ref out, pos);
+    if (written < 0) { return false; }
+    pos += written;
+    return true;
+}
+
+public bool AppendBytes(ref buffer out, ref i32 pos, in buffer source, i32 start, i32 count) {
+    i32 capacity = Buffer.Length(in out);
+    if (pos < 0 || start < 0 || count < 0 || pos > capacity - count) { return false; }
+    if (!Buffer.Copy(in source, start, ref out, pos, count)) { return false; }
+    pos += count;
+    return true;
+}
+
+public bool AppendSpanBytes(ref buffer out, ref i32 pos, in buffer doc, Span span) {
+    if (span.Offset < 0 || span.Length < 0) { return false; }
+    i32 size = Buffer.Length(in doc);
+    if (span.Offset > size - span.Length) { return false; }
+    return AppendBytes(ref out, ref pos, in doc, span.Offset, span.Length);
+}
+
+public bool AppendSpanContent(ref buffer out, ref i32 pos, in buffer doc, Span span) {
+    if (!SpanIsString(in doc, span)) { return false; }
+    return AppendSpanBytes(ref out, ref pos, in doc, Span(span.Offset + 1, span.Length - 2));
+}
+
+public bool SpanIsString(in buffer doc, Span span) {
+    i32 size = Buffer.Length(in doc);
+    if (span.Offset < 0 || span.Length < 2 || span.Offset > size - span.Length) { return false; }
+    return doc[span.Offset] == 34 && doc[span.Offset + span.Length - 1] == 34;
+}
+
+public bool SpanRawEquals(in buffer doc, Span span, str literal) {
+    i32 size = Buffer.Length(in doc);
+    i32 count = Str.Length(literal);
+    if (span.Offset < 0 || span.Length < 0 || span.Length != count || span.Offset > size - span.Length) { return false; }
+    mut i32 i = 0;
+    while (i < count) {
+        if (doc[span.Offset + i] != literal[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public bool SpanStringEquals(in buffer doc, Span span, str literal) {
+    if (!SpanIsString(in doc, span)) { return false; }
+    return SpanRawEquals(in doc, Span(span.Offset + 1, span.Length - 2), literal);
+}
+
+public bool SpanStringEmpty(in buffer doc, Span span) {
+    return SpanIsString(in doc, span) && span.Length == 2;
+}
+
+public bool SpanContentEquals(in buffer leftDoc, Span left, in buffer rightDoc, Span right) {
+    if (!SpanIsString(in leftDoc, left) || !SpanIsString(in rightDoc, right)) { return false; }
+    i32 leftLength = left.Length - 2;
+    i32 rightLength = right.Length - 2;
+    if (leftLength != rightLength) { return false; }
+    i32 leftSize = Buffer.Length(in leftDoc);
+    i32 rightSize = Buffer.Length(in rightDoc);
+    if (left.Offset + 1 > leftSize - leftLength || right.Offset + 1 > rightSize - rightLength) { return false; }
+    mut i32 i = 0;
+    while (i < leftLength) {
+        if (leftDoc[left.Offset + 1 + i] != rightDoc[right.Offset + 1 + i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public bool SpanStringStartsWith(in buffer doc, Span span, str prefix) {
+    if (!SpanIsString(in doc, span)) { return false; }
+    i32 prefixLength = Str.Length(prefix);
+    i32 contentLength = span.Length - 2;
+    if (contentLength < prefixLength) { return false; }
+    i32 size = Buffer.Length(in doc);
+    if (span.Offset + 1 > size - prefixLength) { return false; }
+    mut i32 i = 0;
+    while (i < prefixLength) {
+        if (doc[span.Offset + 1 + i] != prefix[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+public bool DocumentValid(in buffer doc, i32 length) {
+    if (length < 0 || length > Buffer.Length(in doc)) { return false; }
+    return Json.IsValidRange(in doc, 0, length);
+}
+
+public bool FieldIn(in buffer doc, i32 start, i32 length, str key, ref Span span) {
+    mut i32 offset = 0;
+    mut i32 size = 0;
+    if (!Json.TryGetField(in doc, start, length, key, ref offset, ref size)) { return false; }
+    span = Span(offset, size);
+    return true;
+}
+
+public bool ArrayLength(in buffer doc, Span span, ref i32 count) {
+    return Json.ArrayLengthBytes(in doc, span.Offset, span.Length, ref count);
+}
+
+public bool ArrayItem(in buffer doc, Span span, i32 index, ref Span item) {
+    mut i32 offset = 0;
+    mut i32 size = 0;
+    if (!Json.ArrayItemBytes(in doc, span.Offset, span.Length, index, ref offset, ref size)) { return false; }
+    item = Span(offset, size);
+    return true;
+}
+
+public bool ParseIntToken(in buffer doc, Span span, ref i32 result) {
+    i32 size = Buffer.Length(in doc);
+    if (span.Offset < 0 || span.Length <= 0 || span.Offset > size - span.Length) { return false; }
+    mut i32 index = 0;
+    mut bool negative = false;
+    if (doc[span.Offset] == 45) {
+        negative = true;
+        index = 1;
+        if (index >= span.Length) { return false; }
+    }
+    mut i64 value = 0;
+    while (index < span.Length) {
+        i32 byte = doc[span.Offset + index];
+        if (byte < 48 || byte > 57) { return false; }
+        value = value * 10 + ((byte - 48) as i64);
+        if (value > 2147483647) { return false; }
+        index += 1;
+    }
+    result = negative ? (0 - value) as i32 : value as i32;
+    return true;
+}
+
+public i32 BuildQuotedBytes(ref buffer token, in buffer raw, i32 start, i32 count) {
+    i32 rawSize = Buffer.Length(in raw);
+    if (start < 0 || count < 0 || start > rawSize - count) { return -1; }
+    mut i32 pos = 0;
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    mut i32 i = 0;
+    while (i < count) {
+        i32 byte = raw[start + i];
+        if (byte == 34 || byte == 92) {
+            if (!AppendText(ref token, ref pos, "\\")) { return -1; }
+            if (!AppendText(ref token, ref pos, byte == 34 ? "\"" : "\\")) { return -1; }
+        } else if (byte < 32) {
+            if (!AppendText(ref token, ref pos, " ")) { return -1; }
+        } else {
+            if (pos >= Buffer.Length(in token)) { return -1; }
+            token[pos] = byte;
+            pos += 1;
+        }
+        i += 1;
+    }
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    return pos;
+}
+
+public i32 BuildTextTokenFromParts(ref buffer token, str prefix, in buffer doc, Span raw, str suffix) {
+    mut i32 pos = 0;
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    if (!AppendText(ref token, ref pos, prefix)) { return -1; }
+    if (raw.Length > 0) {
+        if (!AppendSpanContent(ref token, ref pos, in doc, raw)) { return -1; }
+    }
+    if (!AppendText(ref token, ref pos, suffix)) { return -1; }
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    return pos;
+}
+
+public i32 BuildLabelToken(ref buffer token, in buffer doc, Span name, Span description) {
+    mut i32 pos = 0;
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    if (!AppendSpanContent(ref token, ref pos, in doc, name)) { return -1; }
+    if (!SpanStringEmpty(in doc, description)) {
+        if (!AppendText(ref token, ref pos, " - ")) { return -1; }
+        if (!AppendSpanContent(ref token, ref pos, in doc, description)) { return -1; }
+    }
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    return pos;
+}
+
+public i32 BuildCountToken(ref buffer token, i32 selected, i32 total) {
+    mut i32 pos = 0;
+    if (!AppendText(ref token, ref pos, "\"")) { return -1; }
+    if (!AppendInt(ref token, ref pos, selected)) { return -1; }
+    if (!AppendText(ref token, ref pos, " of ")) { return -1; }
+    if (!AppendInt(ref token, ref pos, total)) { return -1; }
+    if (!AppendText(ref token, ref pos, " selected\"")) { return -1; }
+    return pos;
+}
+
+private bool CheckedString(in buffer doc, Span span) {
+    return SpanRawEquals(in doc, span, "true");
+}
+
+private bool ComponentsHaveCompiler(in buffer doc, Span componentsSpan) {
+    mut i32 count = 0;
+    if (!ArrayLength(in doc, componentsSpan, ref count)) { return false; }
+    mut i32 i = 0;
+    while (i < count) {
+        mut Span item = EmptySpan();
+        if (!ArrayItem(in doc, componentsSpan, i, ref item)) { return false; }
+        if (SpanStringEquals(in doc, item, "compiler")) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+private bool FindReleaseById(in State s, in buffer releasesDoc, in buffer snapshotDoc, Span id, ref i32 slot) {
+    mut i32 i = 0;
+    while (i < MaxReleases) {
+        if (s.Releases[i].Valid && SpanContentEquals(in releasesDoc, s.Releases[i].Id, in snapshotDoc, id)) {
+            slot = i;
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+private void ApplyInstalled(in buffer snapshotDoc, in buffer releasesDoc, ref State s) {
+    mut i32 i = 0;
+    while (i < MaxReleases) {
+        s.Releases[i].Installed = false;
+        s.Releases[i].IsDefault = false;
+        s.Releases[i].HasCompiler = false;
+        i += 1;
+    }
+    if (s.SnapshotLen <= 0) { return; }
+    mut Span data = EmptySpan();
+    if (!FieldIn(in snapshotDoc, 0, s.SnapshotLen, "data", ref data)) { return; }
+    mut Span installed = EmptySpan();
+    if (!FieldIn(in snapshotDoc, data.Offset, data.Length, "installed", ref installed)) { return; }
+    mut i32 count = 0;
+    if (!ArrayLength(in snapshotDoc, installed, ref count)) { return; }
+    mut i32 index = 0;
+    while (index < count) {
+        mut Span item = EmptySpan();
+        if (!ArrayItem(in snapshotDoc, installed, index, ref item)) { index += 1; continue; }
+        mut Span id = EmptySpan();
+        if (!FieldIn(in snapshotDoc, item.Offset, item.Length, "id", ref id)) { index += 1; continue; }
+        mut i32 slot = -1;
+        if (FindReleaseById(in s, in releasesDoc, in snapshotDoc, id, ref slot)) {
+            s.Releases[slot].Installed = true;
+            if (s.DefaultPresent && SpanContentEquals(in snapshotDoc, id, in snapshotDoc, s.DefaultVersion)) {
+                s.Releases[slot].IsDefault = true;
+            }
+            mut Span defaultFlag = EmptySpan();
+            if (FieldIn(in snapshotDoc, item.Offset, item.Length, "isDefault", ref defaultFlag) && CheckedString(in snapshotDoc, defaultFlag)) {
+                s.Releases[slot].IsDefault = true;
+            }
+            mut Span components = EmptySpan();
+            if (FieldIn(in snapshotDoc, item.Offset, item.Length, "components", ref components) &&
+                ComponentsHaveCompiler(in snapshotDoc, components)) {
+                s.Releases[slot].HasCompiler = true;
+            }
+        }
+        index += 1;
+    }
+}
+
+public bool HasSelected(in State s) {
+    return s.SelectedSlot >= 0 && s.SelectedSlot < MaxReleases && s.Releases[s.SelectedSlot].Valid;
+}
+
+public bool CatalogIsReady(in State s) {
+    return s.CatalogState == CatalogReady && s.CatalogSlot == s.SelectedSlot && HasSelected(s);
+}
+
+public bool HasPending(in State s) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+public bool HasPendingKind(in State s, i32 kind) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active && s.Pending[i].Kind == kind) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+public i32 FindActiveKind(in State s, i32 kind) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active && s.Pending[i].Kind == kind) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+public i32 ActiveOperationKind(in State s) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active) {
+            i32 kind = s.Pending[i].Kind;
+            if (kind == PendingInstall || kind == PendingRepair || kind == PendingUninstall || kind == PendingSetDefault) {
+                return kind;
+            }
+        }
+        i += 1;
+    }
+    return PendingNone;
+}
+
+public i32 ActiveOperationMode(in State s) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active && s.Pending[i].Kind == PendingInstall) { return s.Pending[i].Mode; }
+        i += 1;
+    }
+    return ModeInstall;
+}
+
+public bool CanRefresh(in State s) => s.HelperReady && !HasPending(s);
+public bool CanRefreshRoot(in State s) => s.HelperReady && !HasPending(s);
+
+public bool CanOpenFolder(in State s) => s.HelperReady && !HasPending(s) && s.SnapshotLoaded && s.RootValid;
+
+public bool CanSelectRelease(in State s, i32 slot) {
+    return s.HelperReady && !HasPending(s) && slot >= 0 && slot < MaxReleases && s.Releases[slot].Valid;
+}
+
+public bool CanInstall(in State s) {
+    return s.HelperReady && !HasPending(s) && HasSelected(s) && CatalogIsReady(s) && s.SelectedComponents > 0;
+}
+
+public bool CanRepair(in State s) {
+    return s.HelperReady && !HasPending(s) && HasSelected(s) && s.Releases[s.SelectedSlot].Installed;
+}
+
+public bool CanUninstall(in State s) => CanRepair(s);
+
+public bool CanSetDefault(in State s) {
+    return s.HelperReady && !HasPending(s) && HasSelected(s) && s.Releases[s.SelectedSlot].Installed &&
+           s.Releases[s.SelectedSlot].HasCompiler && !s.Releases[s.SelectedSlot].IsDefault;
+}
+
+public bool CanSelectAll(in State s) {
+    return s.HelperReady && !HasPending(s) && CatalogIsReady(s) && s.ValidComponents > 0;
+}
+
+public bool AllComponentsSelected(in State s) {
+    return s.ValidComponents > 0 && s.SelectedComponents == s.ValidComponents;
+}
+
+public bool CanToggleComponent(in State s, i32 slot) {
+    return s.HelperReady && !HasPending(s) && CatalogIsReady(s) && slot >= 0 && slot < MaxComponents && s.Components[slot].Valid;
+}
+
+public void RecountComponents(ref State s) {
+    mut i32 valid = 0;
+    mut i32 selected = 0;
+    mut i32 i = 0;
+    while (i < MaxComponents) {
+        if (s.Components[i].Valid) {
+            valid += 1;
+            if (s.Components[i].Selected) { selected += 1; }
+        }
+        i += 1;
+    }
+    s.ValidComponents = valid;
+    s.SelectedComponents = selected;
+}
+
+public void ResetCatalog(ref State s) {
+    mut i32 i = 0;
+    while (i < MaxComponents) {
+        s.Components[i].Valid = false;
+        s.Components[i].Installed = false;
+        s.Components[i].Selected = false;
+        s.Components[i].IsLibrary = false;
+        s.Components[i].Id = EmptySpan();
+        s.Components[i].Name = EmptySpan();
+        s.Components[i].Description = EmptySpan();
+        i += 1;
+    }
+    s.ValidComponents = 0;
+    s.SelectedComponents = 0;
+    s.CatalogState = CatalogNone;
+    s.CatalogSlot = -1;
+    s.CatalogOverflow = 0;
+}
+
+public bool SelectSlot(ref State s, i32 slot) {
+    if (!CanSelectRelease(s, slot)) { return false; }
+    if (s.SelectedSlot == slot) { return false; }
+    s.SelectedSlot = slot;
+    s.UninstallArmed = false;
+    s.UninstallTicks = 0;
+    ResetCatalog(ref s);
+    return true;
+}
+
+public bool ToggleComponent(ref State s, i32 slot, bool checked) {
+    if (!CanToggleComponent(s, slot)) { return false; }
+    s.Components[slot].Selected = checked;
+    RecountComponents(ref s);
+    return true;
+}
+
+public bool ToggleSelectAll(ref State s) {
+    if (!CanSelectAll(s)) { return false; }
+    bool select = !AllComponentsSelected(s);
+    mut i32 i = 0;
+    while (i < MaxComponents) {
+        if (s.Components[i].Valid) { s.Components[i].Selected = select; }
+        i += 1;
+    }
+    RecountComponents(ref s);
+    return true;
+}
+
+public void DisarmUninstall(ref State s) {
+    s.UninstallArmed = false;
+    s.UninstallTicks = 0;
+}
+
+public i32 ClickUninstall(ref State s) {
+    if (!CanUninstall(s)) { return 0; }
+    if (s.UninstallArmed) {
+        s.UninstallArmed = false;
+        s.UninstallTicks = 0;
+        return 2;
+    }
+    s.UninstallArmed = true;
+    s.UninstallTicks = 160;
+    return 1;
+}
+
+public bool TickUninstall(ref State s) {
+    if (!s.UninstallArmed) { return false; }
+    s.UninstallTicks = s.UninstallTicks - 1;
+    if (s.UninstallTicks <= 0) {
+        s.UninstallArmed = false;
+        s.UninstallTicks = 0;
+        return true;
+    }
+    return false;
+}
+
+public i32 BeginPending(ref State s, i32 kind, i32 slot, i32 mode) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (!s.Pending[i].Active) {
+            i32 id = s.NextId;
+            s.NextId = s.NextId + 1;
+            if (s.NextId <= 0) { s.NextId = 1; }
+            s.Pending[i] = Pending(true, id, kind, slot, mode);
+            return id;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+public i32 FindPending(in State s, i32 id) {
+    mut i32 i = 0;
+    while (i < MaxPending) {
+        if (s.Pending[i].Active && s.Pending[i].Id == id) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+public void RemovePending(ref State s, i32 index) {
+    if (index < 0 || index >= MaxPending) { return; }
+    s.Pending[index] = EmptyPending();
+}
+
+public void CancelPending(ref State s, i32 id) {
+    i32 index = FindPending(s, id);
+    if (index >= 0) { RemovePending(ref s, index); }
+}
+
+public bool ApplySnapshot(ref State s, in buffer snapshotDoc, in buffer releasesDoc) {
+    if (s.SnapshotLen <= 0 || !DocumentValid(in snapshotDoc, s.SnapshotLen)) { return false; }
+    mut Span data = EmptySpan();
+    if (!FieldIn(in snapshotDoc, 0, s.SnapshotLen, "data", ref data)) { return false; }
+    mut Span root = EmptySpan();
+    if (!FieldIn(in snapshotDoc, data.Offset, data.Length, "root", ref root) || !SpanIsString(in snapshotDoc, root)) {
+        return false;
+    }
+    mut Span defaultVersion = EmptySpan();
+    bool hasDefault = FieldIn(in snapshotDoc, data.Offset, data.Length, "defaultVersion", ref defaultVersion) &&
+                      SpanIsString(in snapshotDoc, defaultVersion) && !SpanStringEmpty(in snapshotDoc, defaultVersion);
+    s.SnapshotLoaded = true;
+    s.RootValid = true;
+    s.Root = root;
+    s.DefaultPresent = hasDefault;
+    if (hasDefault) { s.DefaultVersion = defaultVersion; } else { s.DefaultVersion = EmptySpan(); }
+    ResetCatalog(ref s);
+    ApplyInstalled(in snapshotDoc, in releasesDoc, ref s);
+    return true;
+}
+
+public bool ApplyReleases(ref State s, in buffer releasesDoc, in buffer snapshotDoc) {
+    if (s.ReleasesLen <= 0 || !DocumentValid(in releasesDoc, s.ReleasesLen)) { return false; }
+    mut Span data = EmptySpan();
+    if (!FieldIn(in releasesDoc, 0, s.ReleasesLen, "data", ref data)) { return false; }
+    mut Span releases = EmptySpan();
+    if (!FieldIn(in releasesDoc, data.Offset, data.Length, "releases", ref releases)) { return false; }
+    mut i32 count = 0;
+    if (!ArrayLength(in releasesDoc, releases, ref count)) { return false; }
+    mut i32 i = 0;
+    while (i < MaxReleases) {
+        bool shown = s.Releases[i].Shown;
+        s.Releases[i] = EmptyRelease();
+        s.Releases[i].Shown = shown;
+        if (i < count) {
+            mut Span item = EmptySpan();
+            if (ArrayItem(in releasesDoc, releases, i, ref item)) {
+                mut Span id = EmptySpan();
+                if (FieldIn(in releasesDoc, item.Offset, item.Length, "id", ref id) && SpanIsString(in releasesDoc, id)) {
+                    s.Releases[i].Valid = true;
+                    s.Releases[i].Id = id;
+                    mut Span title = EmptySpan();
+                    if (FieldIn(in releasesDoc, item.Offset, item.Length, "title", ref title) && SpanIsString(in releasesDoc, title)) {
+                        s.Releases[i].Title = title;
+                    }
+                    mut Span notes = EmptySpan();
+                    if (FieldIn(in releasesDoc, item.Offset, item.Length, "notes", ref notes) && SpanIsString(in releasesDoc, notes)) {
+                        s.Releases[i].Notes = notes;
+                    }
+                    mut Span channel = EmptySpan();
+                    if (FieldIn(in releasesDoc, item.Offset, item.Length, "channel", ref channel) && SpanIsString(in releasesDoc, channel)) {
+                        s.Releases[i].Nightly = SpanStringEquals(in releasesDoc, channel, "nightly");
+                    }
+                    if (SpanStringEquals(in releasesDoc, id, "nightly")) { s.Releases[i].Nightly = true; }
+                }
+            }
+        }
+        i += 1;
+    }
+    ResetCatalog(ref s);
+    ApplyInstalled(in snapshotDoc, in releasesDoc, ref s);
+    bool keep = HasSelected(s);
+    if (!keep) {
+        mut i32 selected = -1;
+        if (s.DefaultPresent) {
+            mut i32 j = 0;
+            while (j < MaxReleases && selected < 0) {
+                if (s.Releases[j].Valid && SpanContentEquals(in releasesDoc, s.Releases[j].Id, in snapshotDoc, s.DefaultVersion)) {
+                    selected = j;
+                }
+                j += 1;
+            }
+        }
+        if (selected < 0) {
+            mut i32 j = 0;
+            while (j < MaxReleases && selected < 0) {
+                if (s.Releases[j].Valid && s.Releases[j].Installed) { selected = j; }
+                j += 1;
+            }
+        }
+        if (selected < 0) {
+            mut i32 j = 0;
+            while (j < MaxReleases && selected < 0) {
+                if (s.Releases[j].Valid && !s.Releases[j].Nightly) { selected = j; }
+                j += 1;
+            }
+        }
+        if (selected < 0) {
+            mut i32 j = 0;
+            while (j < MaxReleases && selected < 0) {
+                if (s.Releases[j].Valid) { selected = j; }
+                j += 1;
+            }
+        }
+        s.SelectedSlot = selected;
+        s.UninstallArmed = false;
+        s.UninstallTicks = 0;
+    }
+    return true;
+}
+
+private i32 StandardSlotIndex(in buffer doc, Span id) {
+    if (SpanStringEquals(in doc, id, "compiler")) { return 0; }
+    if (SpanStringEquals(in doc, id, "libraries")) { return 1; }
+    if (SpanStringEquals(in doc, id, "examples")) { return 2; }
+    if (SpanStringEquals(in doc, id, "engine")) { return 3; }
+    if (SpanStringEquals(in doc, id, "docs")) { return 4; }
+    return -1;
+}
+
+public bool ApplyCatalog(ref State s, in buffer catalogDoc, in buffer releasesDoc) {
+    if (s.CatalogLen <= 0 || !DocumentValid(in catalogDoc, s.CatalogLen)) { return false; }
+    if (!HasSelected(s)) { return false; }
+    mut Span data = EmptySpan();
+    if (!FieldIn(in catalogDoc, 0, s.CatalogLen, "data", ref data)) { return false; }
+    mut Span components = EmptySpan();
+    if (!FieldIn(in catalogDoc, data.Offset, data.Length, "components", ref components)) { return false; }
+    mut i32 count = 0;
+    if (!ArrayLength(in catalogDoc, components, ref count)) { return false; }
+    mut i32 i = 0;
+    while (i < MaxComponents) {
+        bool shown = s.Components[i].Shown;
+        bool standard = s.Components[i].Standard;
+        s.Components[i] = EmptyComponent();
+        s.Components[i].Shown = shown;
+        s.Components[i].Standard = standard;
+        i += 1;
+    }
+    s.CatalogOverflow = 0;
+    bool releaseInstalled = s.Releases[s.SelectedSlot].Installed;
+    mut i32 nextLibrary = 0;
+    mut i32 index = 0;
+    while (index < count) {
+        mut Span item = EmptySpan();
+        if (!ArrayItem(in catalogDoc, components, index, ref item)) { index += 1; continue; }
+        mut Span id = EmptySpan();
+        if (!FieldIn(in catalogDoc, item.Offset, item.Length, "id", ref id) || !SpanIsString(in catalogDoc, id)) {
+            index += 1;
+            continue;
+        }
+        mut i32 slot = StandardSlotIndex(in catalogDoc, id);
+        if (slot < 0) {
+            if (SpanStringStartsWith(in catalogDoc, id, "lib-") && nextLibrary < LibrarySlots) {
+                slot = StandardSlots + nextLibrary;
+                nextLibrary += 1;
+            } else {
+                if (SpanStringStartsWith(in catalogDoc, id, "lib-")) { s.CatalogOverflow = s.CatalogOverflow + 1; }
+                index += 1;
+                continue;
+            }
+        }
+        mut Span name = EmptySpan();
+        if (!FieldIn(in catalogDoc, item.Offset, item.Length, "name", ref name) || !SpanIsString(in catalogDoc, name)) {
+            name = id;
+        }
+        mut Span description = EmptySpan();
+        if (FieldIn(in catalogDoc, item.Offset, item.Length, "description", ref description) &&
+            !SpanIsString(in catalogDoc, description)) {
+            description = EmptySpan();
+        }
+        mut Span installedFlag = EmptySpan();
+        bool installed = FieldIn(in catalogDoc, item.Offset, item.Length, "installed", ref installedFlag) &&
+                         CheckedString(in catalogDoc, installedFlag);
+        s.Components[slot].Valid = true;
+        s.Components[slot].Installed = installed;
+        s.Components[slot].Selected = releaseInstalled ? installed : true;
+        s.Components[slot].IsLibrary = slot >= StandardSlots;
+        s.Components[slot].Id = id;
+        s.Components[slot].Name = name;
+        s.Components[slot].Description = description;
+        index += 1;
+    }
+    RecountComponents(ref s);
+    s.CatalogState = CatalogReady;
+    s.CatalogSlot = s.SelectedSlot;
+    return true;
+}
+
+public bool SelectedVersionToken(in State s, ref Span token) {
+    if (!HasSelected(s)) { return false; }
+    token = s.Releases[s.SelectedSlot].Id;
+    return true;
+}
+
+public bool AppendReleaseControlId(ref buffer out, ref i32 pos, i32 slot) {
+    if (slot < 0 || slot >= MaxReleases) { return false; }
+    if (!AppendText(ref out, ref pos, "release-")) { return false; }
+    return AppendInt(ref out, ref pos, slot);
+}
+
+public bool AppendReleaseContainerId(ref buffer out, ref i32 pos, i32 slot) {
+    if (slot < 0 || slot >= MaxReleases) { return false; }
+    if (!AppendText(ref out, ref pos, "release-slot-")) { return false; }
+    return AppendInt(ref out, ref pos, slot);
+}
+
+public bool AppendComponentControlId(ref buffer out, ref i32 pos, i32 slot) {
+    if (slot < 0 || slot >= MaxComponents) { return false; }
+    if (slot == 0) { return AppendText(ref out, ref pos, "comp-compiler"); }
+    if (slot == 1) { return AppendText(ref out, ref pos, "comp-libraries"); }
+    if (slot == 2) { return AppendText(ref out, ref pos, "comp-examples"); }
+    if (slot == 3) { return AppendText(ref out, ref pos, "comp-engine"); }
+    if (slot == 4) { return AppendText(ref out, ref pos, "comp-docs"); }
+    if (!AppendText(ref out, ref pos, "comp-lib-")) { return false; }
+    return AppendInt(ref out, ref pos, slot - StandardSlots);
+}
+
+public bool AppendComponentContainerId(ref buffer out, ref i32 pos, i32 slot) {
+    if (slot < 0 || slot >= MaxComponents) { return false; }
+    if (slot == 0) { return AppendText(ref out, ref pos, "comp-slot-compiler"); }
+    if (slot == 1) { return AppendText(ref out, ref pos, "comp-slot-libraries"); }
+    if (slot == 2) { return AppendText(ref out, ref pos, "comp-slot-examples"); }
+    if (slot == 3) { return AppendText(ref out, ref pos, "comp-slot-engine"); }
+    if (slot == 4) { return AppendText(ref out, ref pos, "comp-slot-docs"); }
+    if (!AppendText(ref out, ref pos, "comp-slot-lib-")) { return false; }
+    return AppendInt(ref out, ref pos, slot - StandardSlots);
+}
+
+public i32 BuildRequestSimple(ref buffer out, i32 id, str command) {
+    mut i32 pos = 0;
+    if (!AppendText(ref out, ref pos, "{\"id\":")) { return -1; }
+    if (!AppendInt(ref out, ref pos, id)) { return -1; }
+    if (!AppendText(ref out, ref pos, ",\"command\":\"")) { return -1; }
+    if (!AppendText(ref out, ref pos, command)) { return -1; }
+    if (!AppendText(ref out, ref pos, "\"}")) { return -1; }
+    return pos;
+}
+
+public i32 BuildRequestVersion(ref buffer out, i32 id, str command, in buffer releasesDoc, Span version) {
+    if (!SpanIsString(in releasesDoc, version)) { return -1; }
+    mut i32 pos = 0;
+    if (!AppendText(ref out, ref pos, "{\"id\":")) { return -1; }
+    if (!AppendInt(ref out, ref pos, id)) { return -1; }
+    if (!AppendText(ref out, ref pos, ",\"command\":\"")) { return -1; }
+    if (!AppendText(ref out, ref pos, command)) { return -1; }
+    if (!AppendText(ref out, ref pos, "\",\"version\":")) { return -1; }
+    if (!AppendSpanBytes(ref out, ref pos, in releasesDoc, version)) { return -1; }
+    if (!AppendText(ref out, ref pos, "}")) { return -1; }
+    return pos;
+}
+
+public i32 BuildRequestInstall(ref buffer out, i32 id, in buffer releasesDoc, in buffer catalogDoc, in State s) {
+    if (!HasSelected(s)) { return -1; }
+    mut Span version = s.Releases[s.SelectedSlot].Id;
+    if (!SpanIsString(in releasesDoc, version)) { return -1; }
+    mut i32 pos = 0;
+    if (!AppendText(ref out, ref pos, "{\"id\":")) { return -1; }
+    if (!AppendInt(ref out, ref pos, id)) { return -1; }
+    if (!AppendText(ref out, ref pos, ",\"command\":\"install\",\"version\":")) { return -1; }
+    if (!AppendSpanBytes(ref out, ref pos, in releasesDoc, version)) { return -1; }
+    if (!AppendText(ref out, ref pos, ",\"components\":[")) { return -1; }
+    mut i32 chosen = 0;
+    mut i32 i = 0;
+    while (i < MaxComponents) {
+        if (s.Components[i].Valid && s.Components[i].Selected) {
+            if (chosen > 0 && !AppendText(ref out, ref pos, ",")) { return -1; }
+            if (!AppendText(ref out, ref pos, "\"")) { return -1; }
+            if (!AppendSpanContent(ref out, ref pos, in catalogDoc, s.Components[i].Id)) { return -1; }
+            if (!AppendText(ref out, ref pos, "\"")) { return -1; }
+            chosen += 1;
+        }
+        i += 1;
+    }
+    if (chosen == 0) { return -1; }
+    if (!AppendText(ref out, ref pos, "]}")) { return -1; }
+    return pos;
+}
+
+public bool RequestVersionForSelected(in State s, in buffer releasesDoc, ref Span version) {
+    if (!HasSelected(s)) { return false; }
+    version = s.Releases[s.SelectedSlot].Id;
+    return SpanIsString(in releasesDoc, version);
+}

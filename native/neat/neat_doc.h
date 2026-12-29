@@ -150,6 +150,7 @@ struct HostCommand {
     bool checked = false;
     bool disabled = false;
     bool visible = true;
+    std::vector<std::string> ids;
     std::vector<std::string> add_classes;
     std::vector<std::string> remove_classes;
 };

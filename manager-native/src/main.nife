@@ -1,0 +1,1280 @@
+namespace NativeManager;
+using std;
+using Neat;
+using Json;
+using ManagerCore as MC;
+
+extern("libnifeinstall.so", "nifeinstall.dll") u32 nifeinstall_abi_version();
+extern("libnifeinstall.so", "nifeinstall.dll") u64 nifeinstall_create(str rootOverride);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_send(u64 handle, in buffer json, i32 length);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_poll(u64 handle, ref buffer out, i32 capacity);
+extern("libnifeinstall.so", "nifeinstall.dll") i32 nifeinstall_last_error(u64 handle, ref buffer out, i32 capacity);
+extern("libnifeinstall.so", "nifeinstall.dll") void nifeinstall_destroy(u64 handle);
+
+private i32 WindowWidth() => 1200;
+private i32 WindowHeight() => 780;
+private i32 WaitSliceMs() => 25;
+private i32 HelperMessageCapacity() => 262144;
+private i32 UiMessageCapacity() => 65537;
+private i32 RequestCapacity() => 8192;
+private i32 ScratchCapacity() => 16384;
+private i32 ErrorCapacity() => 1024;
+private i32 NotesLimit() => 200;
+
+private bool AppendReleaseSlotId(ref buffer out, ref i32 pos, i32 slot) {
+    return MC.AppendReleaseControlId(ref out, ref pos, slot);
+}
+
+private bool AppendComponentSlotId(ref buffer out, ref i32 pos, i32 slot) {
+    return MC.AppendComponentControlId(ref out, ref pos, slot);
+}
+
+private void SendUpdateToken(u64 host, str id, in buffer token, i32 tokenLength, ref buffer cmd) {
+    if (tokenLength <= 0) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"update\",\"id\":\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, id)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"text\":")) { return; }
+    if (!MC.AppendBytes(ref cmd, ref pos, in token, 0, tokenLength)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendUpdateStatic(u64 host, str id, str text, ref buffer cmd, ref buffer token) {
+    i32 length = Json.Quote(text, ref token);
+    if (length < 0) { return; }
+    SendUpdateToken(host, id, in token, length, ref cmd);
+}
+
+private void SendUpdateRaw(u64 host, str id, in buffer doc, MC.Span span, ref buffer cmd) {
+    if (!MC.SpanIsString(in doc, span)) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"update\",\"id\":\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, id)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"text\":")) { return; }
+    if (!MC.AppendSpanBytes(ref cmd, ref pos, in doc, span)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendUpdateReleaseToken(u64 host, i32 slot, str suffix, in buffer token, i32 tokenLength, ref buffer cmd) {
+    if (tokenLength <= 0) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"update\",\"id\":\"")) { return; }
+    if (!AppendReleaseSlotId(ref cmd, ref pos, slot)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, suffix)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"text\":")) { return; }
+    if (!MC.AppendBytes(ref cmd, ref pos, in token, 0, tokenLength)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendUpdateReleaseStatic(u64 host, i32 slot, str suffix, str text, ref buffer cmd, ref buffer token) {
+    i32 length = Json.Quote(text, ref token);
+    if (length < 0) { return; }
+    SendUpdateReleaseToken(host, slot, suffix, in token, length, ref cmd);
+}
+
+private void SendUpdateReleaseRaw(u64 host, i32 slot, str suffix, in buffer doc, MC.Span span, ref buffer cmd) {
+    if (!MC.SpanIsString(in doc, span)) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"update\",\"id\":\"")) { return; }
+    if (!AppendReleaseSlotId(ref cmd, ref pos, slot)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, suffix)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"text\":")) { return; }
+    if (!MC.AppendSpanBytes(ref cmd, ref pos, in doc, span)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendUpdateComponentToken(u64 host, i32 slot, in buffer token, i32 tokenLength, ref buffer cmd) {
+    if (tokenLength <= 0) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"update\",\"id\":\"")) { return; }
+    if (!AppendComponentSlotId(ref cmd, ref pos, slot)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"text\":")) { return; }
+    if (!MC.AppendBytes(ref cmd, ref pos, in token, 0, tokenLength)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendUpdateComponentStatic(u64 host, i32 slot, str text, ref buffer cmd, ref buffer token) {
+    i32 length = Json.Quote(text, ref token);
+    if (length < 0) { return; }
+    SendUpdateComponentToken(host, slot, in token, length, ref cmd);
+}
+
+private void SendValueBoolSlot(u64 host, bool component, i32 slot, str field, bool value, ref buffer cmd) {
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"value\",\"id\":\"")) { return; }
+    if (component) {
+        if (!AppendComponentSlotId(ref cmd, ref pos, slot)) { return; }
+    } else {
+        if (!AppendReleaseSlotId(ref cmd, ref pos, slot)) { return; }
+    }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, field)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\":")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, value ? "true" : "false")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendValueBoolStatic(u64 host, str id, str field, bool value, ref buffer cmd) {
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"value\",\"id\":\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, id)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, field)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\":")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, value ? "true" : "false")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendDisabledStatic(u64 host, str id, bool disabled, ref buffer cmd) {
+    SendValueBoolStatic(host, id, "disabled", disabled, ref cmd);
+}
+
+private void SendDisableComponent(u64 host, i32 slot, bool disabled, ref buffer cmd) {
+    SendValueBoolSlot(host, true, slot, "disabled", disabled, ref cmd);
+}
+
+private void SendCheckedComponent(u64 host, i32 slot, bool checked, ref buffer cmd) {
+    SendValueBoolSlot(host, true, slot, "checked", checked, ref cmd);
+}
+
+private void SendProgress(u64 host, i32 value, ref buffer cmd) {
+    mut i32 clamped = value;
+    if (clamped < 0) { clamped = 0; }
+    if (clamped > 100) { clamped = 100; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"value\",\"id\":\"progress\",\"value\":")) { return; }
+    if (!MC.AppendInt(ref cmd, ref pos, clamped)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private bool AppendVisibilityItem(ref buffer list, ref i32 pos, ref bool first, bool component, i32 slot) {
+    if (!first) {
+        if (!MC.AppendText(ref list, ref pos, ",")) { return false; }
+    }
+    first = false;
+    if (!MC.AppendText(ref list, ref pos, "\"")) { return false; }
+    if (component) {
+        if (!MC.AppendComponentContainerId(ref list, ref pos, slot)) { return false; }
+    } else {
+        if (!MC.AppendReleaseContainerId(ref list, ref pos, slot)) { return false; }
+    }
+    return MC.AppendText(ref list, ref pos, "\"");
+}
+
+private void SendVisibilityList(u64 host, bool visible, in buffer list, i32 listLength, ref buffer cmd) {
+    if (listLength <= 0) { return; }
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"visible\",\"visible\":")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, visible ? "true" : "false")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, ",\"ids\":")) { return; }
+    if (!MC.AppendBytes(ref cmd, ref pos, in list, 0, listLength)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void SendSingleVisibility(u64 host, str id, bool visible, ref buffer cmd) {
+    mut i32 pos = 0;
+    if (!MC.AppendText(ref cmd, ref pos, "{\"neat\":\"visible\",\"id\":\"")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, id)) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "\",\"visible\":")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, visible ? "true" : "false")) { return; }
+    if (!MC.AppendText(ref cmd, ref pos, "}")) { return; }
+    Neat.SendBuffer(host, in cmd, pos);
+}
+
+private void UpdateReleaseVisibility(u64 host, ref MC.State s, ref buffer list, ref buffer cmd) {
+    mut i32 pos = 0;
+    mut bool first = true;
+    mut i32 count = 0;
+    mut bool open = MC.AppendText(ref list, ref pos, "[");
+    mut i32 i = 0;
+    while (open && i < MC.MaxReleases) {
+        if (s.Releases[i].Valid && !s.Releases[i].Shown) {
+            if (!AppendVisibilityItem(ref list, ref pos, ref first, false, i)) { open = false; break; }
+            s.Releases[i].Shown = true;
+            count += 1;
+        }
+        i += 1;
+    }
+    if (open && count > 0 && MC.AppendText(ref list, ref pos, "]")) {
+        SendVisibilityList(host, true, in list, pos, ref cmd);
+    }
+    pos = 0;
+    first = true;
+    count = 0;
+    open = MC.AppendText(ref list, ref pos, "[");
+    i = 0;
+    while (open && i < MC.MaxReleases) {
+        if (!s.Releases[i].Valid && s.Releases[i].Shown) {
+            if (!AppendVisibilityItem(ref list, ref pos, ref first, false, i)) { open = false; break; }
+            s.Releases[i].Shown = false;
+            count += 1;
+        }
+        i += 1;
+    }
+    if (open && count > 0 && MC.AppendText(ref list, ref pos, "]")) {
+        SendVisibilityList(host, false, in list, pos, ref cmd);
+    }
+}
+
+private void UpdateComponentVisibility(u64 host, ref MC.State s, ref buffer list, ref buffer cmd) {
+    mut i32 pos = 0;
+    mut bool first = true;
+    mut i32 count = 0;
+    mut bool open = MC.AppendText(ref list, ref pos, "[");
+    mut i32 i = 0;
+    while (open && i < MC.MaxComponents) {
+        if (s.Components[i].Valid && !s.Components[i].Shown) {
+            if (!AppendVisibilityItem(ref list, ref pos, ref first, true, i)) { open = false; break; }
+            s.Components[i].Shown = true;
+            count += 1;
+        }
+        i += 1;
+    }
+    if (open && count > 0 && MC.AppendText(ref list, ref pos, "]")) {
+        SendVisibilityList(host, true, in list, pos, ref cmd);
+    }
+    pos = 0;
+    first = true;
+    count = 0;
+    open = MC.AppendText(ref list, ref pos, "[");
+    i = 0;
+    while (open && i < MC.MaxComponents) {
+        if (!s.Components[i].Valid && s.Components[i].Shown) {
+            if (!AppendVisibilityItem(ref list, ref pos, ref first, true, i)) { open = false; break; }
+            s.Components[i].Shown = false;
+            count += 1;
+        }
+        i += 1;
+    }
+    if (open && count > 0 && MC.AppendText(ref list, ref pos, "]")) {
+        SendVisibilityList(host, false, in list, pos, ref cmd);
+    }
+}
+
+private void ShowBannerToken(u64 host, ref MC.State s, in buffer token, i32 tokenLength, ref buffer cmd) {
+    SendUpdateToken(host, "banner-text", in token, tokenLength, ref cmd);
+    if (!s.BannerShown) {
+        SendSingleVisibility(host, "banner", true, ref cmd);
+        s.BannerShown = true;
+    }
+}
+
+private void ShowBannerStatic(u64 host, ref MC.State s, str text, ref buffer cmd, ref buffer token) {
+    i32 length = Json.Quote(text, ref token);
+    if (length < 0) { return; }
+    ShowBannerToken(host, ref s, in token, length, ref cmd);
+}
+
+private void ShowErrorParts(u64 host, ref MC.State s, str prefix, in buffer doc, MC.Span raw, str suffix,
+                            ref buffer cmd, ref buffer token) {
+    i32 length = MC.BuildTextTokenFromParts(ref token, prefix, in doc, raw, suffix);
+    if (length > 0) {
+        ShowBannerToken(host, ref s, in token, length, ref cmd);
+    } else {
+        ShowBannerStatic(host, ref s, prefix, ref cmd, ref token);
+    }
+}
+
+private void HideBanner(u64 host, ref MC.State s, ref buffer cmd) {
+    if (!s.BannerShown) { return; }
+    SendSingleVisibility(host, "banner", false, ref cmd);
+    s.BannerShown = false;
+}
+
+private void ShowHelperUnavailable(u64 host, ref MC.State s, in buffer raw, i32 rawLength, ref buffer cmd, ref buffer token) {
+    mut i32 length = -1;
+    if (rawLength > 0) {
+        length = MC.BuildQuotedBytes(ref token, in raw, 0, rawLength);
+    }
+    if (length > 0) {
+        ShowBannerToken(host, ref s, in token, length, ref cmd);
+    } else {
+        ShowBannerStatic(host, ref s, "Installer helper unavailable", ref cmd, ref token);
+    }
+    SendUpdateStatic(host, "status-text", "Installer helper unavailable", ref cmd, ref token);
+    s.StatusLocked = true;
+}
+
+private void SetStatusStatic(u64 host, str text, ref buffer cmd, ref buffer token) {
+    SendUpdateStatic(host, "status-text", text, ref cmd, ref token);
+}
+
+private void SetStatusParts(u64 host, str prefix, in buffer doc, MC.Span raw, str suffix, ref buffer cmd, ref buffer token) {
+    i32 length = MC.BuildTextTokenFromParts(ref token, prefix, in doc, raw, suffix);
+    if (length > 0) {
+        SendUpdateToken(host, "status-text", in token, length, ref cmd);
+    } else {
+        SendUpdateStatic(host, "status-text", prefix, ref cmd, ref token);
+    }
+}
+
+private i32 BuildNotesToken(ref buffer token, in buffer doc, MC.Span raw, ref buffer decoded) {
+    if (!MC.SpanIsString(in doc, raw)) { return -1; }
+    if (MC.SpanStringEmpty(in doc, raw)) { return -1; }
+    i32 length = Json.DecodeStringBytes(in doc, raw.Offset, raw.Length, ref decoded);
+    if (length <= 0) { return -1; }
+    mut i32 start = 0;
+    while (start < length) {
+        i32 byte = decoded[start];
+        if (byte > 32 && byte != 127) { break; }
+        start += 1;
+    }
+    mut i32 end = length;
+    while (end > start && (decoded[end - 1] <= 32 || decoded[end - 1] == 127)) {
+        end -= 1;
+    }
+    if (end <= start) { return -1; }
+    mut i32 i = start;
+    while (i < end) {
+        i32 byte = decoded[i];
+        if (byte < 32 || byte == 127) { decoded[i] = 32; }
+        i += 1;
+    }
+    mut i32 count = end - start;
+    if (count > NotesLimit()) {
+        mut i32 cut = NotesLimit();
+        while (cut > 0 && (decoded[start + cut] & 192) == 128) {
+            cut -= 1;
+        }
+        count = cut;
+    }
+    if (count <= 0) { return -1; }
+    return MC.BuildQuotedBytes(ref token, in decoded, start, count);
+}
+
+private void RenderReleases(u64 host, ref MC.State s, in buffer releasesDoc, ref buffer cmd, ref buffer token) {
+    mut i32 i = 0;
+    while (i < MC.MaxReleases) {
+        if (s.Releases[i].Valid) {
+            mut MC.Span title = s.Releases[i].Title;
+            if (MC.SpanIsString(in releasesDoc, title) && !MC.SpanStringEmpty(in releasesDoc, title)) {
+                SendUpdateReleaseRaw(host, i, "", in releasesDoc, title, ref cmd);
+            } else if (MC.SpanIsString(in releasesDoc, s.Releases[i].Id)) {
+                i32 length = MC.BuildTextTokenFromParts(ref token, "Nife ", in releasesDoc, s.Releases[i].Id, "");
+                if (length > 0) {
+                    SendUpdateReleaseToken(host, i, "", in token, length, ref cmd);
+                } else {
+                    SendUpdateReleaseStatic(host, i, "", "Nife release", ref cmd, ref token);
+                }
+            } else {
+                SendUpdateReleaseStatic(host, i, "", "Nife release", ref cmd, ref token);
+            }
+            if (s.Releases[i].Nightly) {
+                SendUpdateReleaseStatic(host, i, "-channel", "Nightly", ref cmd, ref token);
+                SendUpdateReleaseStatic(host, i, "-meta", "Rolling nightly", ref cmd, ref token);
+            } else {
+                SendUpdateReleaseStatic(host, i, "-channel", "Stable", ref cmd, ref token);
+                SendUpdateReleaseStatic(host, i, "-meta", "Stable release", ref cmd, ref token);
+            }
+            if (s.Releases[i].IsDefault) {
+                SendUpdateReleaseStatic(host, i, "-status", "Default", ref cmd, ref token);
+            } else if (s.Releases[i].Installed) {
+                SendUpdateReleaseStatic(host, i, "-status", "Installed", ref cmd, ref token);
+            } else {
+                SendUpdateReleaseStatic(host, i, "-status", "Available", ref cmd, ref token);
+            }
+        }
+        i += 1;
+    }
+    UpdateReleaseVisibility(host, ref s, ref token, ref cmd);
+}
+
+private void RenderSelectionClass(u64 host, ref MC.State s, ref buffer cmd) {
+    if (s.ClassSlot == s.SelectedSlot) { return; }
+    if (s.ClassSlot >= 0 && s.ClassSlot < MC.MaxReleases) {
+        mut i32 pos = 0;
+        if (MC.AppendText(ref cmd, ref pos, "{\"neat\":\"class\",\"id\":\"")) {
+            if (AppendReleaseSlotId(ref cmd, ref pos, s.ClassSlot)) {
+                if (MC.AppendText(ref cmd, ref pos, "\",\"remove\":[\"selected\"]}")) {
+                    Neat.SendBuffer(host, in cmd, pos);
+                }
+            }
+        }
+    }
+    if (s.SelectedSlot >= 0 && s.SelectedSlot < MC.MaxReleases) {
+        mut i32 pos = 0;
+        if (MC.AppendText(ref cmd, ref pos, "{\"neat\":\"class\",\"id\":\"")) {
+            if (AppendReleaseSlotId(ref cmd, ref pos, s.SelectedSlot)) {
+                if (MC.AppendText(ref cmd, ref pos, "\",\"add\":[\"selected\"]}")) {
+                    Neat.SendBuffer(host, in cmd, pos);
+                }
+            }
+        }
+    }
+    s.ClassSlot = s.SelectedSlot;
+}
+
+private void RenderHeader(u64 host, in MC.State s, in buffer releasesDoc, ref buffer cmd, ref buffer token, ref buffer decoded) {
+    if (MC.HasSelected(s)) {
+        mut MC.Span title = s.Releases[s.SelectedSlot].Title;
+        if (MC.SpanIsString(in releasesDoc, title) && !MC.SpanStringEmpty(in releasesDoc, title)) {
+            SendUpdateRaw(host, "release-title", in releasesDoc, title, ref cmd);
+        } else {
+            i32 length = MC.BuildTextTokenFromParts(ref token, "Nife ", in releasesDoc, s.Releases[s.SelectedSlot].Id, "");
+            if (length > 0) {
+                SendUpdateToken(host, "release-title", in token, length, ref cmd);
+            } else {
+                SendUpdateStatic(host, "release-title", "Nife Installation Manager", ref cmd, ref token);
+            }
+        }
+        if (s.Releases[s.SelectedSlot].Nightly) {
+            SendUpdateStatic(host, "badge-channel", "Nightly", ref cmd, ref token);
+            SendUpdateStatic(host, "release-meta", "Rolling nightly release", ref cmd, ref token);
+        } else {
+            SendUpdateStatic(host, "badge-channel", "Stable", ref cmd, ref token);
+            SendUpdateStatic(host, "release-meta", "Stable release", ref cmd, ref token);
+        }
+        if (s.Releases[s.SelectedSlot].IsDefault) {
+            SendUpdateStatic(host, "badge-state", "Default", ref cmd, ref token);
+        } else if (s.Releases[s.SelectedSlot].Installed) {
+            SendUpdateStatic(host, "badge-state", "Installed", ref cmd, ref token);
+        } else {
+            SendUpdateStatic(host, "badge-state", "Not installed", ref cmd, ref token);
+        }
+        i32 notesLength = BuildNotesToken(ref token, in releasesDoc, s.Releases[s.SelectedSlot].Notes, ref decoded);
+        if (notesLength > 0) {
+            SendUpdateToken(host, "release-notes", in token, notesLength, ref cmd);
+        } else {
+            SendUpdateStatic(host, "release-notes", "No release notes provided.", ref cmd, ref token);
+        }
+    } else {
+        SendUpdateStatic(host, "release-title", "Nife Installation Manager", ref cmd, ref token);
+        SendUpdateStatic(host, "badge-channel", "Nife", ref cmd, ref token);
+        SendUpdateStatic(host, "badge-state", "No release", ref cmd, ref token);
+        SendUpdateStatic(host, "release-meta", "Choose a release", ref cmd, ref token);
+        if (MC.HasPending(s) || !s.Started) {
+            SendUpdateStatic(host, "release-notes", "Loading installed versions and releases...", ref cmd, ref token);
+        } else {
+            SendUpdateStatic(host, "release-notes", "Choose a release to install or manage", ref cmd, ref token);
+        }
+    }
+    i32 countLength = MC.BuildCountToken(ref token, s.SelectedComponents, s.ValidComponents);
+    if (countLength > 0) {
+        SendUpdateToken(host, "components-count", in token, countLength, ref cmd);
+    }
+}
+
+private void RenderLocation(u64 host, in MC.State s, in buffer snapshotDoc, ref buffer cmd, ref buffer token) {
+    if (s.SnapshotLoaded && s.RootValid && MC.SpanIsString(in snapshotDoc, s.Root)) {
+        SendUpdateRaw(host, "root-path", in snapshotDoc, s.Root, ref cmd);
+    } else if (s.SnapshotLoaded) {
+        SendUpdateStatic(host, "root-path", "Install root unavailable", ref cmd, ref token);
+    } else if (MC.HasPending(s)) {
+        SendUpdateStatic(host, "root-path", "Loading...", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "root-path", "Unavailable", ref cmd, ref token);
+    }
+    if (!s.SnapshotLoaded) {
+        SendUpdateStatic(host, "root-hint", "Installed versions unavailable.", ref cmd, ref token);
+    } else if (s.DefaultPresent) {
+        i32 length = MC.BuildTextTokenFromParts(ref token, "Default compiler: Nife ", in snapshotDoc, s.DefaultVersion, "");
+        if (length > 0) {
+            SendUpdateToken(host, "root-hint", in token, length, ref cmd);
+        } else {
+            SendUpdateStatic(host, "root-hint", "No default compiler is set.", ref cmd, ref token);
+        }
+    } else {
+        SendUpdateStatic(host, "root-hint", "No default compiler is set.", ref cmd, ref token);
+    }
+}
+
+private void RenderComponentLocks(u64 host, in MC.State s, ref buffer cmd) {
+    bool locked = MC.HasPending(s) || s.CatalogState != MC.CatalogReady;
+    mut i32 i = 0;
+    while (i < MC.MaxComponents) {
+        if (s.Components[i].Valid) {
+            SendDisableComponent(host, i, locked, ref cmd);
+        }
+        i += 1;
+    }
+}
+
+private void RenderReleaseLocks(u64 host, in MC.State s, ref buffer cmd) {
+    bool locked = MC.HasPending(s);
+    mut i32 i = 0;
+    while (i < MC.MaxReleases) {
+        if (s.Releases[i].Valid) {
+            SendValueBoolSlot(host, false, i, "disabled", locked, ref cmd);
+        }
+        i += 1;
+    }
+}
+
+private void RenderComponents(u64 host, ref MC.State s, in buffer catalogDoc, ref buffer cmd, ref buffer token) {
+    mut i32 i = 0;
+    while (i < MC.MaxComponents) {
+        if (s.Components[i].Valid) {
+            i32 length = MC.BuildLabelToken(ref token, in catalogDoc, s.Components[i].Name, s.Components[i].Description);
+            if (length > 0) {
+                SendUpdateComponentToken(host, i, in token, length, ref cmd);
+            } else {
+                SendUpdateComponentStatic(host, i, "Component", ref cmd, ref token);
+            }
+            SendCheckedComponent(host, i, s.Components[i].Selected, ref cmd);
+        }
+        i += 1;
+    }
+    UpdateComponentVisibility(host, ref s, ref token, ref cmd);
+    i32 countLength = MC.BuildCountToken(ref token, s.SelectedComponents, s.ValidComponents);
+    if (countLength > 0) {
+        SendUpdateToken(host, "components-count", in token, countLength, ref cmd);
+    }
+    if (s.CatalogState == MC.CatalogLoading) {
+        SendUpdateStatic(host, "components-note", "Loading components...", ref cmd, ref token);
+    } else if (s.CatalogState == MC.CatalogError) {
+        SendUpdateStatic(host, "components-note", "Components unavailable. Repair, uninstall, and default changes still work.", ref cmd, ref token);
+    } else if (s.CatalogState == MC.CatalogReady) {
+        if (s.ValidComponents == 0) {
+            SendUpdateStatic(host, "components-note", "This release has no components.", ref cmd, ref token);
+        } else if (s.CatalogOverflow > 0) {
+            SendUpdateStatic(host, "components-note", "Additional libraries are hidden by the 48-slot UI limit.", ref cmd, ref token);
+        } else {
+            SendUpdateStatic(host, "components-note", "", ref cmd, ref token);
+        }
+    } else if (!MC.HasSelected(s)) {
+        SendUpdateStatic(host, "components-note", "Choose a release to view components.", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "components-note", "Loading components...", ref cmd, ref token);
+    }
+}
+
+private void RenderActions(u64 host, in MC.State s, ref buffer cmd, ref buffer token) {
+    i32 op = MC.ActiveOperationKind(s);
+    if (op == MC.PendingInstall) {
+        if (MC.ActiveOperationMode(s) == MC.ModeModify) {
+            SendUpdateStatic(host, "install", "Modifying...", ref cmd, ref token);
+        } else {
+            SendUpdateStatic(host, "install", "Installing...", ref cmd, ref token);
+        }
+    } else if (MC.HasSelected(s) && s.Releases[s.SelectedSlot].Installed) {
+        SendUpdateStatic(host, "install", "Modify", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "install", "Install", ref cmd, ref token);
+    }
+    SendDisabledStatic(host, "install", !MC.CanInstall(s), ref cmd);
+    if (op == MC.PendingRepair) {
+        SendUpdateStatic(host, "repair", "Repairing...", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "repair", "Repair", ref cmd, ref token);
+    }
+    SendDisabledStatic(host, "repair", !MC.CanRepair(s), ref cmd);
+    if (op == MC.PendingUninstall) {
+        SendUpdateStatic(host, "uninstall", "Uninstalling...", ref cmd, ref token);
+    } else if (s.UninstallArmed) {
+        SendUpdateStatic(host, "uninstall", "Confirm uninstall", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "uninstall", "Uninstall", ref cmd, ref token);
+    }
+    SendDisabledStatic(host, "uninstall", !MC.CanUninstall(s), ref cmd);
+    if (op == MC.PendingSetDefault) {
+        SendUpdateStatic(host, "set-default", "Setting...", ref cmd, ref token);
+    } else if (MC.HasSelected(s) && s.Releases[s.SelectedSlot].IsDefault) {
+        SendUpdateStatic(host, "set-default", "Default", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "set-default", "Set default", ref cmd, ref token);
+    }
+    SendDisabledStatic(host, "set-default", !MC.CanSetDefault(s), ref cmd);
+    SendDisabledStatic(host, "open-folder", !MC.CanOpenFolder(s), ref cmd);
+    SendDisabledStatic(host, "refresh-releases", !MC.CanRefresh(s), ref cmd);
+    SendDisabledStatic(host, "refresh-root", !MC.CanRefreshRoot(s), ref cmd);
+    if (MC.AllComponentsSelected(s)) {
+        SendUpdateStatic(host, "select-all", "Clear all", ref cmd, ref token);
+    } else {
+        SendUpdateStatic(host, "select-all", "Select all", ref cmd, ref token);
+    }
+    SendDisabledStatic(host, "select-all", !MC.CanSelectAll(s), ref cmd);
+}
+
+private void RenderAll(u64 host, ref MC.State s, in buffer releasesDoc, in buffer snapshotDoc, in buffer catalogDoc,
+                       ref buffer cmd, ref buffer token, ref buffer decoded) {
+    RenderReleases(host, ref s, in releasesDoc, ref cmd, ref token);
+    RenderSelectionClass(host, ref s, ref cmd);
+    RenderHeader(host, s, in releasesDoc, ref cmd, ref token, ref decoded);
+    RenderLocation(host, s, in snapshotDoc, ref cmd, ref token);
+    RenderComponents(host, ref s, in catalogDoc, ref cmd, ref token);
+    RenderComponentLocks(host, s, ref cmd);
+    RenderReleaseLocks(host, s, ref cmd);
+    RenderActions(host, s, ref cmd, ref token);
+}
+
+private void RenderBusy(u64 host, in MC.State s, ref buffer cmd, ref buffer token) {
+    RenderComponentLocks(host, s, ref cmd);
+    RenderReleaseLocks(host, s, ref cmd);
+    RenderActions(host, s, ref cmd, ref token);
+}
+
+private bool SendHelperRequest(u64 host, u64 helper, ref MC.State s, i32 id, i32 requestLength,
+                               ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (requestLength <= 0) {
+        MC.CancelPending(ref s, id);
+        ShowBannerStatic(host, ref s, "Could not build installer request", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    mut i32 sent = 0;
+    unsafe { sent = nifeinstall_send(helper, in requestBuf, requestLength); }
+    if (sent < 0) {
+        MC.CancelPending(ref s, id);
+        ShowBannerStatic(host, ref s, "Could not send request to installer helper", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    return true;
+}
+
+private bool StartSimpleRequest(u64 host, u64 helper, ref MC.State s, i32 kind, str command,
+                                ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (helper == 0) { return false; }
+    i32 id = MC.BeginPending(ref s, kind, s.SelectedSlot, MC.ModeInstall);
+    if (id == 0) {
+        ShowBannerStatic(host, ref s, "Too many pending requests", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    i32 length = MC.BuildRequestSimple(ref requestBuf, id, command);
+    if (!SendHelperRequest(host, helper, ref s, id, length, ref requestBuf, ref cmd, ref token)) { return false; }
+    s.StatusLocked = false;
+    SendProgress(host, 0, ref cmd);
+    return true;
+}
+
+private bool StartVersionRequest(u64 host, u64 helper, ref MC.State s, i32 kind, str command,
+                                 str statusPrefix, str statusSuffix, in buffer releasesDoc,
+                                 ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (helper == 0) { return false; }
+    mut MC.Span version = MC.EmptySpan();
+    if (!MC.RequestVersionForSelected(s, in releasesDoc, ref version)) {
+        ShowBannerStatic(host, ref s, "Select a release first", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    i32 id = MC.BeginPending(ref s, kind, s.SelectedSlot, MC.ModeInstall);
+    if (id == 0) {
+        ShowBannerStatic(host, ref s, "Too many pending requests", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    i32 length = MC.BuildRequestVersion(ref requestBuf, id, command, in releasesDoc, version);
+    if (!SendHelperRequest(host, helper, ref s, id, length, ref requestBuf, ref cmd, ref token)) { return false; }
+    s.StatusLocked = false;
+    SendProgress(host, 0, ref cmd);
+    SetStatusParts(host, statusPrefix, in releasesDoc, version, statusSuffix, ref cmd, ref token);
+    return true;
+}
+
+private bool StartInstallRequest(u64 host, u64 helper, ref MC.State s, in buffer releasesDoc, in buffer catalogDoc,
+                                 ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (helper == 0 || !MC.HasSelected(s)) { return false; }
+    i32 mode = s.Releases[s.SelectedSlot].Installed ? MC.ModeModify : MC.ModeInstall;
+    i32 id = MC.BeginPending(ref s, MC.PendingInstall, s.SelectedSlot, mode);
+    if (id == 0) {
+        ShowBannerStatic(host, ref s, "Too many pending requests", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    i32 length = MC.BuildRequestInstall(ref requestBuf, id, in releasesDoc, in catalogDoc, s);
+    if (!SendHelperRequest(host, helper, ref s, id, length, ref requestBuf, ref cmd, ref token)) { return false; }
+    s.StatusLocked = false;
+    SendProgress(host, 0, ref cmd);
+    mut MC.Span version = s.Releases[s.SelectedSlot].Id;
+    if (mode == MC.ModeModify) {
+        SetStatusParts(host, "Modifying Nife ", in releasesDoc, version, "...", ref cmd, ref token);
+    } else {
+        SetStatusParts(host, "Installing Nife ", in releasesDoc, version, "...", ref cmd, ref token);
+    }
+    return true;
+}
+
+private bool StartCatalogRequest(u64 host, u64 helper, ref MC.State s, in buffer releasesDoc,
+                                 ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (helper == 0 || !MC.HasSelected(s)) { return false; }
+    if (MC.HasPendingKind(s, MC.PendingCatalog)) { return false; }
+    mut MC.Span version = MC.EmptySpan();
+    if (!MC.RequestVersionForSelected(s, in releasesDoc, ref version)) { return false; }
+    s.CatalogState = MC.CatalogLoading;
+    s.CatalogSlot = s.SelectedSlot;
+    i32 id = MC.BeginPending(ref s, MC.PendingCatalog, s.SelectedSlot, 0);
+    if (id == 0) {
+        s.CatalogState = MC.CatalogError;
+        ShowBannerStatic(host, ref s, "Too many pending requests", ref cmd, ref token);
+        s.StatusLocked = true;
+        return false;
+    }
+    i32 length = MC.BuildRequestVersion(ref requestBuf, id, "catalog", in releasesDoc, version);
+    if (!SendHelperRequest(host, helper, ref s, id, length, ref requestBuf, ref cmd, ref token)) {
+        s.CatalogState = MC.CatalogError;
+        return false;
+    }
+    if (!s.StatusLocked) {
+        SendProgress(host, 0, ref cmd);
+        SetStatusStatic(host, "Loading components...", ref cmd, ref token);
+    }
+    return true;
+}
+
+private void MaybeRequestCatalog(u64 host, u64 helper, ref MC.State s, in buffer releasesDoc,
+                                 ref buffer requestBuf, ref buffer cmd, ref buffer token) {
+    if (helper == 0 || !MC.HasSelected(s)) { return; }
+    if (s.CatalogState != MC.CatalogNone) { return; }
+    if (MC.HasPendingKind(s, MC.PendingCatalog)) { return; }
+    StartCatalogRequest(host, helper, ref s, in releasesDoc, ref requestBuf, ref cmd, ref token);
+}
+
+private void FinishIdleStatus(u64 host, in MC.State s, ref buffer cmd, ref buffer token) {
+    if (!MC.HasPending(s) && !s.StatusLocked) {
+        SendUpdateStatic(host, "status-text", "Ready", ref cmd, ref token);
+        SendProgress(host, 0, ref cmd);
+    }
+}
+
+private void HandleProgress(u64 host, ref MC.State s, in buffer msg, i32 msgLength, ref buffer cmd) {
+    mut MC.Span message = MC.EmptySpan();
+    if (MC.FieldIn(in msg, 0, msgLength, "message", ref message) && MC.SpanIsString(in msg, message) &&
+        !MC.SpanStringEmpty(in msg, message)) {
+        SendUpdateRaw(host, "status-text", in msg, message, ref cmd);
+    }
+    mut MC.Span doneSpan = MC.EmptySpan();
+    mut MC.Span totalSpan = MC.EmptySpan();
+    mut i32 done = 0;
+    mut i32 total = 0;
+    bool hasDone = MC.FieldIn(in msg, 0, msgLength, "done", ref doneSpan) && MC.ParseIntToken(in msg, doneSpan, ref done);
+    bool hasTotal = MC.FieldIn(in msg, 0, msgLength, "total", ref totalSpan) && MC.ParseIntToken(in msg, totalSpan, ref total);
+    mut i32 percent = 0;
+    if (hasDone && hasTotal && total > 0) {
+        if (done >= total) {
+            percent = 100;
+        } else if (done > 0) {
+            percent = (done * 100) / total;
+        }
+    }
+    SendProgress(host, percent, ref cmd);
+    s.StatusLocked = false;
+}
+
+private str FailurePrefix(i32 kind) {
+    if (kind == MC.PendingSnapshot) { return "Couldn't read installed versions: "; }
+    if (kind == MC.PendingRefresh) { return "Couldn't load releases: "; }
+    if (kind == MC.PendingCatalog) { return "Couldn't load components: "; }
+    if (kind == MC.PendingInstall) { return "Install failed: "; }
+    if (kind == MC.PendingRepair) { return "Repair failed: "; }
+    if (kind == MC.PendingUninstall) { return "Uninstall failed: "; }
+    if (kind == MC.PendingSetDefault) { return "Set default failed: "; }
+    if (kind == MC.PendingOpenFolder) { return "Couldn't open the install folder: "; }
+    return "Operation failed: ";
+}
+
+private void HandleFailure(u64 host, u64 helper, ref MC.State s, i32 kind, i32 slot,
+                           in buffer msg, MC.Span errorSpan, bool hasError,
+                           in buffer releasesDoc, in buffer snapshotDoc, in buffer catalogDoc,
+                           ref buffer requestBuf, ref buffer cmd, ref buffer token, ref buffer decoded) {
+    str prefix = FailurePrefix(kind);
+    if (hasError) {
+        ShowErrorParts(host, ref s, prefix, in msg, errorSpan, "", ref cmd, ref token);
+    } else {
+        ShowBannerStatic(host, ref s, prefix, ref cmd, ref token);
+    }
+    if (kind == MC.PendingCatalog) {
+        MC.ResetCatalog(ref s);
+        s.CatalogState = MC.CatalogError;
+    }
+    if (kind == MC.PendingSnapshot) {
+        SetStatusStatic(host, "Could not read installed versions", ref cmd, ref token);
+    } else if (kind == MC.PendingRefresh) {
+        SetStatusStatic(host, "Could not load releases", ref cmd, ref token);
+    } else if (kind == MC.PendingCatalog) {
+        SetStatusStatic(host, "Could not load components", ref cmd, ref token);
+    } else if (kind == MC.PendingInstall) {
+        SetStatusStatic(host, "Install failed", ref cmd, ref token);
+    } else if (kind == MC.PendingRepair) {
+        SetStatusStatic(host, "Repair failed", ref cmd, ref token);
+    } else if (kind == MC.PendingUninstall) {
+        SetStatusStatic(host, "Uninstall failed", ref cmd, ref token);
+    } else if (kind == MC.PendingSetDefault) {
+        SetStatusStatic(host, "Set default failed", ref cmd, ref token);
+    } else {
+        SetStatusStatic(host, "Could not open the install folder", ref cmd, ref token);
+    }
+    s.StatusLocked = true;
+    RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+}
+
+private void HandleHelperMessage(u64 host, u64 helper, ref MC.State s, in buffer msg, i32 msgLength,
+                                 ref buffer releasesDoc, ref buffer snapshotDoc, ref buffer catalogDoc,
+                                 ref buffer requestBuf, ref buffer cmd, ref buffer token, ref buffer decoded) {
+    if (!Json.IsValidRange(in msg, 0, msgLength)) {
+        ShowBannerStatic(host, ref s, "Installer helper returned malformed JSON", ref cmd, ref token);
+        s.StatusLocked = true;
+        return;
+    }
+    mut MC.Span eventSpan = MC.EmptySpan();
+    if (MC.FieldIn(in msg, 0, msgLength, "event", ref eventSpan) &&
+        MC.SpanStringEquals(in msg, eventSpan, "progress")) {
+        HandleProgress(host, ref s, in msg, msgLength, ref cmd);
+        return;
+    }
+    mut MC.Span idSpan = MC.EmptySpan();
+    mut i32 id = 0;
+    if (!MC.FieldIn(in msg, 0, msgLength, "id", ref idSpan) || !MC.ParseIntToken(in msg, idSpan, ref id)) { return; }
+    i32 pendingIndex = MC.FindPending(s, id);
+    if (pendingIndex < 0) { return; }
+    i32 kind = s.Pending[pendingIndex].Kind;
+    i32 slot = s.Pending[pendingIndex].Slot;
+    i32 mode = s.Pending[pendingIndex].Mode;
+    mut MC.Span okSpan = MC.EmptySpan();
+    bool ok = MC.FieldIn(in msg, 0, msgLength, "ok", ref okSpan) && MC.SpanRawEquals(in msg, okSpan, "true");
+    MC.RemovePending(ref s, pendingIndex);
+    if (!ok) {
+        mut MC.Span errorSpan = MC.EmptySpan();
+        bool hasError = MC.FieldIn(in msg, 0, msgLength, "error", ref errorSpan) && MC.SpanIsString(in msg, errorSpan);
+        HandleFailure(host, helper, ref s, kind, slot, in msg, errorSpan, hasError,
+                      in releasesDoc, in snapshotDoc, in catalogDoc, ref requestBuf, ref cmd, ref token, ref decoded);
+        return;
+    }
+    if (kind == MC.PendingSnapshot) {
+        if (!Buffer.Copy(in msg, 0, ref snapshotDoc, 0, msgLength)) {
+            ShowBannerStatic(host, ref s, "Installed versions response was too large", ref cmd, ref token);
+            s.StatusLocked = true;
+            return;
+        }
+        s.SnapshotLen = msgLength;
+        s.StatusLocked = false;
+        if (!MC.ApplySnapshot(ref s, in snapshotDoc, in releasesDoc)) {
+            s.SnapshotLen = 0;
+            s.SnapshotLoaded = false;
+            s.RootValid = false;
+            ShowBannerStatic(host, ref s, "Installed versions response was invalid", ref cmd, ref token);
+            s.StatusLocked = true;
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        HideBanner(host, ref s, ref cmd);
+        MaybeRequestCatalog(host, helper, ref s, in releasesDoc, ref requestBuf, ref cmd, ref token);
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+        FinishIdleStatus(host, s, ref cmd, ref token);
+    } else if (kind == MC.PendingRefresh) {
+        if (!Buffer.Copy(in msg, 0, ref releasesDoc, 0, msgLength)) {
+            ShowBannerStatic(host, ref s, "Releases response was too large", ref cmd, ref token);
+            s.StatusLocked = true;
+            return;
+        }
+        s.ReleasesLen = msgLength;
+        s.StatusLocked = false;
+        if (!MC.ApplyReleases(ref s, in releasesDoc, in snapshotDoc)) {
+            s.ReleasesLen = 0;
+            ShowBannerStatic(host, ref s, "Releases response was invalid", ref cmd, ref token);
+            s.StatusLocked = true;
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        HideBanner(host, ref s, ref cmd);
+        MaybeRequestCatalog(host, helper, ref s, in releasesDoc, ref requestBuf, ref cmd, ref token);
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+        FinishIdleStatus(host, s, ref cmd, ref token);
+    } else if (kind == MC.PendingCatalog) {
+        if (!Buffer.Copy(in msg, 0, ref catalogDoc, 0, msgLength)) {
+            ShowBannerStatic(host, ref s, "Catalog response was too large", ref cmd, ref token);
+            s.StatusLocked = true;
+            return;
+        }
+        s.CatalogLen = msgLength;
+        if (!MC.ApplyCatalog(ref s, in catalogDoc, in releasesDoc)) {
+            MC.ResetCatalog(ref s);
+            s.CatalogState = MC.CatalogError;
+            ShowBannerStatic(host, ref s, "Components response was invalid", ref cmd, ref token);
+            s.StatusLocked = true;
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        HideBanner(host, ref s, ref cmd);
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+        FinishIdleStatus(host, s, ref cmd, ref token);
+    } else if (kind == MC.PendingOpenFolder) {
+        HideBanner(host, ref s, ref cmd);
+        SetStatusStatic(host, "Opened the install folder", ref cmd, ref token);
+        s.StatusLocked = true;
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+    } else {
+        if (!Buffer.Copy(in msg, 0, ref snapshotDoc, 0, msgLength)) {
+            ShowBannerStatic(host, ref s, "Installed versions response was too large", ref cmd, ref token);
+            s.StatusLocked = true;
+            return;
+        }
+        s.SnapshotLen = msgLength;
+        if (!MC.ApplySnapshot(ref s, in snapshotDoc, in releasesDoc)) {
+            s.SnapshotLen = 0;
+            s.SnapshotLoaded = false;
+            s.RootValid = false;
+            ShowBannerStatic(host, ref s, "Installed versions response was invalid", ref cmd, ref token);
+            s.StatusLocked = true;
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        HideBanner(host, ref s, ref cmd);
+        mut MC.Span version = MC.EmptySpan();
+        if (slot >= 0 && slot < MC.MaxReleases && s.Releases[slot].Valid) {
+            version = s.Releases[slot].Id;
+        } else if (MC.HasSelected(s)) {
+            version = s.Releases[s.SelectedSlot].Id;
+        }
+        if (version.Length <= 0 && MC.HasSelected(s)) {
+            version = s.Releases[s.SelectedSlot].Id;
+        }
+        if (kind == MC.PendingInstall) {
+            if (mode == MC.ModeModify) {
+                SetStatusParts(host, "Modified Nife ", in releasesDoc, version, "", ref cmd, ref token);
+            } else {
+                SetStatusParts(host, "Installed Nife ", in releasesDoc, version, "", ref cmd, ref token);
+            }
+        } else if (kind == MC.PendingRepair) {
+            SetStatusParts(host, "Repaired Nife ", in releasesDoc, version, "", ref cmd, ref token);
+        } else if (kind == MC.PendingUninstall) {
+            SetStatusParts(host, "Uninstalled Nife ", in releasesDoc, version, "", ref cmd, ref token);
+        } else if (kind == MC.PendingSetDefault) {
+            SetStatusParts(host, "Nife ", in releasesDoc, version, " is now the default", ref cmd, ref token);
+        }
+        SendProgress(host, 100, ref cmd);
+        s.StatusLocked = true;
+        MaybeRequestCatalog(host, helper, ref s, in releasesDoc, ref requestBuf, ref cmd, ref token);
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+    }
+}
+
+private bool ParseReleaseSlotId(in buffer msg, MC.Span id, ref i32 slot) {
+    if (!MC.SpanStringStartsWith(in msg, id, "release-")) { return false; }
+    i32 contentLength = id.Length - 2;
+    if (contentLength != 9) { return false; }
+    i32 byte = msg[id.Offset + 1 + 8];
+    if (byte < 48 || byte > 57) { return false; }
+    slot = byte - 48;
+    return slot >= 0 && slot < MC.MaxReleases;
+}
+
+private bool ParseComponentSlotId(in buffer msg, MC.Span id, ref i32 slot) {
+    if (MC.SpanStringEquals(in msg, id, "comp-compiler")) { slot = 0; return true; }
+    if (MC.SpanStringEquals(in msg, id, "comp-libraries")) { slot = 1; return true; }
+    if (MC.SpanStringEquals(in msg, id, "comp-examples")) { slot = 2; return true; }
+    if (MC.SpanStringEquals(in msg, id, "comp-engine")) { slot = 3; return true; }
+    if (MC.SpanStringEquals(in msg, id, "comp-docs")) { slot = 4; return true; }
+    if (!MC.SpanStringStartsWith(in msg, id, "comp-lib-")) { return false; }
+    i32 contentLength = id.Length - 2;
+    i32 start = 9;
+    if (contentLength <= start || contentLength - start > 2) { return false; }
+    mut i32 value = 0;
+    mut i32 index = start;
+    while (index < contentLength) {
+        i32 byte = msg[id.Offset + 1 + index];
+        if (byte < 48 || byte > 57) { return false; }
+        value = value * 10 + (byte - 48);
+        index += 1;
+    }
+    if (value < 0 || value >= MC.LibrarySlots) { return false; }
+    slot = MC.StandardSlots + value;
+    return true;
+}
+
+private void HandleUiMessage(u64 host, u64 helper, ref MC.State s, in buffer msg, i32 msgLength,
+                             in buffer releasesDoc, in buffer snapshotDoc, in buffer catalogDoc,
+                             ref buffer requestBuf, ref buffer cmd, ref buffer token, ref buffer decoded) {
+    if (!Json.IsValidRange(in msg, 0, msgLength)) { return; }
+    mut MC.Span neatSpan = MC.EmptySpan();
+    if (!MC.FieldIn(in msg, 0, msgLength, "neat", ref neatSpan) || !MC.SpanIsString(in msg, neatSpan)) { return; }
+    if (MC.SpanStringEquals(in msg, neatSpan, "ready")) {
+        if (s.Started) { return; }
+        s.Started = true;
+        if (helper == 0) {
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        StartSimpleRequest(host, helper, ref s, MC.PendingSnapshot, "snapshot", ref requestBuf, ref cmd, ref token);
+        StartSimpleRequest(host, helper, ref s, MC.PendingRefresh, "refresh", ref requestBuf, ref cmd, ref token);
+        SetStatusStatic(host, "Loading installed versions and releases...", ref cmd, ref token);
+        SendProgress(host, 0, ref cmd);
+        RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+        return;
+    }
+    if (!MC.SpanStringEquals(in msg, neatSpan, "event")) { return; }
+    mut MC.Span actionSpan = MC.EmptySpan();
+    mut MC.Span idSpan = MC.EmptySpan();
+    mut MC.Span valueSpan = MC.EmptySpan();
+    bool hasAction = MC.FieldIn(in msg, 0, msgLength, "action", ref actionSpan) && MC.SpanIsString(in msg, actionSpan);
+    bool hasId = MC.FieldIn(in msg, 0, msgLength, "id", ref idSpan) && MC.SpanIsString(in msg, idSpan);
+    bool hasValue = MC.FieldIn(in msg, 0, msgLength, "value", ref valueSpan);
+    if (hasAction && !MC.SpanStringEmpty(in msg, actionSpan)) {
+        if (MC.SpanStringEquals(in msg, actionSpan, "dismiss-banner")) {
+            HideBanner(host, ref s, ref cmd);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "select-release")) {
+            if (!hasId) { return; }
+            mut i32 slot = -1;
+            if (!ParseReleaseSlotId(in msg, idSpan, ref slot)) { return; }
+            if (!MC.CanSelectRelease(s, slot)) { return; }
+            if (!MC.SelectSlot(ref s, slot)) { return; }
+            s.StatusLocked = false;
+            MaybeRequestCatalog(host, helper, ref s, in releasesDoc, ref requestBuf, ref cmd, ref token);
+            RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "refresh-releases")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanRefresh(s)) { RenderActions(host, s, ref cmd, ref token); return; }
+            if (StartSimpleRequest(host, helper, ref s, MC.PendingRefresh, "refresh", ref requestBuf, ref cmd, ref token)) {
+                SetStatusStatic(host, "Refreshing releases...", ref cmd, ref token);
+            }
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "refresh-root")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanRefreshRoot(s)) { RenderActions(host, s, ref cmd, ref token); return; }
+            if (StartSimpleRequest(host, helper, ref s, MC.PendingSnapshot, "snapshot", ref requestBuf, ref cmd, ref token)) {
+                SetStatusStatic(host, "Checking installed versions...", ref cmd, ref token);
+            }
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "select-all")) {
+            MC.DisarmUninstall(ref s);
+            if (MC.ToggleSelectAll(ref s)) {
+                RenderComponents(host, ref s, in catalogDoc, ref cmd, ref token);
+                RenderComponentLocks(host, s, ref cmd);
+            }
+            RenderActions(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "install")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanInstall(s)) {
+                RenderActions(host, s, ref cmd, ref token);
+                return;
+            }
+            StartInstallRequest(host, helper, ref s, in releasesDoc, in catalogDoc, ref requestBuf, ref cmd, ref token);
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "repair")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanRepair(s)) { RenderActions(host, s, ref cmd, ref token); return; }
+            StartVersionRequest(host, helper, ref s, MC.PendingRepair, "repair", "Repairing Nife ", "...",
+                                in releasesDoc, ref requestBuf, ref cmd, ref token);
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "uninstall")) {
+            i32 click = MC.ClickUninstall(ref s);
+            if (click == 1) {
+                RenderActions(host, s, ref cmd, ref token);
+                return;
+            }
+            if (click == 2) {
+                StartVersionRequest(host, helper, ref s, MC.PendingUninstall, "uninstall", "Uninstalling Nife ", "...",
+                                    in releasesDoc, ref requestBuf, ref cmd, ref token);
+                RenderBusy(host, s, ref cmd, ref token);
+            }
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "set-default")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanSetDefault(s)) { RenderActions(host, s, ref cmd, ref token); return; }
+            StartVersionRequest(host, helper, ref s, MC.PendingSetDefault, "set_default", "Setting Nife ", " as default...",
+                                in releasesDoc, ref requestBuf, ref cmd, ref token);
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        if (MC.SpanStringEquals(in msg, actionSpan, "open-folder")) {
+            MC.DisarmUninstall(ref s);
+            if (!MC.CanOpenFolder(s)) { RenderActions(host, s, ref cmd, ref token); return; }
+            if (StartSimpleRequest(host, helper, ref s, MC.PendingOpenFolder, "open_folder", ref requestBuf, ref cmd, ref token)) {
+                SetStatusStatic(host, "Opening install folder...", ref cmd, ref token);
+            }
+            RenderBusy(host, s, ref cmd, ref token);
+            return;
+        }
+        return;
+    }
+    mut MC.Span eventSpan = MC.EmptySpan();
+    if (!MC.FieldIn(in msg, 0, msgLength, "event", ref eventSpan) ||
+        !MC.SpanStringEquals(in msg, eventSpan, "change")) { return; }
+    if (!hasId || !hasValue) { return; }
+    mut i32 slot = -1;
+    if (!ParseComponentSlotId(in msg, idSpan, ref slot)) { return; }
+    bool checked = MC.SpanRawEquals(in msg, valueSpan, "true");
+    if (!MC.ToggleComponent(ref s, slot, checked)) {
+        RenderComponents(host, ref s, in catalogDoc, ref cmd, ref token);
+        RenderComponentLocks(host, s, ref cmd);
+        RenderActions(host, s, ref cmd, ref token);
+        return;
+    }
+    RenderComponents(host, ref s, in catalogDoc, ref cmd, ref token);
+    RenderComponentLocks(host, s, ref cmd);
+    RenderActions(host, s, ref cmd, ref token);
+}
+
+public i32 Main() {
+    str requestedMarkup = Args.Get(0);
+    str requestedCss = Args.Get(1);
+    str rootOverride = Args.Get(2);
+    str markup = Str.Length(requestedMarkup) == 0 ? "app.ui.xml" : requestedMarkup;
+    str css = Str.Length(requestedCss) == 0 ? "app.ui.css" : requestedCss;
+
+    mut u64 host = Neat.Open("Nife Installation Manager", WindowWidth(), WindowHeight(), markup, css);
+    if (host == 0 && Str.Length(requestedMarkup) == 0) {
+        host = Neat.Open("Nife Installation Manager", WindowWidth(), WindowHeight(),
+                         "manager-native/app.ui.xml", "manager-native/app.ui.css");
+    }
+    if (host == 0) {
+        Console.Error("manager-native: failed to open the Neat window\n");
+        return 4;
+    }
+
+    mut u64 helper = 0;
+    mut bool abiOk = false;
+    unsafe { abiOk = nifeinstall_abi_version() == 1; }
+    mut buffer helperError = Buffer.New(ErrorCapacity());
+    mut i32 helperErrorLength = 0;
+    if (abiOk) {
+        unsafe { helper = nifeinstall_create(rootOverride); }
+        if (helper == 0) {
+            unsafe { helperErrorLength = nifeinstall_last_error(0, ref helperError, ErrorCapacity()); }
+        }
+    }
+    mut bool helperFailed = !abiOk || helper == 0;
+
+    mut MC.State s = MC.NewState();
+    s.HelperReady = !helperFailed;
+
+    mut buffer eventBuf = Buffer.New(Neat.EventMaxSize());
+    mut buffer uiMsg = Buffer.New(UiMessageCapacity());
+    mut buffer helperMsg = Buffer.New(HelperMessageCapacity());
+    mut buffer releasesDoc = Buffer.New(HelperMessageCapacity());
+    mut buffer snapshotDoc = Buffer.New(HelperMessageCapacity());
+    mut buffer catalogDoc = Buffer.New(HelperMessageCapacity());
+    mut buffer requestBuf = Buffer.New(RequestCapacity());
+    mut buffer cmd = Buffer.New(ScratchCapacity());
+    mut buffer token = Buffer.New(ScratchCapacity());
+    mut buffer decoded = Buffer.New(ScratchCapacity());
+
+    mut i32 status = helperFailed ? 6 : 0;
+    mut bool running = true;
+    mut bool helperErrorShown = false;
+    while (running) {
+        i32 waited = Neat.Wait(host, WaitSliceMs());
+        if (waited < 0) {
+            status = 5;
+            break;
+        }
+        mut bool draining = true;
+        while (draining) {
+            i32 written = Neat.Poll(host, ref eventBuf, Neat.EventMaxSize());
+            if (written < 0) {
+                status = 5;
+                running = false;
+                draining = false;
+                continue;
+            }
+            if (written == 0) {
+                draining = false;
+                continue;
+            }
+            i32 size = Neat.EventSize(in eventBuf);
+            i32 kind = Neat.EventKind(in eventBuf);
+            if (size < 0 || size > written || kind < 0) {
+                status = 5;
+                running = false;
+                draining = false;
+                continue;
+            }
+            if (kind == Neat.EventCloseRequested()) {
+                status = helperFailed ? 6 : 0;
+                running = false;
+                draining = false;
+            } else if (kind == Neat.EventLoadFailed()) {
+                status = 2;
+                running = false;
+                draining = false;
+            } else if (kind == Neat.EventHostError()) {
+                status = 5;
+                running = false;
+                draining = false;
+            }
+        }
+        if (!running) { continue; }
+
+        mut bool pumping = true;
+        while (pumping) {
+            i32 messageLength = Neat.PollMessage(host, ref uiMsg, Neat.MessageMaxSize() + 1);
+            if (messageLength < 0) {
+                status = 5;
+                running = false;
+                pumping = false;
+                continue;
+            }
+            if (messageLength == 0) {
+                pumping = false;
+                continue;
+            }
+            if (helperFailed && !helperErrorShown) {
+                mut MC.Span readyProbe = MC.EmptySpan();
+                if (MC.FieldIn(in uiMsg, 0, messageLength, "neat", ref readyProbe) &&
+                    MC.SpanStringEquals(in uiMsg, readyProbe, "ready")) {
+                    helperErrorShown = true;
+                    s.Started = true;
+                    ShowHelperUnavailable(host, ref s, in helperError, helperErrorLength, ref cmd, ref token);
+                    RenderAll(host, ref s, in releasesDoc, in snapshotDoc, in catalogDoc, ref cmd, ref token, ref decoded);
+                    pumping = false;
+                    continue;
+                }
+            }
+            HandleUiMessage(host, helper, ref s, in uiMsg, messageLength, in releasesDoc, in snapshotDoc, in catalogDoc,
+                            ref requestBuf, ref cmd, ref token, ref decoded);
+        }
+        if (!running) { continue; }
+
+        if (MC.TickUninstall(ref s)) {
+            RenderActions(host, s, ref cmd, ref token);
+        }
+
+        if (helper != 0) {
+            mut bool polling = true;
+            while (polling) {
+                mut i32 messageLength = 0;
+                unsafe { messageLength = nifeinstall_poll(helper, ref helperMsg, HelperMessageCapacity()); }
+                if (messageLength == 0) {
+                    polling = false;
+                    continue;
+                }
+                if (messageLength < 0) {
+                    status = 5;
+                    running = false;
+                    polling = false;
+                    continue;
+                }
+                HandleHelperMessage(host, helper, ref s, in helperMsg, messageLength,
+                                    ref releasesDoc, ref snapshotDoc, ref catalogDoc,
+                                    ref requestBuf, ref cmd, ref token, ref decoded);
+            }
+        }
+    }
+
+    if (helper != 0) {
+        unsafe { nifeinstall_destroy(helper); }
+    }
+    Neat.Close(host);
+    if (status == 2) {
+        Console.Error("manager-native: the UI failed to load\n");
+    } else if (status == 5) {
+        Console.Error("manager-native: host or installer helper failure\n");
+    } else if (status == 6) {
+        Console.Error("manager-native: installer helper unavailable\n");
+    }
+    return status;
+}

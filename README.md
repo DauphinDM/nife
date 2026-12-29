@@ -105,6 +105,8 @@ The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-load
 
 `Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`. `Neat` has no Nife library dependencies: it renders XML+CSS UI markup and CSS natively through its own GTK 3/Win32 helper (`libneatui.so`/`neatui.dll`) and does not require `WebFrame` or asset packs. Optional repeatable `webview`/`webframe` elements embed the platform WebView. `WebFrame` remains a separate low-level library for WebView pages and `.nwap` packs; see [tools/neat/README.md](tools/neat/README.md) and [plans/neat-native-ui.md](plans/neat-native-ui.md). The Arc Nife plugin adds a drag-and-drop Neat UI editor and project creator on top of the same markup.
 
+A native Linux Installation Manager built on `Neat` lives in [`manager-native/`](manager-native/README.md): it opens a GTK 3 window from `app.ui.xml` + `app.ui.css`, talks to `libnifeinstall.so`, and has no WebFrame dependency or `.nwap` pack. Build a portable app directory with `python3 packaging/linux/build_native_manager.py --build-dir build`; the existing WebFrame `manager/` app and its AppImage builder remain unchanged.
+
 ## Examples
 
 `cmake --build build --target examples` builds all examples for `linux-x64` and `windows-x64` under `build/examples/`. Individual targets are `example_<name>`. Commands use Linux paths.

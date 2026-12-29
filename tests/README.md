@@ -55,6 +55,25 @@ CMake registers the Python-driven tests when Python 3 is found at configure time
 | `opengl` | `tests/window.py --opengl` | Optional; builds and runs `crystal --test`, checking three frames by RGBA readback. |
 | `vulkan` | `tests/vulkan.py` | Optional; builds and runs `vulkan_scene --test` on Linux and Windows targets, checking three offscreen frames by RGBA readback. |
 
+## Native manager check
+
+The native Neat manager has its own deterministic runner:
+
+```sh
+python3 tests/neat_manager.py --nifec build/nifec --build-dir build
+```
+
+It checks UI markup/CSS with `tools/neat/neat.py` and a native `neat_doc`
+layout probe, builds/stages the Linux app with `nifec` (verifying
+`libneatui.so`/`libnifeinstall.so`, `$ORIGIN`, and no `libnifeweb.so`), compiles
+and runs pure Nife state/protocol tests (`tests/apps/native_manager_core.nife`)
+on Linux and under Wine, exercises the real `nifeinstall` helper against local
+fixtures, runs the packaging script, and optionally compiles the Windows app
+when a Windows `neatui.dll` directory is provided. An isolated Xvfb GUI smoke
+runs only when `xvfb-run` is available; without a display it prints a skip note
+(or exits 77 with `--require-gui`) and never opens the app on the live desktop.
+See `manager-native/README.md`.
+
 ## Installation Manager checks
 
 The release workflows run platform manager tests separately from CTest:
