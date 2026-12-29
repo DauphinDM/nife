@@ -25,6 +25,12 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Field reads on Copy struct rvalues (`Make().Y`, nested `MakeLine(1).B.X`,
+  constructor/method/match results, generic constructors), evaluating the base
+  once; owned/Move rvalue bases still report `E0328`, temporary field
+  assignment/borrows keep `E0322`/`E0361`, and rvalue method receivers keep
+  `E0406` (`tests/cases/rvalue_field_reads.nife`,
+  `struct_member_rvalue_owned`/`_assign`/`_borrow` fixtures).
 - Compile-time constant expressions in fixed-array type lengths (`[T; N]`,
   `[T; Base * 2 + 1]`, nested/generic/field/parameter arrays) and array repeat
   counts (`[value; N]`), resolved in declaration context with `E0700`/`E0701`

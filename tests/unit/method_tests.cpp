@@ -561,9 +561,15 @@ public i32 Main() {
     expectCode("rvalue method receiver",
                "namespace Bad; public struct P { public i32 X; public i32 Get() => X; } "
                "private P Make() => P(1); public i32 Main() => Make().Get();", "E0406");
-    expectCode("rvalue field access remains E0328",
-               "namespace Bad; public struct P { public i32 X; } "
-               "private P Make() => P(1); public i32 Main() => Make().X;", "E0328");
+    {
+        Diagnostics diags;
+        analyze("namespace Bad; public struct P { public i32 X; } "
+                "private P Make() => P(1); public i32 Main() => Make().X;", diags);
+        check(!diags.hasErrors(), "rvalue Copy field read should analyze cleanly");
+    }
+    expectCode("rvalue owned field access remains E0328",
+               "namespace Bad; using std; public struct P { public buffer Data; public i32 X; } "
+               "private P Make() => P(Buffer.New(4), 1); public i32 Main() => Make().X;", "E0328");
     expectCode("read-only method field assignment",
                "namespace Bad; public struct P { public i32 X; public i32 Bad() { X = 2; return X; } } "
                "public i32 Main() => 0;", "E0407");
