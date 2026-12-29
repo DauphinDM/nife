@@ -1,0 +1,75 @@
+// expect-exit: 42
+namespace Tests;
+
+public const i32 G = 100;
+
+public struct Box {
+    public i32 X;
+    public i32 Calc(i32 y) {
+        const i32 Base = 4;
+        const i32 Total = Base + 6;
+        return Total + X + y;
+    }
+}
+
+public enum Color {
+    Red,
+    Blue,
+    public i32 Code() {
+        const i32 Offset = 10;
+        return match (this) { Color.Red => Offset + 1, Color.Blue => Offset + 2, };
+    }
+}
+
+private i32 Get() => G;
+
+private i32 Use(i32 a) {
+    const i32 N = 3;
+    const i32 M = N * 2 + G;
+    mut [i32; N] arr = [M; N];
+    arr[0] += N;
+    const str S = "hi";
+    const bool B = N < 5;
+    const i64 Q = 10000000000;
+    const f64 Half = 0.5;
+    if (S != "hi" || !B || Q != 10000000000 || Half != 0.5) { return 1; }
+    if (arr[0] != 109 || arr[2] != 106) { return 2; }
+    const i32 Lo = 2;
+    const i32 Hi = 4;
+    i32 r = match (a) { Lo..=Hi => 7, _ => 8, };
+    mut i32 sum = r + M;
+    const i32 Limit = 4;
+    for (mut i32 i = 0; i < Limit; i += 1) { sum += N; }
+    return sum;
+}
+
+private i32 Gen<const N: i32>() {
+    const i32 M = N + 1;
+    mut [i32; M] data = [1; M];
+    data[0] += N;
+    return data[0] + M;
+}
+
+private i32 Shadow() {
+    const i32 G = 7;
+    mut [i32; G] a = [2; G];
+    a[0] += G;
+    return a[0] + G;
+}
+
+public i32 Main() {
+    if (Get() != 100) { return 1; }
+    if (Use(3) != 125 || Use(9) != 126) { return 2; }
+    if (Gen::<4>() != 10) { return 3; }
+    if (Shadow() != 16) { return 4; }
+    if (Box(5).Calc(6) != 21) { return 5; }
+    if (Color.Red.Code() != 11 || Color.Blue.Code() != 12) { return 6; }
+    const i32 X = 5;
+    if (X + 1 != 6) { return 7; }
+    {
+        const i32 Y = 5;
+        if (Y != 5) { return 8; }
+    }
+    if (X != 5) { return 9; }
+    return 42;
+}

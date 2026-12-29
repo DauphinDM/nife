@@ -1,0 +1,7 @@
+// expect-error: E0463
+using std;
+namespace Bad;
+public i32 Main() {
+    const buffer B = Buffer.New(1);
+    return 0;
+}

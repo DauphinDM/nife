@@ -1,0 +1,7 @@
+// expect-error: E0467
+namespace Bad;
+private i32 Read(in str s) => 1;
+public i32 Main() {
+    const str S = "hi";
+    return Read(in S);
+}

@@ -25,6 +25,17 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Block-scoped local constants (`const i32 N = 3;` inside functions,
+  methods, and blocks): evaluated through the existing constant evaluator with
+  earlier local/global constants in scope, materialized as typed literals in
+  runtime expressions, match guards, range endpoints, array lengths, and
+  repeat counts, with no storage/slot/symbol. Supports the same numeric/bool/
+  str types and expressions as top-level constants, shadows top-level
+  constants, reports `E0461`/`E0463`/`E0304`/`E0460` for invalid initializers/
+  types/redefinition/missing initializers, and `E0467` for assigning/
+  borrowing/dropping; `const` directly inside struct/enum bodies stays `E0460`
+  (`tests/cases/local_constants.nife`, 7 `const_local_*` fixtures,
+  `const_nested_function` retired, `const_eval_tests.cpp`, docs/plan).
 - Named constant endpoints in integer range patterns (`Cfg.Lo..=Cfg.Hi`,
   mixed literal/constant bounds, in-scope constant names), type-checked
   exactly against the scrutinee (`E0310` wrong type, `E0465`/`E0332`

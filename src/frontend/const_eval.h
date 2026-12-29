@@ -48,6 +48,10 @@ public:
     // Quietly evaluates any constant expression of the expected type in a declaration context.
     bool evaluateConstant(const Expr& expr, Type expected, const std::string& namespaceName,
                           const std::vector<UsingDecl>& usings, ConstValue& out);
+    // Evaluates with visible local constants (unqualified shadowed names take priority).
+    bool evaluateConstant(const Expr& expr, Type expected, const std::string& namespaceName,
+                          const std::vector<UsingDecl>& usings, ConstValue& out,
+                          const std::unordered_map<std::string, ConstValue>* localConstants);
 
 private:
     struct State {
@@ -83,6 +87,7 @@ private:
     std::vector<unsigned char> duplicate_;
     std::vector<unsigned char> typeOk_;
     bool quiet_ = false;
+    const std::unordered_map<std::string, ConstValue>* activeLocals_ = nullptr;
 };
 
 }

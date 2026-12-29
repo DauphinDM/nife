@@ -1395,8 +1395,9 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
                 return Type::Error;
             }
             ConstValue length;
+            const auto localConstants = visibleLocalConstants();
             if (!constEval_->evaluateConstant(*type.arrayLengthExpr, Type::I32, namespaceName,
-                                              usings, length)) {
+                                              usings, length, &localConstants)) {
                 reportError(loc, "E0700", "array length must be an i32 constant expression");
                 return Type::Error;
             }
@@ -4503,9 +4504,11 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                     return false;
                 }
                 ConstValue length;
+                const auto localConstants = visibleLocalConstants();
                 if (!constEval_ ||
                     !constEval_->evaluateConstant(*pattern.arrayLengthExpr, Type::I32,
-                                                  namespaceName, usings, length)) {
+                                                  namespaceName, usings, length,
+                                                  &localConstants)) {
                     if (!conflict) {
                         reportError(loc, "E0700", "array length must be an i32 constant expression");
                     }
@@ -4924,6 +4927,20 @@ const Sema::LocalInfo* Sema::findLocal(const std::string& name) const {
         if (found != it->end()) return &found->second;
     }
     return nullptr;
+}
+
+std::unordered_map<std::string, ConstValue> Sema::visibleLocalConstants() const {
+    std::unordered_map<std::string, ConstValue> out;
+    std::unordered_set<std::string> seen;
+    for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
+        for (const auto& entry : *it) {
+            if (!seen.insert(entry.first).second) continue;
+            if (entry.second.kind == LocalKind::Const) {
+                out.emplace(entry.first, entry.second.constantValue);
+            }
+        }
+    }
+    return out;
 }
 
 const Sema::LocalInfo* Sema::directView(const Expr& expr) const {
@@ -7745,9 +7762,11 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     break;
                 }
                 ConstValue repeatCount;
+                const auto localConstants = visibleLocalConstants();
                 if (!constEval_->evaluateConstant(*e.arrayCountExpr, Type::I32,
                                                   currentFunction_->namespaceName,
-                                                  currentFunction_->usings, repeatCount)) {
+                                                  currentFunction_->usings, repeatCount,
+                                                  &localConstants)) {
                     reportError(e.loc, "E0701", "array repeat count must be an i32 constant expression");
                     break;
                 }
@@ -8189,6 +8208,17 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                 break;
             }
             const auto* local = findLocal(e.name);
+            if (local && local->kind == LocalKind::Const) {
+                if (e.hasExplicitTypeArgs) {
+                    reportError(e.loc, "E0502", "constant '" + e.name + "' does not take type arguments");
+                    actual = Type::Error;
+                    break;
+                }
+                const Type type = local->type;
+                materializeConstant(e, local->constantValue);
+                actual = type;
+                break;
+            }
             if (local && local->kind == LocalKind::Capture) {
                 actual = lowerCaptureRead(e, *local);
                 break;
@@ -8500,6 +8530,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     actual = Type::Error;
                     break;
                 }
+                if (info->kind == LocalKind::Const) {
+                    reportError(e.a->loc, "E0467", "cannot assign to constant '" + root->name + "'");
+                    if (e.b) checkExpr(*e.b, Type::Error);
+                    actual = Type::Error;
+                    break;
+                }
                 if (!info->isMutable) {
                     if (root->kind == Expr::Kind::Var && root->name == "this" &&
                         currentFunction_ && currentFunction_->isMethod) {
@@ -8617,6 +8653,12 @@ Type Sema::checkExpr(Expr& e, Type expected) {
             if (found->kind == LocalKind::Capture) {
                 reportError(e.a->loc, "E0712",
                             "cannot mutate captured variable '" + e.a->name + "'");
+                if (e.b) checkExpr(*e.b, Type::Error);
+                actual = Type::Error;
+                break;
+            }
+            if (found->kind == LocalKind::Const) {
+                reportError(e.a->loc, "E0467", "cannot assign to constant '" + e.a->name + "'");
                 if (e.b) checkExpr(*e.b, Type::Error);
                 actual = Type::Error;
                 break;
@@ -8849,6 +8891,21 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             return true;
         };
         const auto resolveEndpointConstant = [&](const std::string& path, std::uint64_t& bitsOut) {
+            if (path.find('.') == std::string::npos) {
+                const auto locals = visibleLocalConstants();
+                const auto lit = locals.find(path);
+                if (lit != locals.end()) {
+                    if (lit->second.type != expected) {
+                        reportError(pattern.loc, "E0310",
+                                    "range endpoint constant '" + path + "' has type '" +
+                                        typeName(lit->second.type) + "', expected '" +
+                                        typeName(expected) + "'");
+                        return false;
+                    }
+                    bitsOut = lit->second.bits;
+                    return true;
+                }
+            }
             const ConstLookup found = constEval_ ? constEval_->lookup(path, ns, usings)
                                                  : ConstLookup{};
             if (found.status == ConstLookup::Status::Found && found.index >= 0) {
@@ -9338,6 +9395,44 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             scopes_.pop_back();
             if (s.unsafeBlock) --unsafeDepth_;
             break;
+        case Stmt::Kind::ConstDecl: {
+            s.declaredType = resolveType(s.declaredType, fn.namespaceName, fn.usings, s.loc);
+            if (s.declaredType == Type::Error) break;
+            if (!constEval_ || !constEval_->isConstantType(s.declaredType)) {
+                reportError(s.loc, "E0463", "local constant '" + s.name +
+                                               "' has unsupported type '" +
+                                               typeName(s.declaredType) + "'");
+                if (s.expr) checkExpr(*s.expr, Type::Error);
+                break;
+            }
+            if (findLocal(s.name) != nullptr) {
+                reportError(s.loc, "E0304", "redefinition of '" + s.name + "'");
+                if (s.expr) checkExpr(*s.expr, Type::Error);
+                break;
+            }
+            if (!s.expr) break;
+            ConstValue value;
+            const auto localConstants = visibleLocalConstants();
+            if (!constEval_->evaluateConstant(*s.expr, s.declaredType, fn.namespaceName,
+                                              fn.usings, value, &localConstants)) {
+                reportError(s.expr->loc, "E0461",
+                            "local constant '" + s.name +
+                                "' initializer must be a constant expression of type '" +
+                                typeName(s.declaredType) + "'");
+                checkExpr(*s.expr, Type::Error);
+                break;
+            }
+            LocalInfo info;
+            info.type = s.declaredType;
+            info.isMutable = false;
+            info.slot = -1;
+            info.mode = Mode::Value;
+            info.kind = LocalKind::Const;
+            info.constantValue = value;
+            info.provenance = s.provenance;
+            scopes_.back()[s.name] = info;
+            break;
+        }
         case Stmt::Kind::VarDecl: {
             s.declaredType = resolveType(s.declaredType, fn.namespaceName, fn.usings, s.loc);
             if (s.declaredType == Type::Void) {
@@ -9388,6 +9483,13 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             checkViewDecl(s, fn);
             break;
         case Stmt::Kind::Drop:
+            if (s.expr && s.expr->kind == Expr::Kind::Var) {
+                const LocalInfo* local = findLocal(s.expr->name);
+                if (local && local->kind == LocalKind::Const) {
+                    reportError(s.expr->loc, "E0467", "a constant cannot be dropped");
+                    break;
+                }
+            }
             if (s.expr && (s.expr->kind == Expr::Kind::Var ||
                            s.expr->kind == Expr::Kind::Member) && constEval_ && currentFunction_) {
                 const std::string path = qualifiedPath(*s.expr);

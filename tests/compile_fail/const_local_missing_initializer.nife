@@ -1,0 +1,6 @@
+// expect-error: E0460
+namespace Bad;
+public i32 Main() {
+    const i32 N;
+    return 0;
+}

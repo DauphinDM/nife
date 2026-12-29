@@ -2172,8 +2172,28 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
 
     if (atNestedConst()) {
         const SourceLoc loc = peek().loc;
-        rejectNestedConst();
-        return makeStmt(Stmt::Kind::Block, loc);
+        advance();
+        auto s = makeStmt(Stmt::Kind::ConstDecl, loc);
+        if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket)) {
+            errorHere("E0460", "constant declaration requires a type");
+            skipConstRecovery();
+            return s;
+        }
+        s->declaredType = parseType();
+        const Token name = expect(TokenKind::Identifier, "constant name");
+        s->name = name.kind == TokenKind::Identifier ? name.text : "<error>";
+        if (!match(TokenKind::Eq)) {
+            errorAt(peek(), "E0460", "local constant declaration requires '=' and an initializer");
+            skipConstRecovery();
+            return s;
+        }
+        if (at(TokenKind::Semicolon)) {
+            errorAt(peek(), "E0460", "local constant declaration requires an initializer");
+        } else {
+            s->expr = parseExpr();
+        }
+        expect(TokenKind::Semicolon, "';' after local constant declaration");
+        return s;
     }
     {
         std::size_t kwPos = 0;
