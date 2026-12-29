@@ -661,6 +661,23 @@ struct Sema::OwnershipFlow {
                 popScope();
                 break;
             }
+            case Stmt::Kind::DoWhile: {
+                const int body = addBlock();
+                const int cond = addBlock();
+                const int end = addBlock();
+                connect(body);
+                current = body;
+                if (s.thenBranch) scopedStatement(*s.thenBranch, cond, end, s.thenBranch->loc);
+                if (current >= 0) connect(cond);
+                current = cond;
+                if (s.expr) condition(*s.expr, body, end);
+                else {
+                    connect(body);
+                    connect(end);
+                }
+                current = end;
+                break;
+            }
             case Stmt::Kind::Match:
                 if (s.expr) {
                     matchFlow(*s.expr, s.arms, [&](const Stmt& body, SourceLoc loc) {

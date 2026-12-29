@@ -1,0 +1,8 @@
+// expect-error: E0321
+namespace Bad;
+public i32 Main() {
+    do {
+        i32 bodyValue = 3;
+    } while (false);
+    return bodyValue;
+}

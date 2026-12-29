@@ -9032,6 +9032,28 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             applyFrameEnv(merged);
             break;
         }
+        case Stmt::Kind::DoWhile: {
+            const FrameEnvState pre = snapshotFrameEnv();
+            ++loopDepth_;
+            scopes_.emplace_back();
+            if (s.thenBranch) checkStmt(*s.thenBranch, fn);
+            scopes_.pop_back();
+            const FrameEnvState afterBody = snapshotFrameEnv();
+            restoreFrameEnv(pre);
+            if (s.expr) checkExpr(*s.expr, Type::Bool);
+            const FrameEnvState afterCond = snapshotFrameEnv();
+            --loopDepth_;
+            FrameEnvState merged = pre;
+            for (auto& entry : merged) {
+                const auto bodyIt = afterBody.find(entry.first);
+                const auto condIt = afterCond.find(entry.first);
+                const bool bodyValue = bodyIt != afterBody.end() ? bodyIt->second : entry.second;
+                const bool condValue = condIt != afterCond.end() ? condIt->second : entry.second;
+                entry.second = bodyValue || condValue;
+            }
+            applyFrameEnv(merged);
+            break;
+        }
         case Stmt::Kind::Break:
             if (loopDepth_ == 0) reportError(s.loc, "E0343", "'break' outside of a loop");
             break;
@@ -9060,6 +9082,8 @@ bool Sema::alwaysReturns(const Stmt& s) const {
                 if (!arm.body || !alwaysReturns(*arm.body)) return false;
             }
             return true;
+        case Stmt::Kind::DoWhile:
+            return s.thenBranch && alwaysReturns(*s.thenBranch);
         default:
             return false;
     }

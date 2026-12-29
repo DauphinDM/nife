@@ -1,0 +1,127 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public delegate i32 Step(i32 value);
+
+private i32 CondCalls(ref i32 count, i32 limit) {
+    count += 1;
+    return count < limit ? 1 : 0;
+}
+
+private i32 AlwaysReturns() {
+    do {
+        return 7;
+    } while (false);
+}
+
+private i32 SumDo<T>(T unused) {
+    mut i32 total = 0;
+    mut i32 i = 0;
+    do {
+        i += 1;
+        total += i;
+    } while (i < 4);
+    return total;
+}
+
+public struct Counter {
+    public i32 Value;
+    public i32 CountTo(i32 n) {
+        mut i32 i = 0;
+        do {
+            i += 1;
+        } while (i < n);
+        return i;
+    }
+}
+
+public i32 Main() {
+    // Basic post-tested loop.
+    mut i32 i = 0;
+    mut i32 sum = 0;
+    do {
+        i += 1;
+        sum += i;
+    } while (i < 5);
+    if (sum != 15) { return 1; }
+
+    // Body always runs once, even when the condition is false.
+    mut i32 once = 0;
+    do {
+        once += 1;
+    } while (false);
+    if (once != 1) { return 2; }
+
+    // continue jumps to the post-condition, not the top of the body.
+    mut i32 j = 0;
+    mut i32 odd = 0;
+    do {
+        j += 1;
+        if (j == 2) { continue; }
+        odd += j;
+    } while (j < 5);
+    if (odd != 13) { return 3; }
+
+    // break exits without evaluating the condition.
+    mut i32 checks = 0;
+    mut i32 seen = 0;
+    do {
+        seen += 1;
+        if (seen == 2) { break; }
+    } while (CondCalls(ref checks, 5) == 1);
+    if (seen != 2 || checks != 1) { return 4; }
+
+    // Break inside a nested loop targets only the inner loop.
+    mut i32 inner = 0;
+    do {
+        mut i32 k = 0;
+        do {
+            k += 1;
+            if (k == 3) { break; }
+        } while (k < 10);
+        inner += k;
+    } while (inner < 5);
+    if (inner != 6) { return 5; }
+
+    // Owning locals in the body drop each iteration.
+    mut i32 total = 0;
+    mut i32 n = 0;
+    do {
+        mut buffer scratch = Buffer.New(8);
+        scratch[0] = n + 1;
+        total += scratch[0];
+        n += 1;
+    } while (n < 4);
+    if (total != 10) { return 6; }
+
+    // Capturing closure sees the current iteration value.
+    mut i32 grabbed = 0;
+    mut i32 c = 0;
+    do {
+        Step add = (i32 x) => x + c;
+        grabbed += 10 + add(0);
+        c += 1;
+    } while (c < 3);
+    if (grabbed != 33) { return 7; }
+
+    // alwaysReturns recognizes a returning do body; generic/method clones work.
+    if (AlwaysReturns() != 7) { return 8; }
+    if (SumDo::<i32>(0) != 10) { return 9; }
+    Counter counter = Counter(0);
+    if (counter.CountTo(4) != 4) { return 10; }
+
+    // 'do' remains usable as an identifier.
+    mut i32 do = 3;
+    do += 1;
+    if (do != 4) { return 11; }
+
+    // Infinite do-while with break.
+    mut i32 hits = 0;
+    do {
+        hits += 1;
+        if (hits == 3) { break; }
+    } while (true);
+    if (hits != 3) { return 12; }
+    return 42;
+}
