@@ -279,7 +279,7 @@ struct Sema::OwnershipFlow {
         expression(scrutinee);
         if (arms.empty() || current < 0) return;
         const int start = current;
-        if (isInteger(scrutinee.type) || scrutinee.type == Type::Bool) {
+        if (isInteger(scrutinee.type) || scrutinee.type == Type::Bool || scrutinee.type == Type::Str) {
             // Scalar arms are tested in source order; literal arms match only their value.
             const int end = addBlock();
             int pending = start;

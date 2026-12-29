@@ -243,10 +243,12 @@ struct Pattern {
     std::vector<std::unique_ptr<Pattern>> alternatives; // Or-pattern alternatives.
     // Literal scalar patterns: integer (possibly negated) or bool.
     bool literalIsBool = false;
+    bool literalIsString = false;
     bool literalNegated = false;
     bool literalOverflow = false;
     std::uint64_t literalValue = 0;  // Parsed token value (bool: 0/1).
     std::uint64_t literalBits = 0;   // Sema-resolved two's-complement bits at the scrutinee width.
+    std::string literalText;         // String literal/constant bytes.
 };
 
 struct ClosureCapture {

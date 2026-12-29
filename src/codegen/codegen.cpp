@@ -1032,6 +1032,15 @@ private:
                 return;
             }
             case Pattern::Kind::Literal: {
+                if (type == Type::Str) {
+                    loadField(x64::Reg::RAX, x64::Reg::RBP, disp, Type::Str);
+                    asm_.movRr(argReg(target_, 0), x64::Reg::RAX, true);
+                    asm_.leaString(argReg(target_, 1), pattern.literalText);
+                    asm_.callSymbol("$Str.Equal");
+                    asm_.cmpImm(x64::Reg::RAX, 0, false);
+                    asm_.jccLabel(x64::Cond::E, failure);
+                    return;
+                }
                 if (!isInteger(type) && type != Type::Bool) {
                     throw std::logic_error("invalid literal match pattern");
                 }

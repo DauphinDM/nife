@@ -25,6 +25,11 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- String literal and qualified string-constant patterns for `str` scalar
+  `match` scrutinees, compared with `Str.Equal`; duplicate decoded strings and
+  non-exhaustive `str` matches report `E0422`/`E0423`, and string literal
+  patterns on non-`str` scalars report `E0310`
+  (`tests/cases/string_match_patterns.nife`, six `str_match_*` fixtures).
 - Scalar `match` patterns: `match` accepts `i32`, `i64`, `u32`, `u64`, and
   `bool` scrutinees with integer literals (including negatives), `true`/`false`,
   qualified constant patterns, or-patterns, guards, bindings, `_`, `else`, and

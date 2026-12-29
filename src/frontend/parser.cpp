@@ -1855,9 +1855,14 @@ Pattern Parser::parsePatternPrimary() {
     Pattern pattern;
     pattern.loc = peek().loc;
     const int errors = diags_.errorCount();
-    if (at(TokenKind::Integer) || at(TokenKind::True) || at(TokenKind::False) || at(TokenKind::Minus)) {
+    if (at(TokenKind::Integer) || at(TokenKind::True) || at(TokenKind::False) || at(TokenKind::Minus) ||
+        at(TokenKind::StringLiteral)) {
         pattern.kind = Pattern::Kind::Literal;
-        if (at(TokenKind::Minus)) {
+        if (at(TokenKind::StringLiteral)) {
+            const Token lit = advance();
+            pattern.literalIsString = true;
+            pattern.literalText = lit.text;
+        } else if (at(TokenKind::Minus)) {
             const Token minus = advance();
             pattern.loc = minus.loc;
             if (at(TokenKind::Integer)) {
@@ -1885,8 +1890,8 @@ Pattern Parser::parsePatternPrimary() {
         pattern.malformed = diags_.errorCount() != errors;
         return pattern;
     }
-    if (at(TokenKind::FloatLiteral) || at(TokenKind::StringLiteral)) {
-        errorHere("E0440", "only integer and bool literals are supported in match patterns");
+    if (at(TokenKind::FloatLiteral)) {
+        errorHere("E0440", "only integer, bool, and string literals are supported in match patterns");
         recoverMalformedPattern();
         pattern.malformed = diags_.errorCount() != errors;
         return pattern;

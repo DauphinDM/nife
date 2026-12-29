@@ -93,10 +93,12 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     out->ascriptionType = substituteTypeParams(src.ascriptionType, bindings);
     out->hasExplicitTypeArgs = src.hasExplicitTypeArgs;
     out->literalIsBool = src.literalIsBool;
+    out->literalIsString = src.literalIsString;
     out->literalNegated = src.literalNegated;
     out->literalOverflow = src.literalOverflow;
     out->literalValue = src.literalValue;
     out->literalBits = src.literalBits;
+    out->literalText = src.literalText;
     for (const auto& arg : src.typeArgs) {
         out->typeArgs.push_back(substituteTypeParams(arg, bindings));
         out->provenance.typeArgs.push_back(provenanceForTemplateType(arg, boundMap));

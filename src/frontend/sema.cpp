@@ -8538,6 +8538,13 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             pattern.literalBits = pattern.literalValue ? 1 : 0;
             return;
         }
+        if (pattern.literalIsString) {
+            if (expected != Type::Str) {
+                reportError(pattern.loc, "E0310", "expected '" + typeName(expected) +
+                                                     "', got string literal pattern");
+            }
+            return;
+        }
         if (!isInteger(expected)) {
             reportError(pattern.loc, "E0310", "integer literal pattern cannot match type '" + typeName(expected) + "'");
             return;
@@ -8637,7 +8644,7 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
         }
         return;
     }
-    if (!expected.isEnum() && (isInteger(expected) || expected == Type::Bool)) {
+    if (!expected.isEnum() && (isInteger(expected) || expected == Type::Bool || expected == Type::Str)) {
         // Scalar patterns reach Path only for dotted/qualified names; resolve constants
         // first, but keep enum-variant shaped paths on the enum diagnostic path.
         const ConstLookup found = constEval_ ? constEval_->lookup(pattern.path, ns, usings)
@@ -8656,7 +8663,13 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
                 return;
             }
             pattern.kind = Pattern::Kind::Literal;
-            pattern.literalBits = value.bits;
+            if (expected == Type::Str) {
+                pattern.literalIsString = true;
+                pattern.literalText = value.text;
+                pattern.literalBits = 0;
+            } else {
+                pattern.literalBits = value.bits;
+            }
             return;
         }
         const EnumValueLookup asEnum = lookupEnumPath(pattern.path, ns, usings);
@@ -8749,7 +8762,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     }
     const Type type = scrutinee ? checkExpr(*scrutinee, Type::Error) : Type::Error;
     allowSyntheticThisValue_ = savedAllowThis;
-    const bool scalarMatch = isInteger(type) || type == Type::Bool;
+    const bool scalarMatch = isInteger(type) || type == Type::Bool || type == Type::Str;
     const bool valid = !defaultThis && (type.isEnum() || type.kind == Type::Kind::Struct || scalarMatch) &&
                        isValidTypeArgument(type);
     if (defaultThis) {
@@ -8765,6 +8778,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     std::vector<char> covered(def ? def->variants.size() : 1, 0);
     const std::uint64_t literalMask = is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
     std::unordered_set<std::uint64_t> seenLiterals;
+    std::unordered_set<std::string> seenStrings;
     bool seenTrue = false;
     bool seenFalse = false;
     bool seenElse = false;
@@ -8783,6 +8797,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         } else if (valid) {
             auto armCovered = covered;
             auto armLiterals = seenLiterals;
+            auto armStrings = seenStrings;
             bool armTrue = seenTrue;
             bool armFalse = seenFalse;
             bool armCatchAll = catchAll;
@@ -8800,7 +8815,11 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         reportError(pattern.loc, "E0422", "unreachable match pattern");
                         return;
                     }
-                    if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
+                    if (type == Type::Str) {
+                        if (!armStrings.insert(pattern.literalText).second) {
+                            reportError(pattern.loc, "E0422", "unreachable match pattern");
+                        }
+                    } else if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
                         reportError(pattern.loc, "E0422", "unreachable match pattern");
                     }
                     if (type == Type::Bool) {
@@ -8880,6 +8899,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 covered = std::move(armCovered);
                 catchAll = armCatchAll;
                 seenLiterals = std::move(armLiterals);
+                seenStrings = std::move(armStrings);
                 seenTrue = armTrue;
                 seenFalse = armFalse;
                 if (type == Type::Bool && seenTrue && seenFalse) covered[0] = 1;
