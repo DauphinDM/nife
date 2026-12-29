@@ -2316,57 +2316,102 @@ bool Sema::isConversionEndpointType(const Type& type) const {
     return isOperatorValueType(type);
 }
 
-bool Sema::resolveArrayEquality(Expr& e, const Type& type, bool inequality) {
-    e.arrayEqualityOp = -1;
-    e.arrayEqualityOpNegated = false;
-    const Type* leaf = &type;
-    while (leaf->isArray()) leaf = &leaf->arrayElement();
-    if (*leaf == Type::Error) return false;
-    if (*leaf == Type::Str || *leaf == Type::Bool || isNumeric(*leaf) ||
-        leaf->kind == Type::Kind::Enum) {
-        return true;
-    }
-    if ((leaf->kind == Type::Kind::Struct || leaf->isPayloadEnum()) && currentFunction_) {
-        const OperatorLookup ne =
-            inequality ? lookupOperator("Ne", {*leaf, *leaf}, nullptr, *currentFunction_)
-                       : OperatorLookup{};
-        if (inequality && ne.status == OperatorLookup::Status::Found) {
-            e.arrayEqualityOp = ne.functionIndex;
-            e.arrayEqualityOpNegated = true;
+bool Sema::resolveEquality(Expr& e, const Type& type, bool inequality) {
+    e.equalityBindings.clear();
+    auto addBinding = [&](const Type& nominal, int functionIndex, bool negated) {
+        for (auto& binding : e.equalityBindings) {
+            if (binding.type == nominal) {
+                binding.functionIndex = functionIndex;
+                binding.negated = negated;
+                return;
+            }
+        }
+        EqualityOpBinding binding;
+        binding.type = nominal;
+        binding.functionIndex = functionIndex;
+        binding.negated = negated;
+        e.equalityBindings.push_back(std::move(binding));
+    };
+    std::function<bool(const Type&)> resolve = [&](const Type& t) -> bool {
+        if (t == Type::Error) return true;
+        if (t.isArray()) return resolve(t.arrayElement());
+        if (t == Type::Str || t == Type::Bool || isNumeric(t) ||
+            t.kind == Type::Kind::Enum) {
             return true;
         }
-        if (inequality && ne.status == OperatorLookup::Status::Private) {
-            reportError(e.loc, "E0404", "array element operator '!=' is private");
-            return false;
-        }
-        if (inequality && ne.status == OperatorLookup::Status::Ambiguous) {
-            reportError(e.loc, "E0482",
-                        "ambiguous array element operator '!=' for operands '" +
-                            typeName(*leaf) + "', '" + typeName(*leaf) + "'");
-            return false;
-        }
-        const OperatorLookup eq =
-            lookupOperator("Eq", {*leaf, *leaf}, nullptr, *currentFunction_);
-        if (eq.status == OperatorLookup::Status::Found) {
-            e.arrayEqualityOp = eq.functionIndex;
+        if (t.kind == Type::Kind::Struct || t.isPayloadEnum()) {
+            if (currentFunction_) {
+                if (inequality) {
+                    const OperatorLookup ne =
+                        lookupOperator("Ne", {t, t}, nullptr, *currentFunction_);
+                    if (ne.status == OperatorLookup::Status::Found) {
+                        addBinding(t, ne.functionIndex, true);
+                        return true;
+                    }
+                    if (ne.status == OperatorLookup::Status::Ambiguous) {
+                        reportError(e.loc, "E0482",
+                                    "ambiguous operator '!=' for operands '" + typeName(t) +
+                                        "', '" + typeName(t) + "'");
+                        return false;
+                    }
+                    if (ne.status == OperatorLookup::Status::Private) {
+                        reportError(e.loc, "E0404", "operator '!=' is private");
+                        return false;
+                    }
+                }
+                const OperatorLookup eq =
+                    lookupOperator("Eq", {t, t}, nullptr, *currentFunction_);
+                if (eq.status == OperatorLookup::Status::Found) {
+                    addBinding(t, eq.functionIndex, false);
+                    return true;
+                }
+                if (eq.status == OperatorLookup::Status::Ambiguous) {
+                    reportError(e.loc, "E0482",
+                                "ambiguous operator '==' for operands '" + typeName(t) +
+                                    "', '" + typeName(t) + "'");
+                    return false;
+                }
+                if (eq.status == OperatorLookup::Status::Private) {
+                    reportError(e.loc, "E0404", "operator '==' is private");
+                    return false;
+                }
+            }
+            if (t.kind == Type::Kind::Struct) {
+                if (t.structId < 0 ||
+                    static_cast<std::size_t>(t.structId) >= program_.structs.size()) {
+                    reportError(e.loc, "E0313",
+                                "structural equality does not support values of type '" +
+                                    typeName(t) + "'");
+                    return false;
+                }
+                const StructDef& def =
+                    *program_.structs[static_cast<std::size_t>(t.structId)];
+                for (const auto& field : def.fields) {
+                    if (!resolve(field.type)) return false;
+                }
+                return true;
+            }
+            if (t.enumId < 0 ||
+                static_cast<std::size_t>(t.enumId) >= program_.enums.size()) {
+                reportError(e.loc, "E0313",
+                            "structural equality does not support values of type '" +
+                                typeName(t) + "'");
+                return false;
+            }
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(t.enumId)];
+            for (const auto& variant : def.variants) {
+                for (const Type& payload : variant.payloadTypes) {
+                    if (!resolve(payload)) return false;
+                }
+            }
             return true;
         }
-        if (eq.status == OperatorLookup::Status::Private) {
-            reportError(e.loc, "E0404", "array element operator '==' is private");
-            return false;
-        }
-        if (eq.status == OperatorLookup::Status::Ambiguous) {
-            reportError(e.loc, "E0482",
-                        "ambiguous array element operator '==' for operands '" +
-                            typeName(*leaf) + "', '" + typeName(*leaf) + "'");
-            return false;
-        }
-    }
-    reportError(e.loc, "E0313",
-                "array equality requires Copy arrays of numeric, bool, scalar enum, str, "
-                "nested comparable arrays, or nominal elements with an accessible "
-                "'operator ==' (or 'operator !=' for '!=')");
-    return false;
+        reportError(e.loc, "E0313",
+                    "structural equality does not support values of type '" + typeName(t) +
+                        "'");
+        return false;
+    };
+    return resolve(type);
 }
 
 void Sema::resolveOperators() {
@@ -2772,13 +2817,8 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             }
             if (target.isAggregate() && program_.isMove(target)) {
                 reportError(e.loc, "E0703", "equality requires Copy values");
-            } else if (target.isArray()) {
-                resolveArrayEquality(e, target, op == TokenKind::BangEq);
-            } else if (target.isPayloadEnum() ||
-                       (!isNumeric(target) && target != Type::Bool && !target.isEnum() &&
-                        !target.isArray())) {
-                reportError(e.loc, "E0313",
-                            "equality operators require numeric, bool, scalar enum or str operands of the same type");
+            } else if (target != Type::Error) {
+                resolveEquality(e, target, op == TokenKind::BangEq);
             }
             return Type::Bool;
         }
@@ -2796,13 +2836,8 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             e.builtin = op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
             e.args.push_back(std::move(e.a));
             e.args.push_back(std::move(e.b));
-        } else if (target.isArray()) {
-            resolveArrayEquality(e, target, op == TokenKind::BangEq);
-        } else if (target != Type::Error &&
-                   (target.isPayloadEnum() ||
-                    (!isNumeric(target) && target != Type::Bool && !target.isEnum()))) {
-            reportError(e.loc, "E0313",
-                        "equality operators require numeric, bool, scalar enum or str operands of the same type");
+        } else if (target != Type::Error) {
+            resolveEquality(e, target, op == TokenKind::BangEq);
         }
         return Type::Bool;
     }
@@ -8557,11 +8592,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
                     e.args.push_back(std::move(e.a));
                     e.args.push_back(std::move(e.b));
-                } else if (t.isArray()) {
-                    resolveArrayEquality(e, t, e.op == TokenKind::BangEq);
-                } else if (t != Type::Error &&
-                           (t.isPayloadEnum() || (!isNumeric(t) && t != Type::Bool && !t.isEnum()))) {
-                    reportError(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");
+                } else if (t != Type::Error) {
+                    resolveEquality(e, t, e.op == TokenKind::BangEq);
                 }
                 actual = Type::Bool;
                 break;

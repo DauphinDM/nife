@@ -653,6 +653,198 @@ public i32 Main() {
         }
     }
 
+    {
+        const std::string nestedEq = R"(
+public struct Key { public i32 Id; public i32 Tag; }
+public bool operator ==(Key a, Key b) => a.Id == b.Id;
+public struct Outer { public Key K; public i32 X; }
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a == b ? 42 : 1;
+}
+)";
+        const std::string nestedNe = R"(
+public struct Key { public i32 A; public i32 B; }
+public bool operator ==(Key a, Key b) => a.A == b.A && a.B == b.B;
+public bool operator !=(Key a, Key b) => a.A != b.A;
+public struct Outer { public Key K; public i32 X; }
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a != b ? 42 : 1;
+}
+)";
+        const std::string nestedEqDerivedNe = R"(
+public struct Key { public i32 A; public i32 B; }
+public bool operator ==(Key a, Key b) => a.A == b.A && a.B == b.B;
+public struct Outer { public Key K; public i32 X; }
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 10), 6);
+    return a != b ? 42 : 1;
+}
+)";
+        const std::string onlyNeFieldEq = R"(
+public struct Key { public i32 A; public i32 B; }
+public bool operator !=(Key a, Key b) => a.A != b.A;
+public struct Outer { public Key K; public i32 X; }
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a == b ? 42 : 1;
+}
+)";
+        for (auto target : {Target::LinuxX64, Target::WindowsX64}) {
+            Diagnostics diags;
+            Program program;
+            analyzeSource(nestedEq, diags, program);
+            if (diags.hasErrors()) {
+                std::cerr << "nested field operator source failed\n";
+                dump(diags);
+                return 1;
+            }
+            MachineModule module = Codegen(program, diags, target, false).generate();
+            if (diags.hasErrors() || !hasSymbolContaining(module, "$op$Eq$") ||
+                hasSymbolContaining(module, "$op$Ne$")) {
+                std::cerr << "nested field equality must call Eq\n";
+                return 1;
+            }
+
+            Diagnostics neDiags;
+            Program neProgram;
+            analyzeSource(nestedNe, neDiags, neProgram);
+            if (neDiags.hasErrors()) {
+                std::cerr << "nested field explicit != source failed\n";
+                dump(neDiags);
+                return 1;
+            }
+            module = Codegen(neProgram, neDiags, target, false).generate();
+            if (neDiags.hasErrors() || !hasSymbolContaining(module, "$op$Ne$") ||
+                hasSymbolContaining(module, "$op$Eq$")) {
+                std::cerr << "nested field structural != must use explicit Ne\n";
+                return 1;
+            }
+
+            Diagnostics derivedDiags;
+            Program derivedProgram;
+            analyzeSource(nestedEqDerivedNe, derivedDiags, derivedProgram);
+            if (derivedDiags.hasErrors()) {
+                std::cerr << "nested field Eq-only source failed\n";
+                dump(derivedDiags);
+                return 1;
+            }
+            module = Codegen(derivedProgram, derivedDiags, target, false).generate();
+            if (derivedDiags.hasErrors() || !hasSymbolContaining(module, "$op$Eq$") ||
+                hasSymbolContaining(module, "$op$Ne$")) {
+                std::cerr << "nested field structural != must use Eq when Ne is absent\n";
+                return 1;
+            }
+
+            Diagnostics onlyNeDiags;
+            Program onlyNeProgram;
+            analyzeSource(onlyNeFieldEq, onlyNeDiags, onlyNeProgram);
+            if (onlyNeDiags.hasErrors()) {
+                std::cerr << "only-Ne field source failed\n";
+                dump(onlyNeDiags);
+                return 1;
+            }
+            module = Codegen(onlyNeProgram, onlyNeDiags, target, false).generate();
+            if (onlyNeDiags.hasErrors() || hasSymbolContaining(module, "$op$")) {
+                std::cerr << "outer == with only field Ne must compare fields structurally\n";
+                return 1;
+            }
+        }
+    }
+
+    {
+        const std::string types = R"(
+namespace Types;
+public struct Key { public i32 Id; public i32 Tag; }
+public struct Outer { public Key K; public i32 X; }
+)";
+        const std::string libA = R"(
+namespace AA;
+using Types;
+public bool operator ==(Key a, Key b) => a.Id == b.Id;
+)";
+        const std::string libB = R"(
+namespace BB;
+using Types;
+public bool operator ==(Key a, Key b) => a.Id == b.Id;
+)";
+        const std::string privA = R"(
+namespace PP;
+using Types;
+private bool operator ==(Key a, Key b) => a.Id == b.Id;
+)";
+        const std::string mainUse = R"(
+using Types;
+using AA;
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a == b ? 42 : 1;
+}
+)";
+        Program imported;
+        if (!expectMultiClean("imported nested field operator equality",
+                              {types, libA, mainUse}, &imported)) {
+            return 1;
+        }
+        {
+            Diagnostics diags;
+            const MachineModule module =
+                Codegen(imported, diags, Target::LinuxX64, false).generate();
+            if (diags.hasErrors() || !hasSymbolContaining(module, "AA.$op$Eq$")) {
+                std::cerr << "imported nested field operator symbol missing\n";
+                return 1;
+            }
+        }
+        const std::string mainAmbiguous = R"(
+using Types;
+using AA;
+using BB;
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a == b ? 42 : 1;
+}
+)";
+        if (!expectMultiCode("ambiguous nested field operator equality",
+                             {types, libA, libB, mainAmbiguous}, "E0482")) {
+            return 1;
+        }
+        const std::string mainPriv = R"(
+using Types;
+using PP;
+public i32 Main() {
+    Outer a = Outer(Key(1, 10), 5);
+    Outer b = Outer(Key(1, 99), 5);
+    return a == b ? 42 : 1;
+}
+)";
+        if (!expectMultiCode("private nested field operator equality",
+                             {types, privA, mainPriv}, "E0404")) {
+            return 1;
+        }
+    }
+
+    if (!expectClean("structural struct equality fallback",
+                     "public struct P { public i32 X; public str S; } "
+                     "public i32 Main() { P a = P(1, \"x\"); P b = P(1, \"x\"); "
+                     "return a == b && a != P(2, \"y\") ? 42 : 1; }") ||
+        !expectCode("move struct equality rejected",
+                    "using std; public struct P { public buffer B; } "
+                    "public i32 Main() { P a = P(Buffer.New(1)); P b = P(Buffer.New(2)); "
+                    "return a == b ? 1 : 0; }", "E0703") ||
+        !expectCode("delegate field structural equality rejected",
+                    "public delegate i32 D(i32 x); public struct P { public i32 X; public D Cb; } "
+                    "public i32 Inc(i32 x) => x + 1; public i32 Main() { "
+                    "P a = P(1, Inc); P b = P(1, Inc); return a == b ? 1 : 0; }", "E0313")) {
+        return 1;
+    }
+
     const std::vector<std::pair<std::string, std::string>> syntaxDiagnostics = {
         {"export modifier",
          "export public V operator +(V a, V b) => a; public struct V { public i32 N; } public i32 Main() => 0;"},

@@ -18,25 +18,40 @@ extracted by `packaging/release_notes.py`.
   `ternary_move_struct`/`ternary_move_array`/`delegate_ternary` fixtures,
   `array_tests.cpp`, `payload_enum_tests.cpp`, docs/plan; retired
   `struct_ternary`/`enum_payload_ternary` E0337 fixtures).
+- Built-in structural `==`/`!=` for matching Copy structs and Copy payload
+  enums (and arrays/nested combinations): recursive field and payload-field
+  comparison in declaration/variant order ignoring padding, payload tag
+  dispatch, IEEE float semantics, `bool`/scalar-enum/`str` built-ins, and
+  accessible user-defined operator precedence at every nominal type (`!=`
+  uses explicit `Ne` then `Eq`; top-level `!=` still derives `!Eq`). Operands
+  evaluate once left-to-right; generic/const-generic Copy struct instances,
+  ternaries, and array literals work. Move aggregates keep `E0703`, mismatched
+  types `E0310`, unsupported leaves such as delegates `E0313` once, and
+  private/ambiguous operators `E0404`/`E0482`
+  (`structural_equality.nife`,
+  `struct_delegate_equality`/`array_equality_delegate_field`/`struct_equality_move`
+  fixtures; retired `struct_equality`/`enum_payload_equality`/
+  `array_equality_struct`/`array_equality_payload_enum`/
+  `array_equality_operator_missing`; unit/operator tests, docs/plan).
 - Structural `==`/`!=` equality for matching Copy fixed arrays: numeric
   (including IEEE float NaN/±0 semantics), `bool`, scalar enum, `str` content
   equality, nested arrays, and array literals on either side of a comparison.
   Operands evaluate once left-to-right and elements compare in loops with
-  early mismatch exit; Move arrays keep `E0703`, arrays of nominal elements
-  without a usable equality operator `E0313`, and mismatched types/lengths
-  `E0310` (`array_equality.nife`,
-  `array_equality_move`/`_struct`/`_payload_enum`/`_mismatch` fixtures,
-  `array_tests.cpp`, docs/plan; retired `array_equality.nife` rejection
+  early mismatch exit; Move arrays keep `E0703`, unsupported elements such as
+  delegates `E0313`, and mismatched types/lengths `E0310` (`array_equality.nife`,
+  `array_equality_move`/`array_equality_delegate_field`/`array_equality_mismatch`
+  fixtures, `array_tests.cpp`, docs/plan; retired `array_equality.nife`
+  rejection fixture).
+- User-defined equality operators for Copy struct and payload-enum elements
+  take precedence in array and structural equality: `==` resolves
+  `operator ==`, `!=` uses explicit `operator !=` when present and otherwise
+  `operator ==`, matching operator import/privacy/ambiguity lookup (`E0404`,
+  `E0482`) with structural fallback when absent. Element operators run per
+  compared element in nested arrays/structs and loops, and array-literal
+  operands on either side work even when user-defined equality operators exist
+  in the program (`array_equality_operators.nife`, `array_tests.cpp`,
+  `operator_tests.cpp`, docs/plan; retired `array_equality_operator_missing`
   fixture).
-- Array equality for Copy struct and payload-enum elements with an accessible
-  user-defined equality operator: array `==` resolves `operator ==`, array
-  `!=` uses explicit element `operator !=` when present and otherwise derives
-  from `operator ==`, matching operator import/privacy/ambiguity lookup
-  (`E0404`, `E0482`, `E0313`). Element operators run per compared element in
-  nested arrays and loops, and array-literal operands on either side work even
-  when user-defined equality operators exist in the program
-  (`array_equality_operators.nife`, `array_equality_operator_missing` fixture,
-  `array_tests.cpp`, `operator_tests.cpp`, docs/plan).
 - Inline constant-expression arguments in const generic positions:
   `F::<2 + 3>()`, `Buf<Base * 2 + 1>`, `Add::<N + 1>()`,
   `(2 + 3) * 4`, unary `+ - ~`, binary `+ - * / % & | ^ <<`,

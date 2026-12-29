@@ -1,0 +1,15 @@
+// expect-error: E0313
+namespace Bad;
+
+public delegate i32 Fn(i32 x);
+
+public struct Holder {
+    public i32 X;
+    public Fn Callback;
+}
+
+public void Main() {
+    [Holder; 2] a = [Holder(1, (i32 x) => x + 1), Holder(2, (i32 x) => x + 2)];
+    [Holder; 2] b = [Holder(1, (i32 x) => x + 1), Holder(2, (i32 x) => x + 2)];
+    bool same = a == b;
+}
