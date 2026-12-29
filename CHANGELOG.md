@@ -6,12 +6,26 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Native Neat rendering: layout follows window resizes and text updates, text is
+  measured with real font metrics, `<divider>` and `<progress>` fills draw,
+  disabled styling clears when a control is enabled, and `class`/`visible`
+  commands no longer recreate controls (focus, caret, and scroll survive).
+- Native Neat checkbox `change` events report the actual state instead of always
+  `true`.
+- Win32 Neat: `<scroll>` containers clip and scroll, controls follow the
+  stylesheet, and fonts match CSS pixel sizes.
+
 ### Changed
 
 - The Nife Installation Manager (`manager/`, `manager-native/`, `native/installer/`, `libnifeinstall`, manager packaging/tests) moved to the separate [DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager) repository. Nife releases no longer build or publish the Installation Manager AppImage or Windows manager/setup.
 
 ### Added
 
+- Native Neat: `detail` secondary text on buttons and checkboxes (attribute and
+  `update` field), checkbox `label-width`, `text-align` on buttons,
+  `accent-color`, `detail-color`, `align-self`, and transparent borders.
 - Nife.WebFrame ABI v3 window controls and custom title bars: `nifeweb.h`
   bumps `NIFEWEB_ABI_VERSION` to `3` and adds seven `nifeweb_window_*` exports
   (`set_decorations`, `set_title`, `minimize`, `toggle_maximize`, `begin_move`,

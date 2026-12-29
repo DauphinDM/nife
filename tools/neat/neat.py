@@ -30,10 +30,10 @@ ALLOWED_ATTRS = {
     "spacer": {"id", "class", "aria-label"}, "divider": {"id", "class", "aria-label"},
     "text": {"id", "class", "aria-label", "muted"}, "label": {"id", "class", "aria-label", "muted"},
     "badge": {"id", "class", "aria-label", "muted"}, "heading": {"id", "class", "aria-label", "level"},
-    "button": {"id", "class", "aria-label", "action", "kind", "disabled"},
+    "button": {"id", "class", "aria-label", "action", "kind", "disabled", "detail"},
     "input": {"id", "class", "aria-label", "type", "name", "value", "placeholder", "min", "max", "step", "disabled", "readonly", "required", "events"},
     "textarea": {"id", "class", "aria-label", "name", "placeholder", "rows", "cols", "value", "disabled", "readonly", "events"},
-    "checkbox": {"id", "class", "aria-label", "name", "value", "checked", "disabled", "events"},
+    "checkbox": {"id", "class", "aria-label", "name", "value", "checked", "disabled", "events", "detail", "label-width"},
     "select": {"id", "class", "aria-label", "name", "disabled", "events"},
     "option": {"value", "selected"},
     "slider": {"id", "class", "aria-label", "name", "min", "max", "step", "value", "events"},
@@ -172,6 +172,10 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
             if value is not None and value is not False:
                 result.append(f'{key}="{esc(value)}"')
         return " ".join(result)
+    def detail_span(el):
+        detail = el.attrib.get("detail")
+        return f'<small class="neat-detail">{esc(detail.strip())}</small>' if detail and detail.strip() else ""
+
     def compile_element(el):
         tag = el.tag
         if "style" in el.attrib:
@@ -232,8 +236,9 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                         raise NeatError("button kind must be primary, secondary, ghost, or danger")
                     classes.append(f"neat-button-{kind}")
                 events = " ".join(INTERACTIVE["button"])
+                detail = detail_span(el)
                 return (f'<button type="button" {common(classes, {"data-neat-event": events, "data-neat-action": action, "disabled": "disabled" if bool_attr(el.attrib.get("disabled"), "disabled") else None})}>'
-                        f'{esc(text)}</button>')
+                        f'{esc(text)}{detail}</button>')
             if tag == "heading":
                 level = parse_int(el.attrib.get("level"), "level", 1, 6, 2)
                 cls = [f"neat-heading-{level}"] if level != 2 else []
@@ -298,10 +303,10 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                 "data-neat-name": el.attrib.get("name"),
                 "aria-label": el.attrib.get("aria-label"),
             }
-            allowed = {"id","class","name","value","checked","disabled","events","aria-label"}
+            allowed = {"id","class","name","value","checked","disabled","events","aria-label","detail","label-width"}
             unknown = set(el.attrib) - allowed
             if unknown: raise NeatError(f"unsupported <checkbox> attribute(s): {', '.join(sorted(unknown))}")
-            return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span>{esc(label)}</span></label>'
+            return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span>{esc(label)}</span>{detail_span(el)}</label>'
         if tag == "select":
             events = " ".join(INTERACTIVE["select"])
             options = []

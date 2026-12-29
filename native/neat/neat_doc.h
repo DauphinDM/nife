@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -27,6 +28,9 @@ struct Style {
     std::string bg;
     std::string fg;
     std::string border_color;
+    std::string accent;
+    std::string accent_fg;
+    std::string detail_fg;
     int border_width = 0;
     int radius = 0;
     Insets padding;
@@ -125,6 +129,19 @@ struct Document {
     std::vector<CssRule> rules;
 };
 
+// Backends install their real font metrics here; without one, layout falls back
+// to an average-glyph estimate. Returns the unwrapped width in pixels.
+using TextMeasure = std::function<int(const std::string &text, double font_size, bool bold)>;
+// Optionally reports how many lines the backend wraps `text` into at `width`.
+using TextLines = std::function<int(const std::string &text, int width, double font_size, bool bold)>;
+void setTextMeasure(TextMeasure measure, TextLines lines = {});
+
+// Space between a control's label and its trailing `detail` text.
+constexpr int kDetailGap = 12;
+// Checkbox indicator size and its distance from the label.
+constexpr int kCheckSize = 16;
+constexpr int kCheckGap = 10;
+
 std::unique_ptr<Document> loadDocument(const std::string &markup_path,
                                        const std::string &css_path,
                                        std::string &error);
@@ -142,7 +159,9 @@ struct HostCommand {
     std::string text;
     std::string value;
     std::string src;
+    std::string detail;
     bool has_text = false;
+    bool has_detail = false;
     bool has_value = false;
     bool has_checked = false;
     bool has_disabled = false;

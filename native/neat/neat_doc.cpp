@@ -7,6 +7,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 namespace neatu {
 namespace {
@@ -834,14 +835,19 @@ void applyDeclaration(Style &style, const std::string &prop, std::string value) 
             int px = 0;
             if (parseLength(part, px)) { style.border_width = std::max(0, px); widthSet = true; continue; }
             const auto color = parseColor(part);
-            if (!color.empty() && color != "transparent") style.border_color = color;
+            if (!color.empty()) style.border_color = color;
         }
         (void)widthSet;
         return;
     }
     if (prop == "border-color") {
         const auto color = parseColor(value);
-        if (!color.empty() && color != "transparent") style.border_color = color;
+        if (!color.empty()) style.border_color = color;
+        return;
+    }
+    if (prop == "accent-color" || prop == "detail-color") {
+        const auto color = parseColor(value);
+        if (!color.empty() && color != "transparent") (prop == "accent-color" ? style.accent : style.detail_fg) = color;
         return;
     }
     if (prop == "border-width") {
@@ -979,7 +985,7 @@ void applyDeclaration(Style &style, const std::string &prop, std::string value) 
         if (low == "auto" || low == "scroll") style.scroll = true;
         return;
     }
-    if (prop == "align-items") {
+    if (prop == "align-items" || prop == "align-self") {
         const std::string low = toLower(value);
         if (low == "center") { style.stretch = false; style.align_center = true; }
         else if (low == "flex-start" || low == "start") { style.stretch = false; style.align_center = false; }
@@ -1014,6 +1020,9 @@ Style defaultStyle(const Node &node, const std::map<std::string, std::string> &v
     const std::string accentText = colorVar("--neat-accent-text", "#ffffff");
     const std::string danger = colorVar("--neat-danger", "#c93a3a");
     s.fg = text;
+    s.accent = accent;
+    s.accent_fg = accentText;
+    s.detail_fg = muted;
     const std::string &tag = node.tag;
     if (is_root || tag == "ui") {
         s.bg = bg; s.fg = text; s.padding = {16, 16, 16, 16}; s.gap = 12; s.row = false;
@@ -1046,11 +1055,10 @@ Style defaultStyle(const Node &node, const std::map<std::string, std::string> &v
     } else if (tag == "button") {
         const std::string kind = node.getAttr("kind", "secondary");
         s.padding = {9, 14, 9, 14}; s.bg = surface2; s.fg = text;
-        s.border_width = 1; s.border_color = border; s.radius = 8; s.font_size = 14.0;
-        if (kind == "primary") { s.bg = accent; s.fg = accentText; s.border_color = accent; }
+        s.border_width = 1; s.border_color = border; s.radius = 8; s.font_size = 14.0; s.text_align = 1;
+        if (kind == "primary") { s.bg = accent; s.fg = accentText; s.detail_fg = accentText; s.border_color = accent; }
         else if (kind == "ghost") { s.bg.clear(); }
         else if (kind == "danger") { s.bg = danger; s.fg = "#ffffff"; s.border_color = danger; }
-        if (node.boolAttr("disabled", false)) s.opacity = 55;
     } else if (tag == "input" || tag == "select") {
         s.bg = surface; s.fg = text; s.border_width = 1; s.border_color = border; s.radius = 8;
         s.padding = {9, 11, 9, 11}; s.font_size = 14.0;
@@ -1058,7 +1066,7 @@ Style defaultStyle(const Node &node, const std::map<std::string, std::string> &v
         s.bg = surface; s.fg = text; s.border_width = 1; s.border_color = border; s.radius = 8;
         s.padding = {9, 11, 9, 11}; s.font_size = 14.0; s.min_h = 92;
     } else if (tag == "checkbox") {
-        s.fg = text; s.font_size = 14.0;
+        s.fg = text; s.font_size = 14.0; s.radius = 4;
     } else if (tag == "slider") {
         s.min_h = 24;
     } else if (tag == "progress") {
@@ -1121,7 +1129,19 @@ void computeStyle(Node &node, const Document &doc, bool is_root) {
     for (auto &child : node.children) computeStyle(*child, doc, false);
 }
 
+TextMeasure g_measure;
+TextLines g_lines;
+std::unordered_map<std::string, int> g_measured;
+
 int textWidth(const std::string &text, double fontSize, bool bold) {
+    if (text.empty()) return 0;
+    if (g_measure) {
+        const std::string key = std::to_string(fontSize) + (bold ? "b" : "n") + text;
+        auto it = g_measured.find(key);
+        if (it != g_measured.end()) return it->second;
+        if (g_measured.size() > 4096) g_measured.clear();
+        return g_measured[key] = g_measure(text, fontSize, bold);
+    }
     int count = 0;
     for (std::size_t i = 0; i < text.size(); ++i) {
         const unsigned char ch = static_cast<unsigned char>(text[i]);
@@ -1131,6 +1151,11 @@ int textWidth(const std::string &text, double fontSize, bool bold) {
     return static_cast<int>(std::ceil(width));
 }
 
+int detailWidth(const Node &node) {
+    const std::string detail = node.getAttr("detail");
+    return detail.empty() ? 0 : kDetailGap + textWidth(detail, node.style.font_size, false);
+}
+
 int lineHeight(const Style &style) {
     return std::max(12, static_cast<int>(std::lround(style.font_size * 1.35)));
 }
@@ -1138,6 +1163,7 @@ int lineHeight(const Style &style) {
 int wrappedLines(const std::string &text, int maxWidth, double fontSize, bool bold) {
     if (text.empty()) return 1;
     if (maxWidth <= 0) return 1;
+    if (g_lines) return std::max(1, g_lines(text, maxWidth, fontSize, bold));
     int lines = 0;
     std::size_t start = 0;
     while (start <= text.size()) {
@@ -1147,16 +1173,23 @@ int wrappedLines(const std::string &text, int maxWidth, double fontSize, bool bo
         if (paragraph.empty()) {
             ++lines;
         } else {
-            int current = 0;
+            std::string line;
             int paragraphLines = 1;
             for (const auto &word : splitWhitespace(paragraph)) {
-                int wordWidth = textWidth(word, fontSize, bold);
-                int spaceWidth = textWidth(" ", fontSize, bold);
-                if (current > 0 && current + spaceWidth + wordWidth > maxWidth) {
+                const std::string joined = line.empty() ? word : line + " " + word;
+                if (!line.empty() && textWidth(joined, fontSize, bold) > maxWidth) {
                     ++paragraphLines;
-                    current = wordWidth;
+                    line = word;
                 } else {
-                    current += (current > 0 ? spaceWidth : 0) + wordWidth;
+                    line = joined;
+                }
+                // Unbreakable words (paths, URLs) wrap by character in the native labels.
+                while (textWidth(line, fontSize, bold) > maxWidth) {
+                    std::size_t fit = 1;
+                    while (fit < line.size() && textWidth(line.substr(0, fit + 1), fontSize, bold) <= maxWidth) ++fit;
+                    while (fit < line.size() && (static_cast<unsigned char>(line[fit]) & 0xC0) == 0x80) ++fit;
+                    line.erase(0, fit);
+                    ++paragraphLines;
                 }
             }
             lines += paragraphLines;
@@ -1197,12 +1230,13 @@ int naturalLeafWidth(const Node &node) {
         return textWidth(node.text, node.style.font_size, node.style.bold) + padH(node.style) + borderFor(node.style) * 2;
     }
     if (tag == "button") {
-        int width = textWidth(node.text, node.style.font_size, node.style.bold) + padH(node.style) + borderFor(node.style) * 2 + 4;
+        int width = textWidth(node.text, node.style.font_size, node.style.bold) + padH(node.style) + borderFor(node.style) * 2 + 4 + detailWidth(node);
         return std::max(72, width);
     }
     if (tag == "input" || tag == "select") return 180 + borderFor(node.style) * 2;
     if (tag == "textarea") return 240 + borderFor(node.style) * 2;
-    if (tag == "checkbox") return textWidth(node.text, node.style.font_size, node.style.bold) + 28;
+    if (tag == "checkbox") return kCheckSize + kCheckGap + padH(node.style) + borderFor(node.style) * 2 + detailWidth(node) +
+        std::max(node.intAttr("label-width", 0), textWidth(node.text, node.style.font_size, node.style.bold));
     if (tag == "slider" || tag == "progress") return 180;
     if (tag == "image") return 160;
     if (tag == "webview") return 320;
@@ -1237,6 +1271,70 @@ int leafHeight(const Node &node, int outerWidth) {
     return lineHeight(node.style);
 }
 
+// Flex main-axis sizes for the visible children of a row, shared by measuring and layout.
+std::vector<int> rowWidths(const std::vector<const Node *> &visible, int gap, int contentW) {
+    std::vector<int> widths(visible.size(), 0);
+    int totalMargins = 0;
+    int totalGap = static_cast<int>(visible.empty() ? 0 : (visible.size() - 1) * static_cast<std::size_t>(gap));
+    double growSum = 0.0;
+    double shrinkSum = 0.0;
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        const Node &child = *visible[i];
+        int base = child.style.width_set ? child.style.width :
+                   (child.style.has_basis ? child.style.basis : measureWidth(child));
+        widths[i] = clampWidth(child.style, base);
+        totalMargins += marginH(child.style);
+        growSum += child.style.flex_grow;
+        shrinkSum += child.style.flex_shrink;
+    }
+    int available = contentW - totalGap - totalMargins;
+    int used = 0;
+    for (int w : widths) used += w;
+    if (available > used && growSum > 0.0) {
+        const int extra = available - used;
+        int distributed = 0;
+        for (std::size_t i = 0; i < visible.size(); ++i) {
+            if (visible[i]->style.flex_grow <= 0.0) continue;
+            int share = static_cast<int>(std::lround(extra * visible[i]->style.flex_grow / growSum));
+            widths[i] = clampWidth(visible[i]->style, widths[i] + share);
+            distributed += share;
+        }
+        if (distributed != extra) {
+            for (std::size_t i = visible.size(); i-- > 0;) {
+                if (visible[i]->style.flex_grow > 0.0) {
+                    widths[i] = clampWidth(visible[i]->style, widths[i] + extra - distributed);
+                    break;
+                }
+            }
+        }
+    } else if (available < used && shrinkSum > 0.0) {
+        int remaining = used - available;
+        for (int pass = 0; pass < static_cast<int>(visible.size()) + 1 && remaining > 0; ++pass) {
+            double active = 0.0;
+            for (std::size_t i = 0; i < visible.size(); ++i) {
+                if (visible[i]->style.flex_shrink > 0.0 && widths[i] > visible[i]->style.min_w)
+                    active += visible[i]->style.flex_shrink;
+            }
+            if (active <= 0.0) break;
+            bool progressed = false;
+            for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
+                const Style &cs = visible[i]->style;
+                if (cs.flex_shrink <= 0.0) continue;
+                int reducible = std::max(0, widths[i] - cs.min_w);
+                if (reducible <= 0) continue;
+                int share = static_cast<int>(std::lround(remaining * cs.flex_shrink / active));
+                if (share <= 0) share = 1;
+                share = std::min({share, reducible, remaining});
+                widths[i] -= share;
+                remaining -= share;
+                progressed = true;
+            }
+            if (!progressed) break;
+        }
+    }
+    return widths;
+}
+
 int measureWidth(const Node &node) {
     if (node.style.hidden) return 0;
     if (node.style.width_set) return clampWidth(node.style, node.style.width);
@@ -1245,11 +1343,12 @@ int measureWidth(const Node &node) {
         width = naturalLeafWidth(node);
     } else if (node.style.row) {
         int sum = node.style.padding.l + node.style.padding.r + borderFor(node.style) * 2;
+        int counted = 0;
         for (std::size_t i = 0; i < node.children.size(); ++i) {
             const Node &child = *node.children[i];
             if (child.style.hidden) continue;
+            if (counted++) sum += node.style.gap;
             sum += measureWidth(child) + marginH(child.style);
-            if (i + 1 < node.children.size()) sum += node.style.gap;
         }
         width = sum;
     } else if (node.style.grid_cols > 0) {
@@ -1308,39 +1407,7 @@ int measureHeight(const Node &node, int outerWidth) {
             for (const auto &child : node.children)
                 if (!child->style.hidden) visible.push_back(child.get());
             const int gap = style.gap;
-            int totalGap = static_cast<int>(visible.size() > 0 ? (visible.size() - 1) * static_cast<std::size_t>(gap) : 0);
-            int totalMargins = 0;
-            std::vector<int> widths(visible.size(), 0);
-            double growSum = 0.0;
-            for (std::size_t i = 0; i < visible.size(); ++i) {
-                const Node &child = *visible[i];
-                int base = child.style.width_set ? child.style.width :
-                           (child.style.has_basis ? child.style.basis : measureWidth(child));
-                widths[i] = clampWidth(child.style, base);
-                totalMargins += marginH(child.style);
-                growSum += child.style.flex_grow;
-            }
-            int available = innerWidth - totalGap - totalMargins;
-            int used = 0;
-            for (int w : widths) used += w;
-            if (growSum > 0.0 && available > used) {
-                const int extra = available - used;
-                int distributed = 0;
-                for (std::size_t i = 0; i < visible.size(); ++i) {
-                    if (visible[i]->style.flex_grow <= 0.0) continue;
-                    int share = static_cast<int>(std::lround(extra * visible[i]->style.flex_grow / growSum));
-                    widths[i] = clampWidth(visible[i]->style, widths[i] + share);
-                    distributed += share;
-                }
-                if (distributed != extra && !visible.empty()) {
-                    for (std::size_t i = visible.size(); i-- > 0;) {
-                        if (visible[i]->style.flex_grow > 0.0) {
-                            widths[i] = clampWidth(visible[i]->style, widths[i] + extra - distributed);
-                            break;
-                        }
-                    }
-                }
-            }
+            const std::vector<int> widths = rowWidths(visible, gap, innerWidth);
             int maxHeight = 0;
             for (std::size_t i = 0; i < visible.size(); ++i) {
                 const Node &child = *visible[i];
@@ -1418,65 +1485,7 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
     }
     const int gap = style.gap;
     if (style.row) {
-        std::vector<int> widths(visible.size(), 0);
-        int totalMargins = 0;
-        int totalGap = static_cast<int>((visible.size() - 1) * static_cast<std::size_t>(gap));
-        double growSum = 0.0;
-        double shrinkSum = 0.0;
-        for (std::size_t i = 0; i < visible.size(); ++i) {
-            const Node &child = *visible[i];
-            int base = child.style.width_set ? child.style.width :
-                       (child.style.has_basis ? child.style.basis : measureWidth(child));
-            widths[i] = clampWidth(child.style, base);
-            totalMargins += marginH(child.style);
-            growSum += child.style.flex_grow;
-            shrinkSum += child.style.flex_shrink;
-        }
-        int available = contentW - totalGap - totalMargins;
-        int used = 0;
-        for (int w : widths) used += w;
-        if (available > used && growSum > 0.0) {
-            const int extra = available - used;
-            int distributed = 0;
-            for (std::size_t i = 0; i < visible.size(); ++i) {
-                if (visible[i]->style.flex_grow <= 0.0) continue;
-                int share = static_cast<int>(std::lround(extra * visible[i]->style.flex_grow / growSum));
-                widths[i] = clampWidth(visible[i]->style, widths[i] + share);
-                distributed += share;
-            }
-            if (distributed != extra) {
-                for (std::size_t i = visible.size(); i-- > 0;) {
-                    if (visible[i]->style.flex_grow > 0.0) {
-                        widths[i] = clampWidth(visible[i]->style, widths[i] + extra - distributed);
-                        break;
-                    }
-                }
-            }
-        } else if (available < used && shrinkSum > 0.0) {
-            int remaining = used - available;
-            for (int pass = 0; pass < static_cast<int>(visible.size()) + 1 && remaining > 0; ++pass) {
-                double active = 0.0;
-                for (std::size_t i = 0; i < visible.size(); ++i) {
-                    if (visible[i]->style.flex_shrink > 0.0 && widths[i] > visible[i]->style.min_w)
-                        active += visible[i]->style.flex_shrink;
-                }
-                if (active <= 0.0) break;
-                bool progressed = false;
-                for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
-                    const Style &cs = visible[i]->style;
-                    if (cs.flex_shrink <= 0.0) continue;
-                    int reducible = std::max(0, widths[i] - cs.min_w);
-                    if (reducible <= 0) continue;
-                    int share = static_cast<int>(std::lround(remaining * cs.flex_shrink / active));
-                    if (share <= 0) share = 1;
-                    share = std::min({share, reducible, remaining});
-                    widths[i] -= share;
-                    remaining -= share;
-                    progressed = true;
-                }
-                if (!progressed) break;
-            }
-        }
+        const std::vector<int> widths = rowWidths({visible.begin(), visible.end()}, gap, contentW);
         int cursor = contentX;
         for (std::size_t i = 0; i < visible.size(); ++i) {
             Node &child = *visible[i];
@@ -1506,6 +1515,7 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
             const Style &cs = child.style;
             int childW = cs.width_set ? cs.width : std::max(0, contentW - marginH(cs));
             if (!cs.width_set && !cs.stretch) childW = std::min(childW, measureWidth(child));
+            childW = clampWidth(cs, childW);
             int base = cs.height_set ? cs.height :
                        (cs.has_basis ? cs.basis : measureHeight(child, childW));
             heights[i] = clampHeight(cs, base);
@@ -1565,6 +1575,7 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
             int childX = contentX + cs.margin.l;
             int childW = cs.width_set ? cs.width : std::max(0, contentW - marginH(cs));
             if (!cs.width_set && !cs.stretch) childW = std::min(childW, measureWidth(child));
+            childW = clampWidth(cs, childW);
             if (cs.width_set && cs.align_center) childX = contentX + (contentW - childW) / 2;
             int childY = cursor + cs.margin.t;
             int childH = heights[i];
@@ -1703,6 +1714,12 @@ std::string jsonEscape(std::string_view text) {
     return out;
 }
 
+void setTextMeasure(TextMeasure measure, TextLines lines) {
+    g_measure = std::move(measure);
+    g_lines = std::move(lines);
+    g_measured.clear();
+}
+
 std::unique_ptr<Document> loadDocument(const std::string &markup_path,
                                        const std::string &css_path,
                                        std::string &error) {
@@ -1800,6 +1817,10 @@ bool parseHostCommand(std::string_view json, HostCommand &out) {
         if (text->second.kind == Json::Kind::String) { out.text = text->second.string; out.has_text = true; }
         else if (text->second.kind == Json::Kind::Number) { out.text = std::to_string(static_cast<long long>(text->second.number)); out.has_text = true; }
         else if (text->second.kind == Json::Kind::Null) { out.text.clear(); out.has_text = true; }
+    }
+    auto detail = root.object.find("detail");
+    if (detail != root.object.end() && detail->second.kind == Json::Kind::String) {
+        out.detail = detail->second.string; out.has_detail = true;
     }
     auto value = root.object.find("value");
     if (value != root.object.end()) {
