@@ -1,6 +1,6 @@
 # Libraries and built-ins
 
-Nife has a small set of compiler built-ins and 47 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
+Nife has a small set of compiler built-ins and 48 reusable libraries written in Nife itself. Add `using std;` to a file to call the built-ins by name. You can also write `std.Console.WriteLine(...)` without a `using` directive. Add `using Base64;` (and any other libraries the file calls) to load reusable modules from the toolchain.
 
 ## Built-ins
 
@@ -170,9 +170,9 @@ public i32 Main() {
 ./build/nifec --lib Base64 --target linux-x64 -o inspect inspect.nife
 ```
 
-Libraries have no hidden Nife library dependencies beyond those listed here. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`. `WebFrame` has no Nife library dependencies but loads its staged native helper (`libnifeweb.so` or `nifeweb.dll`). The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
+Libraries have no hidden Nife library dependencies beyond those listed here. `Window` requires `Graphics`; `Image` and `Ppm` require `Graphics`; `Json` requires `Utf8`; `Vector` and `Quaternion` require `Math`; `Neat` requires `WebFrame`. `WebFrame` has no Nife library dependencies but loads its staged native helper (`libnifeweb.so` or `nifeweb.dll`); `Neat` is optional and only needed for XML/CSS UI apps. The compiler loads these dependencies transitively. If you pass library sources explicitly, namespaces already supplied are not loaded again from the toolchain. `--lib-dir DIR` replaces that toolchain directory for both listing and compilation. Without `--lib-dir`, the compiler checks next to itself (`share/nife/lib`), the build tree layout used by CMake, and the Windows default-version layout `root\share\nife\lib` or `root\<version>\share\nife\lib`.
 
-The catalog is in [`lib/catalog.json`](catalog.json) (47 modules in 10 groups; the `core` group contains `Option` and `Result`). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
+The catalog is in [`lib/catalog.json`](catalog.json) (48 modules in 10 groups; the `core` group contains `Option` and `Result`). Libraries where an operation fails return `false`, an empty buffer, or a negative count as noted below. In `buffer` layouts, multi-byte integers are little-endian unless specified. Several libraries reserve metadata at the start of a buffer; treat their data as opaque and operate through the functions.
 
 ### Option and Result
 
@@ -288,7 +288,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### Graphics and media
 
-`Graphics`, `Window`, `WebFrame`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [WebFrame](#webframe), [OpenGL](#opengl), and [Vulkan](#vulkan) sections below. The media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
+`Graphics`, `Window`, `WebFrame`, `Neat`, `OpenGL`, and `Vulkan` are installed modules too; their APIs and dependencies are documented in the [Graphics](#graphics), [Window](#window), [WebFrame](#webframe), [Neat](#neat), [OpenGL](#opengl), and [Vulkan](#vulkan) sections below. The media modules share `Graphics` canvases (`0x00RRGGBB` per pixel) and raw 16-bit mono PCM buffers.
 
 | Module | Public operations |
 | --- | --- |
@@ -331,7 +331,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 
 ### WebFrame
 
-`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 47 modules in 10 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
+`lib/WebFrame.nife` wraps the ABI v2 Nife.WebFrame native helper and its fixed event-frame decoder. The library catalog has 48 modules in 10 groups (`core` contains `Option` and `Result`); `WebFrame` is the fifth module in `Graphics` and has no `requires` entries; optional `Neat` is the sixth and requires `WebFrame`. The real Linux helper is `share/nife/native/linux-x64/libnifeweb.so`, linked against the system WebKitGTK 4.1 and GTK 3 (runtime packages `libwebkitgtk-4.1-0` and `libgtk-3-0`/equivalent; no bundled browser engine). The Windows helper `share/nife/native/windows-x64/nifeweb.dll` uses the installed Microsoft Edge WebView2 Evergreen runtime with `WebView2Loader.dll` and `WebView2-LICENSE.txt` staged beside it. `nifec` discovers the active helper next to itself at `<nifec-dir>/share/nife/native/<target>/` (single- or multi-config build tree or installed), accepts `--native-dir DIR`, and stages an imported helper and sidecars beside generated executables. Dynamic Linux executables also emit `DT_RUNPATH=$ORIGIN`; `--shared` output does not stage helpers.
 
 `nifeweb-pack` creates the scaffold, packs assets, and inspects packs:
 
@@ -343,7 +343,7 @@ JSON, CSV, INI and URL functions accept `str` or exact byte buffers; line and fi
 ./demo-app demo.nwap --test
 ```
 
-`webframe.json` is a strict UTF-8 manifest with `name`, `entry` (a canonical `.html` path in the pack), `width`, and `height`. `pack` collects files under `web/`, validates canonical ASCII paths, content, and the MIME allowlist (`.html`, `.css`, `.js`, `.json`, `.svg`, `.png`, `.jpg`/`.jpeg`), and writes a deterministic read-only NWPK v1 `.nwap` file as an external asset (not embedded in the executable). Caps are 4096 entries, 64 MiB pack size, 512-byte paths, and a 4 KiB manifest; the manifest is never served as an asset. The helper serves only bodyless GET requests for canonical `nife://app/<path>` entries from a read-only mapping, with a fixed CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and navigation/new-window denial outside pack entries.
+`webframe.json` is a strict UTF-8 manifest with `name`, `entry` (a canonical `.html` path in the pack), `width`, and `height`. `pack` collects files under `web/`, validates canonical ASCII paths, content, and the MIME allowlist (`.html`, `.css`, `.js`, `.json`, `.svg`, `.png`, `.jpg`/`.jpeg`), and writes a deterministic read-only NWPK v1 `.nwap` file as an external asset (not embedded in the executable). Caps are 4096 entries, 64 MiB pack size, 512-byte paths, and a 4 KiB manifest; the manifest is never served as an asset. The helper serves only bodyless GET requests for canonical `nife://app/<path>` entries from a read-only mapping, with a fixed CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and navigation/new-window denial outside pack entries. Packs generated by Neat contain `neat-frames.json`; those packs opt into `frame-src 'self' https: http:` plus remote http(s) frame loads and responses for the top-level embed while remote parent fetches, popups, downloads, inline script/style, and non-pack top-level navigation remain denied. See [plans/neat-ui.md](../plans/neat-ui.md) for the opt-in marker details and Linux/Windows behavior.
 
 | Function | Notes |
 | --- | --- |
@@ -383,6 +383,23 @@ if (count > 0) {
 Both directions accept UTF-8 without embedded NUL, up to `MessageMaxSize()` (65,536 bytes). Allocate 65,537 bytes for polling. Each direction allows at most 64 pending messages and 2 MiB of payload per host. The helper drops empty, invalid, oversized or excess page messages. Host sends may be empty; invalid data returns `-1`, and a full send queue or unavailable page returns `-6`. Register `onmessage` before expecting a reply. The bridge provides no typed commands or authorization; validate requests in the host.
 
 The [vanilla example](../examples/webframe/tauri-vanilla/README.md) still computes its greeting locally. Packs remain external and uncompressed. There is no dev reload, multi-window, tray, dialog or updater support. Typed commands, events, binary payloads and explicit capability grants are generated by `tools/webframe_bridge/generate.py`; special method names remain reserved for future APIs. `packaging/webframe/build_bundle.py` packages Linux and Windows app directories and requires WebView2's loader and license on Windows. Matched Linux medians for startup, tree RSS and 64-byte echo are recorded in `benchmarks/webframe/README.md`.
+
+### Neat
+
+`lib/Neat.nife` is the optional XML/CSS UI library built on `WebFrame`. A Neat application is described by an XML layout (`app.ui.xml`) and CSS (`app.ui.css`); `tools/neat/neat.py` compiles them into a standard WebFrame project (`webframe.json`, `web/index.html`, `web/app.css`, `web/app.js`, `web/neat-frames.json`) and optionally packs it with `nifeweb-pack`. The Python compiler, `runtime.js`, `base.css`, and usage notes are staged under `share/nife/neat/` and installed by the compiler component; see [tools/neat/README.md](../tools/neat/README.md) for markup, CSS validation, assets, and runtime bridge details.
+
+```sh
+python3 tools/neat/neat.py build app.ui.xml --css app.ui.css --assets assets -o build/ui --pack build/app.nwap --packer ./build/nifeweb-pack
+./build/nifec --target linux-x64 --lib-dir lib -o build/app src/main.nife
+./build/app build/app.nwap
+```
+
+```nife
+using Neat;
+public i32 Main() => Neat.Run("Neat App", 960, 640, "app.nwap");
+```
+
+The library exposes `Version`, `Run`, `Open`, `Load`, `Wait`, `Poll`, `PollMessage`, `SendBuffer`, `Send`, `LastError`, `Close`, and the WebFrame event constants. Markup supports layout containers (`row`, `col`, `panel`, `card`, `grid`, `scroll`, `spacer`, `divider`), text (`text`, `label`, `heading`, `badge`), controls (`button`, `input`, `textarea`, `checkbox`, `select`/`option`, `slider`, `progress`), local `image`, and one or more `webview` (alias `webframe`) webpage-loader elements that render as sandboxed iframes. Inline `style` attributes are rejected; CSS rejects `@import`, remote `url(...)`, `javascript:`, `expression()`, and `</style>`. The generated runtime sends JSON events via `window.nife.send` (`event`, `ready`, and `webview` loaded messages) and accepts host `update`, `value`, `class`, `visible`, and `navigate` commands through `window.nife.onmessage`; `action="close"` also requests window close.
 
 ### OpenGL
 

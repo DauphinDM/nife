@@ -1,0 +1,114 @@
+(function () {
+  "use strict";
+  const version = 1;
+  const send = (message) => {
+    const text = JSON.stringify(message);
+    if (window.nife && typeof window.nife.send === "function") {
+      try { window.nife.send(text); } catch (error) {}
+    }
+    return text;
+  };
+  const byId = (id) => {
+    if (!id) return null;
+    const all = document.querySelectorAll("[data-neat-id]");
+    for (const node of all) if (node.getAttribute("data-neat-id") === id) return node;
+    return null;
+  };
+  const valueOf = (node) => {
+    if (!node) return "";
+    if (node.type === "checkbox") return Boolean(node.checked);
+    if (node.tagName === "SELECT" || node.tagName === "INPUT" || node.tagName === "TEXTAREA") return String(node.value);
+    return String(node.textContent || "");
+  };
+  const emit = (node, event) => {
+    if (!node) return;
+    send({
+      neat: "event",
+      event,
+      id: node.getAttribute("data-neat-id") || node.getAttribute("id") || "",
+      action: node.getAttribute("data-neat-action") || "",
+      name: node.getAttribute("data-neat-name") || node.getAttribute("name") || "",
+      value: valueOf(node),
+    });
+  };
+  const init = () => {
+    const root = document.getElementById("neat-root") || document.body;
+    root.addEventListener("click", (event) => {
+      const target = event.target && event.target.closest ? event.target.closest("[data-neat-event]") : null;
+      if (!target || !root.contains(target)) return;
+      if (target.hasAttribute("disabled")) return;
+      if (target.getAttribute("data-neat-webview-reload") !== null) {
+        const frame = target.closest(".neat-webview")?.querySelector("iframe");
+        if (frame) { const src = frame.getAttribute("src") || "about:blank"; frame.setAttribute("src", src); }
+        return;
+      }
+      if ((target.getAttribute("data-neat-event") || "").split(/\s+/).includes("click")) {
+        emit(target, "click");
+        if (target.getAttribute("data-neat-action") === "close") {
+          try { window.close(); } catch (error) {}
+        }
+      }
+    });
+    root.addEventListener("input", (event) => {
+      const target = event.target;
+      if (target && (target.getAttribute("data-neat-event") || "").split(/\s+/).includes("input")) emit(target, "input");
+    });
+    root.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target && (target.getAttribute("data-neat-event") || "").split(/\s+/).includes("change")) emit(target, "change");
+    });
+    const previous = window.nife && typeof window.nife.onmessage === "function" ? window.nife.onmessage : null;
+    const onMessage = (text) => {
+      let message;
+      try { message = JSON.parse(String(text)); } catch (error) { if (previous) previous(text); return; }
+      if (!message || typeof message !== "object") return;
+      const node = byId(message.id);
+      if (message.neat === "update") {
+        if (node) node.textContent = message.text == null ? "" : String(message.text);
+      } else if (message.neat === "value") {
+        if (node) {
+          if (typeof message.checked === "boolean" && "checked" in node) node.checked = message.checked;
+          if (typeof message.disabled === "boolean") node.disabled = message.disabled;
+          if (message.value !== undefined) node.value = String(message.value);
+        }
+      } else if (message.neat === "class") {
+        if (node && node.classList) {
+          const valid = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+          for (const name of Array.isArray(message.add) ? message.add : []) {
+            if (valid.test(String(name))) node.classList.add(String(name));
+          }
+          for (const name of Array.isArray(message.remove) ? message.remove : []) {
+            if (valid.test(String(name))) node.classList.remove(String(name));
+          }
+        }
+      } else if (message.neat === "visible") {
+        if (node) { if (message.visible === false) node.setAttribute("hidden", ""); else node.removeAttribute("hidden"); }
+      } else if (message.neat === "navigate") {
+        const target = node && node.tagName === "IFRAME"
+          ? node
+          : (node && typeof node.querySelector === "function" ? node.querySelector("iframe") : null);
+        if (target && typeof message.src === "string" && /^(https?:|data:|[A-Za-z0-9._/-]+$)/.test(message.src)) {
+          target.setAttribute("src", message.src);
+        }
+      } else if (previous) {
+        previous(text);
+      }
+    };
+    if (window.nife) window.nife.onmessage = onMessage;
+    document.querySelectorAll(".neat-webview-frame").forEach((frame) => {
+      frame.addEventListener("load", () => {
+        const shell = frame.closest(".neat-webview");
+        send({
+          neat: "webview",
+          event: "loaded",
+          id: shell ? (shell.getAttribute("data-neat-id") || "") : "",
+          src: frame.getAttribute("src") || "",
+        });
+      });
+    });
+    send({ neat: "ready", version: 1 });
+  };
+  window.neat = { version, send, emit: (type, id, value) => send({ neat: "event", event: type, id, action: "", name: "", value }) };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

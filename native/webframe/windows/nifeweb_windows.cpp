@@ -23,10 +23,15 @@ if (window === window.top && location.protocol === "nife:" && location.host === 
     }};
 }
 )JS";
-constexpr wchar_t headers[] =
+constexpr wchar_t headersBase[] =
     L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
     L"Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; "
     L"img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; "
+    L"base-uri 'none'; form-action 'none'; worker-src 'none'\r\nContent-Type: ";
+constexpr wchar_t headersFrames[] =
+    L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+    L"Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; "
+    L"img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'self' https: http:; "
     L"base-uri 'none'; form-action 'none'; worker-src 'none'\r\nContent-Type: ";
 
 void check(HRESULT hr) {
@@ -175,7 +180,7 @@ struct Host : std::enable_shared_from_this<Host> {
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
-    bool closed = false, loaded = false, loading = false;
+    bool closed = false, loaded = false, loading = false, allowRemoteFrames = false;
     UINT64 navigation = 0;
     std::string path, error;
     std::deque<std::string> events, messages;
@@ -273,6 +278,7 @@ struct Host : std::enable_shared_from_this<Host> {
             read != bytes.size())
             throw PackError("Cannot read pack");
         pack = parsePack(bytes);
+        allowRemoteFrames = pack.find("neat-frames.json") != nullptr;
         opened = elapsed();
     }
 
@@ -288,17 +294,33 @@ struct Host : std::enable_shared_from_this<Host> {
     void respond(ICoreWebView2WebResourceRequestedEventArgs *args) {
         ++requests;
         ComPtr<ICoreWebView2WebResourceRequest> request;
-        ComPtr<ICoreWebView2WebResourceResponse> response;
-        check(environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden",
-                                                     L"Cache-Control: no-store", &response));
-        check(args->put_Response(response.Get()));
         check(args->get_Request(&request));
         Text uri, method;
         check(request->get_Uri(&uri.value));
         check(request->get_Method(&method.value));
+        const std::string url = uri.utf8();
         auto entry = asset(uri);
-        if (!entry || method.utf8() != "GET") {
+        if (!entry) {
+            if (allowRemoteFrames &&
+                (url.starts_with("http://") || url.starts_with("https://"))) {
+                // Remote subframes/webpages are allowed by the frame CSP and use
+                // WebView2's normal network stack (forms/APIs included); parent
+                // connect/script/img CSP still blocks direct app-origin fetches.
+                return;
+            }
             ++rejects;
+            ComPtr<ICoreWebView2WebResourceResponse> blocked;
+            check(environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden",
+                                                         L"Cache-Control: no-store", &blocked));
+            check(args->put_Response(blocked.Get()));
+            return;
+        }
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        if (method.utf8() != "GET") {
+            ++rejects;
+            check(environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden",
+                                                         L"Cache-Control: no-store", &response));
+            check(args->put_Response(response.Get()));
             return;
         }
         auto data = pack.entryBytes(*entry);
@@ -306,7 +328,8 @@ struct Host : std::enable_shared_from_this<Host> {
         stream.Attach(SHCreateMemStream(data.data(), UINT(data.size())));
         if (!stream)
             throw std::bad_alloc();
-        auto metadata = headers + wide(mimeType(entry->mime)) + L"\r\n";
+        auto metadata = std::wstring(allowRemoteFrames ? headersFrames : headersBase) +
+                        wide(mimeType(entry->mime)) + L"\r\n";
         response.Reset();
         check(environment->CreateWebResourceResponse(stream.Get(), 200, L"OK",
                                                      metadata.c_str(), &response));
@@ -359,7 +382,17 @@ struct Host : std::enable_shared_from_this<Host> {
         listen(&ICoreWebView2::add_NewWindowRequested,
                [](Host &, auto *args) { check(args->put_Handled(TRUE)); });
         listen(&ICoreWebView2::add_FrameNavigationStarting,
-               [](Host &, auto *args) { check(args->put_Cancel(TRUE)); });
+               [](Host &h, auto *args) {
+                   Text uri;
+                   check(args->get_Uri(&uri.value));
+                   const std::string url = uri.utf8();
+                   const bool allowed =
+                       (h.allowRemoteFrames &&
+                        (url.starts_with("http://") || url.starts_with("https://") ||
+                         url.starts_with("data:"))) ||
+                       h.asset(uri) != nullptr;
+                   check(args->put_Cancel(allowed ? FALSE : TRUE));
+               });
         listen(&ICoreWebView2::add_WindowCloseRequested, [](Host &h, auto *) { h.close(); });
         listen(&ICoreWebView2::add_NavigationStarting, [](Host &h, auto *args) {
             check(args->put_Cancel(TRUE));

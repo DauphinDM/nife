@@ -107,6 +107,10 @@ and `events_dropped` increments.
   the pack; new-window actions and the `create` signal are denied; response
   policy allows only pack entries and `data:`; permission requests are
   denied. Window `delete-event` and WebView `close` queue `CLOSE_REQUESTED`.
+  Packs containing `neat-frames.json` (written by the optional Neat UI
+  compiler) opt into `frame-src 'self' https: http:` and remote http(s)
+  subframe navigation/responses while main-frame remote responses remain
+  denied; all other packs keep the `frame-src 'none'` policy.
 - Pack open uses `open(O_RDONLY|O_CLOEXEC|O_NOFOLLOW)`, rejects symlinks,
   non-regular files, and files over 64 MiB, checks `fstat` identity/size,
   maps `PROT_READ|MAP_PRIVATE`, and validates with `parsePack`.
@@ -173,7 +177,10 @@ caller writes them atomically.
   directories and requires the correct loader/license set for Windows.
 - Windows calls are thread-affine and use an `nife://app/` custom scheme with
   the same fixed CSP, canonical path checks, denied navigation/popups, and
-  bounded UTF-8 bridge as Linux. Native Windows WebView2 smoke tests run in
+  bounded UTF-8 bridge as Linux. Packs containing `neat-frames.json` opt into
+  `frame-src 'self' https: http:` and remote http(s)/data subframe requests in
+  the WebView2 helper while top-level navigation stays restricted to pack
+  entries. Native Windows WebView2 smoke tests run in
   `.github/workflows/webframe-windows.yml`; the Linux/Wine fixtures still cover
   pack, ABI, and isolated runtime checks.
 - Variables exposed to root CMake: `NIFE_WEBFRAME_SOURCE_DIR`,

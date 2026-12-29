@@ -101,9 +101,9 @@ The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-load
 | Containers | Stack |
 | Data formats | Json, Csv, Ini, Url, DateTime, VarInt |
 | Media | Color, Image, Ppm, Audio, Wav |
-| Graphics | Graphics, Window, OpenGL, Vulkan |
+| Graphics | Graphics, Window, OpenGL, Vulkan, WebFrame, Neat |
 
-`Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`.
+`Window`, `Image`, and `Ppm` depend on `Graphics`; `Json` on `Utf8`; `Vector` and `Quaternion` on `Math`; optional `Neat` depends on `WebFrame` (the native WebKitGTK/WebView2 host). `Neat` compiles XML+CSS UI markup into a WebFrame pack, including repeatable `webview`/`webframe` elements for embedded sites; see [tools/neat/README.md](tools/neat/README.md) and [plans/neat-ui.md](plans/neat-ui.md). The Arc Nife plugin adds a drag-and-drop Neat UI editor and project creator on top of the same format.
 
 ## Examples
 

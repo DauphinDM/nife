@@ -88,6 +88,13 @@ install(FILES tools/webframe_bridge/generate.py tools/webframe_bridge/client.js
     tools/webframe_bridge/README.md DESTINATION share/nife/webframe/bridge COMPONENT compiler)
 install(FILES packaging/webframe/build_bundle.py packaging/webframe/README.md
     DESTINATION share/nife/webframe/bundle COMPONENT compiler)
+set(NIFE_NEAT_FILES neat.py runtime.js base.css README.md)
+foreach(neat_file IN LISTS NIFE_NEAT_FILES)
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:nifec>/share/nife/neat/${neat_file}"
+        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/tools/neat/${neat_file}")
+endforeach()
+install(FILES tools/neat/neat.py tools/neat/runtime.js tools/neat/base.css tools/neat/README.md
+    DESTINATION share/nife/neat COMPONENT compiler)
 install(TARGETS nifeweb
     RUNTIME DESTINATION share/nife/native/${NIFE_WEBFRAME_TARGET} COMPONENT compiler
     LIBRARY DESTINATION share/nife/native/${NIFE_WEBFRAME_TARGET} COMPONENT compiler
@@ -233,6 +240,10 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         add_test(NAME integration
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py --nifec $<TARGET_FILE:nifec>)
+        add_test(NAME neat
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/neat.py
+                    --nifec $<TARGET_FILE:nifec>
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>)
         add_test(NAME applications
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/applications.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME library_driver
@@ -278,8 +289,14 @@ if(BUILD_TESTING)
                         --mode runtime --nifec $<TARGET_FILE:nifec>
                         --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
                         --build-dir "$<TARGET_FILE_DIR:nifec>")
+            add_test(NAME neat_runtime
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/neat_runtime.py
+                        --nifec $<TARGET_FILE:nifec>
+                        --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                        --build-dir "$<TARGET_FILE_DIR:nifec>")
             set_tests_properties(webframe_pack webframe_abi PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine)
             set_tests_properties(webframe PROPERTIES TIMEOUT 300 RESOURCE_LOCK wine SKIP_RETURN_CODE 77)
+            set_tests_properties(neat_runtime PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
         endif()
         if(NIFE_TEST_OPENGL)
             add_test(NAME opengl
