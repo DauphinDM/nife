@@ -1,0 +1,9 @@
+// expect-error: E0310
+namespace Bad;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Take(Buf<1 + 2> b) => 0;
+public i32 Main() {
+    [i32; 4] a = [1, 2, 3, 4];
+    Buf<4> b = Buf::<4>(a);
+    return Take(b);
+}

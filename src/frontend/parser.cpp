@@ -146,19 +146,81 @@ struct TypeLookaheadState {
 
 bool scanTypeLookahead(TypeLookaheadState& scan);
 
+int constArgPrecedence(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::Pipe: return 1;
+        case TokenKind::Caret: return 2;
+        case TokenKind::Amp: return 3;
+        case TokenKind::LtLt: return 4;
+        case TokenKind::Plus:
+        case TokenKind::Minus: return 5;
+        case TokenKind::Star:
+        case TokenKind::Slash:
+        case TokenKind::Percent: return 6;
+        default: return 0;
+    }
+}
+
+bool scanConstExpressionLookahead(TypeLookaheadState& scan, int minPrec);
+bool scanConstExprTailLookahead(TypeLookaheadState& scan, int minPrec);
+
+bool scanConstUnaryLookahead(TypeLookaheadState& scan) {
+    while (scan.at(TokenKind::Plus) || scan.at(TokenKind::Minus) || scan.at(TokenKind::Tilde)) {
+        scan.advance();
+    }
+    if (scan.at(TokenKind::Integer)) {
+        scan.advance();
+        return true;
+    }
+    if (scan.at(TokenKind::Identifier)) {
+        scan.advance();
+        while (scan.at(TokenKind::Dot)) {
+            scan.advance();
+            if (!scan.at(TokenKind::Identifier)) return false;
+            scan.advance();
+        }
+        return true;
+    }
+    if (scan.at(TokenKind::LParen)) {
+        scan.advance();
+        if (!scanConstExpressionLookahead(scan, 1)) return false;
+        if (!scan.at(TokenKind::RParen)) return false;
+        scan.advance();
+        return true;
+    }
+    return false;
+}
+
+bool scanConstExprTailLookahead(TypeLookaheadState& scan, int minPrec) {
+    while (true) {
+        const int prec = constArgPrecedence(scan.kind());
+        if (prec < minPrec) return true;
+        scan.advance();
+        if (!scanConstExpressionLookahead(scan, prec + 1)) return false;
+    }
+}
+
+bool scanConstExpressionLookahead(TypeLookaheadState& scan, int minPrec) {
+    if (!scanConstUnaryLookahead(scan)) return false;
+    return scanConstExprTailLookahead(scan, minPrec);
+}
+
 bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
     if (!scan.at(TokenKind::Lt)) return false;
     scan.advance();
     if (scan.atClosingGt()) return scan.consumeClosingGt();
     for (;;) {
-        const bool negativeConst = scan.at(TokenKind::Minus) &&
-                                   scan.pos + 1 < scan.tokens.size() &&
-                                   scan.tokens[scan.pos + 1].kind == TokenKind::Integer;
-        if (scan.at(TokenKind::Integer) || negativeConst) {
-            if (negativeConst) scan.advance();
-            scan.advance();
-        } else if (!scanTypeLookahead(scan)) {
-            return false;
+        const bool startsConstExpr = scan.at(TokenKind::Integer) || scan.at(TokenKind::Minus) ||
+                                    scan.at(TokenKind::Plus) || scan.at(TokenKind::Tilde) ||
+                                    scan.at(TokenKind::LParen);
+        if (startsConstExpr) {
+            if (!scanConstExpressionLookahead(scan, 1)) return false;
+        } else {
+            if (!scanTypeLookahead(scan)) return false;
+            if (constArgPrecedence(scan.kind()) > 0 &&
+                !scanConstExprTailLookahead(scan, 1)) {
+                return false;
+            }
         }
         if (scan.at(TokenKind::Comma)) {
             scan.advance();
@@ -388,13 +450,161 @@ Type Parser::parseType() {
     return result;
 }
 
+int Parser::constArgPrecedence(TokenKind kind) const {
+    return ::nife::constArgPrecedence(kind);
+}
+
+std::unique_ptr<Expr> Parser::parseConstArgExpression(int minPrec) {
+    auto lhs = parseConstArgUnary();
+    if (!lhs) return nullptr;
+    return parseConstArgExpressionFrom(std::move(lhs), minPrec);
+}
+
+std::unique_ptr<Expr> Parser::parseConstArgExpressionFrom(std::unique_ptr<Expr> lhs, int minPrec) {
+    while (lhs) {
+        const int prec = constArgPrecedence(peek().kind);
+        if (prec < minPrec) break;
+        const Token op = advance();
+        auto rhs = parseConstArgExpression(prec + 1);
+        if (!rhs) return nullptr;
+        auto combined = makeExpr(Expr::Kind::Binary, op.loc);
+        combined->op = op.kind;
+        combined->a = std::move(lhs);
+        combined->b = std::move(rhs);
+        lhs = std::move(combined);
+    }
+    return lhs;
+}
+
+std::unique_ptr<Expr> Parser::parseConstArgUnary() {
+    if (at(TokenKind::Plus) || at(TokenKind::Minus) || at(TokenKind::Tilde)) {
+        const Token op = advance();
+        auto operand = parseConstArgUnary();
+        if (!operand) return nullptr;
+        auto unary = makeExpr(Expr::Kind::Unary, op.loc);
+        unary->op = op.kind;
+        unary->a = std::move(operand);
+        return unary;
+    }
+    return parseConstArgPrimary();
+}
+
+std::unique_ptr<Expr> Parser::parseConstArgPrimary() {
+    if (at(TokenKind::Integer)) {
+        const Token lit = advance();
+        auto e = makeExpr(Expr::Kind::IntLit, lit.loc);
+        e->intValue = lit.intValue;
+        e->intOverflow = lit.intOverflow;
+        return e;
+    }
+    if (at(TokenKind::Identifier)) {
+        const Token id = advance();
+        auto current = makeExpr(Expr::Kind::Var, id.loc);
+        current->name = id.text;
+        while (match(TokenKind::Dot)) {
+            if (!at(TokenKind::Identifier)) {
+                errorHere("E0901", "expected identifier after '.' in constant expression");
+                return nullptr;
+            }
+            const Token part = advance();
+            auto member = makeExpr(Expr::Kind::Member, part.loc);
+            member->name = part.text;
+            member->a = std::move(current);
+            current = std::move(member);
+        }
+        return current;
+    }
+    if (match(TokenKind::LParen)) {
+        auto inner = parseConstArgExpression(1);
+        if (!inner) return nullptr;
+        if (!match(TokenKind::RParen)) {
+            errorHere("E0901", "expected ')' in constant expression");
+            return nullptr;
+        }
+        return inner;
+    }
+    errorHere("E0901", "expected constant expression in generic argument");
+    return nullptr;
+}
+
+std::unique_ptr<Expr> Parser::constArgExprFromType(const Type& type) const {
+    if (type.isConstParam()) {
+        auto e = std::make_unique<Expr>();
+        e->kind = Expr::Kind::Var;
+        e->loc = peek().loc;
+        e->name = type.name;
+        return e;
+    }
+    if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.hasTypeArgs() &&
+        !type.name.empty()) {
+        std::size_t start = 0;
+        bool first = true;
+        std::unique_ptr<Expr> current;
+        while (start <= type.name.size()) {
+            const std::size_t dot = type.name.find('.', start);
+            const std::string part = type.name.substr(
+                start, dot == std::string::npos ? std::string::npos : dot - start);
+            auto node = std::make_unique<Expr>();
+            node->loc = peek().loc;
+            if (first) {
+                node->kind = Expr::Kind::Var;
+                node->name = part;
+                current = std::move(node);
+                first = false;
+            } else {
+                node->kind = Expr::Kind::Member;
+                node->name = part;
+                node->a = std::move(current);
+                current = std::move(node);
+            }
+            if (dot == std::string::npos) break;
+            start = dot + 1;
+        }
+        return current;
+    }
+    if (type.isConstInt()) {
+        auto e = std::make_unique<Expr>();
+        e->loc = peek().loc;
+        if (type.constValue < 0) {
+            e->kind = Expr::Kind::Unary;
+            e->op = TokenKind::Minus;
+            auto magnitude = std::make_unique<Expr>();
+            magnitude->kind = Expr::Kind::IntLit;
+            magnitude->loc = peek().loc;
+            magnitude->intValue = static_cast<std::uint64_t>(-(type.constValue + 1)) + 1ULL;
+            e->a = std::move(magnitude);
+        } else {
+            e->kind = Expr::Kind::IntLit;
+            e->intValue = static_cast<std::uint64_t>(type.constValue);
+        }
+        return e;
+    }
+    return nullptr;
+}
+
+Type Parser::constArgTypeFromExpr(std::unique_ptr<Expr> expr) const {
+    if (!expr) return Type::Error;
+    if (expr->kind == Expr::Kind::IntLit && !expr->intOverflow &&
+        expr->intValue <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return Type::constInt(static_cast<std::int64_t>(expr->intValue));
+    }
+    if (expr->kind == Expr::Kind::Unary && expr->op == TokenKind::Minus && expr->a &&
+        expr->a->kind == Expr::Kind::IntLit && !expr->a->intOverflow &&
+        expr->a->intValue <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return Type::constInt(-static_cast<std::int64_t>(expr->a->intValue));
+    }
+    const bool hasParam = exprUsesActiveConstParam(*expr);
+    return Type::constExpr(std::shared_ptr<Expr>(expr.release()), hasParam);
+}
+
 void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
     advance();
     if (!atTypeClosingGt()) {
         for (;;) {
-            const bool negativeConst = at(TokenKind::Minus) && peek(1).kind == TokenKind::Integer;
-            if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket) &&
-                !at(TokenKind::Integer) && !negativeConst) {
+            const bool startsConstExpr = at(TokenKind::Integer) || at(TokenKind::Minus) ||
+                                         at(TokenKind::Plus) || at(TokenKind::Tilde) ||
+                                         at(TokenKind::LParen);
+            if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket) && !startsConstExpr) {
                 errorHere("E0203", "expected type name");
                 while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
                        !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
@@ -402,18 +612,36 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                        !at(TokenKind::Pipe) && !at(TokenKind::If) && !at(TokenKind::Arrow)) {
                     advance();
                 }
-            } else if (at(TokenKind::Integer) || negativeConst) {
-                const bool negated = match(TokenKind::Minus);
-                const Token num = advance();
-                std::int64_t value = 0;
-                if (num.intOverflow ||
-                    num.intValue > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-                    errorAt(num, "E0901", "const generic argument is out of range for 'i32'");
-                } else {
-                    value = static_cast<std::int64_t>(num.intValue);
-                    if (negated) value = -value;
+            } else if (startsConstExpr) {
+                auto expr = parseConstArgExpression(1);
+                if (expr) {
+                    Type arg = constArgTypeFromExpr(std::move(expr));
+                    if (arg != Type::Error) typeArgs.push_back(std::move(arg));
                 }
-                typeArgs.push_back(Type::constInt(value));
+            } else if (at(TokenKind::Identifier)) {
+                Type parsed = parseType();
+                if (constArgPrecedence(peek().kind) > 0) {
+                    auto lhs = constArgExprFromType(parsed);
+                    if (!lhs) {
+                        errorAt(peek(), "E0901", "invalid constant expression in generic argument");
+                        while (!atEnd() && !at(TokenKind::Comma) && !atTypeClosingGt() &&
+                               !at(TokenKind::Semicolon) && !at(TokenKind::RParen) &&
+                               !at(TokenKind::RBrace) && !at(TokenKind::LBrace) &&
+                               !at(TokenKind::Pipe) && !at(TokenKind::If) &&
+                               !at(TokenKind::Arrow)) {
+                            advance();
+                        }
+                        parsed = Type::Error;
+                    } else {
+                        auto expr = parseConstArgExpressionFrom(std::move(lhs), 1);
+                        if (expr) {
+                            parsed = constArgTypeFromExpr(std::move(expr));
+                        } else {
+                            parsed = Type::Error;
+                        }
+                    }
+                }
+                typeArgs.push_back(std::move(parsed));
             } else {
                 typeArgs.push_back(parseType());
             }
@@ -568,6 +796,10 @@ void Parser::applyTypeParams(Type& type, const std::vector<TypeParam>& typeParam
     if (type.isArray() && type.arrayLengthExpr &&
         exprUsesConstParam(*type.arrayLengthExpr, typeParams)) {
         type.arrayLengthHasConstParam = true;
+    }
+    if (type.isConstExpr() && type.constArgExpr &&
+        exprUsesConstParam(*type.constArgExpr, typeParams)) {
+        type.constArgHasConstParam = true;
     }
     if (type.kind == Type::Kind::Struct && type.structId < 0 && !type.hasTypeArgs() &&
         type.name.find('.') == std::string::npos) {

@@ -221,7 +221,7 @@ ProvenanceContext templateProvenanceContext(const std::vector<TypeParam>& params
 }
 
 BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceContext& context) {
-    if (type.isConstParam() || type.isConstInt()) return BoundProvenance{};
+    if (type.isConstParam() || type.isConstInt() || type.isConstExpr()) return BoundProvenance{};
     if (type.isTypeParam()) {
         const auto it = context.find(type.name);
         if (it == context.end()) return BoundProvenance{};
@@ -327,7 +327,7 @@ Type Sema::enumTypeFor(int enumId) const {
 bool Sema::isValidTypeArgument(const Type& type) const {
     if (type.isArray()) return isValidTypeArgument(type.arrayElement());
     if (type == Type::Error || type == Type::Void || program_.isMove(type) ||
-        type.isTypeParam() || type.isConstParam() || type.isConstInt()) {
+        type.isTypeParam() || type.isConstParam() || type.isConstInt() || type.isConstExpr()) {
         return false;
     }
     if (isNumeric(type) || type == Type::Bool || type == Type::Str) return true;
@@ -364,6 +364,20 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                 reportError(loc, "E0901", "const parameter '" + raw.name +
                                               "' cannot be resolved in this context");
                 valid = false;
+            } else if (raw.isConstExpr()) {
+                ConstValue cv;
+                const auto localConstants = visibleLocalConstants();
+                if (!constEval_ || !raw.constArgExpr ||
+                    !constEval_->evaluateConstant(*raw.constArgExpr, Type::I32, namespaceName,
+                                                  usings, cv, &localConstants)) {
+                    reportError(loc, "E0901", "const generic argument expression for '" +
+                                                  param.name + "' of " + targetKind + " '" +
+                                                  targetName +
+                                                  "' must be an i32 constant expression");
+                    valid = false;
+                } else {
+                    value = static_cast<std::int32_t>(static_cast<std::uint32_t>(cv.bits));
+                }
             } else if (raw.kind == Type::Kind::Struct && raw.structId < 0 &&
                        raw.typeArgs.empty() && !raw.hasExplicitTypeArgs && !raw.name.empty()) {
                 const ConstLookup found =
@@ -400,7 +414,7 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
             resolved.push_back(valid ? Type::constInt(value) : Type::Error);
             continue;
         }
-        if (raw.isConstInt() || raw.isConstParam()) {
+        if (raw.isConstInt() || raw.isConstParam() || raw.isConstExpr()) {
             reportError(loc, "E0901", "const argument cannot be used for type parameter '" +
                                           param.name + "' of " + targetKind + " '" + targetName + "'");
             ok = false;
@@ -1445,6 +1459,10 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
     if (type.isConstInt()) {
         reportError(loc, "E0503", "const argument '" + typeName(type) +
                                       "' cannot be used as a type");
+        return Type::Error;
+    }
+    if (type.isConstExpr()) {
+        reportError(loc, "E0503", "const expression cannot be used as a type");
         return Type::Error;
     }
     if (type.kind == Type::Kind::Struct && type.structId >= 0) return type;
@@ -4445,6 +4463,39 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                             "cannot infer const parameter '" + pattern.name +
                                 "': conflicting values '" + typeName(it->second) + "' and '" +
                                 typeName(arg) + "'");
+            }
+            conflict = true;
+            return false;
+        }
+        return true;
+    }
+    if (pattern.isConstExpr()) {
+        ConstValue cv;
+        const auto localConstants = visibleLocalConstants();
+        if (!constEval_ || !pattern.constArgExpr ||
+            !constEval_->evaluateConstant(*pattern.constArgExpr, Type::I32, namespaceName,
+                                          usings, cv, &localConstants)) {
+            if (!conflict) {
+                reportError(loc, "E0902",
+                            "cannot infer const parameter from constant expression; supply explicit arguments with '::<...>'");
+            }
+            conflict = true;
+            return false;
+        }
+        const std::int64_t value =
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(cv.bits));
+        if (!actual.isConstInt()) {
+            if (!conflict) {
+                reportError(loc, "E0903", "const argument expression requires an i32 const argument");
+            }
+            conflict = true;
+            return false;
+        }
+        if (actual.constValue != value) {
+            if (!conflict) {
+                reportError(loc, "E0903", "const argument expression evaluates to '" +
+                                              std::to_string(value) + "' but argument is '" +
+                                              std::to_string(actual.constValue) + "'");
             }
             conflict = true;
             return false;

@@ -314,6 +314,7 @@ std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Prog
 
 bool typeContainsTypeParam(const Type& type) {
     if (type.isTypeParam() || type.isConstParam()) return true;
+    if (type.isConstExpr()) return type.constArgHasConstParam;
     if (type.isArray() && type.arrayLengthHasConstParam) return true;
     for (const auto& arg : type.typeArgs) {
         if (typeContainsTypeParam(arg)) return true;
@@ -326,6 +327,14 @@ Type substituteTypeParams(const Type& type, const std::unordered_map<std::string
         const auto it = bindings.find(type.name);
         if (it != bindings.end()) return it->second;
         return type;
+    }
+    if (type.isConstExpr()) {
+        Type out = type;
+        if (out.constArgExpr) {
+            out.constArgExpr = std::shared_ptr<Expr>(
+                cloneExpr(*out.constArgExpr, bindings, {}).release());
+        }
+        return out;
     }
     Type out = type;
     if (out.arrayLengthExpr) {
