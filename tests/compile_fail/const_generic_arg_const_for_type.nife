@@ -1,0 +1,4 @@
+// expect-error: E0901
+namespace Bad;
+public struct Box<T> { public T V; }
+public i32 Main() => Box::<3>(1).V;

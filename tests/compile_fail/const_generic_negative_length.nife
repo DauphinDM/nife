@@ -1,0 +1,4 @@
+// expect-error: E0700
+namespace Bad;
+private i32 Use<const N: i32>(in [i32; N] a) => N;
+public i32 Main() { [i32; 2] a = [1, 2]; return Use::<-2>(a); }

@@ -318,8 +318,10 @@ private:
                                 const std::vector<UsingDecl>& usings) const;
     int findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
                               const std::vector<UsingDecl>& usings) const;
-    bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs, const std::string& targetName,
-                                 const std::string& targetKind, const std::string& namespaceName,
+    bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
+                                 const std::vector<TypeParam>& params,
+                                 const std::string& targetName, const std::string& targetKind,
+                                 const std::string& namespaceName,
                                  const std::vector<UsingDecl>& usings, SourceLoc loc,
                                  std::vector<Type>& resolved);
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
@@ -342,7 +344,12 @@ private:
     bool unifyGenericPattern(const Type& pattern, const Type& actual,
                              const std::string& namespaceName,
                              const std::vector<UsingDecl>& usings, SourceLoc loc,
-                             std::unordered_map<std::string, Type>& bindings, bool& conflict);
+                             std::unordered_map<std::string, Type>& bindings, bool& conflict,
+                             const std::vector<TypeParam>* params = nullptr);
+    bool finalizeInferredGenericArgs(const std::vector<TypeParam>& params,
+                                     const std::unordered_map<std::string, Type>& bindings,
+                                     bool argError, SourceLoc loc,
+                                     std::vector<Type>& concreteArgs);
     Type checkGenericFunctionCall(Expr& e, int templateIndex);
     Type checkGenericConstruct(Expr& e, int templateIndex);
     Type checkGenericEnumVariantCall(Expr& e, int templateIndex);

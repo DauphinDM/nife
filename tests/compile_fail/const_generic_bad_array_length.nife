@@ -1,0 +1,4 @@
+// expect-error: E0700
+namespace Bad;
+private [i32; N] Make<const N: i32>() => [1; N];
+public i32 Main() { [i32; 2] a = Make::<0>(); return a[0]; }

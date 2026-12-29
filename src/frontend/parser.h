@@ -3,6 +3,7 @@
 #include "frontend/ast.h"
 #include "frontend/token.h"
 
+#include <utility>
 #include <vector>
 
 namespace nife {
@@ -33,6 +34,9 @@ private:
     void parseTypeParameterList(std::vector<TypeParam>& typeParams);
     void applyTypeParams(Type& type, const std::vector<TypeParam>& typeParams);
     bool isActiveTypeParam(const std::string& name) const;
+    bool isActiveConstParam(const std::string& name) const;
+    bool exprUsesActiveConstParam(const Expr& expr) const;
+    bool exprUsesConstParam(const Expr& expr, const std::vector<TypeParam>& params) const;
     void pushTypeParamScope(const std::vector<TypeParam>& typeParams);
     void popTypeParamScope(std::size_t previousSize);
     Mode parseMode();
@@ -87,7 +91,7 @@ private:
 
     std::vector<Token> tokens_;
     std::size_t pos_ = 0;
-    std::vector<std::string> activeTypeParams_;
+    std::vector<std::pair<std::string, bool>> activeTypeParams_;  // name, isConst
     Diagnostics& diags_;
 };
 

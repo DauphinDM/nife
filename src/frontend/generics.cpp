@@ -61,6 +61,7 @@ ProvenanceContext collectCombinedBoundContext(const std::vector<TypeParam>* owne
 }
 
 BoundProvenance provenanceForTemplateType(const Type& type, const ProvenanceContext& bounds) {
+    if (type.isConstParam() || type.isConstInt()) return BoundProvenance{};
     if (type.isTypeParam()) {
         const auto it = bounds.find(type.name);
         if (it == bounds.end()) return BoundProvenance{};
@@ -134,9 +135,36 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& src,
                                 const std::unordered_map<std::string, Type>& bindings,
                                 const ProvenanceContext& boundMap);
 
+std::unique_ptr<Expr> makeConstIntExpr(SourceLoc loc, std::int64_t value) {
+    auto out = std::make_unique<Expr>();
+    out->loc = loc;
+    out->constant = true;
+    out->type = Type::Error;
+    if (value < 0) {
+        out->kind = Expr::Kind::Unary;
+        out->op = TokenKind::Minus;
+        auto magnitude = std::make_unique<Expr>();
+        magnitude->loc = loc;
+        magnitude->kind = Expr::Kind::IntLit;
+        magnitude->type = Type::Error;
+        magnitude->intValue = static_cast<std::uint64_t>(-(value + 1)) + 1ULL;
+        out->a = std::move(magnitude);
+    } else {
+        out->kind = Expr::Kind::IntLit;
+        out->intValue = static_cast<std::uint64_t>(value);
+    }
+    return out;
+}
+
 std::unique_ptr<Expr> cloneExpr(const Expr& src,
                                 const std::unordered_map<std::string, Type>& bindings,
                                 const ProvenanceContext& boundMap) {
+    if (src.kind == Expr::Kind::Var) {
+        const auto it = bindings.find(src.name);
+        if (it != bindings.end() && it->second.isConstInt()) {
+            return makeConstIntExpr(src.loc, it->second.constValue);
+        }
+    }
     auto out = std::make_unique<Expr>();
     out->kind = src.kind;
     out->loc = src.loc;
@@ -156,7 +184,10 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     if (src.a) out->a = cloneExpr(*src.a, bindings, boundMap);
     if (src.b) out->b = cloneExpr(*src.b, bindings, boundMap);
     if (src.c) out->c = cloneExpr(*src.c, bindings, boundMap);
-    out->arrayCountExpr = src.arrayCountExpr;
+    if (src.arrayCountExpr) {
+        out->arrayCountExpr = std::shared_ptr<Expr>(
+            cloneExpr(*src.arrayCountExpr, bindings, boundMap).release());
+    }
     out->args.reserve(src.args.size());
     for (const auto& arg : src.args) {
         if (arg) out->args.push_back(cloneExpr(*arg, bindings, boundMap));
@@ -272,7 +303,8 @@ std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Prog
 } // namespace
 
 bool typeContainsTypeParam(const Type& type) {
-    if (type.isTypeParam()) return true;
+    if (type.isTypeParam() || type.isConstParam()) return true;
+    if (type.isArray() && type.arrayLengthHasConstParam) return true;
     for (const auto& arg : type.typeArgs) {
         if (typeContainsTypeParam(arg)) return true;
     }
@@ -280,12 +312,16 @@ bool typeContainsTypeParam(const Type& type) {
 }
 
 Type substituteTypeParams(const Type& type, const std::unordered_map<std::string, Type>& bindings) {
-    if (type.isTypeParam()) {
+    if (type.isTypeParam() || type.isConstParam()) {
         const auto it = bindings.find(type.name);
         if (it != bindings.end()) return it->second;
         return type;
     }
     Type out = type;
+    if (out.arrayLengthExpr) {
+        out.arrayLengthExpr = std::shared_ptr<Expr>(
+            cloneExpr(*out.arrayLengthExpr, bindings, {}).release());
+    }
     for (auto& arg : out.typeArgs) arg = substituteTypeParams(arg, bindings);
     return out;
 }
@@ -303,6 +339,9 @@ std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
         case Type::Kind::Delegate: return "G" + std::to_string(type.delegateId) + ":";
         case Type::Kind::Array:
             return "A" + std::to_string(type.arrayLength) + ":" + encodeConcreteTypeMangle(type.arrayElement(), program);
+        case Type::Kind::ConstInt:
+            return "K" + std::to_string(static_cast<std::uint32_t>(
+                               static_cast<std::int32_t>(type.constValue))) + ":";
         case Type::Kind::Struct: {
             if (type.structId >= 0 && static_cast<std::size_t>(type.structId) < program.structs.size()) {
                 const StructDef& def = *program.structs[static_cast<std::size_t>(type.structId)];
@@ -401,7 +440,11 @@ std::string genericTemplateDisplayName(const std::string& name,
     std::string out = name + "<";
     for (std::size_t i = 0; i < params.size(); ++i) {
         if (i != 0) out += ", ";
-        out += params[i].name;
+        if (params[i].isConst) {
+            out += "const " + params[i].name + ": i32";
+        } else {
+            out += params[i].name;
+        }
     }
     out += ">";
     return out;
