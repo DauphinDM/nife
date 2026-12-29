@@ -1175,7 +1175,7 @@ const wchar_t* kUsage =
     L"\n"
     L"Arguments:\n"
     L"  <root>        Explicit install root directory\n"
-    L"  <version>     Release id from --list (for example 0.8.1)\n"
+    L"  <version>     Release id from --list (for example 0.8.2)\n"
     L"  <components>  Comma-separated component ids, or \"all\"\n"
     L"                Use \"libraries\" for all modules or individual ids like lib-base64.\n"
     L"                Required libraries are included automatically.\n"
@@ -1521,11 +1521,18 @@ Layout compute_layout(int w, int h, double scale, size_t sidebar_count, size_t r
     const int sidebarTop = P(144);
     const int sidebarBottom = h - P(72);
     const int sidebarAvail = std::max(0, sidebarBottom - sidebarTop);
+    const bool ultraDenseSidebar = !picking && sidebar_count > 8;
     const bool denseSidebar = !picking && sidebar_count > 7;
     L.denseSidebar = denseSidebar;
     const bool compactSidebar = !picking && sidebar_count > 6;
-    int sidebarPitch = P(picking ? 50 : (denseSidebar ? 60 : (compactSidebar ? 68 : 78)));
-    int sidebarHeight = P(picking ? 44 : (denseSidebar ? 52 : (compactSidebar ? 58 : 68)));
+    int sidebarPitch = P(picking ? 50
+                                 : (ultraDenseSidebar ? 52
+                                                      : (denseSidebar ? 60
+                                                                      : (compactSidebar ? 68 : 78))));
+    int sidebarHeight = P(picking ? 44
+                                  : (ultraDenseSidebar ? 46
+                                                       : (denseSidebar ? 52
+                                                                       : (compactSidebar ? 58 : 68))));
     if (picking && sidebar_count > 0) {
         const int gap = P(6);
         const int fit = (sidebarAvail + gap) / static_cast<int>(sidebar_count);

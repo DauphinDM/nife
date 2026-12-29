@@ -1,6 +1,6 @@
 # Linux packaging
 
-`0.8.1` is the current version. Run these commands from the
+`0.8.2` is the current version. Run these commands from the
 repository root. Linux binary packages include the full library catalog.
 
 ## Installation Manager
@@ -17,7 +17,7 @@ prefix; it does not remove previously installed modules.
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target nifec --parallel
-prefix="$HOME/.local/nife-0.8.1"
+prefix="$HOME/.local/nife-0.8.2"
 cmake --install build --prefix "$prefix" --component compiler
 cmake --install build --prefix "$prefix" --component lib-ppm
 "$prefix/bin/nifec" --list-libs
@@ -58,16 +58,16 @@ and limits Nix checks to local files.
 
 | Format | Local artifact |
 | --- | --- |
-| `tarball` | `dist/linux/nife-0.8.1-linux-x64.tar.gz` |
-| `src` | `dist/src/nife-0.8.1.tar.gz` |
-| `arch` | `dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst` |
-| `deb` | `dist/deb/nife_0.8.1-1_amd64.deb` |
-| `rpm` | `dist/rpm/nife-0.8.1-1.x86_64.rpm` |
-| `appimage` | `dist/appimage/Nife-0.8.1-x86_64.AppImage` |
+| `tarball` | `dist/linux/nife-0.8.2-linux-x64.tar.gz` |
+| `src` | `dist/src/nife-0.8.2.tar.gz` |
+| `arch` | `dist/arch/nife-0.8.2-1-x86_64.pkg.tar.zst` |
+| `deb` | `dist/deb/nife_0.8.2-1_amd64.deb` |
+| `rpm` | `dist/rpm/nife-0.8.2-1.x86_64.rpm` |
+| `appimage` | `dist/appimage/Nife-0.8.2-x86_64.AppImage` |
 
 Native packages use `/usr/bin/nifec`, `/usr/share/nife/` and
 `/usr/share/doc/nife/`. The portable tarball contains the same layout under
-`nife-0.8.1-linux-x64/` instead of `/usr`. AppImage runs `usr/bin/nifec`
+`nife-0.8.2-linux-x64/` instead of `/usr`. AppImage runs `usr/bin/nifec`
 inside the image. The Nix flake exposes `packages.x86_64-linux.nife` and
 `packages.x86_64-linux.default` via `nix/package.nix`.
 
@@ -84,10 +84,10 @@ python3 packaging/build_linux.py --format arch
 ```
 
 The builder copies the archive next to the recipe for `makepkg`; it does not
-need a published 0.8.1 archive or upload anything to AUR. The separate
+need a published 0.8.2 archive or upload anything to AUR. The separate
 `packaging/aur/nife-git/` recipe tracks the upstream default branch, not this
 local checkout. This development branch intentionally keeps the committed
-`packaging/aur/nife` checksum matching the published v0.8.1 tag; the release
+`packaging/aur/nife` checksum matching the published v0.8.2 tag; the release
 conductor refreshes it with `--update-aur-checksum` once source changes settle.
 
 ## Check the packages
@@ -102,20 +102,20 @@ inspect the resulting packages separately:
 
 ```sh
 check=$(mktemp -d)
-tar -xzf dist/linux/nife-0.8.1-linux-x64.tar.gz -C "$check"
-"$check/nife-0.8.1-linux-x64/bin/nifec" --version
-"$check/nife-0.8.1-linux-x64/bin/nifec" --list-libs
-"$check/nife-0.8.1-linux-x64/bin/nifeweb-pack" --version
-test -f "$check/nife-0.8.1-linux-x64/share/nife/native/linux-x64/libnifeweb.so"
-test -f "$check/nife-0.8.1-linux-x64/share/nife/native/linux-x64/libneatui.so"
+tar -xzf dist/linux/nife-0.8.2-linux-x64.tar.gz -C "$check"
+"$check/nife-0.8.2-linux-x64/bin/nifec" --version
+"$check/nife-0.8.2-linux-x64/bin/nifec" --list-libs
+"$check/nife-0.8.2-linux-x64/bin/nifeweb-pack" --version
+test -f "$check/nife-0.8.2-linux-x64/share/nife/native/linux-x64/libnifeweb.so"
+test -f "$check/nife-0.8.2-linux-x64/share/nife/native/linux-x64/libneatui.so"
 
-tar --zstd -xf dist/arch/nife-0.8.1-1-x86_64.pkg.tar.zst -C "$check"
+tar --zstd -xf dist/arch/nife-0.8.2-1-x86_64.pkg.tar.zst -C "$check"
 "$check/usr/bin/nifec" --list-libs
 
 podman run --rm -v "$PWD/dist/deb:/d:ro" debian:stable bash -lc \
-  'dpkg -i /d/nife_0.8.1-1_amd64.deb && nifec --list-libs'
+  'dpkg -i /d/nife_0.8.2-1_amd64.deb && nifec --list-libs'
 podman run --rm -v "$PWD/dist/rpm:/r:ro" fedora:latest bash -lc \
-  'dnf --setopt=tsflags= install -y /r/nife-0.8.1-1.x86_64.rpm && nifec --list-libs'
+  'dnf --setopt=tsflags= install -y /r/nife-0.8.2-1.x86_64.rpm && nifec --list-libs'
 
-APPIMAGE_EXTRACT_AND_RUN=1 dist/appimage/Nife-0.8.1-x86_64.AppImage --list-libs
+APPIMAGE_EXTRACT_AND_RUN=1 dist/appimage/Nife-0.8.2-x86_64.AppImage --list-libs
 ```
