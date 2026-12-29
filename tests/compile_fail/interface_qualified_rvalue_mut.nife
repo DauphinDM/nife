@@ -1,0 +1,7 @@
+// expect-error: E0406
+namespace Bad;
+public interface I { mut void Set(i32 v); }
+public struct S { public i32 x; }
+impl I for S { mut void Set(i32 v) { this.x = v; } }
+private S Make() => S(1);
+public i32 Main() { I.Set(Make(), 2); return 0; }

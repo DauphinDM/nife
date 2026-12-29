@@ -25,6 +25,13 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Interface-qualified UFCS calls accept Copy rvalue receivers for read-only
+  interface methods (`Named.Score(MakeP(1))`, side-effecting receiver
+  evaluated once), sharing the rvalue receiver temporary path. `mut` interface
+  methods on rvalues and owned rvalue receivers keep `E0406`
+  (`tests/compile_fail/interface_qualified_rvalue_mut.nife`,
+  `interface_qualified_owned_rvalue.nife`; extended
+  `tests/cases/rvalue_method_receivers.nife` and `interface_tests.cpp`).
 - Read-only method receivers on Copy rvalues for structs, scalar/payload/generic
   enums, generic methods, and interface impl dot calls (`Make().Get()`,
   `P(5).Sum()`, `Color.Red.Code()`, `Result.Ok(1).Code()`,
