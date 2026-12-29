@@ -248,8 +248,30 @@ struct Sema::OwnershipFlow {
                 }
                 return coverage;
             }
+            case Pattern::Kind::Literal:
+                return Coverage::Partial;
         }
         return Coverage::Partial;
+    }
+
+    static bool patternIrrefutable(const Pattern& pattern) {
+        switch (pattern.kind) {
+            case Pattern::Kind::Binding:
+            case Pattern::Kind::Wildcard:
+                return true;
+            case Pattern::Kind::Struct:
+                return std::all_of(pattern.fields.begin(), pattern.fields.end(),
+                                   [](const PatternField& field) {
+                                       return field.pattern && patternIrrefutable(*field.pattern);
+                                   });
+            case Pattern::Kind::Or:
+                return std::any_of(pattern.alternatives.begin(), pattern.alternatives.end(),
+                                   [](const std::unique_ptr<Pattern>& alt) {
+                                       return alt && patternIrrefutable(*alt);
+                                   });
+            default:
+                return false;
+        }
     }
 
     template<typename Arms, typename Visit>
@@ -257,6 +279,49 @@ struct Sema::OwnershipFlow {
         expression(scrutinee);
         if (arms.empty() || current < 0) return;
         const int start = current;
+        if (isInteger(scrutinee.type) || scrutinee.type == Type::Bool) {
+            // Scalar arms are tested in source order; literal arms match only their value.
+            const int end = addBlock();
+            int pending = start;
+            for (const auto& arm : arms) {
+                if (pending < 0) break;
+                const int body = addBlock();
+                int next = -1;
+                bool irrefutable = arm.isElse;
+                for (const auto& pattern : arm.patterns) {
+                    if (patternIrrefutable(pattern)) irrefutable = true;
+                }
+                if (irrefutable && !arm.guard) {
+                    current = pending;
+                    connect(body);
+                    pending = -1;
+                } else if (arm.guard) {
+                    const int guard = addBlock();
+                    next = addBlock();
+                    current = pending;
+                    connect(guard);
+                    current = guard;
+                    condition(*arm.guard, body, next);
+                    pending = next;
+                } else {
+                    current = pending;
+                    connect(body);
+                    next = addBlock();
+                    current = pending;
+                    connect(next);
+                    pending = next;
+                }
+                current = body;
+                if (arm.body) visit(*arm.body, arm.loc);
+                connect(end);
+            }
+            if (pending >= 0) {
+                current = pending;
+                connect(end);
+            }
+            current = blocks[static_cast<std::size_t>(end)].preds.empty() ? -1 : end;
+            return;
+        }
         const int enumId = scrutinee.type.enumId;
         const EnumDef* def = nullptr;
         if (scrutinee.type.isEnum() && enumId >= 0 &&

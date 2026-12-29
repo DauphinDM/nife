@@ -834,8 +834,8 @@ public i32 Main() { return 0; }
         "namespace App; using Lib; public i32 Main() => Secret.Alpha == Secret.Alpha ? 0 : 1;",
     }, "E0413");
 
-    expectEnumDiag("match non-enum scrutinee",
-                   "namespace Bad; public i32 Main() { i32 x = 1; match (x) { else => return 0; } }",
+    expectEnumDiag("match non-scalar scrutinee",
+                   "namespace Bad; public i32 Main() { f64 x = 1.0; match (x) { else => return 0; } }",
                    "E0420");
     expectEnumDiag("match foreign enum pattern",
                    "namespace Bad; public enum Color { Red } public enum Shape { Circle } "

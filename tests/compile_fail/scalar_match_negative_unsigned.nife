@@ -1,0 +1,9 @@
+// expect-error: E0310
+namespace Bad;
+public i32 Main() {
+    u32 x = 7;
+    match (x) {
+        -1 => return 1;
+        else => return 0;
+    }
+}

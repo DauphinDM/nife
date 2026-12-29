@@ -1855,6 +1855,42 @@ Pattern Parser::parsePatternPrimary() {
     Pattern pattern;
     pattern.loc = peek().loc;
     const int errors = diags_.errorCount();
+    if (at(TokenKind::Integer) || at(TokenKind::True) || at(TokenKind::False) || at(TokenKind::Minus)) {
+        pattern.kind = Pattern::Kind::Literal;
+        if (at(TokenKind::Minus)) {
+            const Token minus = advance();
+            pattern.loc = minus.loc;
+            if (at(TokenKind::Integer)) {
+                const Token lit = advance();
+                pattern.literalNegated = true;
+                pattern.literalValue = lit.intValue;
+                pattern.literalOverflow = lit.intOverflow;
+            } else {
+                errorHere("E0440", "expected integer literal after '-' in match pattern");
+                recoverMalformedPattern();
+            }
+        } else if (at(TokenKind::True) || at(TokenKind::False)) {
+            const Token lit = advance();
+            pattern.literalIsBool = true;
+            pattern.literalValue = lit.kind == TokenKind::True ? 1 : 0;
+        } else {
+            const Token lit = advance();
+            pattern.literalValue = lit.intValue;
+            pattern.literalOverflow = lit.intOverflow;
+        }
+        if (!atPatternEnd()) {
+            errorHere("E0440", "unexpected token in match pattern");
+            recoverMalformedPattern();
+        }
+        pattern.malformed = diags_.errorCount() != errors;
+        return pattern;
+    }
+    if (at(TokenKind::FloatLiteral) || at(TokenKind::StringLiteral)) {
+        errorHere("E0440", "only integer and bool literals are supported in match patterns");
+        recoverMalformedPattern();
+        pattern.malformed = diags_.errorCount() != errors;
+        return pattern;
+    }
     if (!at(TokenKind::Identifier)) {
         if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref))
             errorHere("E0431", "unsupported modifier in match pattern");

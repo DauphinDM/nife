@@ -213,7 +213,7 @@ struct PatternField {
 };
 
 struct Pattern {
-    enum class Kind { Path, Wildcard, Binding, Struct, Or };
+    enum class Kind { Path, Wildcard, Binding, Struct, Or, Literal };
 
     Kind kind = Kind::Path;
     SourceLoc loc;
@@ -241,6 +241,12 @@ struct Pattern {
     std::vector<std::unique_ptr<Pattern>> subpatterns;  // Path payload positional patterns.
     std::vector<PatternField> fields;                   // Struct pattern fields.
     std::vector<std::unique_ptr<Pattern>> alternatives; // Or-pattern alternatives.
+    // Literal scalar patterns: integer (possibly negated) or bool.
+    bool literalIsBool = false;
+    bool literalNegated = false;
+    bool literalOverflow = false;
+    std::uint64_t literalValue = 0;  // Parsed token value (bool: 0/1).
+    std::uint64_t literalBits = 0;   // Sema-resolved two's-complement bits at the scrutinee width.
 };
 
 struct ClosureCapture {

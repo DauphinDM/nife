@@ -25,6 +25,13 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Scalar `match` patterns: `match` accepts `i32`, `i64`, `u32`, `u64`, and
+  `bool` scrutinees with integer literals (including negatives), `true`/`false`,
+  qualified constant patterns, or-patterns, guards, bindings, `_`, `else`, and
+  literal subpatterns inside payload/struct patterns. `true` plus `false`
+  covers `bool`; duplicate literals and non-exhaustive scalar matches report
+  `E0422`/`E0423` (`tests/cases/scalar_match_patterns.nife`, eight
+  `scalar_match_*`/`match_scrutinee_f64` fixtures).
 - Post-tested `do { ... } while (cond);` loops: the block body runs at least
   once, `continue` jumps to the condition check, `break` exits without checking
   the condition, body locals stay out of the condition scope, and `do` remains

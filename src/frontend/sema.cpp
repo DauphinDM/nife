@@ -276,6 +276,7 @@ bool irrefutablePattern(const Pattern& pattern) {
             return std::any_of(pattern.alternatives.begin(), pattern.alternatives.end(),
                                [](const auto& alt) { return irrefutablePattern(*alt); });
         case Pattern::Kind::Path:
+        case Pattern::Kind::Literal:
             return false;
     }
     return false;
@@ -8524,6 +8525,54 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
         for (const auto& name : first) addName(name);
         return;
     }
+    if (pattern.kind == Pattern::Kind::Literal) {
+        if (expected.isEnum() || expected.kind == Type::Kind::Struct) {
+            reportError(pattern.loc, "E0440", "literal pattern cannot match type '" + typeName(expected) + "'");
+            return;
+        }
+        if (pattern.literalIsBool) {
+            if (expected != Type::Bool) {
+                reportError(pattern.loc, "E0310", "expected '" + typeName(expected) + "', got bool literal pattern");
+                return;
+            }
+            pattern.literalBits = pattern.literalValue ? 1 : 0;
+            return;
+        }
+        if (!isInteger(expected)) {
+            reportError(pattern.loc, "E0310", "integer literal pattern cannot match type '" + typeName(expected) + "'");
+            return;
+        }
+        if (pattern.literalOverflow) {
+            reportError(pattern.loc, "E0302", "integer literal does not fit in 64 bits");
+            return;
+        }
+        const bool wide = is64Bit(expected);
+        const std::uint64_t value = pattern.literalValue;
+        if (isSigned(expected)) {
+            const std::uint64_t limit = pattern.literalNegated
+                ? (wide ? 0x8000000000000000ULL : 0x80000000ULL)
+                : (wide ? 0x7FFFFFFFFFFFFFFFULL : 0x7FFFFFFFULL);
+            if (value > limit) {
+                reportError(pattern.loc, "E0302", "integer literal out of range for '" + typeName(expected) + "'");
+                return;
+            }
+            std::uint64_t bits = pattern.literalNegated ? (std::uint64_t{0} - value) : value;
+            if (!wide) bits &= 0xFFFFFFFFULL;
+            pattern.literalBits = bits;
+        } else {
+            if (pattern.literalNegated) {
+                reportError(pattern.loc, "E0310",
+                            "negative literal pattern cannot match unsigned type '" + typeName(expected) + "'");
+                return;
+            }
+            if (wide ? value > 0xFFFFFFFFFFFFFFFFULL : value > 0xFFFFFFFFULL) {
+                reportError(pattern.loc, "E0302", "integer literal out of range for '" + typeName(expected) + "'");
+                return;
+            }
+            pattern.literalBits = value;
+        }
+        return;
+    }
     if (pattern.kind == Pattern::Kind::Binding || pattern.kind == Pattern::Kind::Wildcard) {
         if (pattern.hasTypeAscription) {
             pattern.ascriptionType = resolveType(pattern.ascriptionType, ns, usings, pattern.ascriptionLoc);
@@ -8587,6 +8636,47 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             checkPattern(*field.pattern, found->type, origin, names);
         }
         return;
+    }
+    if (!expected.isEnum() && (isInteger(expected) || expected == Type::Bool)) {
+        // Scalar patterns reach Path only for dotted/qualified names; resolve constants
+        // first, but keep enum-variant shaped paths on the enum diagnostic path.
+        const ConstLookup found = constEval_ ? constEval_->lookup(pattern.path, ns, usings)
+                                             : ConstLookup{};
+        if (found.status == ConstLookup::Status::Found) {
+            if (pattern.hasBindingList || !pattern.subpatterns.empty() || pattern.hasExplicitTypeArgs) {
+                reportError(pattern.loc, "E0440", "invalid scalar constant pattern '" + pattern.path + "'");
+                return;
+            }
+            const ConstValue& value = constEval_->value(found.index);
+            if (value.type == Type::Error) { pattern.malformed = true; return; }
+            if (value.type != expected) {
+                reportError(pattern.loc, "E0310", "constant pattern '" + pattern.path + "' has type '" +
+                                                     typeName(value.type) + "', expected '" +
+                                                     typeName(expected) + "'");
+                return;
+            }
+            pattern.kind = Pattern::Kind::Literal;
+            pattern.literalBits = value.bits;
+            return;
+        }
+        const EnumValueLookup asEnum = lookupEnumPath(pattern.path, ns, usings);
+        const bool enumShaped = asEnum.status == EnumValueLookup::Status::Found ||
+                                asEnum.status == EnumValueLookup::Status::TemplateFound ||
+                                asEnum.status == EnumValueLookup::Status::Private ||
+                                asEnum.status == EnumValueLookup::Status::Ambiguous ||
+                                asEnum.status == EnumValueLookup::Status::UnknownVariant ||
+                                asEnum.status == EnumValueLookup::Status::TemplateUnknownVariant ||
+                                asEnum.status == EnumValueLookup::Status::EnumType;
+        if (!enumShaped) {
+            if (found.status == ConstLookup::Status::Private) {
+                reportError(pattern.loc, "E0465", "constant '" + pattern.path + "' is private");
+            } else if (found.status == ConstLookup::Status::Ambiguous) {
+                reportError(pattern.loc, "E0332", "ambiguous constant '" + pattern.path + "'");
+            } else {
+                reportError(pattern.loc, "E0465", "unknown constant '" + pattern.path + "' in match pattern");
+            }
+            return;
+        }
     }
     const auto value = lookupEnumPath(pattern.path, ns, usings);
     using Status = EnumValueLookup::Status;
@@ -8659,18 +8749,24 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     }
     const Type type = scrutinee ? checkExpr(*scrutinee, Type::Error) : Type::Error;
     allowSyntheticThisValue_ = savedAllowThis;
-    const bool valid = !defaultThis && (type.isEnum() || type.kind == Type::Kind::Struct) &&
+    const bool scalarMatch = isInteger(type) || type == Type::Bool;
+    const bool valid = !defaultThis && (type.isEnum() || type.kind == Type::Kind::Struct || scalarMatch) &&
                        isValidTypeArgument(type);
     if (defaultThis) {
         reportError(scrutinee->loc, "E0403", "match on 'this' is not allowed in a default interface method");
     } else if (type.isAggregate() && program_.isMove(type)) {
         reportError(scrutinee->loc, "E0703", "matching requires a Copy value");
     } else if (!valid && type != Type::Error) {
-        reportError(scrutinee->loc, "E0420", "match scrutinee must be an enum or struct type");
+        reportError(scrutinee->loc, "E0420",
+                    "match scrutinee must be an enum, struct, integer, or bool type");
     }
     const EnumDef* def = valid && type.isEnum() ? program_.enums[static_cast<std::size_t>(type.enumId)].get()
                                                 : nullptr;
     std::vector<char> covered(def ? def->variants.size() : 1, 0);
+    const std::uint64_t literalMask = is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+    std::unordered_set<std::uint64_t> seenLiterals;
+    bool seenTrue = false;
+    bool seenFalse = false;
     bool seenElse = false;
     bool catchAll = false;
     const FrameEnvState preMatch = snapshotFrameEnv();
@@ -8686,6 +8782,9 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             seenElse = true;
         } else if (valid) {
             auto armCovered = covered;
+            auto armLiterals = seenLiterals;
+            bool armTrue = seenTrue;
+            bool armFalse = seenFalse;
             bool armCatchAll = catchAll;
             const auto cover = [&](const Pattern& pattern) {
                 if (pattern.kind == Pattern::Kind::Path) {
@@ -8696,6 +8795,19 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                     if (std::all_of(pattern.subpatterns.begin(), pattern.subpatterns.end(),
                                     [](const auto& child) { return irrefutablePattern(*child); })) hit = 1;
+                } else if (pattern.kind == Pattern::Kind::Literal) {
+                    if (seenElse || std::all_of(armCovered.begin(), armCovered.end(), [](char c) { return c; })) {
+                        reportError(pattern.loc, "E0422", "unreachable match pattern");
+                        return;
+                    }
+                    if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
+                        reportError(pattern.loc, "E0422", "unreachable match pattern");
+                    }
+                    if (type == Type::Bool) {
+                        if (pattern.literalBits & 1ULL) armTrue = true;
+                        else armFalse = true;
+                        if (armTrue && armFalse) armCovered[0] = 1;
+                    }
                 } else {
                     if (seenElse || std::all_of(armCovered.begin(), armCovered.end(), [](char c) { return c; })) {
                         reportError(pattern.loc, "E0422", "unreachable match pattern");
@@ -8767,6 +8879,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             } else {
                 covered = std::move(armCovered);
                 catchAll = armCatchAll;
+                seenLiterals = std::move(armLiterals);
+                seenTrue = armTrue;
+                seenFalse = armFalse;
+                if (type == Type::Bool && seenTrue && seenFalse) covered[0] = 1;
             }
         }
         if (arm.body) checkBody(*arm.body);
@@ -8787,8 +8903,11 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             missing += def->variants[i].name;
         }
         reportError(loc, "E0423", "non-exhaustive match on enum '" + def->name + "'; missing " + missing);
-    } else {
+    } else if (type.kind == Type::Kind::Struct) {
         reportError(loc, "E0423", "non-exhaustive match on struct '" + typeName(type) + "'");
+    } else {
+        reportError(loc, "E0423", "non-exhaustive match on '" + typeName(type) +
+                                      "'; add a wildcard, binding, or else arm");
     }
     return false;
 }

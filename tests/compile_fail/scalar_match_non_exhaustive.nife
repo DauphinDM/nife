@@ -1,0 +1,9 @@
+// expect-error: E0423
+namespace Bad;
+public i32 Main() {
+    i32 x = 1;
+    match (x) {
+        0 => return 0;
+        1 => return 1;
+    }
+}
