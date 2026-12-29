@@ -2332,6 +2332,8 @@ bool Sema::resolveEquality(Expr& e, const Type& type, bool inequality) {
         binding.negated = negated;
         e.equalityBindings.push_back(std::move(binding));
     };
+    std::vector<int> activeStructs;
+    std::vector<int> activeEnums;
     std::function<bool(const Type&)> resolve = [&](const Type& t) -> bool {
         if (t == Type::Error) return true;
         if (t.isArray()) return resolve(t.arrayElement());
@@ -2386,9 +2388,20 @@ bool Sema::resolveEquality(Expr& e, const Type& type, bool inequality) {
                 }
                 const StructDef& def =
                     *program_.structs[static_cast<std::size_t>(t.structId)];
-                for (const auto& field : def.fields) {
-                    if (!resolve(field.type)) return false;
+                if (std::find(activeStructs.begin(), activeStructs.end(), t.structId) !=
+                    activeStructs.end()) {
+                    // Layout validation already reported E0317/E0428/E0506; stop
+                    // recursing instead of adding a misleading equality error.
+                    return true;
                 }
+                activeStructs.push_back(t.structId);
+                for (const auto& field : def.fields) {
+                    if (!resolve(field.type)) {
+                        activeStructs.pop_back();
+                        return false;
+                    }
+                }
+                activeStructs.pop_back();
                 return true;
             }
             if (t.enumId < 0 ||
@@ -2399,11 +2412,20 @@ bool Sema::resolveEquality(Expr& e, const Type& type, bool inequality) {
                 return false;
             }
             const EnumDef& def = *program_.enums[static_cast<std::size_t>(t.enumId)];
+            if (std::find(activeEnums.begin(), activeEnums.end(), t.enumId) !=
+                activeEnums.end()) {
+                return true;
+            }
+            activeEnums.push_back(t.enumId);
             for (const auto& variant : def.variants) {
                 for (const Type& payload : variant.payloadTypes) {
-                    if (!resolve(payload)) return false;
+                    if (!resolve(payload)) {
+                        activeEnums.pop_back();
+                        return false;
+                    }
                 }
             }
+            activeEnums.pop_back();
             return true;
         }
         reportError(e.loc, "E0313",
