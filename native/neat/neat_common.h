@@ -112,6 +112,8 @@ public:
         return written;
     }
 
+    bool empty() const { return messages_.empty(); }
+
     void clear() {
         messages_.clear();
         bytes_ = 0;

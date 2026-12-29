@@ -394,6 +394,19 @@ gboolean onWebviewDecidePolicy(WebKitWebView *, WebKitPolicyDecision *decision,
     return FALSE;
 }
 
+gboolean onWebviewPermissionRequest(WebKitWebView *, WebKitPermissionRequest *request, gpointer) {
+    webkit_permission_request_deny(request);
+    return TRUE;
+}
+
+bool sandboxAllows(const Node *node, const char *token) {
+    const std::string sandbox = node->sandbox;
+    if (sandbox.empty()) return true;
+    for (const auto &item : splitClasses(sandbox))
+        if (item == token) return true;
+    return false;
+}
+
 #endif
 
 void onWebviewReload(GtkButton *button, gpointer data) {
@@ -435,6 +448,8 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
     } else if (tag == "input") {
         root = gtk_entry_new();
         addBoxCss(root, style, true);
+        if (toLower(node->getAttr("type")) == "password")
+            gtk_entry_set_visibility(GTK_ENTRY(root), FALSE);
         gtk_entry_set_placeholder_text(GTK_ENTRY(root), node->placeholder.c_str());
         gtk_entry_set_text(GTK_ENTRY(root), node->getAttr("value").c_str());
         gtk_editable_set_editable(GTK_EDITABLE(root), !node->boolAttr("readonly", false));
@@ -559,10 +574,12 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
             webkit_settings_set_hardware_acceleration_policy(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
             webkit_settings_set_enable_developer_extras(settings, FALSE);
             webkit_settings_set_enable_page_cache(settings, FALSE);
+            webkit_settings_set_enable_javascript(settings, sandboxAllows(node, "allow-scripts"));
         }
         gtk_widget_set_vexpand(viewWidget, TRUE);
         g_signal_connect(view, "load-changed", G_CALLBACK(onWebviewLoadChanged), &host);
         g_signal_connect(view, "decide-policy", G_CALLBACK(onWebviewDecidePolicy), &host);
+        g_signal_connect(view, "permission-request", G_CALLBACK(onWebviewPermissionRequest), &host);
         gtk_box_pack_start(GTK_BOX(box), viewWidget, TRUE, TRUE, 0);
         host.webviews[node] = viewWidget;
         host.nodeForWidget[viewWidget] = node;
@@ -622,11 +639,13 @@ void buildUi(GtkHost &host) {
     gtk_container_add(GTK_CONTAINER(host.window), host.rootFixed);
     auto addContainer = [&](Node *node, auto &&self) -> void {
         if (node->hidden_override || node->style.hidden) return;
-        int x = 0, y = 0;
-        GtkWidget *fixed = nullptr;
-        resolvePlacement(host, node, fixed, x, y);
-        GtkWidget *widget = createContainerWidget(host, node);
-        setPlacement(GTK_FIXED(fixed), widget, node->rect.x - x, node->rect.y - y, node->rect.w, node->rect.h);
+        if (node->is_container) {
+            int x = 0, y = 0;
+            GtkWidget *fixed = nullptr;
+            resolvePlacement(host, node, fixed, x, y);
+            GtkWidget *widget = createContainerWidget(host, node);
+            setPlacement(GTK_FIXED(fixed), widget, node->rect.x - x, node->rect.y - y, node->rect.w, node->rect.h);
+        }
         for (auto &child : node->children) self(child.get(), self);
     };
     // Container backgrounds first, then leaves on top. Root gets its own box.
@@ -868,11 +887,11 @@ int32_t neatui_host_wait(uint64_t id, int32_t timeout_ms) {
     auto start = std::chrono::steady_clock::now();
     auto deadline = start + std::chrono::milliseconds(timeout_ms);
     for (;;) {
-        if (!host->events.empty()) return 1;
+        if (!host->events.empty() || !host->messages.empty()) return 1;
         while (gtk_events_pending()) {
             if (!gtk_main_iteration_do(FALSE)) break;
         }
-        if (!host->events.empty()) return 1;
+        if (!host->events.empty() || !host->messages.empty()) return 1;
         auto now = std::chrono::steady_clock::now();
         if (now >= deadline) return 0;
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();

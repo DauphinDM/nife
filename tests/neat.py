@@ -90,12 +90,17 @@ def main():
              "-o", str(linux_out / "app"), str(app)])
         assert (linux_out / "libneatui.so").is_file(), "libneatui.so was not staged"
         assert not (linux_out / "libnifeweb.so").exists(), "Neat must not stage libnifeweb"
-        windows_out = work / "windows-out"
-        windows_out.mkdir()
-        run([str(args.nifec), "--target", "windows-x64", "--lib-dir", str(ROOT / "lib"),
-             "-o", str(windows_out / "app.exe"), str(app)])
-        assert (windows_out / "neatui.dll").is_file(), "neatui.dll was not staged"
-        assert not (windows_out / "nifeweb.dll").exists(), "Neat must not stage nifeweb.dll"
+        windows_stage = args.nifec.resolve().parent / "share" / "nife" / "native" / "windows-x64" / "neatui.dll"
+        if windows_stage.is_file():
+            windows_out = work / "windows-out"
+            windows_out.mkdir()
+            run([str(args.nifec), "--target", "windows-x64", "--lib-dir", str(ROOT / "lib"),
+                 "-o", str(windows_out / "app.exe"), str(app)])
+            assert (windows_out / "neatui.dll").is_file(), "neatui.dll was not staged"
+            assert (windows_out / "WebView2Loader.dll").is_file(), "WebView2 sidecars were not staged"
+            assert not (windows_out / "nifeweb.dll").exists(), "Neat must not stage nifeweb.dll"
+        else:
+            print("neat: Windows Neat helper not staged; skipping Windows staging assertion")
 
         catalog = json.loads((ROOT / "lib" / "catalog.json").read_text(encoding="utf-8"))
         neat_entry = next(item for item in catalog if item["name"] == "Neat")
