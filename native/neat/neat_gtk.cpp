@@ -32,23 +32,26 @@ namespace {
 
 using namespace neatu;
 
-constexpr const char *kWindowCss = "* { padding: 0; margin: 0; }";
 
 struct GtkHost : std::enable_shared_from_this<GtkHost> {
     std::unique_ptr<Document> doc;
     GtkWidget *window = nullptr;
+    GtkWidget *scroller = nullptr;
     GtkWidget *rootFixed = nullptr;
     int width = 0;
     int height = 0;
     bool closed = false;
     bool updating = false;
-    bool relayouting = false;
+    bool stylesDirty = false;
+    bool layoutDirty = false;
     EventQueue events;
     MessageQueue messages;
     std::string startupError;
     std::unordered_map<Node *, GtkWidget *> widgets;
     std::unordered_map<Node *, GtkWidget *> labels;
+    std::unordered_map<Node *, GtkWidget *> details;
     std::unordered_map<Node *, GtkWidget *> inputs;
+    std::unordered_map<Node *, GtkWidget *> images;
     std::unordered_map<Node *, GtkWidget *> webviews;
     std::unordered_map<Node *, GtkWidget *> scrollFixed;
     std::unordered_map<gpointer, Node *> nodeForWidget;
@@ -63,6 +66,8 @@ struct GtkHost : std::enable_shared_from_this<GtkHost> {
     void destroyWindow() {
         widgets.clear();
         labels.clear();
+        details.clear();
+        images.clear();
         inputs.clear();
         webviews.clear();
         scrollFixed.clear();
@@ -71,6 +76,7 @@ struct GtkHost : std::enable_shared_from_this<GtkHost> {
         if (window) {
             GtkWidget *toDestroy = window;
             window = nullptr;
+            scroller = nullptr;
             rootFixed = nullptr;
             gtk_widget_destroy(toDestroy);
             while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
@@ -91,71 +97,140 @@ std::shared_ptr<GtkHost> lookup(uint64_t id) {
     return it == g_hosts.end() ? nullptr : it->second;
 }
 
-std::string appCss(const Style &s, bool includePadding, bool includePaddingZero = false) {
-    std::string css = "* {";
-    if (!s.bg.empty()) css += "background-color: " + s.bg + "; background-image: none;";
-    else css += "background-color: transparent; background-image: none;";
+std::string px(int value) { return std::to_string(value) + "px"; }
+
+std::string fontCss(const Style &s) {
+    return "font-size: " + px(std::max(1, static_cast<int>(s.font_size))) + "; font-weight: " +
+           (s.bold ? "bold" : "normal") + ";";
+}
+
+std::string boxCss(const Style &s) {
+    std::string css = "background-image: none; background-color: " + (s.bg.empty() ? "transparent" : s.bg) + ";";
     if (!s.fg.empty()) css += "color: " + s.fg + ";";
-    if (s.border_width > 0) {
-        css += "border: " + std::to_string(s.border_width) + "px solid " +
-               (s.border_color.empty() ? std::string("#354151") : s.border_color) + ";";
-    } else {
+    if (s.border_width > 0)
+        css += "border: " + px(s.border_width) + " solid " + (s.border_color.empty() ? "#354151" : s.border_color) + ";";
+    else
         css += "border: none;";
+    css += "border-radius: " + px(std::max(0, s.radius)) + ";" + fontCss(s);
+    return css + "box-shadow: none; text-shadow: none; outline: none; margin: 0; padding: 0; min-width: 0; min-height: 0;";
+}
+
+std::string paddingCss(const Insets &p) {
+    return "padding: " + px(p.t) + " " + px(p.r) + " " + px(p.b) + " " + px(p.l) + ";";
+}
+
+std::string widgetCss(const Node &node) {
+    const Style &s = node.style;
+    const std::string box = boxCss(s);
+    if (node.tag == "button") {
+        const std::string base = s.bg.empty() ? "transparent" : s.bg;
+        auto tint = [&](const char *amount) {
+            return s.bg.empty() ? "alpha(" + s.fg + "," + amount + ")" : "mix(" + base + "," + s.fg + "," + amount + ")";
+        };
+        return "* {" + box + paddingCss({0, s.padding.r, 0, s.padding.l}) + "}"
+               "*:hover { background-color: " + tint("0.08") + "; }"
+               "*:active { background-color: " + tint("0.16") + "; }"
+               "*:focus { box-shadow: inset 0 0 0 1px " + s.accent + "; }"
+               "*:disabled { opacity: 0.45; }";
     }
-    css += "border-radius: " + std::to_string(std::max(0, s.radius)) + "px;";
-    css += "font-size: " + std::to_string(std::max(1, static_cast<int>(s.font_size * 0.75))) + "pt;";
-    css += std::string("font-weight: ") + (s.bold ? "bold;" : "normal;");
-    if (includePadding) {
-        css += "padding: " + std::to_string(s.padding.t) + "px " + std::to_string(s.padding.r) + "px " +
-               std::to_string(s.padding.b) + "px " + std::to_string(s.padding.l) + "px;";
-    } else if (includePaddingZero) {
-        css += "padding: 0;";
+    if (node.tag == "checkbox") {
+        const std::string edge = s.border_color.empty() ? s.detail_fg : s.border_color;
+        return "checkbutton {" + box + paddingCss({0, s.padding.r, 0, s.padding.l}) + "}"
+               "check { background-image: none; background-color: transparent; border: 1px solid " + edge +
+               "; border-radius: " + px(s.radius) + "; box-shadow: none; outline: none; padding: 0; min-width: " +
+               px(kCheckSize - 2) + "; min-height: " + px(kCheckSize - 2) + "; margin: 0 " + px(kCheckGap) +
+               " 0 0; color: " + s.accent_fg + "; -gtk-icon-shadow: none; -gtk-icon-transform: scale(0.8); -gtk-icon-source: none; }"
+               "checkbutton:hover check { border-color: " + s.accent + "; }"
+               "checkbutton:focus check { box-shadow: 0 0 0 1px " + s.accent + "; }"
+               "check:checked { background-color: " + s.accent + "; border-color: " + s.accent +
+               "; -gtk-icon-source: -gtk-icontheme('object-select-symbolic'); }"
+               "checkbutton:disabled { opacity: 0.45; }";
     }
-    css += "min-width: 0; min-height: 0; }";
-    return css;
+    if (node.tag == "progress") {
+        const std::string height = px(std::max(1, node.rect.h - s.border_width * 2));
+        return "progressbar { min-width: 0; min-height: 0; padding: 0; margin: 0; }"
+               "trough {" + box + "min-height: " + height + "; }"
+               "progress { background-image: none; background-color: " + s.accent + "; border: none; border-radius: " +
+               px(s.radius) + "; box-shadow: none; margin: 0; min-width: 0; min-height: " + height + "; }";
+    }
+    if (node.tag == "input" || node.tag == "select")
+        return "* {" + box + paddingCss({0, s.padding.r, 0, s.padding.l}) + "caret-color: " + s.accent + "; }"
+               "*:focus { border-color: " + s.accent + "; }"
+               "*:disabled { opacity: 0.45; }";
+    return "* {" + box + (node.tag == "textarea" ? paddingCss(s.padding) : std::string()) + "}";
 }
 
-std::string textCss(const Style &s) {
-    std::string css = "* {";
-    if (!s.fg.empty()) css += "color: " + s.fg + ";";
-    css += "font-size: " + std::to_string(std::max(1, static_cast<int>(s.font_size * 0.75))) + "pt;";
-    css += std::string("font-weight: ") + (s.bold ? "bold;" : "normal;");
-    css += "background-color: transparent; border: none; padding: 0; }";
-    return css;
+// One provider per widget, reloaded only when the generated CSS changes.
+void setCss(GtkWidget *widget, const std::string &css) {
+    auto *current = static_cast<const char *>(g_object_get_data(G_OBJECT(widget), "neat-css-text"));
+    if (current && css == current) return;
+    auto *provider = static_cast<GtkCssProvider *>(g_object_get_data(G_OBJECT(widget), "neat-css"));
+    if (!provider) {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider(gtk_widget_get_style_context(widget), GTK_STYLE_PROVIDER(provider),
+                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_set_data_full(G_OBJECT(widget), "neat-css", provider, g_object_unref);
+    }
+    gtk_css_provider_load_from_data(provider, css.c_str(), -1, nullptr);
+    g_object_set_data_full(G_OBJECT(widget), "neat-css-text", g_strdup(css.c_str()), g_free);
 }
 
-void addCss(GtkWidget *widget, const std::string &css) {
-    if (!widget || !GTK_IS_WIDGET(widget)) return;
-    GtkCssProvider *provider = gtk_css_provider_new();
-    GError *error = nullptr;
-    gtk_css_provider_load_from_data(provider, css.c_str(), -1, &error);
-    if (error) g_error_free(error);
-    GtkStyleContext *context = gtk_widget_get_style_context(widget);
-    gtk_style_context_add_provider(context, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(provider);
+float labelAlign(const Style &s) { return s.text_align == 1 ? 0.5f : s.text_align == 2 ? 1.0f : 0.0f; }
+
+void styleNode(GtkHost &host, Node *node, GtkWidget *widget) {
+    const Style &s = node->style;
+    setCss(widget, widgetCss(*node));
+    if (node->tag != "button" && node->tag != "checkbox") gtk_widget_set_opacity(widget, s.opacity / 100.0);
+    auto label = host.labels.find(node);
+    if (label != host.labels.end()) {
+        const std::string color = s.fg.empty() ? std::string() : "color: " + s.fg + ";";
+        setCss(label->second, "* {" + color + fontCss(s) + "background: none; border: none; padding: 0; }");
+        gtk_label_set_xalign(GTK_LABEL(label->second), labelAlign(s));
+        if (!GTK_IS_BUTTON(widget)) {
+            gtk_label_set_justify(GTK_LABEL(label->second), s.text_align == 1 ? GTK_JUSTIFY_CENTER :
+                                  s.text_align == 2 ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT);
+            gtk_widget_set_margin_start(label->second, s.padding.l);
+            gtk_widget_set_margin_end(label->second, s.padding.r);
+            gtk_widget_set_margin_top(label->second, s.padding.t);
+            gtk_widget_set_margin_bottom(label->second, s.padding.b);
+        }
+    }
+    auto detail = host.details.find(node);
+    if (detail != host.details.end())
+        setCss(detail->second, "* { color: " + s.detail_fg + "; font-size: " +
+               px(std::max(1, static_cast<int>(s.font_size))) + "; font-weight: normal; }");
 }
 
-void addTextCss(GtkWidget *widget, const Style &style) {
-    addCss(widget, textCss(style));
+PangoLayout *textLayout(const std::string &text, double fontSize, bool bold) {
+    static PangoContext *context = gdk_pango_context_get();
+    gchar *name = nullptr;
+    g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, nullptr);
+    PangoFontDescription *font = pango_font_description_from_string(name ? name : "Sans");
+    g_free(name);
+    pango_font_description_set_absolute_size(font, std::max(1, static_cast<int>(fontSize)) * PANGO_SCALE);
+    pango_font_description_set_weight(font, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+    PangoLayout *layout = pango_layout_new(context);
+    pango_layout_set_font_description(layout, font);
+    pango_font_description_free(font);
+    pango_layout_set_text(layout, text.c_str(), static_cast<int>(text.size()));
+    return layout;
 }
 
-void addBoxCss(GtkWidget *widget, const Style &style, bool includePadding = false, bool paddingZero = false) {
-    if (!widget || !GTK_IS_WIDGET(widget)) return;
-    GtkCssProvider *provider = gtk_css_provider_new();
-    GError *error = nullptr;
-    const std::string css = appCss(style, includePadding, paddingZero);
-    gtk_css_provider_load_from_data(provider, css.c_str(), -1, &error);
-    if (error) g_error_free(error);
-    GtkStyleContext *context = gtk_widget_get_style_context(widget);
-    gtk_style_context_add_provider(context, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(provider);
-    gtk_widget_set_opacity(widget, std::clamp(style.opacity, 0, 100) / 100.0);
+int measureText(const std::string &text, double fontSize, bool bold) {
+    PangoLayout *layout = textLayout(text, fontSize, bold);
+    int width = 0;
+    pango_layout_get_pixel_size(layout, &width, nullptr);
+    g_object_unref(layout);
+    return width + 2;
 }
 
-void setPlacement(GtkFixed *fixed, GtkWidget *widget, int x, int y, int w, int h) {
-    if (!fixed || !widget) return;
-    gtk_widget_set_size_request(widget, std::max(1, w), std::max(1, h));
-    gtk_fixed_put(fixed, widget, x, y);
+int measureLines(const std::string &text, int width, double fontSize, bool bold) {
+    PangoLayout *layout = textLayout(text, fontSize, bold);
+    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+    pango_layout_set_width(layout, width * PANGO_SCALE);
+    const int lines = pango_layout_get_line_count(layout);
+    g_object_unref(layout);
+    return lines;
 }
 
 void resolvePlacement(GtkHost &host, Node *node, GtkWidget *&fixed, int &originX, int &originY) {
@@ -171,47 +246,6 @@ void resolvePlacement(GtkHost &host, Node *node, GtkWidget *&fixed, int &originX
             break;
         }
     }
-}
-
-void captureNodeState(GtkHost &host) {
-    bool previous = host.updating;
-    host.updating = true;
-    for (auto &[node, widget] : host.widgets) {
-        (void)widget;
-        auto input = host.inputs.find(node);
-        if (node->tag == "input" && input != host.inputs.end() && GTK_IS_ENTRY(input->second)) {
-            node->setAttr("value", gtk_entry_get_text(GTK_ENTRY(input->second)));
-        } else if (node->tag == "textarea" && input != host.inputs.end() && GTK_IS_TEXT_VIEW(input->second)) {
-            GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(input->second));
-            GtkTextIter start, end;
-            gtk_text_buffer_get_bounds(buffer, &start, &end);
-            gchar *text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
-            node->setAttr("value", text ? text : "");
-            node->text = text ? text : "";
-            g_free(text);
-        } else if (node->tag == "checkbox" && input != host.inputs.end() && GTK_IS_TOGGLE_BUTTON(input->second)) {
-            node->setAttr("checked", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(input->second)) ? "true" : "false");
-        } else if (node->tag == "slider" && input != host.inputs.end() && GTK_IS_RANGE(input->second)) {
-            GtkAdjustment *adj = gtk_range_get_adjustment(GTK_RANGE(input->second));
-            char buffer[64];
-            std::snprintf(buffer, sizeof(buffer), "%.10g", gtk_adjustment_get_value(adj));
-            node->setAttr("value", buffer);
-        } else if (node->tag == "select" && input != host.inputs.end() && GTK_IS_COMBO_BOX(input->second)) {
-            int active = gtk_combo_box_get_active(GTK_COMBO_BOX(input->second));
-            if (active >= 0) {
-                int index = 0;
-                for (auto &child : node->children) {
-                    if (child->tag != "option") continue;
-                    if (index == active) {
-                        node->setAttr("value", child->getAttr("value", child->text));
-                        break;
-                    }
-                    ++index;
-                }
-            }
-        }
-    }
-    host.updating = previous;
 }
 
 [[maybe_unused]] void queueWebviewLoaded(GtkHost &host, Node *node) {
@@ -282,7 +316,7 @@ void emitNodeEvent(GtkHost &host, Node *node, const std::string &type) {
     if (!node || host.updating || !allowsEvent(node, type)) return;
     bool isBool = false;
     const std::string value = widgetValue(host, node, isBool);
-    host.messages.push(eventMessage(type, node->id, node->action, node->name, value, isBool, isBool));
+    host.messages.push(eventMessage(type, node->id, node->action, node->name, value, value == "true", isBool));
     if (type == "click" && node->action == "close") requestClose(host);
 }
 
@@ -420,53 +454,72 @@ void onWebviewReload(GtkButton *button, gpointer data) {
 #endif
 }
 
+// Button and checkbox contents: the label plus optional secondary `detail` text.
+GtkWidget *makeControlText(GtkHost &host, Node *node) {
+    const bool check = node->tag == "checkbox";
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget *label = gtk_label_new(node->text.c_str());
+    if (check) gtk_widget_set_size_request(label, node->intAttr("label-width", 0), -1);
+    else gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(box), label, !check, TRUE, 0);
+    const std::string text = node->getAttr("detail");
+    GtkWidget *detail = gtk_label_new(text.c_str());
+    gtk_widget_set_no_show_all(detail, TRUE);
+    gtk_widget_set_visible(detail, !text.empty());
+    gtk_widget_set_margin_start(detail, kDetailGap);
+    gtk_label_set_xalign(GTK_LABEL(detail), 0.0f);
+    if (check) gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(box), detail, check, TRUE, 0);
+    host.labels[node] = label;
+    host.details[node] = detail;
+    return box;
+}
+
 GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
-    const Style &style = node->style;
     GtkWidget *root = nullptr;
     const std::string &tag = node->tag;
     if (tag == "text" || tag == "label" || tag == "heading" || tag == "badge") {
         root = gtk_event_box_new();
-        addBoxCss(root, style);
         GtkWidget *label = gtk_label_new(node->text.c_str());
         gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
         gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
-        gtk_label_set_xalign(GTK_LABEL(label), style.text_align == 1 ? 0.5f : style.text_align == 2 ? 1.0f : 0.0f);
-        gtk_label_set_yalign(GTK_LABEL(label), 0.0f);
-        gtk_widget_set_halign(label, GTK_ALIGN_FILL);
-        gtk_widget_set_valign(label, GTK_ALIGN_START);
-        addTextCss(label, style);
+        PangoAttrList *attrs = pango_attr_list_new();
+        pango_attr_list_insert(attrs, pango_attr_insert_hyphens_new(FALSE));
+        gtk_label_set_attributes(GTK_LABEL(label), attrs);
+        pango_attr_list_unref(attrs);
         gtk_container_add(GTK_CONTAINER(root), label);
         host.labels[node] = label;
         host.nodeForWidget[label] = node;
+    } else if (tag == "divider") {
+        root = gtk_event_box_new();
     } else if (tag == "button") {
-        root = gtk_button_new_with_label(node->text.c_str());
-        addBoxCss(root, style, false, true);
+        root = gtk_button_new();
+        gtk_container_add(GTK_CONTAINER(root), makeControlText(host, node));
         gtk_button_set_relief(GTK_BUTTON(root), GTK_RELIEF_NONE);
+        gtk_widget_set_focus_on_click(root, FALSE);
         gtk_widget_set_sensitive(root, !node->boolAttr("disabled", false));
         g_signal_connect(root, "clicked", G_CALLBACK(onButtonClicked), &host);
         host.nodeForWidget[root] = node;
     } else if (tag == "input") {
         root = gtk_entry_new();
-        addBoxCss(root, style, true);
         if (toLower(node->getAttr("type")) == "password")
             gtk_entry_set_visibility(GTK_ENTRY(root), FALSE);
         gtk_entry_set_placeholder_text(GTK_ENTRY(root), node->placeholder.c_str());
         gtk_entry_set_text(GTK_ENTRY(root), node->getAttr("value").c_str());
         gtk_editable_set_editable(GTK_EDITABLE(root), !node->boolAttr("readonly", false));
         gtk_widget_set_sensitive(root, !node->boolAttr("disabled", false));
+        gtk_entry_set_width_chars(GTK_ENTRY(root), 0);
         g_signal_connect(root, "changed", G_CALLBACK(onEntryChanged), &host);
         host.inputs[node] = root;
         host.nodeForWidget[root] = node;
     } else if (tag == "textarea") {
         root = gtk_scrolled_window_new(nullptr, nullptr);
-        addBoxCss(root, style, true);
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(root), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         GtkWidget *view = gtk_text_view_new();
         gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
         std::string text = node->text.empty() ? node->getAttr("value") : node->text;
         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)), text.c_str(), -1);
         gtk_widget_set_sensitive(view, !node->boolAttr("disabled", false));
-        addTextCss(view, style);
         gtk_container_add(GTK_CONTAINER(root), view);
         GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
         host.inputs[node] = view;
@@ -475,8 +528,9 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         g_signal_connect(buffer, "changed", G_CALLBACK(onTextBufferChanged), &host);
         host.nodeForWidget[root] = node;
     } else if (tag == "checkbox") {
-        root = gtk_check_button_new_with_label(node->text.c_str());
-        addBoxCss(root, style, false, true);
+        root = gtk_check_button_new();
+        gtk_container_add(GTK_CONTAINER(root), makeControlText(host, node));
+        gtk_widget_set_focus_on_click(root, FALSE);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(root), node->boolAttr("checked", false));
         gtk_widget_set_sensitive(root, !node->boolAttr("disabled", false));
         g_signal_connect(root, "toggled", G_CALLBACK(onCheckToggled), &host);
@@ -484,7 +538,6 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         host.nodeForWidget[root] = node;
     } else if (tag == "select") {
         root = gtk_combo_box_text_new();
-        addBoxCss(root, style, true);
         int active = -1;
         int index = 0;
         const std::string want = node->getAttr("value");
@@ -513,7 +566,6 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         GtkAdjustment *adj = gtk_adjustment_new(value, min, max, step, step * 10.0, 0.0);
         root = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, adj);
         gtk_scale_set_draw_value(GTK_SCALE(root), FALSE);
-        addBoxCss(root, style, false, true);
         g_signal_connect(root, "value-changed", G_CALLBACK(onScaleChanged), &host);
         host.inputs[node] = root;
         host.nodeForWidget[root] = node;
@@ -523,35 +575,15 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         try { value = std::stod(node->getAttr("value", "0")); } catch (...) { value = 0.0; }
         root = gtk_progress_bar_new();
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(root), std::clamp(value / max, 0.0, 1.0));
-        addBoxCss(root, style, false, true);
         host.nodeForWidget[root] = node;
     } else if (tag == "image") {
         root = gtk_event_box_new();
-        addBoxCss(root, style);
-        GtkWidget *image = nullptr;
-        std::string src = node->src;
-        if (!src.empty() && toLower(src).rfind("http", 0) != 0) {
-            std::string path = src;
-            if (path[0] != '/')
-                path = host.doc->base_dir.empty() ? path : host.doc->base_dir + "/" + path;
-            GError *error = nullptr;
-            int targetW = std::max(1, node->rect.w);
-            int targetH = std::max(1, node->rect.h);
-            GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file_at_scale(path.c_str(), targetW, targetH, TRUE, &error);
-            if (pixbuf) {
-                image = gtk_image_new_from_pixbuf(pixbuf);
-                g_object_unref(pixbuf);
-            } else if (error) {
-                g_error_free(error);
-            }
-        }
-        if (!image) image = gtk_label_new(node->getAttr("alt", "image").c_str());
-        addTextCss(image, style);
+        GtkWidget *image = gtk_image_new();
         gtk_container_add(GTK_CONTAINER(root), image);
+        host.images[node] = image;
         host.nodeForWidget[root] = node;
     } else if (tag == "webview") {
         root = gtk_event_box_new();
-        addBoxCss(root, style);
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         bool showBar = node->boolAttr("toolbar", true) || !node->title.empty();
         if (showBar) {
@@ -598,101 +630,123 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
     return root;
 }
 
+void loadImage(GtkHost &host, Node *node, GtkWidget *image) {
+    std::string path = node->src;
+    if (path.empty() || toLower(path).rfind("http", 0) == 0 || node->rect.w <= 0 || node->rect.h <= 0) return;
+    if (path[0] != '/' && !host.doc->base_dir.empty()) path = host.doc->base_dir + "/" + path;
+    const int scale = gtk_widget_get_scale_factor(image);
+    const std::string key = path + "@" + std::to_string(node->rect.w * scale) + "x" + std::to_string(node->rect.h * scale);
+    auto *loaded = static_cast<const char *>(g_object_get_data(G_OBJECT(image), "neat-image"));
+    if (loaded && key == loaded) return;
+    GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file_at_scale(path.c_str(), node->rect.w * scale, node->rect.h * scale, TRUE, nullptr);
+    if (!pixbuf) return;
+    cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pixbuf, scale, nullptr);
+    gtk_image_set_from_surface(GTK_IMAGE(image), surface);
+    cairo_surface_destroy(surface);
+    g_object_unref(pixbuf);
+    g_object_set_data_full(G_OBJECT(image), "neat-image", g_strdup(key.c_str()), g_free);
+}
+
 GtkWidget *createContainerWidget(GtkHost &host, Node *node) {
-    const Style &style = node->style;
     GtkWidget *widget = nullptr;
-    if (style.scroll) {
-        GtkWidget *scrolled = gtk_scrolled_window_new(nullptr, nullptr);
-        addBoxCss(scrolled, style, true);
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-        int innerH = std::max(1, node->scroll_height - style.padding.t - style.padding.b - style.border_width * 2);
-        int innerW = std::max(1, node->rect.w - style.padding.l - style.padding.r - style.border_width * 2);
+    if (node->style.scroll) {
+        widget = gtk_scrolled_window_new(nullptr, nullptr);
+        // EXTERNAL, not NEVER: content must not dictate a minimum width when the window shrinks.
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(widget), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
         GtkWidget *fixed = gtk_fixed_new();
-        gtk_widget_set_size_request(fixed, innerW, innerH);
-        gtk_container_add(GTK_CONTAINER(scrolled), fixed);
+        gtk_container_add(GTK_CONTAINER(widget), fixed);
+        gtk_container_set_focus_vadjustment(GTK_CONTAINER(fixed),
+                                            gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(widget)));
         host.scrollFixed[node] = fixed;
-        widget = scrolled;
     } else {
         widget = gtk_event_box_new();
-        addBoxCss(widget, style);
     }
     host.widgets[node] = widget;
     host.nodeForWidget[widget] = node;
     return widget;
 }
 
-void buildUi(GtkHost &host) {
-    if (host.rootFixed && host.window) {
-        gtk_container_remove(GTK_CONTAINER(host.window), host.rootFixed);
-        host.rootFixed = nullptr;
-        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+// Applies computed styles, geometry, and visibility to the existing widgets.
+void syncUi(GtkHost &host) {
+    for (auto &[node, fixed] : host.scrollFixed) {
+        const Style &s = node->style;
+        gtk_widget_set_margin_start(fixed, s.padding.l);
+        gtk_widget_set_margin_end(fixed, s.padding.r);
+        gtk_widget_set_margin_top(fixed, s.padding.t);
+        gtk_widget_set_margin_bottom(fixed, s.padding.b);
+        gtk_widget_set_size_request(fixed, std::max(1, node->rect.w - s.padding.l - s.padding.r - s.border_width * 2),
+                                    std::max(1, node->scroll_height - s.padding.t - s.padding.b - s.border_width * 2));
     }
-    host.widgets.clear();
-    host.labels.clear();
-    host.inputs.clear();
-    host.webviews.clear();
-    host.scrollFixed.clear();
-    host.nodeForWidget.clear();
-    host.reloadButton.clear();
-    host.rootFixed = gtk_fixed_new();
-    gtk_widget_set_size_request(host.rootFixed, host.width, host.height);
-    gtk_container_add(GTK_CONTAINER(host.window), host.rootFixed);
-    auto addContainer = [&](Node *node, auto &&self) -> void {
-        if (node->hidden_override || node->style.hidden) return;
-        if (node->is_container) {
-            int x = 0, y = 0;
-            GtkWidget *fixed = nullptr;
-            resolvePlacement(host, node, fixed, x, y);
-            GtkWidget *widget = createContainerWidget(host, node);
-            setPlacement(GTK_FIXED(fixed), widget, node->rect.x - x, node->rect.y - y, node->rect.w, node->rect.h);
+    std::function<void(Node *, bool)> sync = [&](Node *node, bool hidden) {
+        hidden = hidden || node->style.hidden;
+        auto it = host.widgets.find(node);
+        if (it != host.widgets.end()) {
+            GtkWidget *widget = it->second;
+            if (!hidden) {
+                int x = 0, y = 0;
+                GtkWidget *fixed = nullptr;
+                resolvePlacement(host, node, fixed, x, y);
+                styleNode(host, node, widget);
+                gtk_widget_set_size_request(widget, std::max(1, node->rect.w), std::max(1, node->rect.h));
+                gtk_fixed_move(GTK_FIXED(fixed), widget, node->rect.x - x, node->rect.y - y);
+                auto image = host.images.find(node);
+                if (image != host.images.end()) loadImage(host, node, image->second);
+            }
+            gtk_widget_set_visible(widget, !hidden);
         }
-        for (auto &child : node->children) self(child.get(), self);
+        for (auto &child : node->children) sync(child.get(), hidden);
     };
-    // Container backgrounds first, then leaves on top. Root gets its own box.
-    if (host.doc->root)
-        addContainer(host.doc->root.get(), addContainer);
-    auto addLeaves = [&](Node *node, auto &&self) -> void {
-        if (node->hidden_override || node->style.hidden) return;
-        if (!node->is_container) {
-            int x = 0, y = 0;
-            GtkWidget *fixed = nullptr;
-            resolvePlacement(host, node, fixed, x, y);
-            GtkWidget *widget = makeLeafWidget(host, node);
-            if (widget) setPlacement(GTK_FIXED(fixed), widget, node->rect.x - x, node->rect.y - y, node->rect.w, node->rect.h);
-        }
-        for (auto &child : node->children) self(child.get(), self);
-    };
-    if (host.doc->root)
-        addLeaves(host.doc->root.get(), addLeaves);
-    gtk_widget_show_all(host.window);
+    if (host.doc->root) sync(host.doc->root.get(), false);
 }
 
-void relayoutHost(GtkHost &host, int width, int height) {
-    if (!host.doc || !host.rootFixed || width <= 0 || height <= 0) return;
-    if (host.relayouting) return;
-    host.relayouting = true;
-    host.width = width;
-    host.height = height;
-    gtk_widget_set_size_request(host.rootFixed, width, height);
+void buildUi(GtkHost &host) {
+    host.scroller = gtk_scrolled_window_new(nullptr, nullptr);
+    host.rootFixed = gtk_fixed_new();
+    gtk_container_add(GTK_CONTAINER(host.scroller), host.rootFixed);
+    gtk_container_add(GTK_CONTAINER(host.window), host.scroller);
+    // Container backgrounds first, then leaves on top.
+    for (bool containers : {true, false}) {
+        std::function<void(Node *)> add = [&](Node *node) {
+            if (node->is_container == containers) {
+                int x = 0, y = 0;
+                GtkWidget *fixed = nullptr;
+                resolvePlacement(host, node, fixed, x, y);
+                GtkWidget *widget = containers ? createContainerWidget(host, node) : makeLeafWidget(host, node);
+                if (widget) gtk_fixed_put(GTK_FIXED(fixed), widget, 0, 0);
+            }
+            for (auto &child : node->children) add(child.get());
+        };
+        if (host.doc->root) add(host.doc->root.get());
+    }
+    gtk_widget_show_all(host.scroller);
+}
+
+void flushUi(GtkHost &host) {
+    if (!host.window || !host.doc->root || (!host.stylesDirty && !host.layoutDirty)) return;
+    if (host.stylesDirty) {
+        applyStyles(*host.doc);
+        ++host.rebuilds;
+    }
+    host.stylesDirty = host.layoutDirty = false;
+    const Style &root = host.doc->root->style;
+    const int width = std::max(host.width, root.min_w), height = std::max(host.height, root.min_h);
     layoutDocument(*host.doc, width, height);
-    for (auto &[node, widget] : host.widgets) {
-        if (!widget || !gtk_widget_get_parent(widget)) continue;
-        int x = 0, y = 0;
-        GtkWidget *fixed = nullptr;
-        resolvePlacement(host, node, fixed, x, y);
-        if (GTK_IS_FIXED(fixed) && gtk_widget_get_parent(widget) == fixed) {
-            gtk_fixed_move(GTK_FIXED(fixed), widget, std::max(0, node->rect.x - x), std::max(0, node->rect.y - y));
-            gtk_widget_set_size_request(widget, std::max(1, node->rect.w), std::max(1, node->rect.h));
-        }
-    }
-    for (auto &[node, fixed] : host.scrollFixed) {
-        if (!GTK_IS_FIXED(fixed)) continue;
-        const Style &style = node->style;
-        int innerH = std::max(1, node->scroll_height - style.padding.t - style.padding.b - style.border_width * 2);
-        int innerW = std::max(1, node->rect.w - style.padding.l - style.padding.r - style.border_width * 2);
-        gtk_widget_set_size_request(fixed, innerW, innerH);
-    }
-    host.relayouting = false;
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(host.scroller),
+                                   width > host.width ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL,
+                                   height > host.height ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL);
+    gtk_widget_set_size_request(host.rootFixed, width, height);
+    const bool previous = host.updating;
+    host.updating = true;
+    syncUi(host);
+    host.updating = previous;
+}
+
+void onResize(GtkWidget *, GdkRectangle *area, gpointer data) {
+    auto *host = static_cast<GtkHost *>(data);
+    if (area->width == host->width && area->height == host->height) return;
+    host->width = area->width;
+    host->height = area->height;
+    host->layoutDirty = true;
 }
 
 gboolean onWindowDelete(GtkWidget *, GdkEvent *, gpointer data) {
@@ -705,21 +759,11 @@ void onWindowDestroy(GtkWidget *widget, gpointer data) {
     auto *host = static_cast<GtkHost *>(data);
     if (host->window == widget) {
         host->window = nullptr;
+        host->scroller = nullptr;
         host->rootFixed = nullptr;
         requestClose(*host);
     }
 }
-
-gboolean onWindowConfigure(GtkWidget *, GdkEvent *event, gpointer data) {
-    auto *host = static_cast<GtkHost *>(data);
-    if (!host || !event) return FALSE;
-    int width = static_cast<int>(event->configure.width);
-    int height = static_cast<int>(event->configure.height);
-    if (width > 0 && height > 0 && (width != host->width || height != host->height))
-        relayoutHost(*host, width, height);
-    return FALSE;
-}
-
 
 void applyCommand(GtkHost &host, const HostCommand &command) {
     if (command.kind == "class" || command.kind == "visible") {
@@ -731,7 +775,6 @@ void applyCommand(GtkHost &host, const HostCommand &command) {
         if (!command.id.empty()) addTarget(findById(*host.doc, command.id));
         for (const auto &id : command.ids) addTarget(findById(*host.doc, id));
         if (targets.empty()) return;
-        captureNodeState(host);
         for (Node *node : targets) {
             if (command.kind == "class") {
                 std::vector<std::string> classes = splitClasses(node->getAttr("class"));
@@ -748,25 +791,28 @@ void applyCommand(GtkHost &host, const HostCommand &command) {
                 node->hidden_override = !command.visible;
             }
         }
-        applyStyles(*host.doc);
-        layoutDocument(*host.doc, host.width, host.height);
-        ++host.rebuilds;
-        buildUi(host);
+        host.stylesDirty = true;
         return;
     }
     Node *node = findById(*host.doc, command.id);
     if (!node) return;
     bool previous = host.updating;
     host.updating = true;
-    if (command.kind == "update" && command.has_text) {
-        node->text = command.text;
-        auto labelIt = host.labels.find(node);
-        if (labelIt != host.labels.end() && GTK_IS_LABEL(labelIt->second))
-            gtk_label_set_text(GTK_LABEL(labelIt->second), node->text.c_str());
-        else if (node->tag == "button" || node->tag == "checkbox") {
-            auto widgetIt = host.widgets.find(node);
-            if (widgetIt != host.widgets.end() && GTK_IS_BUTTON(widgetIt->second))
-                gtk_button_set_label(GTK_BUTTON(widgetIt->second), node->text.c_str());
+    if (command.kind == "update") {
+        if (command.has_text && node->text != command.text) {
+            node->text = command.text;
+            auto label = host.labels.find(node);
+            if (label != host.labels.end()) gtk_label_set_text(GTK_LABEL(label->second), node->text.c_str());
+            host.layoutDirty = true;
+        }
+        if (command.has_detail && node->getAttr("detail") != command.detail) {
+            node->setAttr("detail", command.detail);
+            auto detail = host.details.find(node);
+            if (detail != host.details.end()) {
+                gtk_label_set_text(GTK_LABEL(detail->second), command.detail.c_str());
+                gtk_widget_set_visible(detail->second, !command.detail.empty());
+            }
+            host.layoutDirty = true;
         }
     } else if (command.kind == "value") {
         if (command.has_value) node->setAttr("value", command.value);
@@ -861,18 +907,20 @@ uint64_t neatui_host_create(const char *title, int32_t width, int32_t height,
         std::string error;
         host->doc = loadDocument(markup_path, css_path ? css_path : "", error);
         if (!host->doc) throw std::runtime_error(error.empty() ? "Neat document load failed" : error);
-        layoutDocument(*host->doc, width, height);
+        setTextMeasure(measureText, measureLines);
         host->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         if (!host->window) throw std::runtime_error("Failed to create GTK window");
         gtk_window_set_title(GTK_WINDOW(host->window), title);
         gtk_window_set_default_size(GTK_WINDOW(host->window), width, height);
-        gtk_style_context_add_class(gtk_widget_get_style_context(host->window), "neat-window");
-        addCss(host->window, kWindowCss);
         gtk_window_set_resizable(GTK_WINDOW(host->window), TRUE);
         g_signal_connect(host->window, "delete-event", G_CALLBACK(onWindowDelete), host.get());
         g_signal_connect(host->window, "destroy", G_CALLBACK(onWindowDestroy), host.get());
-        g_signal_connect(host->window, "configure-event", G_CALLBACK(onWindowConfigure), host.get());
         buildUi(*host);
+        g_signal_connect(host->scroller, "size-allocate", G_CALLBACK(onResize), host.get());
+        host->layoutDirty = true;
+        flushUi(*host);
+        gtk_widget_show(host->window);
+        gtk_window_set_focus(GTK_WINDOW(host->window), nullptr);
 
         host->events.push(NEATUI_EVENT_LOAD_STARTED, host->doc->markup_path);
         host->events.push(NEATUI_EVENT_LOAD_FINISHED, host->doc->markup_path);
@@ -904,9 +952,11 @@ int32_t neatui_host_wait(uint64_t id, int32_t timeout_ms) {
     auto start = std::chrono::steady_clock::now();
     auto deadline = start + std::chrono::milliseconds(timeout_ms);
     for (;;) {
+        flushUi(*host);
         if (!host->events.empty() || !host->messages.empty()) return 1;
         while (gtk_events_pending()) {
-            if (!gtk_main_iteration_do(FALSE)) break;
+            gtk_main_iteration_do(FALSE);
+            flushUi(*host);
         }
         if (!host->events.empty() || !host->messages.empty()) return 1;
         auto now = std::chrono::steady_clock::now();

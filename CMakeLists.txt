@@ -236,6 +236,15 @@ if(BUILD_TESTING)
     add_test(NAME operator_unit COMMAND nife_operator_tests)
     add_test(NAME closure_unit COMMAND nife_closure_tests)
 
+    if(TARGET neatui AND TARGET PkgConfig::NIFE_NEAT_GTK)
+        add_executable(nife_neat_native_tests tests/neat_native.cpp)
+        target_compile_features(nife_neat_native_tests PRIVATE cxx_std_20)
+        target_include_directories(nife_neat_native_tests PRIVATE native/neat)
+        target_link_libraries(nife_neat_native_tests PRIVATE neatui PkgConfig::NIFE_NEAT_GTK)
+        add_test(NAME neat_native COMMAND nife_neat_native_tests "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(neat_native PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    endif()
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME integration

@@ -69,3 +69,5 @@ html, body { margin: 0; min-height: 100%; font-family: var(--neat-font); backgro
 .neat-webview-reload { border: 1px solid var(--neat-border); background: var(--neat-surface); color: var(--neat-text); border-radius: 6px; padding: 2px 8px; cursor: pointer; font: inherit; }
 .neat-webview-frame { border: 0; width: 100%; flex: 1 1 auto; min-height: 240px; background: #fff; }
 [hidden] { display: none !important; }
+
+.neat-detail { display: inline-block; margin-left: 12px; opacity: 0.7; font-weight: normal; }
