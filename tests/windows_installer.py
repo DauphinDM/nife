@@ -1670,9 +1670,9 @@ def run_gui_tests(
             xdo("key", "--delay", "100", *sequence)
             time.sleep(0.35)
 
-        # Eight release rows precede the component rows; the tenth Tab lands on
-        # the Standard libraries row so Right opens the picker.
-        keys(*(["Tab"] * 10), "Right")
+        # Nine release rows precede the component rows; the eleventh Tab lands
+        # on the Standard libraries row so Right opens the picker.
+        keys(*(["Tab"] * 11), "Right")
         click_client(950, 124)
         category("Math")
         click_client(815, 124)
