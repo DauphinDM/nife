@@ -153,6 +153,11 @@ const char* opSpelling(TokenKind k) {
         case TokenKind::Le: return "<=";
         case TokenKind::Gt: return ">";
         case TokenKind::Ge: return ">=";
+        case TokenKind::PlusEq: return "+=";
+        case TokenKind::MinusEq: return "-=";
+        case TokenKind::StarEq: return "*=";
+        case TokenKind::SlashEq: return "/=";
+        case TokenKind::PercentEq: return "%=";
         case TokenKind::AmpEq: return "&=";
         case TokenKind::PipeEq: return "|=";
         case TokenKind::CaretEq: return "^=";
@@ -4944,7 +4949,7 @@ Type Sema::checkIndex(Expr& e) {
     e.args.push_back(std::move(index.a));
     e.args.push_back(std::move(index.b));
     if (write) {
-        if (e.op != TokenKind::Eq) reportError(e.loc, "E0325", "compound indexed assignment is not supported");
+        if (e.op != TokenKind::Eq) reportError(e.loc, "E0325", "compound assignment on buffers is not supported");
         checkExpr(*e.b, Type::I32);
         e.args.push_back(std::move(e.b));
         e.a.reset();
@@ -8328,16 +8333,34 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                                                         "'; declare it 'mut'");
                     }
                 }
-                if (e.op != TokenKind::Eq) {
-                    if (indexed) {
-                        reportError(e.loc, "E0325", "compound indexed assignment is not supported");
-                    } else {
+                if (e.op != TokenKind::Eq && lhsType != Type::Error) {
+                    const bool integerOnly = e.op == TokenKind::PercentEq ||
+                                             e.op == TokenKind::AmpEq || e.op == TokenKind::PipeEq ||
+                                             e.op == TokenKind::CaretEq || e.op == TokenKind::LtLtEq ||
+                                             e.op == TokenKind::GtGtEq;
+                    const bool builtinNumeric =
+                        isNumeric(lhsType) && !(integerOnly && isFloat(lhsType));
+                    if (builtinNumeric) {
+                        // Codegen lowers built-in compound ops on fields/array elements
+                        // with a single place evaluation.
+                    } else if (!indexed && isNominalType(lhsType)) {
                         Type compoundActual = Type::Error;
                         if (tryUserCompoundAssign(e, lhsType, true, compoundActual)) {
                             actual = compoundActual;
                             break;
                         }
-                        reportError(e.loc, "E0323", "compound assignment is not supported on fields");
+                    } else if (indexed) {
+                        reportError(e.loc, "E0323",
+                                    integerOnly
+                                        ? std::string("'") + opSpelling(e.op) +
+                                              "' requires an integer array element"
+                                        : "compound assignment requires a numeric array element");
+                    } else {
+                        reportError(e.loc, "E0323",
+                                    integerOnly
+                                        ? std::string("'") + opSpelling(e.op) +
+                                              "' requires an integer field"
+                                        : "compound assignment requires a numeric field");
                     }
                 }
                 if (e.b) {

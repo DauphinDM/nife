@@ -1,0 +1,4 @@
+// expect-error: E0323
+namespace Bad;
+public struct P { public bool B; }
+public i32 Main() { mut P p = P(true); p.B += true; return 0; }

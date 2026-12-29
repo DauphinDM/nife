@@ -785,6 +785,26 @@ private:
         return base->kind == Expr::Kind::Index;
     }
 
+    void emitPlaceCompound(Expr& e) {
+        using enum x64::Reg;
+        const Type t = e.a->type;
+        emitLvalueAddress(*e.a, RAX);
+        const int dest = spill();
+        loadSlot(R10, dest, Type::U64);
+        loadField(RAX, R10, 0, t);
+        const int old = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        storeSlotTyped(RAX, old, t);
+        genExpr(*e.b);
+        asm_.movRr(RCX, RAX, is64Bit(t));
+        loadSlot(RAX, old, t);
+        emitBinaryOp(compoundOp(e.op), t);
+        loadSlot(R10, dest, Type::U64);
+        storeField(RAX, R10, 0, t);
+        nextSlot_ = dest;
+        invalidateForCall();
+    }
+
     void emitIndexedAssignment(Expr& e) {
         using enum x64::Reg;
         emitLvalueAddress(*e.a, RAX);
@@ -4663,6 +4683,12 @@ private:
                 break;
             }
             case Expr::Kind::Assign: {
+                if (e.op != TokenKind::Eq && e.a && e.b &&
+                    (e.a->kind == Expr::Kind::Index || e.a->kind == Expr::Kind::Member) &&
+                    !e.a->type.isAggregate()) {
+                    emitPlaceCompound(e);
+                    break;
+                }
                 if (e.a && indexedPlace(*e.a)) {
                     emitIndexedAssignment(e);
                     break;
