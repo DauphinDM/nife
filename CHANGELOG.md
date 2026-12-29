@@ -25,6 +25,15 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Named constant endpoints in integer range patterns (`Cfg.Lo..=Cfg.Hi`,
+  mixed literal/constant bounds, in-scope constant names), type-checked
+  exactly against the scrutinee (`E0310` wrong type, `E0465`/`E0332`
+  unknown/private/ambiguous, `E0440` empty constant range, `E0422` constant/
+  range overlap). Fixed exclusive-range overlap tracking so adjacent ranges
+  like `0..2` and `2..4` are disjoint
+  (`tests/cases/range_patterns.nife`, `range_pattern_unknown_constant`/
+  `_wrong_constant_type`/`_constant_empty`/`_constant_overlap` fixtures,
+  `pattern_match_tests.cpp`).
 - Integer range patterns in `match`: inclusive `low..=high` and exclusive
   `low..high` over `i32`/`i64`/`u32`/`u64` literal endpoints (negative bounds
   on signed types), usable top-level, in or-patterns, match expressions, guards,

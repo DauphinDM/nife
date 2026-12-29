@@ -1929,6 +1929,43 @@ Pattern Parser::parsePatternPrimary() {
     Pattern pattern;
     pattern.loc = peek().loc;
     const int errors = diags_.errorCount();
+    const auto parseRangeEnd = [&]() -> bool {
+        if (at(TokenKind::Minus)) {
+            advance();
+            if (at(TokenKind::Integer)) {
+                const Token end = advance();
+                pattern.rangeEndNegated = true;
+                pattern.rangeEndValue = end.intValue;
+                pattern.rangeEndOverflow = end.intOverflow;
+                return true;
+            }
+            errorHere("E0440", "expected integer literal after '-' in range pattern");
+            recoverMalformedPattern();
+            return false;
+        }
+        if (at(TokenKind::Integer)) {
+            const Token end = advance();
+            pattern.rangeEndValue = end.intValue;
+            pattern.rangeEndOverflow = end.intOverflow;
+            return true;
+        }
+        if (at(TokenKind::Identifier)) {
+            std::string path = advance().text;
+            while (match(TokenKind::Dot)) {
+                if (!at(TokenKind::Identifier)) {
+                    errorHere("E0440", "expected identifier after '.' in range pattern endpoint");
+                    recoverMalformedPattern();
+                    return false;
+                }
+                path += "." + advance().text;
+            }
+            pattern.rangeEndPath = path;
+            return true;
+        }
+        errorHere("E0440", "expected integer literal or constant after range operator");
+        recoverMalformedPattern();
+        return false;
+    };
     if (at(TokenKind::Integer) || at(TokenKind::True) || at(TokenKind::False) || at(TokenKind::Minus) ||
         at(TokenKind::StringLiteral)) {
         pattern.kind = Pattern::Kind::Literal;
@@ -1964,25 +2001,7 @@ Pattern Parser::parsePatternPrimary() {
             } else {
                 pattern.literalIsRange = true;
                 pattern.rangeInclusive = advance().kind == TokenKind::DotDotEq;
-                if (at(TokenKind::Minus)) {
-                    advance();
-                    if (at(TokenKind::Integer)) {
-                        const Token end = advance();
-                        pattern.rangeEndNegated = true;
-                        pattern.rangeEndValue = end.intValue;
-                        pattern.rangeEndOverflow = end.intOverflow;
-                    } else {
-                        errorHere("E0440", "expected integer literal after '-' in range pattern");
-                        recoverMalformedPattern();
-                    }
-                } else if (at(TokenKind::Integer)) {
-                    const Token end = advance();
-                    pattern.rangeEndValue = end.intValue;
-                    pattern.rangeEndOverflow = end.intOverflow;
-                } else {
-                    errorHere("E0440", "expected integer literal after range operator");
-                    recoverMalformedPattern();
-                }
+                parseRangeEnd();
             }
         }
         if (!atPatternEnd()) {
@@ -2006,8 +2025,10 @@ Pattern Parser::parsePatternPrimary() {
         recoverMalformedPattern();
     } else {
         const Token id = advance();
-        if (id.text == "_" || (!at(TokenKind::Dot) && !at(TokenKind::LParen) &&
-                               !at(TokenKind::LBrace) && !at(TokenKind::Lt) && !atTurbofish())) {
+        if (id.text == "_" ||
+            (!at(TokenKind::Dot) && !at(TokenKind::LParen) && !at(TokenKind::LBrace) &&
+             !at(TokenKind::Lt) && !atTurbofish() && !at(TokenKind::DotDot) &&
+             !at(TokenKind::DotDotEq))) {
             pattern.kind = id.text == "_" ? Pattern::Kind::Wildcard : Pattern::Kind::Binding;
             pattern.name = id.text;
             if (at(TokenKind::Colon)) parsePatternTypeAscription(pattern);
@@ -2019,6 +2040,20 @@ Pattern Parser::parsePatternPrimary() {
                     break;
                 }
                 pattern.path += "." + advance().text;
+            }
+            if (at(TokenKind::DotDot) || at(TokenKind::DotDotEq)) {
+                pattern.kind = Pattern::Kind::Literal;
+                pattern.literalIsRange = true;
+                pattern.rangeStartPath = pattern.path;
+                pattern.path.clear();
+                pattern.rangeInclusive = advance().kind == TokenKind::DotDotEq;
+                parseRangeEnd();
+                if (!atPatternEnd()) {
+                    errorHere("E0440", "unexpected token in match pattern");
+                    recoverMalformedPattern();
+                }
+                pattern.malformed = diags_.errorCount() != errors;
+                return pattern;
             }
             if (at(TokenKind::Lt) || atTurbofish()) {
                 parsePatternTypeArgs(pattern);

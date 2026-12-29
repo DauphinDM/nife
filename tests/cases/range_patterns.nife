@@ -1,6 +1,13 @@
 // expect-exit: 42
 namespace Tests;
 
+public const i32 Lo = 5;
+public const i32 Hi = 9;
+public const i32 Limit = 40;
+public const i32 NLo = -5;
+public const i64 WLo = 1000;
+public const i64 WHi = 2000;
+
 public struct Point {
     public i32 X;
     public i32 Y;
@@ -51,6 +58,26 @@ private i32 GenericRange<T>(T ignored, i32 x) => match (x) {
     _ => 0,
 };
 
+private i32 ConstRange(i32 x) => match (x) {
+    Tests.Lo..=Tests.Hi => 1,
+    30..=Tests.Limit => 2,
+    NLo..=-1 => 3,
+    -10..Tests.NLo => 4,
+    _ => 0,
+};
+
+private i32 WideConstRange(i64 x) => match (x) {
+    Tests.WLo..=Tests.WHi => 1,
+    _ => 0,
+};
+
+private i32 AdjacentExclusive(i32 x) => match (x) {
+    0..2 => 1,
+    2..4 => 2,
+    4..=5 => 3,
+    _ => 0,
+};
+
 public i32 Main() {
     if (Classify(-7) != 1 || Classify(-11) != 0) { return 1; }
     if (Classify(0) != 2 || Classify(9) != 2 || Classify(30) != 3) { return 2; }
@@ -84,5 +111,18 @@ public i32 Main() {
         }
     }
     if (hits != 425) { return 14; }
+
+    if (ConstRange(5) != 1 || ConstRange(9) != 1 || ConstRange(4) != 0) { return 15; }
+    if (ConstRange(30) != 2 || ConstRange(40) != 2 || ConstRange(20) != 0 ||
+        ConstRange(41) != 0) { return 16; }
+    if (ConstRange(-5) != 3 || ConstRange(-1) != 3 || ConstRange(-6) != 4 ||
+        ConstRange(-10) != 4 || ConstRange(-11) != 0) { return 17; }
+    if (WideConstRange(1000) != 1 || WideConstRange(2000) != 1 ||
+        WideConstRange(999) != 0 || WideConstRange(2001) != 0) { return 18; }
+    if (AdjacentExclusive(0) != 1 || AdjacentExclusive(1) != 1 ||
+        AdjacentExclusive(2) != 2 || AdjacentExclusive(3) != 2 ||
+        AdjacentExclusive(4) != 3 || AdjacentExclusive(5) != 3 ||
+        AdjacentExclusive(6) != 0) { return 19; }
+
     return 42;
 }

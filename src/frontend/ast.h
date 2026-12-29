@@ -284,6 +284,8 @@ struct Pattern {
     bool rangeEndOverflow = false;
     std::uint64_t rangeEndValue = 0;  // Parsed end token magnitude.
     std::uint64_t rangeEndBits = 0;   // Sema-resolved end bits at scrutinee width.
+    std::string rangeStartPath;       // Named constant low endpoint (when non-empty).
+    std::string rangeEndPath;         // Named constant high endpoint (when non-empty).
 };
 
 struct ClosureCapture {

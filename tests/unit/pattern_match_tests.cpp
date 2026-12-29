@@ -43,6 +43,7 @@ Program analyzeFiles(std::initializer_list<std::string> files, std::string_view 
         for (auto& def : part.structTemplates) program.structTemplates.push_back(std::move(def));
         for (auto& def : part.enumTemplates) program.enumTemplates.push_back(std::move(def));
         for (auto& fn : part.functionTemplates) program.functionTemplates.push_back(std::move(fn));
+        for (auto& c : part.constants) program.constants.push_back(std::move(c));
     }
     if (!diags.hasErrors()) {
         Sema sema(program, diags, false);
@@ -196,6 +197,15 @@ void testRanges() {
         private i32 D(Tok t) => match (t) { Tok.Num(100..=199) => 1, Tok.Other => 2, else => 0 };
         private i32 E(Pair p) => match (p) { Pair { X: 1..=5, Y: 10..20 } => 1, _ => 0 };
         private i32 F<T>(T unused, i32 x) => match (x) { 0..=9 => 1, _ => 0 };
+        public const i32 Lo = 5;
+        public const i32 Hi = 9;
+        public const i32 Limit = 40;
+        private i32 G(i32 x) => match (x) {
+            Rng.Lo..=Rng.Hi => 1,
+            30..=Rng.Limit => 2,
+            _ => 0,
+        };
+        private i32 H(i32 x) => match (x) { 0..2 => 1, 2..4 => 2, 4..=5 => 3, _ => 0 };
         public i32 Main() => 0;
     )";
     analyzeFiles({clean});
@@ -212,6 +222,10 @@ void testRanges() {
     analyzeFiles({R"(namespace Rng; private i32 F(str s) => match (s) { "a"..="z" => 1, _ => 0 };)"}, "E0440");
     analyzeFiles({R"(namespace Rng; public struct P { public i32 X; } private i32 F(P p) => match (p) { P { X: 1..=2 } => 1, _ => 0 }; public i32 Main() => 0;)"});
     analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 1..=3 if x > 1 => 1, 2..=4 => 2, _ => 0 }; public i32 Main() => 0;"});
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 0..=Nope => 1, _ => 0 }; public i32 Main() => 0;"}, "E0465");
+    analyzeFiles({"namespace Rng; public const str S = \"x\"; private i32 F(i32 x) => match (x) { 0..=S => 1, _ => 0 }; public i32 Main() => 0;"}, "E0310");
+    analyzeFiles({"namespace Rng; public const i32 Lo = 9; public const i32 Hi = 5; private i32 F(i32 x) => match (x) { Lo..=Hi => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
+    analyzeFiles({"namespace Rng; public const i32 K = 3; private i32 F(i32 x) => match (x) { 1..=5 => 1, K => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
 }
 
 void testProvenance() {

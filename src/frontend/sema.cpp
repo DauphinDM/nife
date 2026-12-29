@@ -8848,13 +8848,43 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             bitsOut = value;
             return true;
         };
-        if (!resolveBound(pattern.literalValue, pattern.literalNegated, pattern.literalOverflow,
-                          false, pattern.literalBits)) {
+        const auto resolveEndpointConstant = [&](const std::string& path, std::uint64_t& bitsOut) {
+            const ConstLookup found = constEval_ ? constEval_->lookup(path, ns, usings)
+                                                 : ConstLookup{};
+            if (found.status == ConstLookup::Status::Found && found.index >= 0) {
+                const ConstValue& cv = constEval_->value(found.index);
+                if (cv.type == Type::Error) return false;
+                if (cv.type != expected) {
+                    reportError(pattern.loc, "E0310",
+                                "range endpoint constant '" + path + "' has type '" +
+                                    typeName(cv.type) + "', expected '" + typeName(expected) + "'");
+                    return false;
+                }
+                bitsOut = cv.bits;
+                return true;
+            }
+            if (found.status == ConstLookup::Status::Private ||
+                found.status == ConstLookup::Status::UnknownQualified) {
+                reportError(pattern.loc, "E0465", "constant '" + path + "' is not accessible");
+            } else if (found.status == ConstLookup::Status::Ambiguous) {
+                reportError(pattern.loc, "E0332", "ambiguous constant '" + path + "'");
+            } else {
+                reportError(pattern.loc, "E0465",
+                            "unknown constant '" + path + "' in range pattern endpoint");
+            }
+            return false;
+        };
+        if (!pattern.rangeStartPath.empty()) {
+            if (!resolveEndpointConstant(pattern.rangeStartPath, pattern.literalBits)) return;
+        } else if (!resolveBound(pattern.literalValue, pattern.literalNegated,
+                                 pattern.literalOverflow, false, pattern.literalBits)) {
             return;
         }
         if (!pattern.literalIsRange) return;
-        if (!resolveBound(pattern.rangeEndValue, pattern.rangeEndNegated, pattern.rangeEndOverflow,
-                          true, pattern.rangeEndBits)) {
+        if (!pattern.rangeEndPath.empty()) {
+            if (!resolveEndpointConstant(pattern.rangeEndPath, pattern.rangeEndBits)) return;
+        } else if (!resolveBound(pattern.rangeEndValue, pattern.rangeEndNegated,
+                                 pattern.rangeEndOverflow, true, pattern.rangeEndBits)) {
             return;
         }
         const auto orderKey = [&](std::uint64_t bits) -> std::uint64_t {
@@ -9119,8 +9149,12 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         }
                     } else if (isInteger(type)) {
                         const std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
-                        const std::uint64_t hi = pattern.literalIsRange
-                            ? literalOrderKey(pattern.rangeEndBits & literalMask) : lo;
+                        std::uint64_t hi = lo;
+                        if (pattern.literalIsRange) {
+                            const std::uint64_t endKey =
+                                literalOrderKey(pattern.rangeEndBits & literalMask);
+                            hi = pattern.rangeInclusive ? endKey : endKey - 1;
+                        }
                         bool overlap = false;
                         for (const auto& seen : armRanges) {
                             if (lo <= seen.hi && seen.lo <= hi) {
