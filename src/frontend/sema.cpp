@@ -3293,21 +3293,40 @@ bool Sema::validateEnumDeclaration(EnumDef& def) {
             ok = false;
         }
     }
+    return ok;
+}
+
+bool Sema::resolveEnumDiscriminants(EnumDef& def) {
+    if (def.variants.empty()) return false;
+    bool ok = true;
     std::unordered_map<std::int32_t, int> discriminants;
     std::int64_t next = 0;
     for (auto& variant : def.variants) {
-        if (!variant.hasExplicitValue) {
-            if (next > 0x7FFFFFFFLL) {
-                reportError(variant.loc, "E0414", "enum variant '" + variant.name +
-                                                        "' overflows the i32 discriminant range");
-                variant.value = 0x7FFFFFFF;
+        bool resolved = true;
+        if (variant.hasExplicitValue) {
+            std::int32_t value = 0;
+            if (!variant.explicitValueExpr || !constEval_ ||
+                !constEval_->evaluateDiscriminant(*variant.explicitValueExpr, def.namespaceName,
+                                                  def.usings, value)) {
+                reportError(variant.explicitValueExpr ? variant.explicitValueExpr->loc : variant.loc,
+                            "E0414", "enum variant '" + variant.name +
+                                         "' discriminant must be an i32 constant expression");
+                variant.value = 0;
+                resolved = false;
                 ok = false;
             } else {
-                variant.value = static_cast<std::int32_t>(next);
+                variant.value = value;
             }
+        } else if (next > 0x7FFFFFFFLL) {
+            reportError(variant.loc, "E0414", "enum variant '" + variant.name +
+                                                    "' overflows the i32 discriminant range");
+            variant.value = 0x7FFFFFFF;
+            ok = false;
+        } else {
+            variant.value = static_cast<std::int32_t>(next);
         }
         next = static_cast<std::int64_t>(variant.value) + 1;
-        if (!discriminants.emplace(variant.value, 1).second) {
+        if (resolved && !discriminants.emplace(variant.value, 1).second) {
             reportError(variant.loc, "E0414", "duplicate discriminant value " +
                                                     std::to_string(variant.value) + " in enum '" +
                                                     def.name + "'");
@@ -9481,6 +9500,27 @@ bool Sema::analyze() {
     resolveImports();
     resolveDelegates();
     validateEnums();
+    constEval_ = std::make_unique<ConstEvaluator>(
+        program_, diags_,
+        [this](Type type, const std::string& namespaceName,
+               const std::vector<UsingDecl>& usings, SourceLoc loc) {
+            return resolveType(type, namespaceName, usings, loc);
+        });
+    constEval_->prepare();
+    for (const auto& up : program_.constants) {
+        if (!up || up->name.empty() || up->name == "<error>") continue;
+        const std::string key = qualifyName(up->namespaceName, up->name);
+        if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
+            functions_.contains(key) || structTemplateIndices_.contains(key) ||
+            enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
+            isBuiltin(key)) {
+            reportError(up->loc, "E0464",
+                        "constant '" + up->name + "' conflicts with an existing symbol");
+        }
+    }
+    constEval_->evaluateAll();
+    for (auto& up : program_.enums) resolveEnumDiscriminants(*up);
+    for (auto& up : program_.enumTemplates) resolveEnumDiscriminants(*up);
     for (auto& up : program_.enums) {
         if (!up) continue;
         up->hasPayload = false;
@@ -9501,26 +9541,6 @@ bool Sema::analyze() {
     resolveStructsAndLayout();
     resolveFunctionSignatures();
     resolveOperators();
-
-    constEval_ = std::make_unique<ConstEvaluator>(
-        program_, diags_,
-        [this](Type type, const std::string& namespaceName,
-               const std::vector<UsingDecl>& usings, SourceLoc loc) {
-            return resolveType(type, namespaceName, usings, loc);
-        });
-    constEval_->prepare();
-    for (const auto& up : program_.constants) {
-        if (!up || up->name.empty() || up->name == "<error>") continue;
-        const std::string key = qualifyName(up->namespaceName, up->name);
-        if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
-            functions_.contains(key) || structTemplateIndices_.contains(key) ||
-            enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
-            isBuiltin(key)) {
-            reportError(up->loc, "E0464",
-                        "constant '" + up->name + "' conflicts with an existing symbol");
-        }
-    }
-    constEval_->evaluateAll();
 
     for (auto& up : program_.functions) {
         Function& fn = *up;

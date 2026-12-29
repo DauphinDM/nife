@@ -309,6 +309,7 @@ private:
     bool validateMethodTypeParams(const Function& method, const std::vector<TypeParam>& ownerParams,
                                   const std::string& ownerKind, const std::string& ownerName);
     bool validateEnumDeclaration(EnumDef& def);
+    bool resolveEnumDiscriminants(EnumDef& def);
     void validateAndRegisterTemplates();
     void validateStructTemplate(int index);
     void validateFunctionTemplate(int index);

@@ -1,0 +1,5 @@
+// expect-error: E0414
+namespace Bad;
+public const i32 Max = 2147483647;
+public enum Choice { First = Max, Second }
+public i32 Main() => 0;

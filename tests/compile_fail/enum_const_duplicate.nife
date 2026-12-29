@@ -1,0 +1,5 @@
+// expect-error: E0414
+namespace Bad;
+public const i32 Value = 5;
+public enum Choice { First = Value, Second = 5 }
+public i32 Main() => 0;

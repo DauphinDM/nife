@@ -845,27 +845,8 @@ std::unique_ptr<EnumDef> Parser::parseEnum(bool isPublic,
             }
         }
         if (match(TokenKind::Eq)) {
-            bool negated = false;
-            if (match(TokenKind::Minus)) {
-                negated = true;
-            }
-            if (at(TokenKind::Integer)) {
-                const Token lit = advance();
-                bool valid = !lit.intOverflow;
-                if (valid && negated) valid = lit.intValue <= 0x80000000ULL;
-                else if (valid) valid = lit.intValue <= 0x7FFFFFFFULL;
-                if (!valid) {
-                    errorAt(lit, "E0414", "enum variant discriminant is out of range for i32");
-                } else {
-                    variant.hasExplicitValue = true;
-                    const std::int64_t signedValue = negated ? -static_cast<std::int64_t>(lit.intValue)
-                                                             : static_cast<std::int64_t>(lit.intValue);
-                    variant.value = static_cast<std::int32_t>(signedValue);
-                }
-            } else {
-                errorAt(peek(), "E0414", "enum variant discriminant must be an i32 integer literal");
-                while (!atEnd() && !at(TokenKind::Comma) && !at(TokenKind::RBrace)) advance();
-            }
+            variant.hasExplicitValue = true;
+            variant.explicitValueExpr = parseExpr();
         }
         def->variants.push_back(std::move(variant));
         if (match(TokenKind::Comma)) {
