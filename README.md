@@ -8,6 +8,14 @@
 
 <p align="center">A systems programming language and native x86-64 compiler for Linux ELF64 and Windows PE32+.</p>
 
+<p align="center">
+  <a href="https://github.com/DauphinDM/nife/releases/latest"><img src="https://img.shields.io/github/v/release/DauphinDM/nife?style=for-the-badge&logo=github&label=release" alt="Latest release"></a>
+  <a href="https://github.com/DauphinDM/nife/releases"><img src="https://img.shields.io/github/downloads/DauphinDM/nife/total?style=for-the-badge&logo=github&label=downloads" alt="Downloads"></a>
+  <a href="https://github.com/DauphinDM/nife-installation-manager/releases/latest"><img src="https://img.shields.io/github/v/release/DauphinDM/nife-installation-manager?style=for-the-badge&label=manager" alt="Nife Installation Manager"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20x64%20%7C%20Windows%20x64-35b9ff?style=for-the-badge&logo=linux&logoColor=white" alt="Linux x64 and Windows x64">
+  <img src="https://img.shields.io/badge/compiler-C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="Compiler: C++20">
+</p>
+
 <p align="center"><a href="#quick-start">Quick start</a> · <a href="#language">Language</a> · <a href="#libraries">Libraries</a> · <a href="#examples">Examples</a> · <a href="#performance">Performance</a> · <a href="#documentation">Docs</a> · <a href="https://github.com/DauphinDM/nife/releases/tag/v0.8.2">Release v0.8.2</a></p>
 
 | <a href="examples/README.md#landscape"><img src="assets/screenshots/landscape.png" width="190" alt="Software rasterizer"></a> | <a href="examples/README.md#preview"><img src="assets/screenshots/orbit.png" width="190" alt="SDL2 window"></a> | <a href="examples/README.md#crystal"><img src="assets/screenshots/prism.png" width="190" alt="OpenGL"></a> | <a href="examples/README.md#vulkan"><img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan 1.0"></a> |
@@ -20,7 +28,7 @@
 
 ## Install
 
-Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/releases/tag/v0.8.2). Full installs include all `.nife` libraries. Windows binaries are not code-signed.
+Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/releases/tag/v0.8.2). Full installs include all `.nife` libraries. Windows binaries are not code-signed. Prefer a desktop app? [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest) installs, updates, repairs, and removes Nife toolchains and components.
 
 | Platform | Downloads |
 |---|---|

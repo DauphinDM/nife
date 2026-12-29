@@ -11,6 +11,6 @@ pkgbase = nife
 	depends = gtk3
 	depends = webkit2gtk-4.1
 	source = nife-0.8.2.tar.gz::https://github.com/DauphinDM/nife/releases/download/v0.8.2/nife-0.8.2.tar.gz
-	sha256sums = 1b83f759adb14283f17f45aeb9d7d98f943db654feb29dcf05ec1a76696f4433
+	sha256sums = c1159e712afa802f6ebecf53b3b6d3204ffbaf5c07a874aa3e06074ba3fbe03e
 
 pkgname = nife
