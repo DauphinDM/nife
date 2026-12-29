@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace neatu {
@@ -521,14 +522,15 @@ std::string parseColor(std::string_view text) {
     return {};
 }
 
-std::string resolveVars(std::string value, const std::map<std::string, std::string> &vars, int depth = 0) {
+std::string resolveVarsImpl(std::string value, const std::map<std::string, std::string> &vars,
+                            std::set<std::string> &active, int depth) {
     if (depth > 8) return value;
-    for (;;) {
+    for (int step = 0; step < 64; ++step) {
         const auto pos = value.find("var(");
         if (pos == std::string::npos) break;
         int nesting = 0;
         std::size_t end = std::string::npos;
-        for (std::size_t i = pos + 3; i < value.size(); ++i) {
+        for (std::size_t i = pos + 4; i < value.size(); ++i) {
             if (value[i] == '(') ++nesting;
             else if (value[i] == ')') {
                 if (nesting == 0) { end = i; break; }
@@ -551,14 +553,26 @@ std::string resolveVars(std::string value, const std::map<std::string, std::stri
                 break;
             }
         }
-        std::string replacement = fallback;
+        std::string replacement;
         auto it = vars.find(name);
-        if (it != vars.end()) replacement = it->second;
-        else if (!hasFallback) replacement = "";
-        replacement = resolveVars(replacement, vars, depth + 1);
+        if (it != vars.end() && !active.count(name)) {
+            active.insert(name);
+            replacement = resolveVarsImpl(it->second, vars, active, depth + 1);
+            active.erase(name);
+        } else if (hasFallback) {
+            replacement = resolveVarsImpl(fallback, vars, active, depth + 1);
+        } else if (it == vars.end()) {
+            replacement.clear();
+        }
+        if (replacement == value.substr(pos, end - pos + 1)) break;
         value.replace(pos, end - pos + 1, replacement);
     }
     return value;
+}
+
+std::string resolveVars(std::string value, const std::map<std::string, std::string> &vars) {
+    std::set<std::string> active;
+    return resolveVarsImpl(std::move(value), vars, active, 0);
 }
 
 bool parseSimpleSelector(std::string token, SimpleSelector &out) {
@@ -1280,9 +1294,10 @@ int measureHeight(const Node &node, int outerWidth) {
                 int rowHeight = 0;
                 for (std::size_t c = 0; c < static_cast<std::size_t>(cols) && start + c < visible.size(); ++c) {
                     const Node &child = *visible[start + c];
-                    int childWidth = style.width_set ? style.width : cellWidth;
+                    int childWidth = child.style.width_set ? clampWidth(child.style, child.style.width) :
+                                     std::max(0, cellWidth - marginH(child.style));
                     int childH = child.style.height_set ? child.style.height :
-                                 measureHeight(child, std::max(0, childWidth - marginH(child.style)));
+                                 measureHeight(child, childWidth);
                     rowHeight = std::max(rowHeight, childH + marginV(child.style));
                 }
                 height += rowHeight;
@@ -1379,14 +1394,16 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
             int rowHeight = 0;
             for (std::size_t i = index; i < rowEnd; ++i) {
                 Node &child = *visible[i];
-                int cw = std::max(0, cellWidth - marginH(child.style));
+                int cw = child.style.width_set ? clampWidth(child.style, child.style.width) :
+                         std::max(0, cellWidth - marginH(child.style));
                 int ch = child.style.height_set ? clampHeight(child.style, child.style.height) : measureHeight(child, cw);
                 rowHeight = std::max(rowHeight, ch + marginV(child.style));
             }
             for (std::size_t i = index; i < rowEnd; ++i) {
                 Node &child = *visible[i];
                 const std::size_t col = i - index;
-                int cw = std::max(0, cellWidth - marginH(child.style));
+                int cw = child.style.width_set ? clampWidth(child.style, child.style.width) :
+                         std::max(0, cellWidth - marginH(child.style));
                 int ch = child.style.height_set ? clampHeight(child.style, child.style.height) : measureHeight(child, cw);
                 int cx = contentX + static_cast<int>(col) * (cellWidth + gap) + child.style.margin.l;
                 int cy = rowY + child.style.margin.t;
@@ -1436,17 +1453,28 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
                 }
             }
         } else if (available < used && shrinkSum > 0.0) {
-            const int deficit = used - available;
-            int remaining = deficit;
-            for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
-                const Style &cs = visible[i]->style;
-                if (cs.flex_shrink <= 0.0) continue;
-                int minW = cs.min_w;
-                int reducible = std::max(0, widths[i] - minW);
-                int share = static_cast<int>(std::lround(deficit * cs.flex_shrink / shrinkSum));
-                share = std::min({share, reducible, remaining});
-                widths[i] -= share;
-                remaining -= share;
+            int remaining = used - available;
+            for (int pass = 0; pass < static_cast<int>(visible.size()) + 1 && remaining > 0; ++pass) {
+                double active = 0.0;
+                for (std::size_t i = 0; i < visible.size(); ++i) {
+                    if (visible[i]->style.flex_shrink > 0.0 && widths[i] > visible[i]->style.min_w)
+                        active += visible[i]->style.flex_shrink;
+                }
+                if (active <= 0.0) break;
+                bool progressed = false;
+                for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
+                    const Style &cs = visible[i]->style;
+                    if (cs.flex_shrink <= 0.0) continue;
+                    int reducible = std::max(0, widths[i] - cs.min_w);
+                    if (reducible <= 0) continue;
+                    int share = static_cast<int>(std::lround(remaining * cs.flex_shrink / active));
+                    if (share <= 0) share = 1;
+                    share = std::min({share, reducible, remaining});
+                    widths[i] -= share;
+                    remaining -= share;
+                    progressed = true;
+                }
+                if (!progressed) break;
             }
         }
         int cursor = contentX;
@@ -1506,16 +1534,28 @@ void layoutContainer(Node &node, const Style &style, int contentX, int contentY,
                 }
             }
         } else if (available < used && shrinkSum > 0.0) {
-            const int deficit = used - available;
-            int remaining = deficit;
-            for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
-                const Style &cs = visible[i]->style;
-                if (cs.flex_shrink <= 0.0) continue;
-                int reducible = std::max(0, heights[i] - cs.min_h);
-                int share = static_cast<int>(std::lround(deficit * cs.flex_shrink / shrinkSum));
-                share = std::min({share, reducible, remaining});
-                heights[i] -= share;
-                remaining -= share;
+            int remaining = used - available;
+            for (int pass = 0; pass < static_cast<int>(visible.size()) + 1 && remaining > 0; ++pass) {
+                double active = 0.0;
+                for (std::size_t i = 0; i < visible.size(); ++i) {
+                    if (visible[i]->style.flex_shrink > 0.0 && heights[i] > visible[i]->style.min_h)
+                        active += visible[i]->style.flex_shrink;
+                }
+                if (active <= 0.0) break;
+                bool progressed = false;
+                for (std::size_t i = 0; i < visible.size() && remaining > 0; ++i) {
+                    const Style &cs = visible[i]->style;
+                    if (cs.flex_shrink <= 0.0) continue;
+                    int reducible = std::max(0, heights[i] - cs.min_h);
+                    if (reducible <= 0) continue;
+                    int share = static_cast<int>(std::lround(remaining * cs.flex_shrink / active));
+                    if (share <= 0) share = 1;
+                    share = std::min({share, reducible, remaining});
+                    heights[i] -= share;
+                    remaining -= share;
+                    progressed = true;
+                }
+                if (!progressed) break;
             }
         }
         int cursor = contentY;

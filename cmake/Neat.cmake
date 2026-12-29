@@ -38,7 +38,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
         NOMINMAX
     )
     target_include_directories(neatui PRIVATE "${NIFE_NEAT_SOURCE_DIR}")
-    target_link_libraries(neatui PRIVATE comctl32 gdi32)
+    target_link_libraries(neatui PRIVATE comctl32 gdi32 gdiplus)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND COMMAND nife_webview2_sdk)
         nife_webview2_sdk(neatui)
         set(NIFE_NEAT_USE_WEBVIEW2 ON)
@@ -62,7 +62,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_custom_command(TARGET neatui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${NIFE_NEAT_STAGE_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:neatui>" "${NIFE_NEAT_STAGE_DIR}/neatui.dll"
+            "$<TARGET_FILE:neatui>" ${NIFE_NEAT_WEBVIEW2_FILES} "${NIFE_NEAT_STAGE_DIR}"
         COMMENT "Staging Neat helper to share/nife/native/windows-x64"
         VERBATIM
     )

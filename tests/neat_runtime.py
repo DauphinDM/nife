@@ -57,6 +57,8 @@ def helper_for(build_dir: Path) -> Path:
         needed = ""
     if "libgtk-3.so.0" not in needed:
         raise SkipCheck("staged libneatui.so is not a GTK 3 backend")
+    if "libwebkit2gtk-4.1.so.0" not in needed:
+        raise SkipCheck("staged libneatui.so was built without optional WebKitGTK embeds")
     try:
         ctypes.CDLL(str(helper))
     except OSError as exc:
@@ -191,6 +193,7 @@ def main():
       <heading id="title" level="2">Neat Runtime</heading>
       <text muted="true">GTK 3 controls with optional embedded views.</text>
       <input id="name" name="name" placeholder="Name" value="Nife" />
+      <input id="secret" name="secret" type="password" value="hidden" />
       <checkbox id="enabled" name="enabled" checked="true">Enabled</checkbox>
       <slider name="level" min="0" max="10" value="4" />
       <progress value="3" max="10" />
@@ -209,7 +212,9 @@ def main():
             )
             css = work / "app.ui.css"
             css.write_text(
-                ".shell { flex: 1; min-height: 0; gap: 16px; }\n"
+                ":root { --panel-accent: #2f6feb; --panel-pad: 16px; }\n"
+                ".shell { flex: 1; min-height: 0; gap: var(--panel-pad); }\n"
+                ".sidebar { border-color: var(--panel-accent); }\n"
                 ".sidebar { flex: 0 0 280px; }\n"
                 ".content { flex: 1; min-height: 0; }\n"
                 ".frames { flex: 1; min-height: 0; }\n"

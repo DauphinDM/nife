@@ -15,6 +15,8 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <shlobj.h>
+#include <objidl.h>
+#include <gdiplus.h>
 
 #if defined(NIFE_NEAT_HAVE_WEBVIEW2) && NIFE_NEAT_HAVE_WEBVIEW2
 #include "../webframe/windows/webview2_com.h"
@@ -316,56 +318,135 @@ std::string webUri(const WinHost &host, const std::string &src) {
     return narrow(url);
 }
 
+bool sandboxAllows(const Node *node, const char *token) {
+    const std::string sandbox = node->sandbox;
+    if (sandbox.empty()) return true;
+    for (const auto &item : splitClasses(sandbox))
+        if (item == token) return true;
+    return false;
+}
+
 void startEmbed(WinHost &host, Node *node, HWND parent, int x, int y, int w, int h) {
     if (!host.environment) {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        PWSTR local = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        try {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            PWSTR local = nullptr;
+            if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) || !local)
+                throw std::runtime_error("Cannot locate LocalAppData");
             std::wstring folder = std::wstring(local) + L"\\Nife\\Neat\\WebView2";
             CoTaskMemFree(local);
             auto create = webviewLoader();
-            try {
-                host.environment = awaitWebView<ICoreWebView2Environment,
-                    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-                    [&](auto *handler) { return create(nullptr, folder.c_str(), nullptr, handler); });
-            } catch (...) {
-                host.environment.Reset();
-            }
+            host.environment = awaitWebView<ICoreWebView2Environment,
+                ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+                [&](auto *handler) { return create(nullptr, folder.c_str(), nullptr, handler); });
+        } catch (...) {
+            host.environment.Reset();
         }
     }
     WinHost::Embed embed;
     embed.host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
                                  x, y, std::max(1, w), std::max(1, h), parent, nullptr,
-                                 reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(parent, GWLP_HINSTANCE)), nullptr);
+                                 GetModuleHandleW(nullptr), nullptr);
     if (!embed.host) return;
-    if (host.environment) {
-        try {
-            embed.controller = awaitWebView<ICoreWebView2Controller,
-                ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                [&](auto *handler) { return host.environment->CreateCoreWebView2Controller(embed.host, handler); });
-            if (embed.controller) {
-                embed.controller->get_CoreWebView2(&embed.view);
-                RECT bounds{0, 0, std::max(1, w), std::max(1, h)};
-                embed.controller->put_Bounds(bounds);
-                embed.controller->put_IsVisible(TRUE);
-                if (embed.view) {
-                    ComPtr<ICoreWebView2Settings> settings;
-                    if (SUCCEEDED(embed.view->get_Settings(&settings)) && settings) {
-                        settings->put_AreDevToolsEnabled(FALSE);
-                        settings->put_AreDefaultContextMenusEnabled(FALSE);
-                        settings->put_AreDefaultScriptDialogsEnabled(FALSE);
-                    }
-                    std::string uri = webUri(host, node->src);
-                    if (!uri.empty()) embed.view->Navigate(wide(uri).c_str());
+    if (!host.environment) {
+        SetWindowTextW(embed.host, L"Embedded WebView unavailable (WebView2 runtime or loader missing)");
+        host.embeds[node] = std::move(embed);
+        return;
+    }
+    try {
+        embed.controller = awaitWebView<ICoreWebView2Controller,
+            ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+            [&](auto *handler) { return host.environment->CreateCoreWebView2Controller(embed.host, handler); });
+        if (embed.controller) {
+            embed.controller->get_CoreWebView2(&embed.view);
+            RECT bounds{0, 0, std::max(1, w), std::max(1, h)};
+            embed.controller->put_Bounds(bounds);
+            embed.controller->put_IsVisible(TRUE);
+            if (embed.view) {
+                ComPtr<ICoreWebView2Settings> settings;
+                if (SUCCEEDED(embed.view->get_Settings(&settings)) && settings) {
+                    settings->put_AreDevToolsEnabled(FALSE);
+                    settings->put_AreDefaultContextMenusEnabled(FALSE);
+                    settings->put_AreDefaultScriptDialogsEnabled(FALSE);
+                    settings->put_IsScriptEnabled(sandboxAllows(node, "allow-scripts") ? TRUE : FALSE);
                 }
+                EventRegistrationToken token{};
+                auto newWindow = callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                    [](ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args) {
+                        args->put_Handled(TRUE);
+                        return S_OK;
+                    });
+                embed.view->add_NewWindowRequested(newWindow.Get(), &token);
+                auto permission = callback<ICoreWebView2PermissionRequestedEventHandler>(
+                    [](ICoreWebView2 *, ICoreWebView2PermissionRequestedEventArgs *args) {
+                        args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                        return S_OK;
+                    });
+                embed.view->add_PermissionRequested(permission.Get(), &token);
+                ComPtr<ICoreWebView2_4> view4;
+                if (SUCCEEDED(embed.view.As(&view4)) && view4) {
+                    auto download = callback<ICoreWebView2DownloadStartingEventHandler>(
+                        [](ICoreWebView2 *, ICoreWebView2DownloadStartingEventArgs *args) {
+                            args->put_Cancel(TRUE);
+                            return S_OK;
+                        });
+                    view4->add_DownloadStarting(download.Get(), &token);
+                }
+                std::weak_ptr<WinHost> weak = host.shared_from_this();
+                auto completed = callback<ICoreWebView2NavigationCompletedEventHandler>(
+                    [weak, node](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) {
+                        BOOL ok = FALSE;
+                        if (args) args->get_IsSuccess(&ok);
+                        if (!ok) return S_OK;
+                        if (auto locked = weak.lock()) {
+                            if (locked->closed) return S_OK;
+                            std::string message = "{\"neat\":\"webview\",\"event\":\"loaded\",\"id\":\"" +
+                                jsonEscape(node->id) + "\",\"src\":\"" + jsonEscape(node->getAttr("src")) + "\"}";
+                            locked->messages.push(std::move(message));
+                        }
+                        return S_OK;
+                    });
+                embed.view->add_NavigationCompleted(completed.Get(), &token);
+                std::string uri = webUri(host, node->src);
+                if (!uri.empty()) embed.view->Navigate(wide(uri).c_str());
             }
-        } catch (...) {
-            if (embed.controller) { embed.controller->Close(); embed.controller.Reset(); }
         }
+    } catch (...) {
+        if (embed.controller) { embed.controller->Close(); embed.controller.Reset(); }
     }
     host.embeds[node] = std::move(embed);
 }
 #endif
+
+void ensureGdiplus() {
+    static const bool ready = [] {
+        Gdiplus::GdiplusStartupInput input;
+        ULONG_PTR token = 0;
+        return Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok;
+    }();
+    (void)ready;
+}
+
+bool drawImageNode(WinHost &host, HDC dc, Node *node) {
+    const std::string &src = node->src;
+    if (src.empty()) return false;
+    std::string low = toLower(src);
+    if (low.rfind("http://", 0) == 0 || low.rfind("https://", 0) == 0 || low.rfind("data:", 0) == 0)
+        return false;
+    std::wstring path = wide(src);
+    if (!path.empty() && path[0] != L'/' && path[0] != L'\\' && !(path.size() > 1 && path[1] == L':')) {
+        std::wstring base = wide(host.doc->base_dir);
+        if (!base.empty()) path = base + L"\\" + path;
+    }
+    ensureGdiplus();
+    Gdiplus::Bitmap bitmap(path.c_str());
+    if (bitmap.GetLastStatus() != Gdiplus::Ok) return false;
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    const Rect &r = node->rect;
+    graphics.DrawImage(&bitmap, r.x, r.y, r.w, r.h);
+    return true;
+}
 
 void drawNode(WinHost &host, HDC dc, Node *node) {
     const Style &s = node->style;
@@ -397,9 +478,12 @@ void drawNode(WinHost &host, HDC dc, Node *node) {
         SelectObject(dc, oldPen);
         DeleteObject(pen);
     }
+    if (node->tag == "image" && drawImageNode(host, dc, node)) return;
     const bool isText = node->tag == "text" || node->tag == "label" || node->tag == "heading" ||
-                        node->tag == "badge" || node->tag == "button" || node->tag == "option";
-    if (isText && !node->text.empty()) {
+                        node->tag == "badge" || node->tag == "button" || node->tag == "option" ||
+                        node->tag == "image";
+    const std::string text = node->tag == "image" ? node->getAttr("alt") : node->text;
+    if (isText && !text.empty()) {
         RECT rect{r.x + s.padding.l + s.border_width, r.y + s.padding.t + s.border_width,
                   r.x + r.w - s.padding.r - s.border_width, r.y + r.h - s.padding.b - s.border_width};
         HFONT font = host.fontFor(s);
@@ -411,11 +495,10 @@ void drawNode(WinHost &host, HDC dc, Node *node) {
             flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
         } else if (s.text_align == 1) flags |= DT_CENTER;
         else if (s.text_align == 2) flags |= DT_RIGHT;
-        DrawTextW(dc, wide(node->text).c_str(), -1, &rect, flags);
+        DrawTextW(dc, wide(text).c_str(), -1, &rect, flags);
         SelectObject(dc, oldFont);
         if (font != GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(font);
     }
-    (void)host;
 }
 
 struct EventCtx {
@@ -578,6 +661,7 @@ void createControls(WinHost &host, HINSTANCE instance) {
             text = wide(node->text);
         } else if (tag == "input") {
             style |= ES_AUTOHSCROLL;
+            if (toLower(node->getAttr("type")) == "password") style |= ES_PASSWORD;
             text = wide(node->getAttr("value"));
         } else if (tag == "textarea") {
             style |= ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | ES_WANTRETURN;
@@ -816,14 +900,14 @@ int32_t neatui_host_wait(uint64_t id, int32_t timeout_ms) {
     if (!host || timeout_ms < 0) return NEATUI_ERROR_INVALID_ARGUMENT;
     auto deadline = GetTickCount64() + static_cast<ULONGLONG>(timeout_ms);
     for (;;) {
-        if (!host->events.empty()) return 1;
+        if (!host->events.empty() || !host->messages.empty()) return 1;
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) return NEATUI_ERROR_INTERNAL;
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if (!host->events.empty()) return 1;
+        if (!host->events.empty() || !host->messages.empty()) return 1;
         auto now = GetTickCount64();
         if (now >= deadline) return 0;
         DWORD wait = static_cast<DWORD>(std::min<ULONGLONG>(deadline - now, 4));
