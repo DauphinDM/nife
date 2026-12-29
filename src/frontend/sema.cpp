@@ -8986,6 +8986,33 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
             applyFrameEnv(merged);
             break;
         }
+        case Stmt::Kind::For: {
+            // The initializer lives in a scope that encloses the condition, body, and step.
+            scopes_.emplace_back();
+            if (s.forInit) checkStmt(*s.forInit, fn);
+            if (s.expr) checkExpr(*s.expr, Type::Bool);
+            const FrameEnvState pre = snapshotFrameEnv();
+            ++loopDepth_;
+            scopes_.emplace_back();
+            if (s.thenBranch) checkStmt(*s.thenBranch, fn);
+            scopes_.pop_back();
+            const FrameEnvState afterBody = snapshotFrameEnv();
+            restoreFrameEnv(pre);
+            if (s.forStep) checkStmt(*s.forStep, fn);
+            const FrameEnvState afterStep = snapshotFrameEnv();
+            --loopDepth_;
+            scopes_.pop_back();
+            FrameEnvState merged = pre;
+            for (auto& entry : merged) {
+                const auto bodyIt = afterBody.find(entry.first);
+                const auto stepIt = afterStep.find(entry.first);
+                const bool bodyValue = bodyIt != afterBody.end() ? bodyIt->second : entry.second;
+                const bool stepValue = stepIt != afterStep.end() ? stepIt->second : entry.second;
+                entry.second = bodyValue || stepValue;
+            }
+            applyFrameEnv(merged);
+            break;
+        }
         case Stmt::Kind::Break:
             if (loopDepth_ == 0) reportError(s.loc, "E0343", "'break' outside of a loop");
             break;

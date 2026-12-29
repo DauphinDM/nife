@@ -312,7 +312,7 @@ struct MatchArm {
 };
 
 struct Stmt {
-    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, Break, Continue, Block, Match, ViewDecl };
+    enum class Kind { VarDecl, ExprStmt, Drop, Return, If, While, For, Break, Continue, Block, Match, ViewDecl };
     Kind kind = Kind::Block;
     SourceLoc loc;
     Mode mode = Mode::Value;
@@ -326,6 +326,8 @@ struct Stmt {
     std::unique_ptr<Expr> expr;
     std::unique_ptr<Stmt> thenBranch;
     std::unique_ptr<Stmt> elseBranch;
+    std::unique_ptr<Stmt> forInit;   // For: optional initializer (VarDecl or ExprStmt)
+    std::unique_ptr<Stmt> forStep;   // For: optional step (ExprStmt)
     std::vector<std::unique_ptr<Stmt>> stmts;
     std::vector<MatchArm> arms;
 };

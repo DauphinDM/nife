@@ -1,0 +1,7 @@
+// expect-error: E0200
+namespace Bad;
+public i32 Main() {
+    for (mut i32 i = 0 i < 2; i += 1) {
+    }
+    return 0;
+}

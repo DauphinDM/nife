@@ -1340,6 +1340,8 @@ private:
         if (s.expr) collectBindingSlots(*s.expr, out);
         if (s.thenBranch) collectBindingSlots(*s.thenBranch, out);
         if (s.elseBranch) collectBindingSlots(*s.elseBranch, out);
+        if (s.forInit) collectBindingSlots(*s.forInit, out);
+        if (s.forStep) collectBindingSlots(*s.forStep, out);
         for (const auto& child : s.stmts) {
             if (child) collectBindingSlots(*child, out);
         }
@@ -1373,6 +1375,14 @@ private:
 
     static void countLoopUses(const Stmt& s, bool inLoop, std::vector<int>& uses,
                               bool countAll, const std::unordered_set<int>& excluded) {
+        if (s.kind == Stmt::Kind::For) {
+            if (s.forInit) countLoopUses(*s.forInit, inLoop, uses, countAll, excluded);
+            const bool loop = true;
+            if (s.expr) countLoopUses(*s.expr, loop, uses, countAll, excluded);
+            if (s.thenBranch) countLoopUses(*s.thenBranch, loop, uses, countAll, excluded);
+            if (s.forStep) countLoopUses(*s.forStep, loop, uses, countAll, excluded);
+            return;
+        }
         inLoop = inLoop || s.kind == Stmt::Kind::While;
         if (s.expr) countLoopUses(*s.expr, inLoop, uses, countAll, excluded);
         if (s.thenBranch) countLoopUses(*s.thenBranch, inLoop, uses, countAll, excluded);
@@ -1856,10 +1866,12 @@ private:
 
     bool stmtHasLoopEffect(const Stmt& s) const {
         if (s.unsafeBlock) return true;
-        if (s.kind == Stmt::Kind::Match) return true;
+        if (s.kind == Stmt::Kind::Match || s.kind == Stmt::Kind::For) return true;
         if (s.expr && exprHasLoopEffect(*s.expr)) return true;
         if (s.thenBranch && stmtHasLoopEffect(*s.thenBranch)) return true;
         if (s.elseBranch && stmtHasLoopEffect(*s.elseBranch)) return true;
+        if (s.forInit && stmtHasLoopEffect(*s.forInit)) return true;
+        if (s.forStep && stmtHasLoopEffect(*s.forStep)) return true;
         for (const auto& child : s.stmts) {
             if (child && stmtHasLoopEffect(*child)) return true;
         }
@@ -1911,13 +1923,15 @@ private:
 
     static void scanStmtMutations(const Stmt& s, LoopMutationScan& scan) {
         if (scan.invalid) return;
-        if (s.unsafeBlock || s.kind == Stmt::Kind::Match) {
+        if (s.unsafeBlock || s.kind == Stmt::Kind::Match || s.kind == Stmt::Kind::For) {
             scan.invalid = true;
             return;
         }
         if (s.expr) scanExprMutations(*s.expr, scan, false);
         if (s.thenBranch) scanStmtMutations(*s.thenBranch, scan);
         if (s.elseBranch) scanStmtMutations(*s.elseBranch, scan);
+        if (s.forInit) scanStmtMutations(*s.forInit, scan);
+        if (s.forStep) scanStmtMutations(*s.forStep, scan);
         for (const auto& child : s.stmts) {
             if (child) scanStmtMutations(*child, scan);
         }
@@ -6931,6 +6945,36 @@ private:
                     clearCodegenState();
                     --proofSuspend_;
                 }
+                break;
+            }
+            case Stmt::Kind::For: {
+                ++proofSuspend_;
+                clearCodegenState();
+                const std::size_t ownerBase = owners_.size();
+                const int savedNext = nextSlot_;
+                if (s.forInit) genStmt(*s.forInit);
+                const std::uint32_t condLabel = asm_.newLabel();
+                const std::uint32_t stepLabel = asm_.newLabel();
+                const std::uint32_t endLabel = asm_.newLabel();
+                asm_.bind(condLabel);
+                clearChecks();
+                if (s.expr) emitConditionJumpFalse(*s.expr, endLabel);
+                clearChecks();
+                loops_.push_back({endLabel, stepLabel, owners_.size()});
+                if (s.thenBranch) genScope(*s.thenBranch);
+                loops_.pop_back();
+                clearChecks();
+                asm_.bind(stepLabel);
+                if (s.forStep) genStmt(*s.forStep);
+                clearChecks();
+                asm_.jmpLabel(condLabel);
+                asm_.bind(endLabel);
+                clearChecks();
+                dropOwners(ownerBase);
+                owners_.resize(ownerBase);
+                nextSlot_ = savedNext;
+                clearCodegenState();
+                --proofSuspend_;
                 break;
             }
             case Stmt::Kind::Break:

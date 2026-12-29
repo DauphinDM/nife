@@ -1,0 +1,165 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+public delegate i32 Inc(i32 x);
+
+private i32 SumTo(i32 n) {
+    mut i32 total = 0;
+    for (mut i32 i = 0; i < n; i += 1) {
+        total += i;
+    }
+    return total;
+}
+
+private i32 WithContinue(i32 n) {
+    mut i32 total = 0;
+    for (mut i32 i = 0; i < n; i += 1) {
+        if (i == 1) { continue; }
+        if (i == 5) { break; }
+        total += i * 10;
+    }
+    return total;
+}
+
+private i32 InfiniteWithBreak() {
+    mut i32 count = 0;
+    for (;;) {
+        count += 1;
+        if (count == 4) { break; }
+    }
+    return count;
+}
+
+public struct Counter {
+    public i32 Value;
+    public i32 SumTo(i32 n) {
+        mut i32 total = 0;
+        for (mut i32 i = 0; i < n; i += 1) {
+            total += i;
+        }
+        return total;
+    }
+}
+
+public enum Wrap<T> {
+    Item(T),
+    public i32 CountTo(i32 n) {
+        mut i32 total = 0;
+        for (mut i32 i = 0; i < n; i += 1) {
+            total += i;
+        }
+        return total + match (this) {
+            Wrap.Item(v) => 1,
+        };
+    };
+}
+
+private i32 SumTwice<T>(T n) {
+    mut i32 total = 0;
+    for (mut i32 turn = 0; turn < 2; turn += 1) {
+        for (mut i32 i = 0; i < 3; i += 1) {
+            total += i;
+        }
+    }
+    return total;
+}
+
+public i32 Main() {
+    if (SumTo(10) != 45) { return 1; }
+    if (SumTo(0) != 0) { return 2; }
+    if (WithContinue(10) != 90) { return 3; }
+    if (InfiniteWithBreak() != 4) { return 4; }
+
+    // Init declaration is scoped to the loop.
+    mut i32 outer = 99;
+    mut i32 inner = 0;
+    for (mut i32 idx = 0; idx < 3; idx += 1) {
+        inner += idx;
+    }
+    if (outer != 99 || inner != 3) { return 5; }
+
+    // Empty init and step; the body advances the outer counter.
+    mut i32 k = 0;
+    mut i32 acc = 0;
+    for (; k < 4;) {
+        acc += k;
+        k += 1;
+    }
+    if (acc != 6) { return 6; }
+
+    // Init expression and step expression (not a declaration).
+    mut i32 j = 0;
+    mut i32 cap = 5;
+    for (j = 1; j <= cap; j += 2) {
+        acc += j;
+    }
+    if (j != 7 || acc != 15) { return 7; }
+
+    // Nested loops: continue and break target the innermost loop only.
+    mut i32 pairs = 0;
+    for (mut i32 a = 0; a < 4; a += 1) {
+        for (mut i32 b = 0; b < 4; b += 1) {
+            if (b == 1) { continue; }
+            if (b == 3) { break; }
+            pairs += 1;
+        }
+        if (a == 1) { continue; }
+        pairs += 10;
+    }
+    if (pairs != 38) { return 8; }
+
+    // Step runs after continue and is skipped by break.
+    mut i32 steps = 0;
+    for (mut i32 s = 0; s < 4; s += 1) {
+        steps += 1;
+        if (s == 1) { continue; }
+        if (s == 3) { break; }
+    }
+    if (steps != 4) { return 9; }
+
+    // Owning locals in the body and init are dropped across continue/break/exit.
+    mut i32 sum = 0;
+    for (mut i32 n = 1; n < 5; n += 1) {
+        mut buffer scratch = Buffer.New(8);
+        scratch[0] = n;
+        sum += scratch[0];
+        if (n == 2) { continue; }
+        if (n == 4) { break; }
+    }
+    if (sum != 10) { return 10; }
+
+    // Nested while inside for: continue/break still resolve per loop.
+    mut i32 mixed = 0;
+    for (mut i32 m = 0; m < 3; m += 1) {
+        mut i32 w = 0;
+        while (w < 3) {
+            w += 1;
+            if (w == 2) { continue; }
+            mixed += 1;
+        }
+    }
+    if (mixed != 6) { return 11; }
+
+    // Single-statement body without braces.
+    mut i32 single = 0;
+    for (mut i32 q = 0; q < 3; q += 1) single += 2;
+    if (single != 6) { return 12; }
+
+    // Capturing closure created inside each iteration sees that iteration's value.
+    mut i32 captured = 0;
+    for (mut i32 c = 0; c < 4; c += 1) {
+        Inc addC = (i32 x) => x + c;
+        captured += 10 + addC(0);
+    }
+    if (captured != 46) { return 13; }
+
+    // Methods on structs and generic enums containing for loops.
+    Counter counter = Counter(5);
+    if (counter.SumTo(5) != 10) { return 14; }
+    Wrap<i32> wrapped = Wrap::<i32>.Item(1);
+    if (wrapped.CountTo(5) != 11) { return 15; }
+
+    // For inside a generic function is cloned per specialization.
+    if (SumTwice::<i32>(3) != 6) { return 16; }
+    return 42;
+}

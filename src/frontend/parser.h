@@ -72,6 +72,7 @@ private:
     void skipGuardToArrow();
     std::unique_ptr<Expr> parseMatchExpr();
     std::unique_ptr<Stmt> parseVarDecl(bool isMut);
+    std::unique_ptr<Stmt> parseForInit();
     std::unique_ptr<Stmt> parseViewDecl(Mode mode);
     std::unique_ptr<Expr> parseExpr();
     std::unique_ptr<Expr> parseAssignment();

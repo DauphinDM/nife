@@ -1704,6 +1704,32 @@ std::unique_ptr<Stmt> Parser::parseBlock() {
     return block;
 }
 
+std::unique_ptr<Stmt> Parser::parseForInit() {
+    if (at(TokenKind::Mut)) {
+        advance();
+        return parseVarDecl(true);
+    }
+    if (at(TokenKind::LBracket) && looksLikeTypedName(tokens_, pos_)) return parseVarDecl(false);
+    if (at(TokenKind::Identifier)) {
+        std::size_t j = 1;
+        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
+        const std::size_t pathEnd = j;
+        if (peek(pathEnd).kind == TokenKind::Lt) {
+            TypeLookaheadState scan{tokens_, pos_ + pathEnd, false};
+            if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
+                scan.advance();
+                if (scan.at(TokenKind::Eq)) return parseVarDecl(false);
+            }
+        } else if (peek(pathEnd).kind == TokenKind::Identifier) {
+            return parseVarDecl(false);
+        }
+    }
+    auto s = makeStmt(Stmt::Kind::ExprStmt, peek().loc);
+    s->expr = parseExpr();
+    expect(TokenKind::Semicolon, "';' after for initializer");
+    return s;
+}
+
 std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
     auto s = makeStmt(Stmt::Kind::VarDecl, peek().loc);
     s->isMut = isMut;
@@ -2019,6 +2045,23 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
         expect(TokenKind::LParen, "'(' after 'while'");
         s->expr = parseExpr();
         expect(TokenKind::RParen, "')' after while condition");
+        s->thenBranch = parseStatement();
+        return s;
+    }
+    if (at(TokenKind::Identifier) && peek().text == "for" && peek(1).kind == TokenKind::LParen) {
+        const Token kw = advance();
+        auto s = makeStmt(Stmt::Kind::For, kw.loc);
+        expect(TokenKind::LParen, "'(' after 'for'");
+        if (at(TokenKind::Semicolon)) advance();
+        else s->forInit = parseForInit();
+        if (!at(TokenKind::Semicolon)) s->expr = parseExpr();
+        expect(TokenKind::Semicolon, "';' after for condition");
+        if (!at(TokenKind::RParen)) {
+            auto step = makeStmt(Stmt::Kind::ExprStmt, peek().loc);
+            step->expr = parseExpr();
+            s->forStep = std::move(step);
+        }
+        expect(TokenKind::RParen, "')' after for clauses");
         s->thenBranch = parseStatement();
         return s;
     }
