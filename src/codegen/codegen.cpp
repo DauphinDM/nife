@@ -779,6 +779,113 @@ private:
         removeOwner(tempSlot);
     }
 
+    void emitArrayCompare(const Type& arrayType, int leftPtrSlot, int rightPtrSlot,
+                          std::uint32_t mismatchLabel) {
+        using enum x64::Reg;
+        const int savedNext = nextSlot_;
+        const Type& element = arrayType.arrayElement();
+        const std::uint32_t length = arrayType.arrayLength;
+        const std::uint32_t stride = sizeOf(element);
+        int leftCur = nextSlot_++;
+        int rightCur = nextSlot_++;
+        int countSlot = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        loadSlot(R10, leftPtrSlot, Type::U64);
+        storeSlot(R10, leftCur);
+        loadSlot(R10, rightPtrSlot, Type::U64);
+        storeSlot(R10, rightCur);
+        if (length > 1) {
+            asm_.movRi(RCX, length, false);
+            storeSlotTyped(RCX, countSlot, Type::I32);
+        }
+        const std::uint32_t loop = asm_.newLabel();
+        asm_.bind(loop);
+        if (element.isArray()) {
+            int childLeft = nextSlot_++;
+            int childRight = nextSlot_++;
+            maxSlots_ = std::max(maxSlots_, nextSlot_);
+            loadSlot(R10, leftCur, Type::U64);
+            storeSlot(R10, childLeft);
+            loadSlot(R10, rightCur, Type::U64);
+            storeSlot(R10, childRight);
+            emitArrayCompare(element, childLeft, childRight, mismatchLabel);
+        } else if (element == Type::Str) {
+            loadSlot(R10, leftCur, Type::U64);
+            asm_.movLoad(R11, R10, 0, true);
+            const auto arg0 = argReg(target_, 0);
+            const auto arg1 = argReg(target_, 1);
+            asm_.movRr(arg0, R11, true);
+            loadSlot(R10, rightCur, Type::U64);
+            asm_.movLoad(R11, R10, 0, true);
+            asm_.movRr(arg1, R11, true);
+            maxOutgoing_ = std::max(maxOutgoing_, shadowSpace());
+            asm_.callSymbol("$Str.Equal");
+            asm_.cmpImm(RAX, 0, false);
+            asm_.jccLabel(x64::Cond::E, mismatchLabel);
+            invalidateForCall();
+        } else {
+            loadSlot(R10, leftCur, Type::U64);
+            loadField(RAX, R10, 0, element);
+            loadSlot(R11, rightCur, Type::U64);
+            loadField(RCX, R11, 0, element);
+            if (isFloat(element)) {
+                emitFloatBinary(asm_, TokenKind::EqEq, element);
+                asm_.cmpImm(RAX, 0, false);
+                asm_.jccLabel(x64::Cond::E, mismatchLabel);
+            } else {
+                asm_.cmpRr(RAX, RCX, is64Bit(element));
+                asm_.jccLabel(x64::Cond::NE, mismatchLabel);
+            }
+        }
+        if (length > 1) {
+            loadSlot(R10, leftCur, Type::U64);
+            asm_.addImm(R10, static_cast<std::int32_t>(stride), true);
+            storeSlot(R10, leftCur);
+            loadSlot(R10, rightCur, Type::U64);
+            asm_.addImm(R10, static_cast<std::int32_t>(stride), true);
+            storeSlot(R10, rightCur);
+            loadSlot(RCX, countSlot, Type::I32);
+            asm_.subImm(RCX, 1, false);
+            storeSlotTyped(RCX, countSlot, Type::I32);
+            asm_.jccLabel(x64::Cond::NE, loop);
+        }
+        nextSlot_ = savedNext;
+    }
+
+    void emitArrayEquality(Expr& e) {
+        using enum x64::Reg;
+        const int savedNext = nextSlot_;
+        const Type& type = e.a->type;
+        const std::uint32_t size = sizeOf(type);
+        const int leftTemp = nextSlot_;
+        reserveSlots(std::max(1, static_cast<int>((size + 7u) / 8u)));
+        emitStructValue(*e.a);
+        asm_.movRr(R11, RAX, true);
+        asm_.lea(R10, RBP, structBaseDisp(leftTemp, type));
+        emitCopyBytes(R10, R11, size);
+        const int rightPtrSlot = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        emitStructValue(*e.b);
+        storeSlot(RAX, rightPtrSlot);
+        const int leftPtrSlot = nextSlot_++;
+        maxSlots_ = std::max(maxSlots_, nextSlot_);
+        asm_.lea(RAX, RBP, structBaseDisp(leftTemp, type));
+        storeSlot(RAX, leftPtrSlot);
+        const std::uint32_t mismatch = asm_.newLabel();
+        const std::uint32_t equalLabel = asm_.newLabel();
+        const std::uint32_t endLabel = asm_.newLabel();
+        emitArrayCompare(type, leftPtrSlot, rightPtrSlot, mismatch);
+        asm_.jmpLabel(equalLabel);
+        asm_.bind(mismatch);
+        asm_.movRi(RAX, e.op == TokenKind::EqEq ? 0 : 1, false);
+        asm_.jmpLabel(endLabel);
+        asm_.bind(equalLabel);
+        asm_.movRi(RAX, e.op == TokenKind::EqEq ? 1 : 0, false);
+        asm_.bind(endLabel);
+        nextSlot_ = savedNext;
+        invalidateForCall();
+    }
+
     static bool indexedPlace(const Expr& e) {
         const Expr* base = &e;
         while (base->kind == Expr::Kind::Member) base = base->a.get();
@@ -4562,6 +4669,11 @@ private:
                 break;
             }
             case Expr::Kind::Binary: {
+                if ((e.op == TokenKind::EqEq || e.op == TokenKind::BangEq) && e.a && e.b &&
+                    e.a->type.isArray() && e.b->type.isArray()) {
+                    emitArrayEquality(e);
+                    break;
+                }
                 x64::Cond condition;
                 if (e.type == Type::Bool && emitIntComparison(e, condition)) {
                     asm_.setccAl(condition);

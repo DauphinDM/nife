@@ -26,6 +26,12 @@ bool isOutput(std::string_view name) {
     return name == "Console.Write" || name == "Console.WriteLine";
 }
 
+bool arrayEqualitySupported(const Type& type) {
+    if (type.isArray()) return arrayEqualitySupported(type.arrayElement());
+    return type == Type::Str || type == Type::Bool || isNumeric(type) ||
+           type.kind == Type::Kind::Enum;
+}
+
 bool isBuiltin(std::string_view name) {
     return name.starts_with("std.") && (isOutput(name.substr(4)) || findBuiltin(name.substr(4)));
 }
@@ -2709,8 +2715,12 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             }
             if (target.isAggregate() && program_.isMove(target)) {
                 reportError(e.loc, "E0703", "equality requires Copy values");
+            } else if (target.isArray() && !arrayEqualitySupported(target)) {
+                reportError(e.loc, "E0313",
+                            "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
             } else if (target.isPayloadEnum() ||
-                       (!isNumeric(target) && target != Type::Bool && !target.isEnum())) {
+                       (!isNumeric(target) && target != Type::Bool && !target.isEnum() &&
+                        !target.isArray())) {
                 reportError(e.loc, "E0313",
                             "equality operators require numeric, bool, scalar enum or str operands of the same type");
             }
@@ -2730,6 +2740,11 @@ Type Sema::checkBinaryWithOperators(Expr& e, Type expected) {
             e.builtin = op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
             e.args.push_back(std::move(e.a));
             e.args.push_back(std::move(e.b));
+        } else if (target.isArray()) {
+            if (!arrayEqualitySupported(target)) {
+                reportError(e.loc, "E0313",
+                            "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
+            }
         } else if (target != Type::Error &&
                    (target.isPayloadEnum() ||
                     (!isNumeric(target) && target != Type::Bool && !target.isEnum()))) {
@@ -5040,6 +5055,16 @@ Type Sema::checkPair(Expr& a, Expr& b, Type expected) {
     if (isUntypedNumericExpr(a)) {
         const Type t = checkExpr(b, Type::Error);
         checkExpr(a, t);
+        return t;
+    }
+    if (isArrayLiteral(a) && !isArrayLiteral(b)) {
+        const Type t = checkExpr(b, Type::Error);
+        checkExpr(a, t.isArray() ? t : Type::Error);
+        return t;
+    }
+    if (isArrayLiteral(b) && !isArrayLiteral(a)) {
+        const Type t = checkExpr(a, Type::Error);
+        checkExpr(b, t.isArray() ? t : Type::Error);
         return t;
     }
     const Type t = checkExpr(a, Type::Error);
@@ -8479,6 +8504,11 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                     e.builtin = e.op == TokenKind::EqEq ? "$Str.Equal" : "$Str.NotEqual";
                     e.args.push_back(std::move(e.a));
                     e.args.push_back(std::move(e.b));
+                } else if (t.isArray()) {
+                    if (!arrayEqualitySupported(t)) {
+                        reportError(e.loc, "E0313",
+                                    "array equality requires Copy arrays of numeric, bool, scalar enum, str, or nested comparable array elements");
+                    }
                 } else if (t != Type::Error &&
                            (t.isPayloadEnum() || (!isNumeric(t) && t != Type::Bool && !t.isEnum()))) {
                     reportError(e.loc, "E0313", "equality operators require numeric, bool, scalar enum or str operands of the same type");

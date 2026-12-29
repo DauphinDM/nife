@@ -179,6 +179,14 @@ public i32 Main() {
     analyze("extern(\"libc.so.6\", \"ucrtbase.dll\") void Take([i32; 2] a);" + main, "E0385");
     const std::string head = "public void Main() { mut [i32; 2] a = [0; 2]; ";
     analyze(head + "a[0] += 1; a[0] <<= 2; }");
+    analyze(head + "bool same = a == a; bool diff = a != a; bool lit = a == [0, 0]; }");
+    analyze("public enum C { A, B } public void Main() { [C; 2] x = [C.A, C.B]; [C; 2] y = [C.A, C.B]; bool s = x == y; }");
+    analyze("public void Main() { [str; 2] x = [\"a\", \"b\"]; bool s = x != x; }");
+    analyze("public void Main() { [[f64; 2]; 2] x = [[0.0, 1.0]; 2]; bool s = x == x; }");
+    analyze("public struct P { public i32 X; } public void Main() { [P; 2] a = [P(1); 2]; bool s = a == a; }", "E0313");
+    analyze("public enum O { A, B(i32) } public void Main() { [O; 2] a = [O.A; 2]; bool s = a == a; }", "E0313");
+    analyze("using std; public void Main() { [buffer; 1] a = [Buffer.New(1)]; bool s = a == a; }", "E0703");
+    analyze("public void Main() { [i32; 2] a = [1; 2]; [i32; 3] b = [1; 3]; bool s = a == b; }", "E0310");
     analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] += 0.5; }");
     analyze("public void Main() { mut [f64; 2] a = [0.0; 2]; a[0] &= 1; }", "E0323");
     analyze("public void Main() { mut [bool; 2] a = [true; 2]; a[0] += true; }", "E0323");

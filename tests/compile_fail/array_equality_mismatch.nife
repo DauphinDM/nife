@@ -1,0 +1,7 @@
+// expect-error: E0310
+namespace Bad;
+public void Main() {
+    [i32; 2] a = [1, 2];
+    [i32; 3] b = [1, 2, 3];
+    bool same = a == b;
+}
