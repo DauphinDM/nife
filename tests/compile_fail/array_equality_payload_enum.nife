@@ -1,8 +1,0 @@
-// expect-error: E0313
-namespace Bad;
-public enum Opt { None, Some(i32) }
-public void Main() {
-    [Opt; 2] a = [Opt.None, Opt.Some(1)];
-    [Opt; 2] b = [Opt.None, Opt.Some(1)];
-    bool same = a == b;
-}

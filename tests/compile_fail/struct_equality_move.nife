@@ -1,0 +1,15 @@
+// expect-error: E0703
+namespace Bad;
+
+using std;
+
+public struct Owned {
+    public buffer Data;
+    public i32 Tag;
+}
+
+public i32 Main() {
+    Owned a = Owned(Buffer.New(1), 1);
+    Owned b = Owned(Buffer.New(1), 1);
+    return a == b ? 1 : 0;
+}

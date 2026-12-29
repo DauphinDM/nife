@@ -1378,14 +1378,26 @@ public i32 Main() => 0;
                 "match expression mismatch reports a single E0310");
     }
 
-    expectCode("payload enum equality rejected",
-               prelude + colorResult +
-                   "public i32 Main() { Result a = Result.Ok(1, \"a\"); "
-                   "Result b = Result.None; return a == b ? 1 : 0; }", "E0313");
-    expectCode("payload enum inequality rejected",
-               prelude + colorResult +
-                   "public i32 Main() { Result a = Result.Ok(1, \"a\"); "
-                   "Result b = Result.None; return a != b ? 1 : 0; }", "E0313");
+    expectClean("payload enum structural equality",
+                prelude + colorResult +
+                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); "
+                    "Result b = Result.Ok(1, \"a\"); Result c = Result.None; "
+                    "bool same = a == b; bool diff = a != c; bool tag = c == Result.None; return 0; }");
+    expectClean("payload enum nested structural equality",
+                prelude + colorResult +
+                    "public struct P { public i32 X; public str S; } "
+                    "public enum Wrap { Empty, One(Result), Pair(P, f64), Unit } "
+                    "public i32 Main() { Wrap a = Wrap.One(Result.Ok(1, \"a\")); "
+                    "Wrap b = Wrap.One(Result.Ok(1, \"a\")); Wrap c = Wrap.Pair(P(2, \"b\"), 0.0); "
+                    "Wrap d = Wrap.Pair(P(2, \"b\"), -0.0); Wrap e = Wrap.Unit; "
+                    "bool same = a == b; bool diff = c != Wrap.Empty; bool zero = c == d; "
+                    "bool unit = e == Wrap.Unit; bool ne = e != Wrap.Empty; return 0; }");
+    expectCode("payload enum structural delegate field rejected",
+               prelude + "public delegate i32 D(i32 x); public struct P { public i32 X; public D Cb; } "
+                         "public enum Wrap { None, One(P) } public i32 Inc(i32 x) => x + 1; "
+                         "public i32 Main() { Wrap a = Wrap.One(P(1, Inc)); "
+                         "Wrap b = Wrap.One(P(1, Inc)); return a == b ? 1 : 0; }",
+               "E0313");
     expectCode("payload enum ordering rejected",
                prelude + colorResult +
                    "public i32 Main() { Result a = Result.Ok(1, \"a\"); "

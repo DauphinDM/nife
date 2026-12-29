@@ -312,6 +312,12 @@ struct ClosureCapture {
     bool indirect = false;
 };
 
+struct EqualityOpBinding {
+    Type type = Type::Error;
+    int functionIndex = -1;
+    bool negated = false;
+};
+
 struct Expr {
     enum class Kind { IntLit, BoolLit, FloatLit, StringLit, Var, Unary, Binary, Assign, Call, MethodCall, DelegateCall, FunctionLit, DelegateValue, EnvLoad, Ternary, Try, Cast, Index, Member, Construct, EnumValue, EnumConstruct, Match, ArrayLit, ArrayRepeat };
     Kind kind = Kind::IntLit;
@@ -337,8 +343,7 @@ struct Expr {
     std::vector<Type> typeArgs;
     bool hasExplicitTypeArgs = false;
     int symbol = -1;
-    int arrayEqualityOp = -1;  // Resolved user-defined element equality/inequality operator.
-    bool arrayEqualityOpNegated = false;  // True when array `!=` uses an explicit element `operator !=`.
+    std::vector<EqualityOpBinding> equalityBindings;  // Resolved per-type equality operators.
     int field = -1;
     int enumId = -1;
     int variant = -1;

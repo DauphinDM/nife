@@ -1,0 +1,11 @@
+// expect-error: E0317
+namespace Bad;
+
+public struct Node {
+    public i32 Value;
+    public Node Next;
+}
+
+private bool Same(Node a, Node b) => a == b;
+
+public i32 Main() => 0;

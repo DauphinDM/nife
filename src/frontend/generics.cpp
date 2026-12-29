@@ -208,8 +208,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& src,
     }
     out->hasExplicitTypeArgs = src.hasExplicitTypeArgs;
     out->symbol = -1;
-    out->arrayEqualityOp = -1;
-    out->arrayEqualityOpNegated = false;
+    out->equalityBindings.clear();
     out->field = -1;
     out->enumId = -1;
     out->variant = -1;

@@ -1,0 +1,279 @@
+// expect-exit: 42
+namespace Tests;
+
+using std;
+
+public enum Color { Red, Green, Blue }
+
+// User-defined scalar-enum operators never shadow built-in scalar-enum equality.
+public bool operator ==(Color a, Color b) => false;
+
+public struct Key {
+    public i32 Id;
+    public i32 Tag;
+}
+
+// Custom equality intentionally ignores Tag; structural equality inside outer
+// structs and arrays must still call this operator.
+public bool operator ==(Key a, Key b) => a.Id == b.Id;
+
+public struct Inner {
+    public i32 X;
+    public str S;
+}
+
+public struct FloatBox {
+    public f64 F;
+    public f32 G;
+    public i32 X;
+}
+
+public struct Padded {
+    public bool B;
+    public i64 N;
+    public bool C;
+}
+
+public struct Outer {
+    public Key K;
+    public Inner I;
+    public [i32; 2] Arr;
+}
+
+public struct WithColor {
+    public Color C;
+    public i32 X;
+}
+
+public struct DiffKey {
+    public i32 A;
+    public i32 B;
+}
+
+public bool operator ==(DiffKey a, DiffKey b) => a.A == b.A && a.B == b.B;
+public bool operator !=(DiffKey a, DiffKey b) => a.A != b.A;
+
+public struct DiffOuter {
+    public DiffKey K;
+    public i32 X;
+}
+
+public struct OnlyNeKey {
+    public i32 A;
+    public i32 B;
+}
+
+public bool operator !=(OnlyNeKey a, OnlyNeKey b) => a.A != b.A;
+
+public struct Box<T> {
+    public T Value;
+    public i32 Tag;
+}
+
+public struct Pair<T, const N: i32> {
+    public T First;
+    public [i32; N] Data;
+}
+
+public struct Counted {
+    public i32 X;
+}
+
+public enum InnerEnum { One(i32), None }
+
+public enum Payload {
+    None,
+    Val(i32, str),
+    Wrap(Inner),
+    Padded(Padded),
+    Floats(f64, f32),
+    Nested(InnerEnum),
+    Keyed(Key),
+}
+
+private Counted MakeCounted(ref i32 calls, i32 x) {
+    calls += 1;
+    return Counted(x);
+}
+
+private [Counted; 2] MakeCountedArray(ref i32 calls, i32 x) {
+    calls += 1;
+    return [Counted(x), Counted(x + 1)];
+}
+
+private str PickStr(i32 k) => k == 0 ? "hello" : "world";
+
+public i32 Main() {
+    // Basic struct fields: numeric, str, bool, scalar enum, float, arrays.
+    Outer o1 = Outer(Key(1, 10), Inner(7, "hello"), [3, 4]);
+    Outer o2 = Outer(Key(1, 99), Inner(7, "hello"), [3, 4]);
+    Outer o3 = Outer(Key(2, 10), Inner(7, "hello"), [3, 4]);
+    if (!(o1 == o2) || o1 != o2) { return 1; }
+    if (o1 == o3 || !(o1 != o3)) { return 2; }
+    if (!(o1.K == Key(1, 1000))) { return 3; }
+    if (Key(1, 4) != Key(1, 9)) { return 4; }
+    Inner si1 = Inner(1, PickStr(0));
+    Inner si2 = Inner(1, "hello");
+    if (!(si1 == si2)) { return 56; }
+
+    WithColor wc1 = WithColor(Color.Red, 5);
+    WithColor wc2 = WithColor(Color.Red, 5);
+    WithColor wc3 = WithColor(Color.Green, 5);
+    if (!(wc1 == wc2) || wc1 == wc3) { return 5; }
+    if (!(Color.Red == Color.Red) || !(Color.Red != Color.Green)) { return 6; }
+
+    Padded pad1 = Padded(true, 123456789, false);
+    Padded pad2 = Padded(true, 123456789, false);
+    Padded pad3 = Padded(true, 123456790, false);
+    if (!(pad1 == pad2) || pad1 == pad3 || !(pad1 != pad3)) { return 7; }
+
+    // Float IEEE semantics inside structs, arrays, and payload enums.
+    f64 nan = 0.0 / 0.0;
+    FloatBox fz1 = FloatBox(0.0, 1.5, 1);
+    FloatBox fz2 = FloatBox(-0.0, 1.5, 1);
+    if (!(fz1 == fz2)) { return 8; }
+    FloatBox fn1 = FloatBox(nan, 1.5, 1);
+    FloatBox fn2 = FloatBox(nan, 1.5, 1);
+    if (fn1 == fn2 || !(fn1 != fn2)) { return 9; }
+    FloatBox fd = FloatBox(1.0, 1.5, 1);
+    if (fz1 == fd || !(fz1 != fd)) { return 10; }
+
+    // Payload enums: unit, payload fields, nested payload enums, struct/str/float.
+    Payload p1 = Payload.Val(5, "x");
+    Payload p2 = Payload.Val(5, "x");
+    Payload p3 = Payload.Val(6, "x");
+    Payload p4 = Payload.Val(5, "y");
+    Payload pn = Payload.None;
+    if (!(p1 == p2) || p1 != p2) { return 11; }
+    if (p1 == p3 || !(p1 != p3)) { return 12; }
+    if (p1 == p4 || !(p1 != p4)) { return 13; }
+    if (p1 == pn || pn == p1 || pn != Payload.None) { return 14; }
+
+    Payload pw1 = Payload.Wrap(Inner(9, "wrap"));
+    Payload pw2 = Payload.Wrap(Inner(9, "wrap"));
+    Payload pw3 = Payload.Wrap(Inner(8, "wrap"));
+    if (!(pw1 == pw2) || pw1 == pw3) { return 15; }
+
+    Payload pp1 = Payload.Padded(Padded(true, 42, false));
+    Payload pp2 = Payload.Padded(Padded(true, 42, false));
+    Payload pp3 = Payload.Padded(Padded(false, 42, false));
+    if (!(pp1 == pp2) || pp1 == pp3) { return 16; }
+
+    Payload pf1 = Payload.Floats(nan, 2.0);
+    Payload pf2 = Payload.Floats(nan, 2.0);
+    Payload pf3 = Payload.Floats(0.0, 2.0);
+    Payload pf4 = Payload.Floats(-0.0, 2.0);
+    Payload pf5 = Payload.Floats(0.0, 3.0);
+    if (pf1 == pf2 || !(pf1 != pf2)) { return 17; }
+    if (!(pf3 == pf4) || pf3 == pf5) { return 18; }
+
+    Payload pn1 = Payload.Nested(InnerEnum.One(11));
+    Payload pn2 = Payload.Nested(InnerEnum.One(11));
+    Payload pn3 = Payload.Nested(InnerEnum.One(12));
+    Payload pn4 = Payload.Nested(InnerEnum.None);
+    if (!(pn1 == pn2) || pn1 == pn3 || pn1 == pn4) { return 19; }
+    if (!(pn4 == Payload.Nested(InnerEnum.None))) { return 20; }
+
+    Payload pk1 = Payload.Keyed(Key(3, 10));
+    Payload pk2 = Payload.Keyed(Key(3, 77));
+    Payload pk3 = Payload.Keyed(Key(4, 10));
+    if (!(pk1 == pk2) || pk1 == pk3) { return 21; }
+
+    // Arrays of structs, payload enums, nested arrays, and literals on either side.
+    [Outer; 2] oa1 = [o1, o3];
+    [Outer; 2] oa2 = [o2, o3];
+    [Outer; 2] oa3 = [o1, o2];
+    if (!(oa1 == oa2) || oa1 == oa3 || !(oa1 != oa3)) { return 22; }
+    if (!(oa1 == [o1, Outer(Key(2, 7), Inner(7, "hello"), [3, 4])])) { return 23; }
+    if (!([Outer(Key(1, 8), Inner(7, "hello"), [3, 4]), o3] == oa1)) { return 24; }
+
+    [[Outer; 2]; 2] on1 = [oa1, oa3];
+    [[Outer; 2]; 2] on2 = [oa2, oa3];
+    [[Outer; 2]; 2] on3 = [oa1, oa1];
+    if (!(on1 == on2) || on1 == on3 || !(on1 != on3)) { return 25; }
+
+    [Payload; 3] pa1 = [Payload.None, p1, pw1];
+    [Payload; 3] pa2 = [Payload.None, p2, pw2];
+    [Payload; 3] pa3 = [Payload.None, p3, pw2];
+    [Payload; 3] pa4 = [Payload.None, p1, pp1];
+    if (!(pa1 == pa2) || pa1 == pa3 || pa1 == pa4) { return 26; }
+    if (pa1 != pa2 || !(pa1 != pa3)) { return 27; }
+    if (!(pa1 == [Payload.None, Payload.Val(5, "x"), Payload.Wrap(Inner(9, "wrap"))])) {
+        return 28;
+    }
+
+    [[Payload; 2]; 2] pna1 = [[pn1, pn], [pa1[1], pa1[2]]];
+    [[Payload; 2]; 2] pna2 = [[pn2, pn], [pa2[1], pa2[2]]];
+    [[Payload; 2]; 2] pna3 = [[pn3, pn], [pa2[1], pa2[2]]];
+    if (!(pna1 == pna2) || pna1 == pna3) { return 29; }
+
+    // Conditional results and nested comparisons.
+    Outer picked = true ? o1 : o3;
+    if (!(picked == o2) || picked == o3) { return 30; }
+    if (!((false ? o1 : o3) == o3)) { return 31; }
+    Outer selected = (o1 == o2) ? o1 : o3;
+    if (!(selected == o2)) { return 32; }
+    Payload pe = false ? p1 : p4;
+    if (!(pe == p4) || pe == p1) { return 33; }
+    [Outer; 2] ta = true ? oa1 : oa3;
+    if (!(ta == oa2) || ta == oa3) { return 34; }
+
+    // Generic and const-generic struct instances.
+    Box<i32> gb1 = Box::<i32>(7, 1);
+    Box<i32> gb2 = Box::<i32>(7, 1);
+    Box<i32> gb3 = Box::<i32>(8, 1);
+    if (!(gb1 == gb2) || gb1 == gb3 || !(gb1 != gb3)) { return 35; }
+    Box<str> gs1 = Box::<str>("same", 2);
+    Box<str> gs2 = Box::<str>("same", 2);
+    Box<str> gs3 = Box::<str>("diff", 2);
+    if (!(gs1 == gs2) || gs1 == gs3) { return 36; }
+    Pair<i32, 2> gp1 = Pair::<i32, 2>(7, [1, 2]);
+    Pair<i32, 2> gp2 = Pair::<i32, 2>(7, [1, 2]);
+    Pair<i32, 2> gp3 = Pair::<i32, 2>(7, [1, 3]);
+    if (!(gp1 == gp2) || gp1 == gp3 || !(gp1 != gp3)) { return 37; }
+
+    // Operand-once side-effect counts.
+    mut i32 calls = 0;
+    if (!(MakeCounted(ref calls, 4) == MakeCounted(ref calls, 4))) { return 38; }
+    if (calls != 2) { return 39; }
+    bool countedNe = MakeCounted(ref calls, 4) != MakeCounted(ref calls, 5);
+    if (!countedNe || calls != 4) { return 40; }
+    mut i32 arrayCalls = 0;
+    if (!(MakeCountedArray(ref arrayCalls, 10) == MakeCountedArray(ref arrayCalls, 10))) {
+        return 41;
+    }
+    if (arrayCalls != 2) { return 43; }
+
+    // Nested operator precedence and explicit field `!=` selection.
+    DiffOuter d1 = DiffOuter(DiffKey(1, 2), 3);
+    DiffOuter d2 = DiffOuter(DiffKey(1, 9), 3);
+    DiffOuter d3 = DiffOuter(DiffKey(2, 2), 3);
+    if (d1 == d2) { return 44; }
+    if (d1 != d2) { return 45; }
+    if (!(d1 != d3) || d1 == d3) { return 46; }
+    [DiffOuter; 2] da1 = [d1, d1];
+    [DiffOuter; 2] da2 = [d2, d2];
+    if (da1 == da2 || da1 != da2) { return 47; }
+
+    OnlyNeKey one1 = OnlyNeKey(1, 2);
+    OnlyNeKey one2 = OnlyNeKey(1, 9);
+    OnlyNeKey one3 = OnlyNeKey(2, 9);
+    if (one1 == one2) { return 48; }
+    if (one1 == one3) { return 49; }
+    if (one1 != one2) { return 50; }
+    if (!(one1 != one3)) { return 51; }
+    [OnlyNeKey; 2] ona1 = [one1, one2];
+    [OnlyNeKey; 2] ona2 = [one1, one2];
+    [OnlyNeKey; 2] ona3 = [one1, one3];
+    if (!(ona1 == ona2) || ona1 == ona3) { return 52; }
+    if (ona1 != ona2 || !(ona1 != ona3)) { return 53; }
+
+    // Copy result independence: the compared value remains unchanged.
+    mut Outer mutableOuter = o1;
+    Outer snapshot = true ? mutableOuter : o3;
+    mutableOuter.I.X = 100;
+    if (!(snapshot == o2)) { return 54; }
+    if (mutableOuter == o2) { return 55; }
+
+    return 42;
+}

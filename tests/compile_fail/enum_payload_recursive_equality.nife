@@ -1,0 +1,11 @@
+// expect-error: E0428
+namespace Bad;
+
+public enum Node {
+    Empty,
+    Next(Node),
+}
+
+private bool Same(Node a, Node b) => a == b;
+
+public i32 Main() => 0;

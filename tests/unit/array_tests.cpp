@@ -183,8 +183,16 @@ public i32 Main() {
     analyze("public enum C { A, B } public void Main() { [C; 2] x = [C.A, C.B]; [C; 2] y = [C.A, C.B]; bool s = x == y; }");
     analyze("public void Main() { [str; 2] x = [\"a\", \"b\"]; bool s = x != x; }");
     analyze("public void Main() { [[f64; 2]; 2] x = [[0.0, 1.0]; 2]; bool s = x == x; }");
-    analyze("public struct P { public i32 X; } public void Main() { [P; 2] a = [P(1); 2]; bool s = a == a; }", "E0313");
-    analyze("public enum O { A, B(i32) } public void Main() { [O; 2] a = [O.A; 2]; bool s = a == a; }", "E0313");
+    analyze("public struct P { public i32 X; } public void Main() { [P; 2] a = [P(1); 2]; bool s = a == a; }");
+    analyze("public enum O { A, B(i32) } public void Main() { [O; 2] a = [O.A; 2]; bool s = a == a; }");
+    analyze("public struct P { public i32 X; public str S; public f64 F; } "
+            "public void Main() { [P; 2] a = [P(1, \"a\", 0.0), P(2, \"b\", 1.5)]; "
+            "[P; 2] b = [P(1, \"a\", -0.0), P(2, \"b\", 1.5)]; "
+            "[P; 2] c = [P(1, \"a\", 0.0), P(2, \"c\", 1.5)]; "
+            "bool s = a == b; bool d = a != c; bool lit = a == [P(1, \"a\", 0.0), P(2, \"b\", 1.5)]; }");
+    analyze("public enum O { A, B(i32), C(str, bool) } "
+            "public void Main() { [O; 2] a = [O.A, O.B(1)]; [O; 2] b = [O.A, O.C(\"x\", true)]; "
+            "bool s = a == b; bool d = a != b; bool lit = a == [O.A, O.B(1)]; }");
     analyze("public struct P { public i32 X; } public bool operator ==(P a, P b) => a.X == b.X; "
             "public void Main() { [P; 2] a = [P(1); 2]; [P; 2] b = [P(1), P(2)]; bool s = a == b; bool d = a != b; }");
     analyze("public struct P { public i32 X; } public bool operator ==(P a, P b) => a.X == b.X; "
@@ -194,13 +202,19 @@ public i32 Main() {
             "public void Main() { [O; 2] a = [O.A; 2]; [O; 2] b = [O.A, O.B(1)]; bool s = a == b; }");
     analyze("public struct Q { public i32 X; } public bool operator !=(Q a, Q b) => a.X != b.X; "
             "public void Main() { [Q; 2] a = [Q(1); 2]; bool s = a != a; }");
-    analyze("public struct Q { public i32 X; } public bool operator !=(Q a, Q b) => a.X != b.X; "
-            "public void Main() { [Q; 2] a = [Q(1); 2]; bool s = a == a; }", "E0313");
+    analyze("public struct Q { public i32 X; public i32 Tag; } public bool operator !=(Q a, Q b) => a.X != b.X; "
+            "public void Main() { [Q; 2] a = [Q(1, 5); 2]; [Q; 2] b = [Q(1, 9); 2]; bool s = a == b; }");
     analyze("public struct A { public i32 X; } public struct B { public i32 X; } "
             "public bool operator ==(B a, B b) => a.X == b.X; "
-            "public void Main() { [A; 2] a = [A(1); 2]; bool s = a == a; }", "E0313");
+            "public void Main() { [A; 2] a = [A(1); 2]; bool s = a == a; }");
     analyze("public enum C { A, B } public bool operator ==(C a, C b) => false; "
             "public void Main() { [C; 2] a = [C.A, C.B]; bool s = a == a; }");
+    analyze("public delegate i32 D(i32 x); public struct P { public i32 X; public D Cb; } "
+            "public i32 Inc(i32 x) => x + 1; "
+            "public void Main() { [P; 2] a = [P(1, Inc), P(2, Inc)]; bool s = a == a; }", "E0313");
+    analyze("using std; public struct P { public buffer B; } "
+            "public void Main() { [P; 2] a = [P(Buffer.New(1)), P(Buffer.New(2))]; bool s = a == a; }",
+            "E0703");
     analyze("public struct P { public i32 X; } public void Main() { P a = P(1); P b = P(2); "
             "P c = true ? a : b; P d = false ? a : b; }");
     analyze("public void Main() { [i32; 2] a = [1, 2]; [i32; 2] b = true ? a : [3, 4]; "
