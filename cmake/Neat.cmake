@@ -59,6 +59,15 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set(NIFE_NEAT_TARGET "windows-x64")
     set(NIFE_NEAT_STAGED_HELPER_NAME "neatui.dll")
     set(NIFE_NEAT_STAGE_DIR "$<TARGET_FILE_DIR:nifec>/share/nife/native/windows-x64")
+    if(MINGW AND CMAKE_STRIP)
+        # MinGW leaves DWARF sections in DLLs; strip before staging so every app
+        # and release that bundles neatui.dll stays small.
+        add_custom_command(TARGET neatui POST_BUILD
+            COMMAND "${CMAKE_STRIP}" --strip-unneeded "$<TARGET_FILE:neatui>"
+            COMMENT "Stripping neatui.dll"
+            VERBATIM
+        )
+    endif()
     add_custom_command(TARGET neatui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${NIFE_NEAT_STAGE_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
