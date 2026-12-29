@@ -1,0 +1,90 @@
+// expect-exit: 42
+namespace Tests;
+using std;
+
+public const str Yes = "yes";
+public const str Empty = "";
+public const str Multi = "line\nnext";
+
+public enum Cmd {
+    Off,
+    Set(str, i32),
+    Note(str),
+}
+
+private bool Bump(ref i32 counter, i32 target) {
+    counter += 1;
+    return counter == target;
+}
+
+private i32 Code(str s) {
+    match (s) {
+        "a" => { return 1; }
+        "ab" | "abc" => { return 2; }
+        Tests.Yes => { return 3; }
+        Tests.Empty => { return 4; }
+        "line\nnext" => { return 5; }
+        "tab\there" => { return 6; }
+        "héllo" => { return 7; }
+        else => { return 9; }
+    }
+}
+
+private i32 Expr(str s) => match (s) {
+    "x" => 10,
+    Tests.Yes => 20,
+    else => 30,
+};
+
+private i32 CmdCode(Cmd c) {
+    match (c) {
+        Cmd.Off => { return 0; }
+        Cmd.Set("a", 1) => { return 1; }
+        Cmd.Set(Tests.Yes, n) => { return 10 + n; }
+        Cmd.Set(name, n) => { return 20 + n + Str.Length(name); }
+        Cmd.Note("note") => { return 30; }
+        Cmd.Note(text) => { return 40 + Str.Length(text); }
+    }
+}
+
+public i32 Main() {
+    if (Code("a") != 1 || Code("ab") != 2 || Code("abc") != 2) { return 1; }
+    if (Code("yes") != 3 || Code("") != 4 || Code("line\nnext") != 5) { return 2; }
+    if (Code("tab\there") != 6 || Code("héllo") != 7) { return 3; }
+    if (Code("yes ") != 9 || Code("YES") != 9) { return 4; }
+    if (Expr("x") != 10 || Expr("yes") != 20 || Expr("z") != 30) { return 5; }
+
+    if (CmdCode(Cmd.Off) != 0) { return 6; }
+    if (CmdCode(Cmd.Set("a", 1)) != 1 || CmdCode(Cmd.Set("yes", 5)) != 15) { return 7; }
+    if (CmdCode(Cmd.Set("abcd", 3)) != 27) { return 8; }
+    if (CmdCode(Cmd.Note("note")) != 30 || CmdCode(Cmd.Note("hey")) != 43) { return 9; }
+
+    // Guard fallthrough, source order, and side effects on string patterns.
+    mut i32 calls = 0;
+    mut i32 picked = 0;
+    match ("a") {
+        "a" if calls > 0 => { picked = 1; }
+        "a" => { picked = 2; }
+        else => { picked = 3; }
+    }
+    if (calls != 0 || picked != 2) { return 10; }
+    match ("b") {
+        "b" if Bump(ref calls, 2) => { picked = 10; }
+        "b" if Bump(ref calls, 2) => { picked = 20; }
+        else => { picked = 30; }
+    }
+    if (calls != 2 || picked != 20) { return 11; }
+
+    // Binding exposes the string value; wildcard/else make the match exhaustive.
+    mut i32 length = 0;
+    match ("hello") {
+        other => { length = Str.Length(other); }
+    }
+    if (length != 5) { return 12; }
+    match ("anything") {
+        "never" => { return 13; }
+        _ => { length += 1; }
+    }
+    if (length != 6) { return 13; }
+    return 42;
+}

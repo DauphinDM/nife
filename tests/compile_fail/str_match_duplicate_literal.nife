@@ -1,0 +1,9 @@
+// expect-error: E0422
+namespace Bad;
+public i32 Main() {
+    match ("a") {
+        "a" => return 0;
+        "a" => return 1;
+        else => return 2;
+    }
+}

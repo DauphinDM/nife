@@ -1,0 +1,9 @@
+// expect-error: E0310
+namespace Bad;
+public const i32 Number = 5;
+public i32 Main() {
+    match ("5") {
+        Bad.Number => return 0;
+        else => return 1;
+    }
+}
