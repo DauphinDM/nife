@@ -367,6 +367,32 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- Non-void `do`-`while` return analysis now rejects bodies that can `break` or
+  `continue` before a reachable `return` instead of accepting them and falling
+  through with stale register data. `alwaysReturns` now computes reachable
+  `fallthrough`/`returns`/`breaks`/`continues` outcomes: blocks stop after a
+  reachable `return`/`break`/`continue`, nested loops consume their own
+  `break`/`continue`, and `if`/exhaustive `match` arms join outcomes.
+  `do`-`while` requires every body path to return without breaking or
+  continuing; a trailing return after the loop still satisfies `E0340`.
+  Conservative `while`/`for` behavior is unchanged (loops do not prove
+  returning or termination). Parser, ownership, codegen, ABI, and the `E0340`
+  message/location are unchanged. Adds
+  `do_while_break_missing_return.nife`,
+  `do_while_continue_missing_return.nife`, and
+  `do_while_nested_break_missing_return.nife` (`E0340`), extends
+  `tests/cases/do_while.nife` (exit 42) with generic/method returning bodies,
+  and extends `enum_match_tests.cpp` with do-while/block/nested-loop/match/
+  while/for/generic/method return-analysis cases. Updates `tests/README.md`,
+  `lib/README.md`, and `plans/do-while-loops.md`. Inventory: 183 positive cases
+  and 986 compile-fail fixtures (21 `pattern_*`, 7 `do_while_*`). Verified:
+  Release configure/build succeeded; `enum_match_unit`/`payload_enum_unit`/
+  `match_guard_unit` passed 3/3; `python3 tests/run_tests.py --nifec build/nifec
+  --filter do_while --require-windows` passed 39/0 (`windows_runtime=yes`),
+  `--filter return --require-windows` passed 127/0 (`windows_runtime=yes`), and
+  `--filter pattern --no-windows` passed 143/0 (`windows_runtime=no`,
+  `windows_skipped=10`). Full suite and native Windows execution remain for the
+  conductor.
 - Driver library-root loading no longer skips an existing `<Name>.nife` when an input
   declares only a subnamespace under that root (`namespace Foo.Client;` with `using Foo;`,
   including explicit `--lib Foo` without a `using` directive and multi-file inputs). The

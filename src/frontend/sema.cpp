@@ -12752,27 +12752,87 @@ void Sema::checkStmt(Stmt& s, Function& fn) {
     }
 }
 
-bool Sema::alwaysReturns(const Stmt& s) const {
+namespace {
+
+struct ReturnFlow {
+    bool fallthrough = false;
+    bool returns = false;
+    bool breaks = false;
+    bool continues = false;
+};
+
+ReturnFlow mergeReturnFlow(const ReturnFlow& a, const ReturnFlow& b) {
+    return {a.fallthrough || b.fallthrough, a.returns || b.returns,
+            a.breaks || b.breaks, a.continues || b.continues};
+}
+
+ReturnFlow analyzeReturnFlow(const Stmt& s) {
     switch (s.kind) {
-        case Stmt::Kind::Return: return true;
-        case Stmt::Kind::Block:
+        case Stmt::Kind::Return:
+            return {false, true, false, false};
+        case Stmt::Kind::Break:
+            return {false, false, true, false};
+        case Stmt::Kind::Continue:
+            return {false, false, false, true};
+        case Stmt::Kind::Block: {
+            ReturnFlow flow{true, false, false, false};
             for (const auto& child : s.stmts) {
-                if (child && alwaysReturns(*child)) return true;
+                if (!flow.fallthrough) break;
+                if (!child) continue;
+                ReturnFlow next = analyzeReturnFlow(*child);
+                next.returns = next.returns || flow.returns;
+                next.breaks = next.breaks || flow.breaks;
+                next.continues = next.continues || flow.continues;
+                flow = next;
             }
-            return false;
-        case Stmt::Kind::If:
-            return s.thenBranch && s.elseBranch && alwaysReturns(*s.thenBranch) && alwaysReturns(*s.elseBranch);
-        case Stmt::Kind::Match:
-            if (!s.exhaustive || s.arms.empty()) return false;
+            return flow;
+        }
+        case Stmt::Kind::If: {
+            const ReturnFlow thenFlow = s.thenBranch ? analyzeReturnFlow(*s.thenBranch)
+                                                     : ReturnFlow{true, false, false, false};
+            const ReturnFlow elseFlow = s.elseBranch ? analyzeReturnFlow(*s.elseBranch)
+                                                     : ReturnFlow{true, false, false, false};
+            return mergeReturnFlow(thenFlow, elseFlow);
+        }
+        case Stmt::Kind::Match: {
+            ReturnFlow flow;
+            bool anyArm = false;
             for (const auto& arm : s.arms) {
-                if (!arm.body || !alwaysReturns(*arm.body)) return false;
+                if (!arm.body) {
+                    flow.fallthrough = true;
+                    continue;
+                }
+                flow = mergeReturnFlow(flow, analyzeReturnFlow(*arm.body));
+                anyArm = true;
             }
-            return true;
-        case Stmt::Kind::DoWhile:
-            return s.thenBranch && alwaysReturns(*s.thenBranch);
+            if (!s.exhaustive || !anyArm) flow.fallthrough = true;
+            return flow;
+        }
+        case Stmt::Kind::While: {
+            const ReturnFlow body = s.thenBranch ? analyzeReturnFlow(*s.thenBranch) : ReturnFlow{};
+            return {true, body.returns, false, false};
+        }
+        case Stmt::Kind::For: {
+            const ReturnFlow init = s.forInit ? analyzeReturnFlow(*s.forInit) : ReturnFlow{};
+            const ReturnFlow body = s.thenBranch ? analyzeReturnFlow(*s.thenBranch) : ReturnFlow{};
+            const ReturnFlow step = s.forStep ? analyzeReturnFlow(*s.forStep) : ReturnFlow{};
+            return {true, init.returns || body.returns || step.returns, false, false};
+        }
+        case Stmt::Kind::DoWhile: {
+            if (!s.thenBranch) return {true, false, false, false};
+            const ReturnFlow body = analyzeReturnFlow(*s.thenBranch);
+            return {body.fallthrough || body.breaks || body.continues, body.returns, false, false};
+        }
         default:
-            return false;
+            return {true, false, false, false};
     }
+}
+
+}
+
+bool Sema::alwaysReturns(const Stmt& s) const {
+    const ReturnFlow flow = analyzeReturnFlow(s);
+    return flow.returns && !flow.fallthrough && !flow.breaks && !flow.continues;
 }
 
 std::uint32_t Sema::valueSize(const Type& type) const {

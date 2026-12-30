@@ -903,5 +903,114 @@ public i32 Main() { return 0; }
               "non-exhaustive returning match should report E0423 and E0340");
     }
 
+    expectClean("do-while both branches return",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "if (stop) { return 1; } else { return 2; } } while (false); } "
+                "public i32 Main() => Pick(true);");
+    expectClean("do-while return makes trailing break unreachable",
+                "namespace Good; private i32 Pick() { do { return 7; break; } while (false); } "
+                "public i32 Main() => Pick();");
+    expectClean("do-while return makes trailing continue unreachable",
+                "namespace Good; private i32 Pick() { do { return 7; continue; } while (true); } "
+                "public i32 Main() => Pick();");
+    expectClean("do-while exhaustive returning match body",
+                "namespace Good; public enum Color { Red, Green } "
+                "private i32 Pick(Color c) { do { match (c) { "
+                "Color.Red => return 1; Color.Green => return 2; } } while (false); } "
+                "public i32 Main() => Pick(Color.Red);");
+    expectClean("do-while conditional break then trailing return",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "if (stop) { break; } } while (false); return 7; } "
+                "public i32 Main() => Pick(true);");
+    expectClean("do-while conditional continue then trailing return",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "if (stop) { continue; } } while (false); return 7; } "
+                "public i32 Main() => Pick(true);");
+    expectClean("nested do-while break stays inside inner loop",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "do { if (stop) { break; } } while (false); return 7; } while (false); } "
+                "public i32 Main() => Pick(true);");
+    expectClean("nested while break then outer do-while return",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "while (stop) { break; } return 7; } while (false); } "
+                "public i32 Main() => Pick(true);");
+    expectClean("nested for break then outer do-while return",
+                "namespace Good; private i32 Pick(bool stop) { do { "
+                "for (; stop;) { break; } return 7; } while (false); } "
+                "public i32 Main() => Pick(true);");
+    expectClean("generic do-while returning body",
+                "namespace Good; private i32 Pick<T>(T unused, bool stop) { do { "
+                "if (stop) { return 1; } return 2; } while (false); } "
+                "public i32 Main() => Pick::<i32>(0, true);");
+    expectClean("method do-while returning body",
+                "namespace Good; public struct Box { public i32 Value; "
+                "public i32 Pick(bool stop) { do { "
+                "if (stop) { return Value; } return Value + 1; } while (false); } } "
+                "public i32 Main() { Box b = Box(1); return b.Pick(true); }");
+
+    expectCode("do-while conditional break before return misses E0340",
+               "namespace Bad; public i32 Pick(bool stop) { do { "
+               "if (stop) { break; } return 7; } while (true); } "
+               "public i32 Main() { return Pick(true); }", "E0340");
+    expectCode("do-while conditional continue before return misses E0340",
+               "namespace Bad; public i32 Pick(bool stop) { do { "
+               "if (stop) { continue; } return 7; } while (false); } "
+               "public i32 Main() { return Pick(true); }", "E0340");
+    expectCode("do-while nested conditional break before return misses E0340",
+               "namespace Bad; public i32 Pick(bool first, bool second) { do { "
+               "if (first) { if (second) { break; } } return 7; } while (false); } "
+               "public i32 Main() { return Pick(true, true); }", "E0340");
+    expectCode("do-while continue with literal true misses E0340",
+               "namespace Bad; private i32 Pick(bool stop) { do { "
+               "if (stop) { continue; } return 7; } while (true); } "
+               "public i32 Main() => Pick(false);", "E0340");
+    expectCode("do-while conditional return misses E0340",
+               "namespace Bad; private i32 Pick(bool stop) { do { "
+               "if (stop) { return 7; } } while (false); } public i32 Main() => Pick(true);",
+               "E0340");
+    expectCode("do-while unreachable return after break misses E0340",
+               "namespace Bad; private i32 Pick() { do { break; return 7; } while (false); } "
+               "public i32 Main() => Pick();", "E0340");
+    expectCode("do-while unreachable return after continue misses E0340",
+               "namespace Bad; private i32 Pick() { do { continue; return 7; } while (false); } "
+               "public i32 Main() => Pick();", "E0340");
+    expectCode("do-while match break arm misses E0340",
+               "namespace Bad; public enum Color { Red, Green } "
+               "private i32 Pick(Color c) { do { match (c) { "
+               "Color.Red => break; else => return 1; } } while (false); } "
+               "public i32 Main() => Pick(Color.Red);", "E0340");
+    expectCode("do-while body with partial loop return misses E0340",
+               "namespace Bad; private i32 Pick(bool stop) { do { "
+               "while (stop) { return 1; } } while (false); } "
+               "public i32 Main() => Pick(true);", "E0340");
+    expectCode("do-while nested loop unreachable return after break misses E0340",
+               "namespace Bad; private i32 Pick(bool stop) { do { "
+               "while (stop) { break; return 1; } } while (false); } "
+               "public i32 Main() => Pick(true);", "E0340");
+    expectCode("while true returning loop still misses E0340",
+               "namespace Bad; private i32 Pick() { while (true) { return 7; } } "
+               "public i32 Main() => Pick();", "E0340");
+    expectCode("for returning loop still misses E0340",
+               "namespace Bad; private i32 Pick() { for (;;) { return 7; } } "
+               "public i32 Main() => Pick();", "E0340");
+    expectCode("generic do-while break before return misses E0340",
+               "namespace Bad; private i32 Pick<T>(T unused, bool stop) { do { "
+               "if (stop) { break; } return 2; } while (true); } "
+               "public i32 Main() => Pick::<i32>(0, true);", "E0340");
+    expectCode("method do-while break before return misses E0340",
+               "namespace Bad; public struct Box { public i32 Value; "
+               "public i32 Pick(bool stop) { do { if (stop) { break; } return Value; } while (true); } } "
+               "public i32 Main() { Box b = Box(1); return b.Pick(true); }", "E0340");
+    {
+        Diagnostics diags;
+        analyze("namespace Bad; public i32 Pick(bool stop) { do { "
+                "if (stop) { break; } return 7; } while (true); } "
+                "public i32 Main() { return Pick(true); }", diags);
+        const Diagnostic* diag = findDiagnostic(diags, "E0340");
+        check(diag != nullptr &&
+                  diag->message == "not all control paths return a value in 'Pick'",
+              "do-while break missing return keeps exact E0340 message");
+    }
+
     return failures == 0 ? 0 : 1;
 }

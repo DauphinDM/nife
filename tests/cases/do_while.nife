@@ -15,6 +15,13 @@ private i32 AlwaysReturns() {
     } while (false);
 }
 
+private i32 PickGeneric<T>(T unused, bool stop) {
+    do {
+        if (stop) { return 1; }
+        return 2;
+    } while (false);
+}
+
 private i32 SumDo<T>(T unused) {
     mut i32 total = 0;
     mut i32 i = 0;
@@ -33,6 +40,12 @@ public struct Counter {
             i += 1;
         } while (i < n);
         return i;
+    }
+    public i32 Pick(bool stop) {
+        do {
+            if (stop) { return Value; }
+            return Value + 1;
+        } while (false);
     }
 }
 
@@ -110,6 +123,8 @@ public i32 Main() {
     if (SumDo::<i32>(0) != 10) { return 9; }
     Counter counter = Counter(0);
     if (counter.CountTo(4) != 4) { return 10; }
+    if (PickGeneric::<i32>(0, true) != 1 || PickGeneric::<i32>(0, false) != 2) { return 13; }
+    if (counter.Pick(true) != 0 || counter.Pick(false) != 1) { return 14; }
 
     // 'do' remains usable as an identifier.
     mut i32 do = 3;
