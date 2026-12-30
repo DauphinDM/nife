@@ -367,6 +367,27 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- `Vulkan` scalar math helpers `Sqrt`, `Sin`, and `Cos` now delegate to
+  `Math` (`f64` results cast to `f32`), and `Vulkan` declares its `Math`
+  library dependency in `lib/catalog.json`. `Sqrt` now returns near-correct
+  roots for tiny inputs (`1e-12`, `1e-30`), preserves `+Inf`, and returns NaN
+  for negative/NaN inputs; `Sin`/`Cos` return NaN for nonfinite/NaN angles and
+  handle huge finite angles without iterative range-reduction loops. Public
+  signatures and `Radians` are unchanged; no compiler/codegen changes. Adds
+  `tests/cases/vulkan_math.nife` (exit 42) using only `std` and `Vulkan`
+  (verifying transitive `Math` loading) and updates `lib/README.md`,
+  `tests/README.md`, `plans/vulkan-math-helpers.md`, and `plans/README.md`.
+  Inventory: 184 positive cases and 986 compile-fail fixtures. Verified:
+  Release configure/build succeeded; direct Linux and Wine runs of
+  `tests/cases/vulkan_math.nife` exited 42;
+  `python3 tests/run_tests.py --nifec build/nifec --filter vulkan_math
+  --require-windows` passed 25/0 with `windows_runtime=yes`;
+  `python3 tests/libraries.py --nifec build/nifec --require-windows` passed
+  48 libraries and 10 groups on Linux and Windows/Wine; `python3
+  tests/vulkan.py --help` passed and `examples/vulkan_scene.nife` compiled for
+  both targets. Full `run_tests.py`, full default CTest, and live Vulkan
+  runtime checks remain for the conductor; native Windows execution remains
+  unverified beyond Wine.
 - Non-void `do`-`while` return analysis now rejects bodies that can `break` or
   `continue` before a reachable `return` instead of accepting them and falling
   through with stale register data. `alwaysReturns` now computes reachable
