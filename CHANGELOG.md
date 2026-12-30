@@ -8,6 +8,19 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Precise nested match exhaustiveness: `checkMatchArms` adds a conservative
+  constructor-matrix fallback after the shallow coverage pass, proving nested
+  enum, struct, and `bool` patterns (including payload columns, omitted struct
+  fields, nested `Or` alternatives, and multi-column product patterns) without
+  weakening existing diagnostics. Guarded/`else` arms still do not cover,
+  scalar columns require wildcard/binding rows, malformed arity patterns keep
+  covering their variant, and recursion/row caps fail conservatively. Codegen,
+  ownership, layout, ABI, and `E0422` reachability are unchanged. Adds
+  `tests/cases/nested_match_exhaustiveness.nife` (exit 42), extends
+  `pattern_match_unit` coverage, and updates
+  `tests/compile_fail/pattern_nested_nonexhaustive.nife` with a missing
+  `Color.Blue` variant so it remains genuinely non-exhaustive (fixture count
+  unchanged).
 - Mutable match pattern bindings: bindings may be prefixed with `mut` in
   positional/nested/typed payload patterns (`Variant(mut x)`,
   `Variant(Inner(mut x))`, `Variant(mut x: i32)`), scalar bindings (`mut x`,
