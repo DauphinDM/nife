@@ -587,14 +587,15 @@ int runDriver(int argc, char** argv) try {
                 break;
             }
         }
-        if (coveredByProvidedNamespace) continue;
         if (!validLibraryName(name)) {
             std::cerr << "nifec: invalid library name '" << name << "'\n";
             return 1;
         }
         if (opts.libraryDir.empty()) opts.libraryDir = libraryDir(argv[0]);
         const auto path = opts.libraryDir / (name + ".nife");
-        if (opts.libraryDir.empty() || !fs::is_regular_file(path)) {
+        const bool libraryExists = !opts.libraryDir.empty() && fs::is_regular_file(path);
+        if (coveredByProvidedNamespace && !libraryExists) continue;
+        if (!libraryExists) {
             std::cerr << "nifec: library '" << name << "' not found";
             if (!opts.libraryDir.empty()) std::cerr << " in '" << opts.libraryDir.string() << "'";
             std::cerr << "; use --lib-dir DIR or supply its source file\n";
