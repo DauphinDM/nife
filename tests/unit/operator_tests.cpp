@@ -130,6 +130,19 @@ bool expectMultiCode(const std::string& label, const std::vector<std::string>& s
     return true;
 }
 
+bool expectCodeMessage(const std::string& label, const std::string& source,
+                       const std::string& code, const std::string& message) {
+    Diagnostics diags;
+    Program program;
+    analyzeSource(source, diags, program);
+    for (const auto& item : diags.items()) {
+        if (item.code == code && item.message == message) return true;
+    }
+    std::cerr << label << ": expected " << code << ": " << message << '\n';
+    dump(diags);
+    return false;
+}
+
 const Function* findFunction(const Program& program, const std::string& name) {
     for (const auto& up : program.functions) {
         if (up && up->name == name) return up.get();
@@ -465,6 +478,149 @@ public i32 Main() {
         if (!main || !hasRewrittenCompoundAssignStmt(main->body.get())) {
             std::cerr << "compound assignment did not rewrite to Eq assign with operator call\n";
             return 1;
+        }
+    }
+
+    {
+        const std::string structField = R"(
+public struct Inner { public i32 X; }
+public struct Outer { public Inner In; }
+public i32 Main() { mut Outer o = Outer(Inner(1)); o.In += Inner(2); return o.In.X; }
+)";
+        const std::string structFieldUnrelated = R"(
+public struct Inner { public i32 X; }
+public struct Outer { public Inner In; }
+public struct Other { public i32 Y; }
+public Other operator +(Other a, Other b) => Other(a.Y + b.Y);
+public i32 Main() { mut Outer o = Outer(Inner(1)); o.In += Inner(2); return o.In.X; }
+)";
+        const std::string scalarEnumField = R"(
+public enum Color { Red, Green }
+public struct S { public Color C; }
+public i32 Main() { mut S s = S(Color.Red); s.C += Color.Green; return 0; }
+)";
+        const std::string scalarEnumFieldUnrelated = R"(
+public enum Color { Red, Green }
+public struct Other { public i32 Y; }
+public Other operator +(Other a, Other b) => Other(a.Y + b.Y);
+public struct S { public Color C; }
+public i32 Main() { mut S s = S(Color.Red); s.C += Color.Green; return 0; }
+)";
+        const std::string payloadEnumField = R"(
+public enum Value { Empty, Data(i32) }
+public struct S { public Value V; }
+public i32 Main() { mut S s = S(Value.Empty); s.V += Value.Data(2); return 0; }
+)";
+        const std::string moveField = R"(
+using std;
+public struct Owned { public buffer Data; public i32 N; }
+public struct Holder { public Owned O; }
+public i32 Main() {
+    mut Holder h = Holder(Owned(Buffer.New(1), 1));
+    h.O += Owned(Buffer.New(1), 2);
+    return 0;
+}
+)";
+        const std::string impureField = R"(
+public struct V { public i32 N; }
+public struct I { public V W; }
+public struct H { public [I; 2] Items; }
+public i32 Main() { mut H h = H([I(V(1)), I(V(2))]); h.Items[0].W += V(3); return 0; }
+)";
+        const std::string structLocal = R"(
+public struct V { public i32 N; }
+public i32 Main() { mut V v = V(1); v += V(2); return v.N; }
+)";
+        const std::string scalarEnumLocal = R"(
+public enum Color { Red, Green }
+public i32 Main() { mut Color c = Color.Red; c += Color.Green; return 0; }
+)";
+        const std::string payloadEnumLocal = R"(
+public enum Value { Empty, Data(i32) }
+public i32 Main() { mut Value v = Value.Empty; v += Value.Data(2); return 0; }
+)";
+        const std::string moveLocal = R"(
+using std;
+public struct Owned { public buffer Data; public i32 N; }
+public i32 Main() {
+    mut Owned o = Owned(Buffer.New(1), 1);
+    o += Owned(Buffer.New(1), 2);
+    return 0;
+}
+)";
+        const std::string structArray = R"(
+public struct V { public i32 N; }
+public i32 Main() { mut [V; 2] a = [V(1), V(2)]; a[0] += V(3); return 0; }
+)";
+        const std::string enumArray = R"(
+public enum Color { Red, Green }
+public i32 Main() { mut [Color; 2] a = [Color.Red, Color.Green]; a[0] += Color.Green; return 0; }
+)";
+        if (!expectCodeMessage("compound struct field without operator", structField, "E0323",
+                               "compound assignment is not supported on fields") ||
+            !expectCodeMessage("compound struct field with unrelated operator", structFieldUnrelated,
+                               "E0323", "compound assignment is not supported on fields") ||
+            !expectCodeMessage("compound scalar enum field without operator", scalarEnumField,
+                               "E0323", "compound assignment is not supported on fields") ||
+            !expectCodeMessage("compound scalar enum field with unrelated operator",
+                               scalarEnumFieldUnrelated, "E0323",
+                               "compound assignment is not supported on fields") ||
+            !expectCodeMessage("compound payload enum field without operator", payloadEnumField,
+                               "E0323", "compound assignment is not supported on fields") ||
+            !expectCodeMessage("compound Move field without operator", moveField, "E0481",
+                               "compound assignment requires a Copy value") ||
+            !expectCodeMessage("compound impure field without operator", impureField, "E0481",
+                               "compound assignment requires a pure field path rooted at a local, parameter, or 'this'") ||
+            !expectCodeMessage("compound struct local without operator", structLocal, "E0323",
+                               "compound assignment requires a numeric variable") ||
+            !expectCodeMessage("compound scalar enum local without operator", scalarEnumLocal,
+                               "E0323", "compound assignment requires a numeric variable") ||
+            !expectCodeMessage("compound payload enum local without operator", payloadEnumLocal,
+                               "E0323", "compound assignment requires a numeric variable") ||
+            !expectCodeMessage("compound Move local without operator", moveLocal, "E0481",
+                               "compound assignment requires a Copy value") ||
+            !expectCodeMessage("compound struct array element without operator", structArray,
+                               "E0323", "compound assignment requires a numeric array element") ||
+            !expectCodeMessage("compound enum array element without operator", enumArray, "E0323",
+                               "compound assignment requires a numeric array element")) {
+            return 1;
+        }
+    }
+
+    {
+        const std::string structField = R"(
+public struct V { public i32 N; }
+public struct Holder { public V Item; }
+public V operator +(V a, V b) => V(a.N + b.N);
+public i32 Main() { mut Holder h = Holder(V(1)); h.Item += V(2); return h.Item.N; }
+)";
+        const std::string scalarEnumField = R"(
+public enum Color { Red, Green, Blue }
+public Color operator +(Color a, Color b) => Color.Blue;
+public struct S { public Color C; }
+public i32 Main() { mut S s = S(Color.Red); s.C += Color.Green; return 0; }
+)";
+        const std::string payloadEnumField = R"(
+public enum Value { Empty, Data(i32) }
+public Value operator +(Value a, Value b) => Value.Data(0);
+public struct S { public Value V; }
+public i32 Main() { mut S s = S(Value.Empty); s.V += Value.Data(2); return 0; }
+)";
+        for (const auto& [label, source] :
+             std::vector<std::pair<std::string, std::string>>{
+                 {"struct field", structField},
+                 {"scalar enum field", scalarEnumField},
+                 {"payload enum field", payloadEnumField}}) {
+            Program program;
+            if (!expectClean("compound " + label + " with matching operator", source, &program)) {
+                return 1;
+            }
+            const Function* main = findFunction(program, "Main");
+            if (!main || !hasRewrittenCompoundAssignStmt(main->body.get())) {
+                std::cerr << "compound " << label
+                          << " did not rewrite to Eq assign with operator call\n";
+                return 1;
+            }
         }
     }
 

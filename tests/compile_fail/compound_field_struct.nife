@@ -1,0 +1,9 @@
+// expect-error: E0323
+namespace Bad;
+public struct Inner { public i32 X; }
+public struct Outer { public Inner In; }
+public i32 Main() {
+    mut Outer o = Outer(Inner(1));
+    o.In += Inner(2);
+    return 0;
+}

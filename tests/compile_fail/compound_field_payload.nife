@@ -1,0 +1,9 @@
+// expect-error: E0323
+namespace Bad;
+public enum Value { Empty, Data(i32) }
+public struct S { public Value V; }
+public i32 Main() {
+    mut S s = S(Value.Empty);
+    s.V += Value.Data(2);
+    return 0;
+}

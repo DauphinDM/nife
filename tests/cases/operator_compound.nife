@@ -6,12 +6,25 @@ public Vec operator -(Vec a, Vec b) => Vec(a.X - b.X, a.Y - b.Y);
 public Vec operator *(Vec a, Vec b) => Vec(a.X * b.X, a.Y * b.Y);
 public Vec operator /(Vec a, Vec b) => Vec(a.X / b.X, a.Y / b.Y);
 public Vec operator %(Vec a, Vec b) => Vec(a.X % b.X, a.Y % b.Y);
+public enum Color { Red, Green, Blue }
+public Color operator +(Color a, Color b) => Color.Blue;
+public enum Boxed { Empty, Value(i32) }
+public Boxed operator +(Boxed a, Boxed b) {
+    return match (a) {
+        Boxed.Value(x) => match (b) { Boxed.Value(y) => Boxed.Value(x + y), else => Boxed.Value(x) },
+        else => b,
+    };
+}
 public struct Holder {
     public Vec V;
     public Outer O;
+    public Color C;
+    public Boxed B;
     public mut void Add(Vec d) { this.V += d; }
     public mut void Scale(Vec d) { V *= d; }
     public mut void ShiftNested(Vec d) { O.W -= d; }
+    public mut void Paint(Color c) { this.C += c; }
+    public mut void Wrap(Boxed b) { this.B += b; }
 }
 public i32 Main() {
     mut Vec v = Vec(100, 50);
@@ -21,11 +34,15 @@ public i32 Main() {
     v /= Vec(4, 3);
     v %= Vec(100, 11);
     if (v.X != 60 || v.Y != 8) { return 1; }
-    mut Holder h = Holder(Vec(1, 2), Outer(Vec(10, 20)));
+    mut Holder h = Holder(Vec(1, 2), Outer(Vec(10, 20)), Color.Red, Boxed.Value(20));
     h.Add(Vec(5, 6));
     h.Scale(Vec(2, 3));
     h.ShiftNested(Vec(1, 2));
     if (h.V.X != 12 || h.V.Y != 24) { return 2; }
     if (h.O.W.X != 9 || h.O.W.Y != 18) { return 3; }
+    h.Paint(Color.Green);
+    h.Wrap(Boxed.Value(22));
+    if (h.C != Color.Blue) { return 4; }
+    if (h.B != Boxed.Value(42)) { return 5; }
     return 42;
 }

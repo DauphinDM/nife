@@ -1,0 +1,9 @@
+// expect-error: E0323
+namespace Bad;
+public enum Color { Red, Green }
+public struct S { public Color C; }
+public i32 Main() {
+    mut S s = S(Color.Red);
+    s.C += Color.Green;
+    return 0;
+}

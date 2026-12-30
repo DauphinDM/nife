@@ -238,6 +238,12 @@ public i32 Main() {
             "public i32 Main() { mut P p = P(1.0); p.F >>= 1; return 0; }", "E0323");
     analyze("public struct P { public bool B; } "
             "public i32 Main() { mut P p = P(true); p.B += true; return 0; }", "E0323");
+    analyze("public struct P { public i32 X; } "
+            "public i32 Main() { mut [P; 2] a = [P(1), P(2)]; a[0] += P(3); return 0; }", "E0323");
+    analyze("public enum C { A, B } "
+            "public i32 Main() { mut [C; 2] a = [C.A, C.B]; a[0] += C.B; return 0; }", "E0323");
+    analyze("public enum C { A, B(i32) } "
+            "public i32 Main() { mut [C; 2] a = [C.A, C.B(1)]; a[0] += C.B(1); return 0; }", "E0323");
     analyze("public void Main() { mut buffer b = Buffer.New(4); b[0] += 1; }", "E0325");
     analyze(head + "a; }", "E0336");
     analyze(head + "in i32 v = a[0]; }", "E0606");
