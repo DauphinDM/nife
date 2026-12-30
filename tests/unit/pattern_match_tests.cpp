@@ -85,6 +85,20 @@ bool hasExactDiagnostic(const Diagnostics& diags, std::string_view code,
     return false;
 }
 
+int countCode(const std::string& source, std::string_view code) {
+    Diagnostics diags;
+    Program program = parse(source, diags);
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+    int count = 0;
+    for (const auto& diagnostic : diags.items()) {
+        if (diagnostic.code == code) ++count;
+    }
+    return count;
+}
+
 void testClone() {
     Diagnostics diags;
     auto program = parse(R"(
@@ -862,6 +876,54 @@ void testCoverage() {
     match("W.Some(S { Item: E.A(_) | E.A(_), N: _ }) => 1, "
           "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",
           "E0422");
+
+    // Context-aware nested Or alternatives: preceding unguarded rows can subsume
+    // nested alternatives, while shallow-diagnosed top-level duplicates do not
+    // suppress independent nested diagnostics.
+    match("W.Some(S { Item: E.A(_) }) => 1, "
+          "W.Some(S { Item: E.A(_) | E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0", "E0422");
+    match("W.None | W.None | W.Some(S { Item: E.A(_) | E.A(_) }) => 1, "
+          "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3", "E0422");
+    const std::string exactPrefix =
+        "namespace Exact; public enum E { A(i32), B(i32), C(bool) } "
+        "public struct S { public E Item; public i32 N; } "
+        "public enum W { Some(S), None } public i32 Main() => 0; ";
+    check(countCode(exactPrefix +
+                        "private i32 F(W w) => match (w) { "
+                        "W.Some(S { Item: E.A(_) | E.A(_) }) => 1, "
+                        "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, "
+                        "W.None => 0 };",
+                    "E0422") == 1,
+          "nested Or duplicate reports exactly one E0422");
+    check(countCode(exactPrefix +
+                        "private i32 F(W w) => match (w) { "
+                        "W.None | W.None | W.Some(S { Item: E.A(_) | E.A(_) }) => 1, "
+                        "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3 };",
+                    "E0422") == 2,
+          "top-level and nested Or duplicates each report E0422");
+    check(countCode(exactPrefix +
+                        "private i32 F(W w) => match (w) { "
+                        "W.Some(S { Item: E.A(_) | E.A(_), Missing: _ }) => 1, "
+                        "W.Some(S { Item: E.B(_) }) => 2, W.None => 0 };",
+                    "E0422") == 0,
+          "malformed pattern skips Or reachability fallback");
+    match("W.Some(S { Item: E.A(_) }), W.Some(S { Item: E.A(_) }) => 1, "
+          "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",
+          "E0422");
+    match("W.Some(S { Item: E.A(_) | E.A(_) }) if true => 1, "
+          "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",
+          "E0422");
+    match("W.Some(S { Item: E.C(true | true), N: _ }) => 1, W.Some(S { Item: E.A(_) }) => 2, "
+          "W.Some(S { Item: E.B(_) }) => 3, W.None => 0", "E0422");
+    analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { "
+                                 "S { N: 1 | 1 } => 1, S { N } => 2 };"}, "E0422");
+    analyzeFiles({strNested + "private i32 F(S s) => match (s) { "
+                              "S { Text: \"a\" | \"a\" } => 1, S { Text } => 2 };"}, "E0422");
+    analyzeFiles({"namespace GenOr; public enum G<T> { V(T), N } "
+                  "public i32 Main() => 0; "
+                  "private i32 F(G<i32> g) => match (g) { "
+                  "G.V(1 | 1) => 1, G.V(_) => 2, G.N => 3 };"}, "E0422");
 }
 
 void testPrivacy() {
