@@ -18,7 +18,10 @@ extracted by `packaging/release_notes.py`.
   symbolically and contracts compare receiver mutability, arity, modes,
   alpha-normalized parameter/return types, own parameter count/kind, and
   bounds compatibility (impl bounds no stricter than interface; `E0229`),
-  with a wildcard rule for non-generic impl overrides of generic defaults.
+  with a unifying per-own-param substitution rule for non-generic impl
+  overrides of generic defaults (repeated/nested occurrences must agree,
+  mapped type arguments must be valid and satisfy interface bounds, and
+  explicit/inferred calls must match the stored substitution; `E0229`/`E0310`).
   Generic interface defaults synthesize lazily per call/argument tuple with
   interface namespace/usings, synthetic `Self`/default-self rules, concrete
   receiver metadata, and override suppression; calls work through dot,
@@ -27,7 +30,7 @@ extracted by `packaging/release_notes.py`.
   use `InterfaceMethod` recursion/cache/pending identity and `$tr...$mg`
   internal link names, remain reachability-only internal methods, and add no
   layout/ABI/codegen changes (`tests/cases/interface_generic_methods.nife`,
-  extended `interface_unit`/`generic_method_unit`, 39 new
+  extended `interface_unit`/`generic_method_unit`, 50 new
   `interface_generic_*`/`impl_generic_*` fixtures replacing the old
   own-param `E0508` fixtures with const-param fixtures, docs/plan).
 

@@ -1,0 +1,6 @@
+// expect-error: E0310
+namespace Bad;
+public interface I { U Id<U>(U x) => x; }
+public struct S { public i32 x; }
+impl I for S { i32 Id(i32 x) => this.x; }
+public i32 Main() { S s = S(1); return s.Id::<str>(2); }

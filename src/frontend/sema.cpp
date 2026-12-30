@@ -133,14 +133,22 @@ Type alphaNormalizeType(Type type, const std::unordered_map<std::string, std::st
     return type;
 }
 
-bool wildcardTypeCompatible(const Type& iface, const Type& impl,
-                            const std::unordered_set<std::string>& wildcards,
-                            const Program& program) {
-    if (iface.isTypeParam() && wildcards.contains(iface.name)) return true;
+bool unifyContractType(const Type& iface, const Type& impl,
+                       const std::unordered_set<std::string>& ifaceParams,
+                       std::unordered_map<std::string, Type>& bindings,
+                       const Program& program) {
+    if (iface.isTypeParam() && ifaceParams.contains(iface.name)) {
+        const auto it = bindings.find(iface.name);
+        if (it == bindings.end()) {
+            bindings[iface.name] = impl;
+            return true;
+        }
+        return it->second == impl;
+    }
     if (iface.isArray()) {
         return impl.isArray() && iface.arrayLength == impl.arrayLength &&
-               wildcardTypeCompatible(iface.arrayElement(), impl.arrayElement(), wildcards,
-                                      program);
+               unifyContractType(iface.arrayElement(), impl.arrayElement(), ifaceParams, bindings,
+                                 program);
     }
     if (iface.kind == Type::Kind::Struct && iface.structId < 0 && !iface.name.empty() &&
         !iface.typeArgs.empty()) {
@@ -156,13 +164,17 @@ bool wildcardTypeCompatible(const Type& iface, const Type& impl,
             const EnumDef& def = *program.enums[static_cast<std::size_t>(impl.enumId)];
             implKey = def.namespaceName.empty() ? def.name : def.namespaceName + "." + def.name;
             implArgs = &def.typeArgs;
+        } else if (impl.kind == Type::Kind::Struct && impl.structId < 0 && !impl.name.empty()) {
+            implKey = impl.name;
+            implArgs = &impl.typeArgs;
         }
         if (implKey.empty() || implKey != iface.name || !implArgs ||
             implArgs->size() != iface.typeArgs.size()) {
             return false;
         }
         for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
-            if (!wildcardTypeCompatible(iface.typeArgs[i], (*implArgs)[i], wildcards, program)) {
+            if (!unifyContractType(iface.typeArgs[i], (*implArgs)[i], ifaceParams, bindings,
+                                   program)) {
                 return false;
             }
         }
@@ -170,16 +182,20 @@ bool wildcardTypeCompatible(const Type& iface, const Type& impl,
     }
     if (iface.kind != impl.kind) return false;
     if (iface.kind == Type::Kind::Struct && iface.structId >= 0) {
-        return iface.structId == impl.structId;
-    }
-    if (iface.isEnum() && iface.enumId >= 0) return iface.enumId == impl.enumId;
-    if (iface.isConstInt()) return iface.constValue == impl.constValue;
-    if (iface.kind == Type::Kind::Delegate && iface.delegateId >= 0) {
+        if (iface.structId != impl.structId) return false;
+    } else if (iface.isEnum() && iface.enumId >= 0) {
+        if (iface.enumId != impl.enumId) return false;
+    } else if (iface.isConstInt()) {
+        return iface.constValue == impl.constValue;
+    } else if (iface.kind == Type::Kind::Delegate && iface.delegateId >= 0) {
         return iface.delegateId == impl.delegateId;
+    } else if (iface.name != impl.name) {
+        return false;
     }
-    if (iface.name != impl.name || iface.typeArgs.size() != impl.typeArgs.size()) return false;
+    if (iface.typeArgs.size() != impl.typeArgs.size()) return false;
     for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
-        if (!wildcardTypeCompatible(iface.typeArgs[i], impl.typeArgs[i], wildcards, program)) {
+        if (!unifyContractType(iface.typeArgs[i], impl.typeArgs[i], ifaceParams, bindings,
+                               program)) {
             return false;
         }
     }
@@ -1502,6 +1518,27 @@ void Sema::checkImplContracts() {
             }
             return true;
         };
+        auto mappedTypeSatisfiesBounds = [&](const TypeParam& ifaceParam,
+                                             const Type& mapped) {
+            for (const auto& bound : ifaceParam.bounds) {
+                if (bound.interfaceId < 0 ||
+                    static_cast<std::size_t>(bound.interfaceId) >= interfaceInfos_.size()) {
+                    continue;
+                }
+                const InterfaceInfo& boundInfo =
+                    interfaceInfos_[static_cast<std::size_t>(bound.interfaceId)];
+                if (!boundInfo.registered || boundInfo.invalid) continue;
+                std::vector<int> required = boundInfo.closure;
+                if (required.empty()) required.push_back(bound.interfaceId);
+                for (const int cid : required) {
+                    if (cid < 0 || static_cast<std::size_t>(cid) >= interfaceInfos_.size()) continue;
+                    const InterfaceInfo& cInfo = interfaceInfos_[static_cast<std::size_t>(cid)];
+                    if (!cInfo.registered || cInfo.invalid) continue;
+                    if (findImpl(cid, mapped) == nullptr) return false;
+                }
+            }
+            return true;
+        };
         for (const auto& [name, mIndex] : methodByName) {
             Function& method = *def.methods[static_cast<std::size_t>(mIndex)];
             const auto ifIt = iinfo.methods.find(name);
@@ -1534,8 +1571,7 @@ void Sema::checkImplContracts() {
             }
             std::unordered_map<std::string, std::string> implAlpha;
             std::unordered_map<std::string, std::string> ifaceAlpha;
-            std::unordered_set<std::string> ifaceWildcards;
-            if (ownParamsMatch) {
+            if (ownParamsMatch && !nonGenericDefaultOverride) {
                 bool boundsMatch = true;
                 for (std::size_t i = 0; i < method.typeParams.size(); ++i) {
                     if (method.typeParams[i].isConst != im.typeParams[i].isConst) {
@@ -1552,45 +1588,106 @@ void Sema::checkImplContracts() {
                                 "method '" + name + "' type parameter bounds do not match interface '" +
                                     iface.name + "'");
                 }
-            } else if (nonGenericDefaultOverride) {
-                for (std::size_t i = 0; i < im.typeParams.size(); ++i) {
-                    ifaceAlpha[im.typeParams[i].name] = canonicalOwnParamName(i);
-                    ifaceWildcards.insert(im.typeParams[i].name);
-                }
             }
-            const bool compareTypes = ownParamsMatch || nonGenericDefaultOverride;
-            auto contractTypesMatch = [&](const Type& ifaceType, const Type& implType) {
-                if (nonGenericDefaultOverride && !ownParamsMatch) {
-                    return wildcardTypeCompatible(ifaceType, implType, ifaceWildcards, program_);
+            if (nonGenericDefaultOverride && !ownParamsMatch) {
+                std::unordered_set<std::string> ifaceParams;
+                for (const auto& param : im.typeParams) ifaceParams.insert(param.name);
+                std::unordered_map<std::string, Type> bindings;
+                if (implCount != ifaceCount) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' parameter count does not match interface '" +
+                                    iface.name + "'");
+                } else {
+                    for (std::size_t p = 0; p < implCount; ++p) {
+                        const Param& implParam = method.params[p + 1];
+                        const Param& ifaceParam = im.params[p + 1];
+                        if (implParam.mode != ifaceParam.mode) {
+                            reportError(implParam.loc, "E0229",
+                                        "method '" + name +
+                                            "' parameter mode does not match interface '" +
+                                            iface.name + "'");
+                        }
+                        if (!unifyContractType(ifaceParam.type, implParam.type, ifaceParams,
+                                               bindings, program_)) {
+                            reportError(implParam.loc, "E0229",
+                                        "method '" + name +
+                                            "' parameter type does not match interface '" +
+                                            iface.name + "'");
+                        }
+                    }
                 }
-                return alphaNormalizeType(implType, implAlpha) ==
-                       alphaNormalizeType(ifaceType, ifaceAlpha);
-            };
-            if (implCount != ifaceCount) {
-                reportError(method.loc, "E0229",
-                            "method '" + name + "' parameter count does not match interface '" +
-                                iface.name + "'");
+                if (!unifyContractType(im.returnType, method.returnType, ifaceParams, bindings,
+                                       program_)) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' return type does not match interface '" +
+                                    iface.name + "'");
+                }
+                bool validMapping = true;
+                for (const auto& param : im.typeParams) {
+                    const auto binding = bindings.find(param.name);
+                    if (binding == bindings.end()) {
+                        reportError(method.loc, "E0229",
+                                    "method '" + name +
+                                        "' cannot override generic default of interface '" +
+                                        iface.name + "': type parameter '" + param.name +
+                                        "' is not determined by the non-generic override");
+                        validMapping = false;
+                        continue;
+                    }
+                    const Type& mapped = binding->second;
+                    if (!isValidTypeArgument(mapped)) {
+                        reportError(method.loc, "E0229",
+                                    "method '" + name + "' type parameter '" + param.name +
+                                        "' substitution is not a valid type argument for interface '" +
+                                        iface.name + "'");
+                        validMapping = false;
+                        continue;
+                    }
+                    if (!mappedTypeSatisfiesBounds(param, mapped)) {
+                        reportError(method.loc, "E0229",
+                                    "method '" + name +
+                                        "' type parameter bounds do not match interface '" +
+                                        iface.name + "'");
+                        validMapping = false;
+                    }
+                }
+                if (validMapping) {
+                    info.genericOverrideBindings[name] = std::move(bindings);
+                }
             } else {
-                for (std::size_t p = 0; p < implCount; ++p) {
-                    const Param& implParam = method.params[p + 1];
-                    const Param& ifaceParam = im.params[p + 1];
-                    if (implParam.mode != ifaceParam.mode) {
-                        reportError(implParam.loc, "E0229",
-                                    "method '" + name + "' parameter mode does not match interface '" +
-                                        iface.name + "'");
-                    }
-                    if (compareTypes &&
-                        !contractTypesMatch(ifaceParam.type, implParam.type)) {
-                        reportError(implParam.loc, "E0229",
-                                    "method '" + name + "' parameter type does not match interface '" +
-                                        iface.name + "'");
+                const bool compareTypes = ownParamsMatch;
+                auto contractTypesMatch = [&](const Type& ifaceType, const Type& implType) {
+                    return alphaNormalizeType(implType, implAlpha) ==
+                           alphaNormalizeType(ifaceType, ifaceAlpha);
+                };
+                if (implCount != ifaceCount) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' parameter count does not match interface '" +
+                                    iface.name + "'");
+                } else {
+                    for (std::size_t p = 0; p < implCount; ++p) {
+                        const Param& implParam = method.params[p + 1];
+                        const Param& ifaceParam = im.params[p + 1];
+                        if (implParam.mode != ifaceParam.mode) {
+                            reportError(implParam.loc, "E0229",
+                                        "method '" + name +
+                                            "' parameter mode does not match interface '" +
+                                            iface.name + "'");
+                        }
+                        if (compareTypes &&
+                            !contractTypesMatch(ifaceParam.type, implParam.type)) {
+                            reportError(implParam.loc, "E0229",
+                                        "method '" + name +
+                                            "' parameter type does not match interface '" +
+                                            iface.name + "'");
+                        }
                     }
                 }
-            }
-            if (compareTypes && !contractTypesMatch(im.returnType, method.returnType)) {
-                reportError(method.loc, "E0229",
-                            "method '" + name + "' return type does not match interface '" +
-                                iface.name + "'");
+                if (compareTypes && !contractTypesMatch(im.returnType, method.returnType)) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' return type does not match interface '" +
+                                    iface.name + "'");
+                }
             }
         }
         for (const int fIndex : iinfo.methodOrder) {
@@ -6925,33 +7022,138 @@ Type Sema::dispatchSelectedInterfaceMethod(Expr& e, const InterfaceDef& iface,
     }
     const auto nonGenericOverride = impl.methods.find(e.name);
     if (nonGenericOverride != impl.methods.end()) {
-        if (e.hasExplicitTypeArgs) {
-            if (e.typeArgs.size() != im.typeParams.size()) {
-                reportError(e.loc, "E0502",
-                            "method '" + e.name + "' expects " +
-                                std::to_string(im.typeParams.size()) +
-                                " type argument(s), got " + std::to_string(e.typeArgs.size()));
-                return failMethodCall(e);
-            }
-            if (!currentFunction_) return failMethodCall(e);
-            std::vector<Type> methodArgs;
-            if (!resolveConcreteTypeArgs(e.typeArgs, im.typeParams, im.name, "method",
-                                         currentFunction_->namespaceName, currentFunction_->usings,
-                                         e.loc, methodArgs)) {
-                return failMethodCall(e);
-            }
-            const std::string templateDisplay =
-                qualifyName(iface.namespaceName, iface.name) + "." +
-                genericTemplateDisplayName(im.name, im.typeParams);
-            const std::string display =
-                typeName(impl.self) + "." + genericInstanceDisplayName(im.name, methodArgs);
-            recordBoundObligation(im.typeParams, methodArgs, e.loc, templateDisplay, display,
-                                 nonGenericOverride->second);
-        }
-        return resolveMethodTarget(e, nonGenericOverride->second, "interface", iface.name,
-                                   iface.namespaceName);
+        const auto bindingIt = impl.genericOverrideBindings.find(e.name);
+        if (bindingIt == impl.genericOverrideBindings.end()) return failMethodCall(e);
+        return resolveInterfaceNonGenericOverrideCall(e, im, iface, impl, nonGenericOverride->second,
+                                                      bindingIt->second);
     }
     return resolveInterfaceGenericMethodCall(e, im, iface, info, impl);
+}
+
+Type Sema::resolveInterfaceNonGenericOverrideCall(
+    Expr& e, const Function& ifaceMethod, const InterfaceDef& iface, const ImplInfo& impl,
+    int overrideIndex, const std::unordered_map<std::string, Type>& binding) {
+    std::vector<Type> expectedArgs;
+    expectedArgs.reserve(ifaceMethod.typeParams.size());
+    for (const auto& param : ifaceMethod.typeParams) {
+        const auto it = binding.find(param.name);
+        if (it == binding.end()) return failMethodCall(e);
+        expectedArgs.push_back(it->second);
+    }
+    const std::string templateDisplay =
+        qualifyName(iface.namespaceName, iface.name) + "." +
+        genericTemplateDisplayName(ifaceMethod.name, ifaceMethod.typeParams);
+    if (e.hasExplicitTypeArgs) {
+        if (e.typeArgs.size() != ifaceMethod.typeParams.size()) {
+            reportError(e.loc, "E0502",
+                        "method '" + e.name + "' expects " +
+                            std::to_string(ifaceMethod.typeParams.size()) +
+                            " type argument(s), got " + std::to_string(e.typeArgs.size()));
+            return failMethodCall(e);
+        }
+        if (!currentFunction_) return failMethodCall(e);
+        std::vector<Type> methodArgs;
+        if (!resolveConcreteTypeArgs(e.typeArgs, ifaceMethod.typeParams, ifaceMethod.name,
+                                     "method", currentFunction_->namespaceName,
+                                     currentFunction_->usings, e.loc, methodArgs)) {
+            return failMethodCall(e);
+        }
+        for (std::size_t i = 0; i < methodArgs.size() && i < expectedArgs.size(); ++i) {
+            if (methodArgs[i] == expectedArgs[i]) continue;
+            reportError(e.loc, "E0310",
+                        "type argument mismatch for method '" + e.name + "': expected '" +
+                            typeName(expectedArgs[i]) + "', found '" + typeName(methodArgs[i]) + "'");
+            return failMethodCall(e);
+        }
+        const std::string display =
+            typeName(impl.self) + "." + genericInstanceDisplayName(ifaceMethod.name, methodArgs);
+        recordBoundObligation(ifaceMethod.typeParams, methodArgs, e.loc, templateDisplay, display,
+                              overrideIndex);
+        return resolveMethodTarget(e, overrideIndex, "interface", iface.name, iface.namespaceName);
+    }
+    int rootSlot = -1;
+    Mode receiverMode = Mode::In;
+    if (!prepareMethodReceiver(e, ifaceMethod, "interface", iface.name, iface.namespaceName,
+                               rootSlot, receiverMode)) {
+        return failMethodCall(e);
+    }
+    const std::size_t explicitParams =
+        ifaceMethod.params.empty() ? 0 : ifaceMethod.params.size() - 1;
+    if (e.args.size() != explicitParams) {
+        reportError(e.loc, "E0331", "method '" + e.name + "' expects " +
+                                         std::to_string(explicitParams) +
+                                         " argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<std::string, Type> bindings;
+    bool conflict = false;
+    bool argError = false;
+    std::unordered_map<int, Mode> borrows;
+    if (rootSlot >= 0) borrows.emplace(rootSlot, receiverMode);
+    std::vector<char> hadExpected(e.args.size(), 0);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        const bool hasParam = i < explicitParams;
+        if (!hasParam) {
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            validateArgumentMode(arg, false, Mode::Value, e.name, borrows);
+            continue;
+        }
+        const Param& param = ifaceMethod.params[i + 1];
+        const Type& pattern = param.type;
+        if (!typeContainsTypeParam(pattern)) {
+            checkArgument(arg, true, pattern, param.mode, e.name, borrows);
+            hadExpected[i] = 1;
+            if (arg.type == Type::Error) argError = true;
+        } else {
+            if (isArrayLiteral(arg)) continue;
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            if (directView(arg) && param.mode == Mode::Value) {
+                reportError(arg.loc, "E0608",
+                            "view '" + arg.name + "' cannot be used where an owned value is required");
+            }
+            if (arg.type != Type::Error) {
+                unifyGenericPattern(pattern, arg.type, ifaceMethod.namespaceName,
+                                    ifaceMethod.usings, arg.loc, bindings, conflict,
+                                    &ifaceMethod.typeParams);
+            }
+            validateArgumentMode(arg, true, param.mode, e.name, borrows);
+        }
+    }
+    if (conflict) return Type::Error;
+    std::vector<Type> inferredArgs;
+    if (!finalizeInferredGenericArgs(ifaceMethod.typeParams, bindings, argError, e.loc,
+                                     inferredArgs)) {
+        return Type::Error;
+    }
+    for (std::size_t i = 0; i < inferredArgs.size() && i < expectedArgs.size(); ++i) {
+        if (inferredArgs[i] == expectedArgs[i]) continue;
+        reportError(e.loc, "E0310",
+                    "type argument mismatch for method '" + e.name + "': expected '" +
+                        typeName(expectedArgs[i]) + "', found '" + typeName(inferredArgs[i]) + "'");
+        return Type::Error;
+    }
+    const std::string display =
+        typeName(impl.self) + "." + genericInstanceDisplayName(ifaceMethod.name, inferredArgs);
+    recordBoundObligation(ifaceMethod.typeParams, inferredArgs, e.loc, templateDisplay, display,
+                          overrideIndex);
+    const Function& fn = *program_.functions[static_cast<std::size_t>(overrideIndex)];
+    for (std::size_t i = 0; i < e.args.size() && i + 1 < fn.params.size(); ++i) {
+        if (hadExpected[i]) continue;
+        Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            const Param& param = fn.params[i + 1];
+            checkArgument(arg, true, param.type, param.mode, e.name, borrows);
+            continue;
+        }
+        if (arg.type == Type::Error || arg.type == fn.params[i + 1].type) continue;
+        reportError(arg.loc, "E0310", "type mismatch: expected '" +
+                                           typeName(fn.params[i + 1].type) + "', found '" +
+                                           typeName(arg.type) + "'");
+    }
+    forwardMethodCall(e, overrideIndex);
+    return fn.returnType;
 }
 
 Type Sema::resolveInterfaceGenericMethodCall(Expr& e, const Function& ifaceMethod,

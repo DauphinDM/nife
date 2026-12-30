@@ -174,6 +174,8 @@ private:
         std::string ownerNamespace;
         std::unordered_map<std::string, int> methods;
         std::unordered_map<std::string, int> genericMethods;
+        std::unordered_map<std::string, std::unordered_map<std::string, Type>>
+            genericOverrideBindings;
         std::unordered_set<std::string> invalidMethods;
     };
 
@@ -301,6 +303,9 @@ private:
     Type resolveInterfaceGenericMethodCall(Expr& e, const Function& ifaceMethod,
                                            const InterfaceDef& iface, const InterfaceInfo& info,
                                            const ImplInfo& impl);
+    Type resolveInterfaceNonGenericOverrideCall(
+        Expr& e, const Function& ifaceMethod, const InterfaceDef& iface, const ImplInfo& impl,
+        int overrideIndex, const std::unordered_map<std::string, Type>& binding);
     int instantiateInterfaceMethod(const InterfaceDef& iface, const InterfaceInfo& info,
                                    const ImplInfo& impl, const Function& ifaceMethod,
                                    const std::vector<Type>& methodArgs, SourceLoc loc,

@@ -1,0 +1,7 @@
+// expect-error: E0229
+namespace Bad;
+public struct Pair<A, B> { public A a; public B b; }
+public interface I { i32 F<U>(Pair<U, U> p) => 0; }
+public struct S { public i32 x; }
+impl I for S { i32 F(Pair<i32, str> p) => 1; }
+public i32 Main() => 0;

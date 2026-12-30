@@ -100,6 +100,8 @@ impl BoxRead for Host {
 public interface Defaults {
     i32 Twice<U>(U x) => 2;
     i32 Fixed<U>(in U v) => 3;
+    i32 BoundPick<U: Named>(in U v) => 0;
+    i32 Unbox<U>(Box<U> b) => 0;
 }
 
 public struct FixedHost {
@@ -109,6 +111,8 @@ public struct FixedHost {
 impl Defaults for FixedHost {
     i32 Twice(i32 x) => this.x + x;
     i32 Fixed(in i32 x) => x * 2;
+    i32 BoundPick(in Player p) => Named.Score(p);
+    i32 Unbox(Box<i32> b) => this.x + b.Value;
 }
 
 public enum Maybe<T> {
@@ -175,6 +179,10 @@ public i32 Main() {
     if (fh.Twice::<i32>(5) != 18) { return 26; }
     if (fh.Fixed(in fixArg) != 20) { return 27; }
     if (fh.Fixed::<i32>(in fixArg) != 20) { return 28; }
+    if (fh.BoundPick(in pl) != 40) { return 37; }
+    if (fh.BoundPick::<Player>(in pl) != 40) { return 38; }
+    if (fh.Unbox(b) != 22) { return 39; }
+    if (fh.Unbox::<i32>(b) != 22) { return 40; }
 
     Maybe<i32> some = Maybe::<i32>.Some(11);
     Maybe<i32> none = Maybe::<i32>.None;

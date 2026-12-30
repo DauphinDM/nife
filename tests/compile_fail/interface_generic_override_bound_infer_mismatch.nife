@@ -1,0 +1,11 @@
+// expect-error: E0310
+namespace Bad;
+public interface Base { i32 B(); }
+public struct P { public i32 v; }
+public struct Q { public i32 v; }
+impl Base for P { i32 B() => this.v; }
+impl Base for Q { i32 B() => this.v; }
+public interface I { i32 F<U: Base>(in U x) => 0; }
+public struct S { public i32 x; }
+impl I for S { i32 F(in P p) => p.B(); }
+public i32 Main() { S s = S(1); Q q = Q(2); return s.F(in q); }

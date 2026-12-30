@@ -2345,11 +2345,87 @@ public i32 Main() {
                "namespace Alpha; public interface I { i32 F() => 0; } public struct S { public i32 x; } "
                "impl I for S { i32 F<U>() => 1; } public i32 Main() => 0;",
                "E0229");
-    expectClean("non-generic override of generic default",
+    expectCode("non-generic override mapped type fails interface bounds",
+               "namespace Alpha; public interface I { i32 F<U: Base>(in U x) => 0; } "
+               "public interface Base { i32 B(); } public struct T { public i32 x; } "
+               "impl Base for T { i32 B() => 1; } impl I for T { i32 F(in i32 x) => x; } "
+               "public i32 Main() { T t = T(1); mut i32 v = 2; return t.F(in v); }",
+               "E0229");
+    expectClean("non-generic override maps own param to valid bounded type",
                 "namespace Alpha; public interface I { i32 F<U: Base>(in U x) => 0; } "
                 "public interface Base { i32 B(); } public struct T { public i32 x; } "
-                "impl Base for T { i32 B() => 1; } impl I for T { i32 F(in i32 x) => x; } "
-                "public i32 Main() { T t = T(1); mut i32 v = 2; return t.F(in v); }");
+                "impl Base for T { i32 B() => this.x; } impl I for T { i32 F(in T t) => t.B(); } "
+                "public i32 Main() { T t = T(1); T arg = T(2); return t.F(in arg) + t.F::<T>(in arg); }");
+    expectCode("non-generic override repeated own param mismatch reports E0229",
+               "namespace Alpha; public interface I { i32 F<U>(U a, U b) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(i32 a, str b) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override nested own param mismatch reports E0229",
+               "namespace Alpha; public struct Pair<A, B> { public A a; public B b; } "
+               "public interface I { i32 F<U>(Pair<U, U> p) => 0; } "
+               "public struct T { public i32 x; } "
+               "impl I for T { i32 F(Pair<i32, str> p) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectClean("non-generic override nested own param consistent",
+                "namespace Alpha; public struct Pair<A, B> { public A a; public B b; } "
+                "public interface I { i32 F<U>(Pair<U, U> p) => 0; } "
+                "public struct T { public i32 x; } "
+                "impl I for T { i32 F(Pair<i32, i32> p) => p.a; } "
+                "public i32 Main() { T t = T(1); Pair<i32, i32> p = Pair::<i32, i32>(2, 3); "
+                "return t.F(p) + t.F::<i32>(p); }");
+    expectCode("non-generic override unused own param rejected",
+               "namespace Alpha; public interface I { i32 F<U>() => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F() => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override invalid mapped void rejected",
+               "namespace Alpha; public interface I { i32 F<U>(in U x) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(in void x) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override return own param mismatch rejected",
+               "namespace Alpha; public interface I { U Pick<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override explicit type arg mismatch",
+               "namespace Alpha; public interface I { i32 Pick<U>(U x) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 7; } "
+               "public i32 Main() { T t = T(1); return t.Pick::<i32>(1); }",
+               "E0310");
+    expectCode("non-generic override Id explicit type arg mismatch",
+               "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+               "public i32 Main() { T t = T(1); return t.Id::<str>(2); }",
+               "E0310");
+    expectCode("non-generic override Id implicit arg mismatch",
+               "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+               "public i32 Main() { T t = T(1); return t.Id(\"x\"); }",
+               "E0310");
+    expectClean("non-generic override Id matching explicit and inferred",
+                "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+                "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+                "public i32 Main() { T t = T(1); return t.Id(2) + t.Id::<i32>(3); }");
+    expectClean("non-generic override Pick matching explicit and inferred",
+                "namespace Alpha; public interface I { i32 Pick<U>(U x) => 0; } "
+                "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 7; } "
+                "public i32 Main() { T t = T(1); return t.Pick(\"a\") + t.Pick::<str>(\"b\"); }");
+    expectCode("non-generic override nested Box call mismatch",
+               "namespace Alpha; public struct Box<T> { public T V; } "
+               "public interface I { i32 F<U>(Box<U> b) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(Box<i32> b) => b.V; } "
+               "public i32 Main() { T t = T(1); Box<str> b = Box::<str>(\"x\"); return t.F(b); }",
+               "E0310");
+    expectCode("non-generic override bounded implicit arg mismatch",
+               "namespace Alpha; public interface Base { i32 B(); } "
+               "public struct P { public i32 v; } public struct Q { public i32 v; } "
+               "impl Base for P { i32 B() => this.v; } impl Base for Q { i32 B() => this.v; } "
+               "public interface I { i32 F<U: Base>(in U x) => 0; } public struct T { public i32 x; } "
+               "impl I for T { i32 F(in P p) => p.B(); } "
+               "public i32 Main() { T t = T(1); Q q = Q(2); return t.F(in q); }",
+               "E0310");
 
     expectFileCode("generic interface method out of scope",
                    {"namespace Lib; public interface I { i32 F<U>(U x); } public struct S { public i32 x; } "
