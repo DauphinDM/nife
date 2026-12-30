@@ -842,6 +842,26 @@ void testCoverage() {
     analyzeFiles({nestedWideEnum + "private i32 F(H h) => match (h) { "
                                     "H.V(4294967296) => 1, H.V(4294967296) => 2, H.N => 3 };"},
                  "E0422");
+
+    // Or-pattern alternative reachability, including nested Or nodes.
+    match("W.Some(S { Item: E.A(_) }) | W.Some(S { Item: E.A(_) }) => 1, "
+          "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",
+          "E0422");
+    match("W.Some(S { Item: E.A(_) }) | W.Some(S { Item: E.B(_) }) => 1, "
+          "W.Some(S { Item: E.C(_) }) => 2, W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.A(_) }) => 1, W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0", "E0422");
+    match("W.Some(S { Item: E.A(_) | E.B(_), N: _ }) => 1, W.Some(S { Item: E.C(_) }) => 2, "
+          "W.None => 0");
+    match("W.Some(S { Item: E.A(_) }) => 1, "
+          "W.Some(S { Item: E.A(_) }) | W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0", "E0422");
+    match("W.Some(S { Item: E.A(_) }) if true => 1, "
+          "W.Some(S { Item: E.A(_) }) | W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.A(_), N: _ }) => 1, "
+          "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",
+          "E0422");
 }
 
 void testPrivacy() {
