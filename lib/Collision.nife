@@ -39,9 +39,8 @@ private bool Slab(f32 origin, f32 delta, f32 low, f32 high, ref f32 enter, ref f
     return enter <= leave;
 }
 
-public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 height, ref f32 time) {
-    if (!Finite(ox) || !Finite(oy) || !Finite(dx) || !Finite(dy) ||
-        !Finite(x) || !Finite(y) || !Finite(width) || !Finite(height)) { return false; }
+private bool RayBoxCore(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 height,
+                        ref f32 time) {
     if (width < 0.0 || height < 0.0 || (dx == 0.0 && dy == 0.0)) { return false; }
     mut f32 enter = 0.0;
     mut f32 leave = F32.FromBits(0x7f7fffff as u32);
@@ -49,6 +48,12 @@ public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 
     if (!Slab(oy, dy, y, y + height, ref enter, ref leave)) { return false; }
     time = enter;
     return true;
+}
+
+public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 height, ref f32 time) {
+    if (!Finite(ox) || !Finite(oy) || !Finite(dx) || !Finite(dy) ||
+        !Finite(x) || !Finite(y) || !Finite(width) || !Finite(height)) { return false; }
+    return RayBoxCore(ox, oy, dx, dy, x, y, width, height, ref time);
 }
 
 public bool SweepBox(f32 ax, f32 ay, f32 aw, f32 ah, f32 dx, f32 dy,
@@ -62,7 +67,7 @@ public bool SweepBox(f32 ax, f32 ay, f32 aw, f32 ah, f32 dx, f32 dy,
         return true;
     }
     mut f32 hit = 0.0;
-    if (!RayBox(ax, ay, dx, dy, bx - aw, by - ah, bw + aw, bh + ah, ref hit) || hit > 1.0) { return false; }
+    if (!RayBoxCore(ax, ay, dx, dy, bx - aw, by - ah, bw + aw, bh + ah, ref hit) || hit > 1.0) { return false; }
     time = hit;
     return true;
 }

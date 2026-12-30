@@ -227,5 +227,8 @@ public i32 Main() {
         Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, nan, ref time) ||
         Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, infinity, ref time) ||
         Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, -infinity, ref time) || time != -4.5) { return 66; }
+
+    time = -1.0;
+    if (!Collision.SweepBox(largest, 0.0, largest, 1.0, 1.0, 0.0, -largest, 0.0, largest, 1.0, ref time) || time != 0.0) { return 67; }
     return 0;
 }
