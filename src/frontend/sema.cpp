@@ -11726,6 +11726,21 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         const auto scalarPlaceholder = [](const Type& scalarType) {
             return "<" + typeName(scalarType) + ">";
         };
+        const auto scalarOrderValueLiteral = [](const Type& scalarType,
+                                                std::uint64_t key) -> std::string {
+            if (!isSigned(scalarType)) return std::to_string(key);
+            const bool wide = is64Bit(scalarType);
+            const std::uint64_t bits =
+                wide ? (key ^ 0x8000000000000000ULL)
+                     : ((key & 0xFFFFFFFFULL) ^ 0x80000000ULL);
+            if (wide) {
+                if ((bits & 0x8000000000000000ULL) == 0) return std::to_string(bits);
+                return "-" + std::to_string(std::uint64_t{0} - bits);
+            }
+            const std::uint32_t narrow = static_cast<std::uint32_t>(bits);
+            if ((narrow & 0x80000000U) == 0) return std::to_string(narrow);
+            return "-" + std::to_string(0x100000000ULL - static_cast<std::uint64_t>(narrow));
+        };
         std::unordered_set<std::string> forbiddenTypeParams;
         std::unordered_set<std::string> forbiddenAliases;
         if (symbolicTypeParams_) {
@@ -12172,17 +12187,29 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 return makeExhaustive();
             }
             // Scalar columns: integer ranges can cover the full ordered domain
-            // (a full open/closed range or a union of ranges). Other
+            // (a full open/closed range or a union of ranges). With remaining
+            // columns, partition the ordered integer domain at every interval
+            // boundary and require every resulting cell to be covered. Other
             // non-wildcard scalar rows are handled conservatively without
             // fabricating a placeholder witness that might name a covered value.
             std::vector<std::vector<const Pattern*>> wildcardRows;
             std::vector<std::pair<std::uint64_t, std::uint64_t>> intervals;
+            struct ScalarRowRange {
+                std::size_t rowIndex = 0;
+                std::uint64_t lo = 0;
+                std::uint64_t hi = 0;
+            };
+            std::vector<ScalarRowRange> partitionRows;
             bool hasNonWildcard = false;
             bool intervalUnknown = false;
-            for (const auto& row : expanded) {
+            const std::uint64_t scalarDomainMax =
+                is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+            for (std::size_t rowIndex = 0; rowIndex < expanded.size(); ++rowIndex) {
+                const auto& row = expanded[rowIndex];
                 const Pattern* pattern = row.front();
                 if (isWildcard(pattern)) {
                     wildcardRows.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                    if (isInteger(head)) partitionRows.push_back({rowIndex, 0, scalarDomainMax});
                     continue;
                 }
                 hasNonWildcard = true;
@@ -12191,6 +12218,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     std::uint64_t hi = 0;
                     if (scalarIntervalFor(pattern, head, lo, hi)) {
                         intervals.emplace_back(lo, hi);
+                        partitionRows.push_back({rowIndex, lo, hi});
                     } else {
                         intervalUnknown = true;
                     }
@@ -12198,21 +12226,76 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     intervalUnknown = true;
                 }
             }
+            const auto solveIntegerPartition = [&](bool allowMissingWitness) -> SolveResult {
+                std::vector<std::uint64_t> boundaries;
+                boundaries.reserve(1 + partitionRows.size() * 2);
+                boundaries.push_back(0);
+                for (const auto& entry : partitionRows) {
+                    boundaries.push_back(entry.lo);
+                    if (entry.hi < scalarDomainMax) boundaries.push_back(entry.hi + 1);
+                }
+                std::sort(boundaries.begin(), boundaries.end());
+                boundaries.erase(std::unique(boundaries.begin(), boundaries.end()),
+                                 boundaries.end());
+                constexpr std::size_t kScalarCellLimit = 256;
+                if (boundaries.size() > kScalarCellLimit) return makeUnknown();
+                nestedWork += boundaries.size() + 1;
+                if (nestedWork > kNestedWorkLimit) return makeUnknown();
+                for (std::size_t cell = 0; cell < boundaries.size(); ++cell) {
+                    const std::uint64_t cellStart = boundaries[cell];
+                    const std::uint64_t cellEnd =
+                        cell + 1 < boundaries.size() ? boundaries[cell + 1] - 1
+                                                     : scalarDomainMax;
+                    if (cellEnd < cellStart) return makeUnknown();
+                    std::vector<std::vector<const Pattern*>> cellRows;
+                    for (const auto& entry : partitionRows) {
+                        if (entry.lo <= cellStart && cellStart <= entry.hi) {
+                            if (entry.hi < cellEnd) return makeUnknown();
+                            const auto& row = expanded[entry.rowIndex];
+                            cellRows.emplace_back(row.begin() + 1, row.end());
+                        }
+                    }
+                    nestedWork += cellRows.size() + partitionRows.size() + 1;
+                    if (nestedWork > kNestedWorkLimit) return makeUnknown();
+                    SolveResult child = solve(restColumns, cellRows, depth + 1);
+                    if (child.kind == SolveKind::Unknown) return makeUnknown();
+                    if (child.kind == SolveKind::Exhaustive) continue;
+                    if (!allowMissingWitness || child.values.size() != restColumns.size()) {
+                        return makeUnknown();
+                    }
+                    std::vector<std::string> values;
+                    values.reserve(1 + child.values.size());
+                    values.push_back(scalarOrderValueLiteral(head, cellStart));
+                    for (auto& rest : child.values) values.push_back(std::move(rest));
+                    return makeMissing(std::move(values));
+                }
+                return makeExhaustive();
+            };
             if (!wildcardRows.empty()) {
                 SolveResult child = solve(restColumns, wildcardRows, depth + 1);
                 if (child.kind == SolveKind::Unknown) return makeUnknown();
                 if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
                 if (child.values.size() != restColumns.size()) return makeUnknown();
-                if (hasNonWildcard || (!isInteger(head) && head != Type::Str)) return makeUnknown();
+                if (hasNonWildcard) {
+                    if (isInteger(head) && !intervalUnknown && !restColumns.empty()) {
+                        SolveResult partitioned = solveIntegerPartition(false);
+                        if (partitioned.kind == SolveKind::Exhaustive) return makeExhaustive();
+                    }
+                    return makeUnknown();
+                }
+                if (!isInteger(head) && head != Type::Str) return makeUnknown();
                 std::vector<std::string> values;
                 values.reserve(1 + child.values.size());
                 values.push_back(scalarPlaceholder(head));
                 for (auto& rest : child.values) values.push_back(std::move(rest));
                 return makeMissing(std::move(values));
             }
-            if (isInteger(head) && !intervalUnknown && restColumns.empty() &&
-                scalarIntervalsCoverDomain(head, intervals)) {
-                return makeExhaustive();
+            if (isInteger(head) && !intervalUnknown) {
+                if (restColumns.empty()) {
+                    if (scalarIntervalsCoverDomain(head, intervals)) return makeExhaustive();
+                } else {
+                    return solveIntegerPartition(true);
+                }
             }
             return makeUnknown();
         };
