@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Build the portable Windows toolchain zip from NifeInstaller.exe under Wine."""
+"""Build the portable Windows toolchain zip from the current worktree."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import shutil
-import subprocess
+import sys
 import tempfile
+import types
 import zipfile
 from pathlib import Path
 
@@ -16,18 +16,47 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
 VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
 
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import build_installer as installer
 
-def run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None,
-        timeout: int = 300) -> subprocess.CompletedProcess[bytes]:
-    proc = subprocess.run(cmd, env=env, cwd=str(cwd) if cwd else None,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    if proc.returncode != 0:
-        raise SystemExit(
-            f"command failed ({proc.returncode}): {' '.join(cmd)}\n"
-            + proc.stdout.decode("utf-8", "replace")[-2000:] + "\n"
-            + proc.stderr.decode("utf-8", "replace")[-2000:]
-        )
-    return proc
+BuildError = installer.BuildError
+run = installer.run
+
+REQUIRED_TOOLS = (
+    "cmake",
+    "git",
+    "tar",
+    "x86_64-w64-mingw32-g++",
+    "x86_64-w64-mingw32-windres",
+    "x86_64-w64-mingw32-strip",
+    "dotnet",
+    "wine",
+)
+
+
+def check_prerequisites(wine: str) -> None:
+    missing = [tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]
+    if shutil.which(wine) is None and wine not in missing:
+        missing.append(wine)
+    if missing:
+        raise BuildError("missing required tools: " + ", ".join(missing))
+    for rel in (
+        "CMakeLists.txt",
+        "VERSION",
+        "engine/NifeEngine.csproj",
+        "engine/gameplay.nife",
+        "tools/webframe_bridge",
+        "packaging/webframe",
+    ):
+        if not (REPO / rel).exists():
+            raise BuildError(f"required repository path missing: {rel}")
+
+
+def read_output(path: Path) -> bytes:
+    if not path.is_file():
+        raise BuildError(f"expected build output missing: {path}")
+    return path.read_bytes()
 
 
 def sha256_file(path: Path) -> str:
@@ -42,45 +71,45 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str],
                    work: Path) -> None:
     compiler = staged / "bin" / "nifec.exe"
     if not compiler.is_file():
-        raise SystemExit("portable staging did not produce bin/nifec.exe")
+        raise BuildError("portable staging did not produce bin/nifec.exe")
     expected = {p.name: p for p in (REPO / "lib").glob("*.nife") if p.is_file()}
     lib = staged / "share" / "nife" / "lib"
     actual = {p.relative_to(lib).as_posix() for p in lib.rglob("*") if p.is_file()}
     if not expected or actual != expected.keys():
-        raise SystemExit(f"portable library files differ: {sorted(actual ^ expected.keys())}")
+        raise BuildError(f"portable library files differ: {sorted(actual ^ expected.keys())}")
     for name, source in expected.items():
         if (lib / name).read_bytes() != source.read_bytes():
-            raise SystemExit(f"portable library content differs: {name}")
+            raise BuildError(f"portable library content differs: {name}")
     proc = run([wine, str(compiler), "--list-libs"], env=env)
     names = proc.stdout.decode("utf-8").splitlines()
     if names != sorted(p.stem for p in expected.values()):
-        raise SystemExit(f"unexpected portable nifec --list-libs output: {names!r}")
+        raise BuildError(f"unexpected portable nifec --list-libs output: {names!r}")
 
     tool = staged / "bin" / "nifeweb-pack.exe"
     helper = staged / "share" / "nife" / "native" / "windows-x64" / "nifeweb.dll"
     if not tool.is_file():
-        raise SystemExit("portable staging did not produce bin/nifeweb-pack.exe")
+        raise BuildError("portable staging did not produce bin/nifeweb-pack.exe")
     if not helper.is_file():
-        raise SystemExit(
+        raise BuildError(
             "portable staging did not produce "
             "share/nife/native/windows-x64/nifeweb.dll")
     if tool.read_bytes()[:2] != b"MZ" or helper.read_bytes()[:2] != b"MZ":
-        raise SystemExit("portable WebFrame payload is not a PE image")
+        raise BuildError("portable WebFrame payload is not a PE image")
     proc = run([wine, str(tool), "--version"], env=env)
     version = proc.stdout.decode("utf-8").strip()
     if version != f"nifeweb-pack {VERSION}":
-        raise SystemExit(f"unexpected portable nifeweb-pack --version: {version!r}")
+        raise BuildError(f"unexpected portable nifeweb-pack --version: {version!r}")
     probe = work / "portable-webframe"
     probe.mkdir(parents=True)
     run([wine, str(tool), "create", "demo", "--name", "Portable"], cwd=probe, env=env)
     run([wine, str(tool), "pack", "demo", "-o", "demo.nwap"], cwd=probe, env=env)
     packed = probe / "demo.nwap"
     if not packed.is_file() or not packed.read_bytes().startswith(b"NWPK"):
-        raise SystemExit("portable nifeweb-pack did not create an NWPK pack")
+        raise BuildError("portable nifeweb-pack did not create an NWPK pack")
     inspect = run([wine, str(tool), "inspect", str(packed), "--json"],
                   cwd=probe, env=env)
     if b'"format": "NWPK"' not in inspect.stdout or b'"version": 1' not in inspect.stdout:
-        raise SystemExit("portable nifeweb-pack inspect --json output is unexpected")
+        raise BuildError("portable nifeweb-pack inspect --json output is unexpected")
     mingw = shutil.which("x86_64-w64-mingw32-gcc")
     if mingw:
         loader_source = work / "nifeweb_loader.c"
@@ -116,70 +145,120 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str],
         print("  verified nifeweb.dll exports and missing-pack rejection under Wine")
 
 
+def stage_components(staged: Path,
+                     components: list[tuple[str, list[tuple[str, bytes]]]]) -> list[tuple[str, bytes]]:
+    files: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    for name, component_files in components:
+        if not component_files:
+            raise BuildError(f"component {name} has no files")
+        for rel, data in component_files:
+            key = rel.casefold()
+            if key in seen:
+                raise BuildError(f"duplicate portable path: {rel}")
+            seen.add(key)
+            files.append((rel, data))
+    files.sort(key=lambda item: item[0])
+    staged.mkdir(parents=True, exist_ok=True)
+    for rel, data in files:
+        dest = staged / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    actual = {p.relative_to(staged).as_posix() for p in staged.rglob("*") if p.is_file()}
+    expected = {rel for rel, _ in files}
+    if actual != expected:
+        raise BuildError(f"portable staged files differ: {sorted(actual ^ expected)}")
+    return files
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--installer", type=Path, default=REPO / "dist" / "windows" / "NifeInstaller.exe")
     parser.add_argument("--output", type=Path,
                         default=REPO / "dist" / "windows" / f"nife-{VERSION}-windows-x64.zip")
     parser.add_argument("--wine", default=shutil.which("wine") or "wine")
+    parser.add_argument("--verbose", action="store_true", help="print commands and tool output")
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
 
-    installer = args.installer.resolve()
-    if not installer.is_file():
-        raise SystemExit(f"installer not found: {installer}; run packaging/windows/build_installer.py first")
+    try:
+        check_prerequisites(args.wine)
+    except BuildError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-
     base = Path("/tmp/opencode")
-    temp = Path(tempfile.mkdtemp(prefix="nife-win-portable-", dir=str(base) if base.is_dir() else None))
+    temp_root = Path(tempfile.mkdtemp(prefix="nife-win-portable-",
+                                       dir=str(base) if base.is_dir() else None))
+    wineprefix = temp_root / "wineprefix"
+    build_args = types.SimpleNamespace(verbose=args.verbose, quiet=False)
+    failed = False
     try:
-        root = temp / "root"
-        root.mkdir()
-        prefix = temp / "wineprefix"
-        env = os.environ.copy()
-        for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
-            env.pop(key, None)
-        env.update(WINEPREFIX=str(prefix), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
-        win_root = "Z:" + str(root).replace("/", "\\")
-        staged = root / VERSION
-        try:
-            run([args.wine, str(installer), "--install", win_root, VERSION, "all"], env=env)
-            verify_staging(staged, args.wine, env, temp / "verify")
-        finally:
-            wineserver = shutil.which("wineserver")
-            if wineserver:
-                subprocess.run([wineserver, "-k"], env=env, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=30)
-        files = sorted(
-            path for path in staged.rglob("*")
-            if path.is_file() and ".installed" not in path.relative_to(staged).parts
-        )
-        if not files:
-            raise SystemExit("nothing to package")
+        print(f"==> work directory: {temp_root}", flush=True)
+        built_nifec, webframe_tools = installer.build_nifec(
+            build_args, REPO, temp_root / "build", temp_root / "nifec.exe",
+            with_webview2=True)
+        if not webframe_tools:
+            raise BuildError("current source did not build the WebFrame tools")
+
+        compiler_files = [("bin/nifec.exe", read_output(built_nifec))]
+        for key, rel in (
+            ("nifeweb-pack", "bin/nifeweb-pack.exe"),
+            ("nifeweb", "share/nife/native/windows-x64/nifeweb.dll"),
+            ("neatui", "share/nife/native/windows-x64/neatui.dll"),
+            ("WebView2Loader.dll", "share/nife/native/windows-x64/WebView2Loader.dll"),
+            ("WebView2-LICENSE.txt", "share/nife/native/windows-x64/WebView2-LICENSE.txt"),
+        ):
+            if key not in webframe_tools:
+                raise BuildError(f"WebFrame build did not produce {key}")
+            compiler_files.append((rel, read_output(webframe_tools[key])))
+        for rel, source in (
+            ("share/nife/webframe/bridge/generate.py", "tools/webframe_bridge/generate.py"),
+            ("share/nife/webframe/bridge/client.js", "tools/webframe_bridge/client.js"),
+            ("share/nife/webframe/bridge/README.md", "tools/webframe_bridge/README.md"),
+            ("share/nife/webframe/bundle/build_bundle.py", "packaging/webframe/build_bundle.py"),
+            ("share/nife/webframe/bundle/README.md", "packaging/webframe/README.md"),
+        ):
+            compiler_files.append((rel, read_output(REPO / source)))
+
+        components = [
+            ("compiler", compiler_files),
+            ("libraries", installer.component_libraries(REPO)),
+            ("examples", installer.component_examples(REPO)),
+            ("engine", installer.build_engine(
+                build_args, temp_root / "engine-work", built_nifec, REPO, wineprefix)),
+            ("docs", installer.component_docs(REPO)),
+        ]
+        staged = temp_root / "staging"
+        files = stage_components(staged, components)
+        env = installer.wine_env(wineprefix)
+        verify_staging(staged, args.wine, env, temp_root / "verify")
+
         temp_zip = output.with_name(output.name + ".tmp")
         with zipfile.ZipFile(temp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for path in files:
-                rel = path.relative_to(staged).as_posix()
+            for rel, data in files:
                 info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = (0o755 if rel.endswith(".exe") else 0o644) << 16
-                archive.writestr(info, path.read_bytes(), compresslevel=9)
+                archive.writestr(info, data, compresslevel=9)
         temp_zip.replace(output)
         digest = sha256_file(output)
         output.with_name(output.name + ".sha256").write_text(digest + "\n", encoding="ascii")
         print(f"Built {output.relative_to(REPO) if output.is_relative_to(REPO) else output}")
         print(f"  files: {len(files)}  size: {output.stat().st_size}  sha256: {digest}")
+        return 0
+    except (BuildError, OSError) as exc:
+        failed = True
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     finally:
+        installer.kill_wineserver(wineprefix)
         if args.keep_temp:
-            print(f"kept {temp}")
+            print(f"kept work directory: {temp_root}", file=sys.stderr if failed else sys.stdout)
         else:
-            shutil.rmtree(temp, ignore_errors=True)
-    return 0
+            installer.remove_tree(temp_root)
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except subprocess.TimeoutExpired as exc:
-        raise SystemExit(f"timed out: {exc}") from exc
+    sys.exit(main())
