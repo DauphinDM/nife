@@ -1,0 +1,8 @@
+// expect-error: E0608
+using std;
+private void ConsumeRow([i32; 2] row) {}
+public void Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    ConsumeRow(row);
+}

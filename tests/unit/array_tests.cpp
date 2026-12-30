@@ -240,7 +240,7 @@ public i32 Main() {
             "public i32 Main() { mut P p = P(true); p.B += true; return 0; }", "E0323");
     analyze("public void Main() { mut buffer b = Buffer.New(4); b[0] += 1; }", "E0325");
     analyze(head + "a; }", "E0336");
-    analyze(head + "in i32 v = a[0]; }", "E0609");
+    analyze(head + "in i32 v = a[0]; }", "E0606");
     analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
             "public void Main() { mut Row row = Row(1, [1, 2]); "
             "in [i32; 2] rv = row.Items; i32 n = rv[0] + rv[1]; "
@@ -283,6 +283,24 @@ public i32 Main() {
     analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; a = [3, 4]; i32 n = u[0]; }", "E0603");
     analyze(head + "in [i32; 2] v = a; [i32; 2] b = v; }", "E0608");
     analyze("private [i32; 2] Bad([i32; 2] a) { in [i32; 2] v = a; return v; }" + main, "E0604");
+    analyze("public void Main() { mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]]; "
+            "in [i32; 2] row = grid[1]; i32 x = row[0]; "
+            "ref [i32; 2] edit = grid[0]; edit[1] = 5; i32 y = grid[0][1]; }");
+    analyze("private i32 ReadRow(in [[i32; 2]; 2] grid, i32 i) { "
+            "in [i32; 2] row = grid[i]; return row[0]; }" + main);
+    analyze("public struct MatrixRow { public i32 Tag; public [[i32; 2]; 2] Items; } "
+            "public void Main() { mut MatrixRow row = MatrixRow(1, [[1, 2], [3, 4]]); "
+            "in [i32; 2] item = row.Items[0]; i32 x = item[1]; "
+            "ref [i32; 2] edit = row.Items[1]; edit[0] = 9; i32 y = row.Items[1][0]; }");
+    analyze("public struct Box<T> { public T Value; } "
+            "public void Main() { mut [Box<i32>; 2] boxes = [Box::<i32>(1), Box::<i32>(2)]; "
+            "in Box<i32> bv = boxes[1]; in Box<i32> ba = bv; i32 x = ba.Value; "
+            "ref Box<i32> br = boxes[0]; br.Value = 7; i32 y = boxes[0].Value; }");
+    analyze("public void Main() { mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]]; "
+            "in [i32; 2] row = grid[0]; grid = [[5, 6], [7, 8]]; i32 x = row[0]; }", "E0603");
+    analyze("public void Main() { mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]]; "
+            "in [i32; 2] row = grid[0]; i32 x = row[0]; "
+            "grid = [[5, 6], [7, 8]]; i32 y = grid[0][0]; }");
 }
 
 void testLargeFrames() {

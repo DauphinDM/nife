@@ -1,0 +1,6 @@
+// expect-error: E0607
+using std;
+private [[i32; 2]; 2] MakeGrid() => [[1, 2], [3, 4]];
+public void Main() {
+    in [i32; 2] row = MakeGrid()[0];
+}

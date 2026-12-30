@@ -1,0 +1,293 @@
+// expect-exit: 42
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+
+public struct Holder {
+    public Point Inner;
+    public i32 Tag;
+}
+
+public struct Row {
+    public i32 Tag;
+    public [[i32; 2]; 2] Items;
+}
+
+public struct CellGrid {
+    public [Holder; 2] Rows;
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+public struct GridBox<T> {
+    public [T; 2] Items;
+}
+
+public struct GridOwner {
+    public [[i32; 2]; 2] Grid;
+
+    public i32 ReadRow(i32 index) {
+        in [i32; 2] row = this.Grid[index];
+        return row[0] + row[1];
+    }
+
+    public mut void WriteRow(i32 index, i32 value) {
+        ref [i32; 2] row = this.Grid[index];
+        row[1] = value;
+    }
+
+    public mut void WriteCell(i32 rowIndex, i32 columnIndex, i32 value) {
+        ref [i32; 2] row = this.Grid[rowIndex];
+        row[columnIndex] = value;
+    }
+}
+
+private i32 NextIndex(ref i32 calls, i32 value) {
+    calls += 1;
+    return value;
+}
+
+private i32 ReadDynamic(in [[i32; 2]; 2] grid, i32 index) {
+    in [i32; 2] row = grid[index];
+    return row[0] + row[1];
+}
+
+private void WriteDynamic(ref [[i32; 2]; 2] grid, i32 index, i32 value) {
+    ref [i32; 2] row = grid[index];
+    row[0] = value;
+}
+
+private i32 ReadBoxes(in [Box<i32>; 2] boxes, i32 index) {
+    in Box<i32> box = boxes[index];
+    in Box<i32> alias = box;
+    return alias.Value;
+}
+
+private bool CheckNestedAndDynamic() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    mut i32 index = 0;
+    in [i32; 2] row = grid[index];
+    if (row[0] != 1 || row[1] != 2) { return false; }
+    index = 1;
+    if (row[0] != 1 || row[1] != 2) { return false; }
+    if (grid[index][0] != 3 || grid[1][1] != 4) { return false; }
+
+    ref [i32; 2] edit = grid[index];
+    edit[0] = 30;
+    if (edit[0] != 30 || edit[1] != 4) { return false; }
+    if (grid[1][0] != 30) { return false; }
+    grid[1][1] = 40;
+    if (grid[1][1] != 40) { return false; }
+
+    mut i32 calls = 0;
+    in [i32; 2] counted = grid[NextIndex(ref calls, 0)];
+    if (calls != 1 || counted[0] != 1 || counted[1] != 2) { return false; }
+    if (calls != 1) { return false; }
+
+    if (ReadDynamic(in grid, 1) != 70) { return false; }
+    WriteDynamic(ref grid, 1, 31);
+    if (grid[1][0] != 31) { return false; }
+    return true;
+}
+
+private bool CheckFieldChains() {
+    mut [Holder; 2] rows = [Holder(Point(1, 2), 10), Holder(Point(3, 4), 20)];
+    in Point pv = rows[0].Inner;
+    if (pv.X != 1 || pv.Y != 2) { return false; }
+    in Point pa = pv;
+    if (pa.X != 1 || pa.Y != 2) { return false; }
+
+    in Holder itemZero = rows[0];
+    in Point fieldOfAlias = itemZero.Inner;
+    if (fieldOfAlias.X != 1 || fieldOfAlias.Y != 2) { return false; }
+    in Point aliasOfField = fieldOfAlias;
+    if (aliasOfField.X != 1 || aliasOfField.Y != 2) { return false; }
+
+    ref Point pr = rows[1].Inner;
+    pr.Y = 44;
+    if (pr.X != 3 || pr.Y != 44) { return false; }
+    if (rows[1].Inner.Y != 44) { return false; }
+    rows[1].Inner.X = 33;
+    if (rows[1].Inner.X != 33) { return false; }
+
+    in Holder hv = rows[1];
+    in Holder hvAlias = hv;
+    in Point hvf = hvAlias.Inner;
+    in Point hvfAlias = hvf;
+    if (hvfAlias.X != 33 || hvfAlias.Y != 44) { return false; }
+
+    mut Row row = Row(99, [[5, 6], [7, 8]]);
+    in [i32; 2] rv = row.Items[0];
+    in [i32; 2] rvAlias = rv;
+    if (rvAlias[0] != 5 || rvAlias[1] != 6) { return false; }
+    in [[i32; 2]; 2] items = row.Items;
+    in [i32; 2] itemFromView = items[1];
+    if (itemFromView[0] != 7 || itemFromView[1] != 8) { return false; }
+
+    ref [i32; 2] re = row.Items[1];
+    re[0] = 70;
+    if (row.Items[1][0] != 70) { return false; }
+    return true;
+}
+
+private bool CheckThisViews() {
+    mut GridOwner owner = GridOwner([[1, 2], [3, 4]]);
+    if (owner.ReadRow(0) != 3) { return false; }
+    owner.WriteRow(1, 40);
+    if (owner.Grid[1][1] != 40) { return false; }
+    owner.WriteCell(0, 1, 20);
+    if (owner.Grid[0][1] != 20) { return false; }
+    return owner.ReadRow(1) == 43;
+}
+
+private bool CheckSourceViews() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [[i32; 2]; 2] av = grid;
+    in [i32; 2] fromAv = av[1];
+    if (fromAv[0] != 3 || fromAv[1] != 4) { return false; }
+    in [[i32; 2]; 2] nestedAv = av;
+    in [i32; 2] fromNested = nestedAv[0];
+    if (fromNested[0] != 1 || fromNested[1] != 2) { return false; }
+
+    ref [[i32; 2]; 2] rwhole = grid;
+    ref [i32; 2] rrow = rwhole[0];
+    rrow[0] = 11;
+    if (grid[0][0] != 11) { return false; }
+
+    mut [Holder; 2] rows = [Holder(Point(1, 2), 10), Holder(Point(3, 4), 20)];
+    in [Holder; 2] rowView = rows;
+    in Point viaArrayView = rowView[1].Inner;
+    if (viaArrayView.X != 3 || viaArrayView.Y != 4) { return false; }
+    in Holder holderAlias = rowView[0];
+    in Point viaAliasField = holderAlias.Inner;
+    if (viaAliasField.X != 1 || viaAliasField.Y != 2) { return false; }
+
+    mut CellGrid cg = CellGrid([Holder(Point(5, 6), 30), Holder(Point(7, 8), 40)]);
+    in CellGrid cgv = cg;
+    in Holder elemFromCgView = cgv.Rows[1];
+    in Point innerFromCgView = cgv.Rows[1].Inner;
+    if (elemFromCgView.Tag != 40 || innerFromCgView.X != 7 || innerFromCgView.Y != 8) {
+        return false;
+    }
+    return true;
+}
+
+private bool CheckGeneric() {
+    mut [Box<i32>; 2] boxes = [Box::<i32>(10), Box::<i32>(20)];
+    in Box<i32> gv = boxes[1];
+    if (gv.Value != 20) { return false; }
+    in Box<i32> gva = gv;
+    if (gva.Value != 20) { return false; }
+
+    ref Box<i32> gr = boxes[0];
+    gr.Value = 11;
+    if (boxes[0].Value != 11) { return false; }
+
+    ref [Box<i32>; 2] allBoxes = boxes;
+    in Box<i32> fromAll = allBoxes[0];
+    if (fromAll.Value != 11) { return false; }
+    if (ReadBoxes(in boxes, 1) != 20) { return false; }
+
+    mut GridBox<Box<i32>> boxGrid =
+        GridBox::<Box<i32>>([Box::<i32>(1), Box::<i32>(2)]);
+    in Box<i32> gfi = boxGrid.Items[1];
+    in Box<i32> gfa = gfi;
+    if (gfa.Value != 2) { return false; }
+    ref Box<i32> gfr = boxGrid.Items[0];
+    gfr.Value = 7;
+    if (boxGrid.Items[0].Value != 7) { return false; }
+    return true;
+}
+
+private bool CheckBufferArray() {
+    mut [buffer; 2] pair = [Buffer.New(16), Buffer.New(8)];
+    u64 p0 = Buffer.Pointer(in pair[0]);
+    u64 p1 = Buffer.Pointer(in pair[1]);
+    if (p0 == 0 || p1 == 0 || p0 == p1) { return false; }
+    if (Buffer.Length(in pair[0]) != 16 || Buffer.Length(in pair[1]) != 8) { return false; }
+
+    pair[0][0] = 3;
+    pair[0][1] = 4;
+    pair[1][0] = 5;
+
+    in buffer first = pair[0];
+    if (Buffer.Pointer(in first) != p0 || Buffer.Length(in first) != 16) { return false; }
+    if (first[0] != 3 || first[1] != 4) { return false; }
+    pair[0][2] = 6;
+    if (Buffer.ReadByte(in pair[0], 2) != 6) { return false; }
+
+    ref buffer second = pair[1];
+    if (Buffer.Pointer(in second) != p1 || Buffer.Length(in second) != 8) { return false; }
+    second[0] = 7;
+    Buffer.Write32(ref second, 4, 123456);
+    i32 b0 = Buffer.ReadByte(in pair[1], 0);
+    i32 b4 = Buffer.Read32(in pair[1], 4);
+    if (b0 != 7 || b4 != 123456) { return false; }
+    pair[1][1] = 9;
+    if (Buffer.ReadByte(in pair[1], 1) != 9) { return false; }
+
+    in buffer aliasFirst = pair[0];
+    in buffer alias = aliasFirst;
+    if (Buffer.Pointer(in alias) != p0 || alias[2] != 6) { return false; }
+    pair[0][3] = 12;
+    if (Buffer.ReadByte(in pair[0], 3) != 12) { return false; }
+
+    drop pair;
+    return true;
+}
+
+private bool CheckFlow() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    {
+        in [i32; 2] row = grid[0];
+        if (row[0] != 1) { return false; }
+    }
+    grid[0][0] = 10;
+    if (grid[0][0] != 10) { return false; }
+
+    in [i32; 2] live = grid[1];
+    mut i32 total = 0;
+    mut i32 i = 0;
+    while (i < 3) {
+        total += live[0] + live[1];
+        i += 1;
+    }
+    if (total != 21) { return false; }
+    grid[1][0] = 30;
+    if (grid[1][0] != 30) { return false; }
+
+    mut i32 sum = 0;
+    i = 0;
+    while (i < 2) {
+        in [i32; 2] row = grid[0];
+        sum += row[0] + row[1];
+        grid[0][1] = grid[0][1] + 1;
+        i += 1;
+    }
+    if (sum != 25 || grid[0][1] != 4) { return false; }
+
+    i = 0;
+    while (i < 2) {
+        ref [i32; 2] row = grid[1];
+        row[1] = row[1] + 1;
+        i += 1;
+    }
+    if (grid[1][1] != 6) { return false; }
+    return true;
+}
+
+public i32 Main() {
+    if (!CheckNestedAndDynamic()) { return 1; }
+    if (!CheckFieldChains()) { return 2; }
+    if (!CheckThisViews()) { return 3; }
+    if (!CheckSourceViews()) { return 4; }
+    if (!CheckGeneric()) { return 5; }
+    if (!CheckBufferArray()) { return 6; }
+    if (!CheckFlow()) { return 7; }
+    return 42;
+}

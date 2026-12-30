@@ -1,0 +1,8 @@
+// expect-error: E0603
+using std;
+public i32 Main() {
+    mut [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)];
+    in buffer view = pair[0];
+    pair = [Buffer.New(4), Buffer.New(4)];
+    return Buffer.Length(in view);
+}
