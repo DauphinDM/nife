@@ -1,0 +1,16 @@
+// expect-error: E0605
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public enum Maybe { Some(Point), None }
+private i32 Read(Maybe m) {
+    match (m) {
+        Maybe.Some(mut p) => {
+            in Point pv = p;
+            p.X = 3;
+            return pv.X;
+        }
+        Maybe.None => { return 0; }
+    }
+    return 0;
+}
+public i32 Main() => Read(Maybe.Some(Point(1, 2)));

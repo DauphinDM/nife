@@ -248,6 +248,7 @@ struct PatternBinding {
     SourceLoc loc;
     Type type = Type::Error;
     int slot = -1;
+    bool isMutable = false;
     BoundProvenance provenance;
     // Typed pattern ascription carried on legacy flat bindings too.
     bool hasTypeAscription = false;
@@ -281,6 +282,7 @@ struct Pattern {
 
     // M2 recursive pattern representation.
     std::string name;  // Binding name; "_" for wildcard.
+    bool isMutable = false;
     bool hasTypeAscription = false;
     Type ascriptionType = Type::Error;
     SourceLoc ascriptionLoc;

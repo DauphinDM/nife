@@ -86,6 +86,7 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
     auto out = std::make_unique<Pattern>();
     out->kind = src.kind;
     out->name = src.name;
+    out->isMutable = src.isMutable;
     out->loc = src.loc;
     out->path = src.path;
     out->hasBindingList = src.hasBindingList;
@@ -133,6 +134,7 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& src,
         PatternBinding copy;
         copy.name = binding.name;
         copy.loc = binding.loc;
+        copy.isMutable = binding.isMutable;
         copy.hasTypeAscription = binding.hasTypeAscription;
         copy.ascriptionLoc = binding.ascriptionLoc;
         copy.ascriptionType = substituteTypeParams(binding.ascriptionType, bindings);

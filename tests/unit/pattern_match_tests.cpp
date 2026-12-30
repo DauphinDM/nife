@@ -61,6 +61,30 @@ Program analyzeFiles(std::initializer_list<std::string> files, std::string_view 
     return program;
 }
 
+const Function* freeFunction(const Program& program, std::string_view name) {
+    for (const auto& fn : program.functions) {
+        if (fn && !fn->isMethod && fn->name == name) return fn.get();
+    }
+    return nullptr;
+}
+
+Program analyzeSource(const std::string& source, Diagnostics& diags) {
+    Program program = parse(source, diags);
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+    return program;
+}
+
+bool hasExactDiagnostic(const Diagnostics& diags, std::string_view code,
+                        std::string_view message) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code && d.message == message) return true;
+    }
+    return false;
+}
+
 void testClone() {
     Diagnostics diags;
     auto program = parse(R"(
@@ -102,6 +126,66 @@ void testClone() {
           value.bindingSlot == -1 && value.resolvedType == Type::Error, "reset clone resolution");
 }
 
+void testMutableClone() {
+    Diagnostics diags;
+    auto program = parse(R"(
+        namespace CloneMut;
+        public enum Pick<T> { Left(T), Right(T) }
+        public T Choose<T>(Pick<T> p) {
+            match (p) {
+                Pick.Left(mut x: T) | Pick.Right(mut x) => return x;
+            }
+        }
+    )", diags);
+    if (!check(!diags.hasErrors() && program.functionTemplates.size() == 1,
+               "parse generic mutable match")) return;
+    auto& fn = *program.functionTemplates.front();
+    auto& root = fn.body->stmts.at(0)->arms.at(0).patterns.at(0);
+    if (!check(root.kind == Pattern::Kind::Or && root.alternatives.size() == 2,
+               "mutable or root")) return;
+    auto& left = *root.alternatives.at(0);
+    auto& right = *root.alternatives.at(1);
+    if (!check(left.kind == Pattern::Kind::Path && left.bindings.size() == 1 &&
+                   left.subpatterns.size() == 1 && right.bindings.size() == 1 &&
+                   right.subpatterns.size() == 1,
+               "mutable alternatives shape")) return;
+    check(left.bindings.at(0).isMutable && left.subpatterns.at(0)->isMutable &&
+              right.bindings.at(0).isMutable && right.subpatterns.at(0)->isMutable,
+          "mutable parsed in pattern and binding metadata");
+    check(left.bindings.at(0).hasTypeAscription &&
+              left.bindings.at(0).ascriptionType.kind == Type::Kind::TypeParam &&
+              left.subpatterns.at(0)->hasTypeAscription &&
+              left.subpatterns.at(0)->ascriptionType.kind == Type::Kind::TypeParam,
+          "mutable typed binding ascription parsed");
+    left.enumId = 3;
+    left.bindings.at(0).slot = 5;
+    left.subpatterns.at(0)->bindingSlot = 5;
+    left.subpatterns.at(0)->resolvedType = Type::I64;
+    auto clone = cloneFunctionTemplateForInstance(fn, {{"T", Type::I32}}, 0, {Type::I32},
+                                                  "Choose32", -1);
+    if (!check(clone && clone->body && clone->body->stmts.size() == 1,
+               "clone generic mutable match")) return;
+    const auto& copyRoot = clone->body->stmts.at(0)->arms.at(0).patterns.at(0);
+    if (!check(copyRoot.kind == Pattern::Kind::Or && copyRoot.alternatives.size() == 2,
+               "cloned mutable or root")) return;
+    const auto& copyLeft = *copyRoot.alternatives.at(0);
+    const auto& copyRight = *copyRoot.alternatives.at(1);
+    check(copyLeft.kind == Pattern::Kind::Path && copyLeft.bindings.size() == 1 &&
+              copyLeft.subpatterns.size() == 1 && copyRight.bindings.size() == 1 &&
+              copyRight.subpatterns.size() == 1,
+          "cloned mutable alternatives shape");
+    check(copyLeft.bindings.at(0).isMutable && copyLeft.subpatterns.at(0)->isMutable &&
+              copyRight.bindings.at(0).isMutable && copyRight.subpatterns.at(0)->isMutable,
+          "clone preserves mutable pattern and binding metadata");
+    check(copyLeft.bindings.at(0).ascriptionType == Type::I32 &&
+              copyLeft.subpatterns.at(0)->ascriptionType == Type::I32,
+          "clone substitutes mutable typed binding ascription");
+    check(copyLeft.enumId == -1 && copyLeft.bindings.at(0).slot == -1 &&
+              copyLeft.subpatterns.at(0)->bindingSlot == -1 &&
+              copyLeft.subpatterns.at(0)->resolvedType == Type::Error,
+          "clone resets mutable pattern resolution");
+}
+
 void testSlots() {
     auto program = analyzeFiles({R"(
         namespace Slots;
@@ -138,6 +222,485 @@ void testSlots() {
           arm.body->symbol == x, "guard and body read shared slots");
     check(expr.exhaustive && expr.matchArms.at(1).patterns.at(0).bindingSlot == -1,
           "wildcard covers without binding");
+}
+
+void testMutable() {
+    const std::string clean = R"(
+        namespace Mut;
+        using std;
+        public enum Inner { One(i32), Two(i32) }
+        public enum Wrap { A(Inner), B(i32), C(i32), Empty }
+        public enum Result { Ok(i32, str), Err(i32), None }
+        public enum Pick { Left(i32), Right(i32) }
+        public struct Point { public i32 X; public i32 Y; }
+        public enum BoxPoint { P(Point), Empty }
+        private i32 Bump(ref i32 x) { x += 1; return x; }
+        private i32 Positional(Result r) {
+            match (r) {
+                Result.Ok(mut x, s) => { x += 1; x = x * 2; return x + Str.Length(s); }
+                Result.Err(mut x) => { x = x - 3; return x; }
+                Result.None => { return -1; }
+            }
+            return 0;
+        }
+        private i32 Nested(Wrap w) {
+            match (w) {
+                Wrap.A(Inner.One(mut x)) => { x += 10; return x; }
+                Wrap.A(Inner.Two(mut x)) => { x += 20; return x; }
+                Wrap.B(mut x) | Wrap.C(mut x) => { x += 30; return x; }
+                else => { return -1; }
+            }
+            return 0;
+        }
+        private i64 Typed(Result r) {
+            match (r) {
+                Result.Ok(mut x: i32, s) => { x += Str.Length(s); return x as i64; }
+                Result.Err(mut x: i32) => { return x as i64; }
+                Result.None => { return -1; }
+            }
+            return 0;
+        }
+        private i32 Scalar(i32 n) {
+            match (n) {
+                mut x => { x += 5; return x; }
+            }
+            return 0;
+        }
+        private i32 StructShorthand(Point p) {
+            match (p) {
+                Point { mut X, Y } => { X += Y; return X; }
+            }
+            return 0;
+        }
+        private i32 StructColon(Point p) {
+            match (p) {
+                Point { X: mut x, Y: y } => { x = x + y; return x; }
+            }
+            return 0;
+        }
+        private i32 MatchExpr(Result r) => match (r) {
+            Result.Ok(mut x, s) if (x += 1) > 1 => x,
+            Result.Ok(mut x, s) => x + 100,
+            Result.Err(mut x) => Bump(ref x),
+            Result.None => -1,
+        };
+        private i32 CommaSame(Pick p) => match (p) {
+            Pick.Left(mut x), Pick.Right(mut x) => x,
+        };
+        private i32 RefBorrow(Result r) {
+            match (r) {
+                Result.Ok(mut x, s) => { Bump(ref x); return x + Str.Length(s); }
+                Result.Err(mut x) => { return Bump(ref x); }
+                Result.None => { return -1; }
+            }
+            return 0;
+        }
+        private i32 StructView(BoxPoint box) {
+            match (box) {
+                BoxPoint.P(mut b) => {
+                    ref Point pv = b;
+                    pv.X += 1;
+                    return pv.X + b.X;
+                }
+                BoxPoint.Empty => { return -1; }
+            }
+            return 0;
+        }
+        private i32 Shadow(i32 x, Result r) {
+            mut i32 outer = 7;
+            mut i32 result = 0;
+            match (r) {
+                Result.Ok(mut x, s) => { x += Str.Length(s); outer += 1; result = x; }
+                Result.Err(mut x) => { x += outer; result = x; }
+                Result.None => { result = 0; }
+            }
+            return result + x + outer;
+        }
+        public i32 Main() => 0;
+    )";
+    Program program = analyzeFiles({clean});
+    if (!check(freeFunction(program, "Positional") != nullptr, "mutable clean program analyzed")) return;
+
+    const Function* positional = freeFunction(program, "Positional");
+    if (positional && positional->body && !positional->body->stmts.empty()) {
+        const Stmt* match = positional->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && match->arms.size() == 3,
+                  "positional mut match shape")) {
+            const MatchArm& okArm = match->arms.at(0);
+            if (check(okArm.patterns.size() == 1 && okArm.patterns[0].subpatterns.size() == 2 &&
+                          okArm.patterns[0].bindings.size() == 2,
+                      "positional mut Ok pattern shape")) {
+                const Pattern& x = *okArm.patterns[0].subpatterns.at(0);
+                check(x.kind == Pattern::Kind::Binding && x.name == "x" && x.isMutable,
+                      "positional payload mut binding isMutable");
+                check(okArm.patterns[0].bindings.at(0).isMutable &&
+                          !okArm.patterns[0].bindings.at(1).isMutable &&
+                          !okArm.patterns[0].subpatterns.at(1)->isMutable,
+                      "positional payload flat mutability metadata");
+                check(x.bindingSlot >= 0 && x.bindingSlot == okArm.patterns[0].bindings.at(0).slot,
+                      "positional payload mut binding slot");
+                const Stmt* body = okArm.body.get();
+                if (check(body && body->kind == Stmt::Kind::Block && body->stmts.size() >= 2,
+                          "positional mut arm body shape")) {
+                    const Stmt* add = body->stmts.at(0).get();
+                    const Stmt* assign = body->stmts.at(1).get();
+                    check(add && add->kind == Stmt::Kind::ExprStmt && add->expr &&
+                              add->expr->kind == Expr::Kind::Assign &&
+                              add->expr->op == TokenKind::PlusEq && add->expr->a &&
+                              add->expr->a->kind == Expr::Kind::Var &&
+                              add->expr->a->symbol == x.bindingSlot,
+                          "compound assignment resolves mutable binding slot");
+                    check(assign && assign->kind == Stmt::Kind::ExprStmt && assign->expr &&
+                              assign->expr->kind == Expr::Kind::Assign &&
+                              assign->expr->op == TokenKind::Eq && assign->expr->a &&
+                              assign->expr->a->kind == Expr::Kind::Var &&
+                              assign->expr->a->symbol == x.bindingSlot,
+                          "assignment resolves mutable binding slot");
+                }
+            }
+        }
+    }
+
+    const Function* nested = freeFunction(program, "Nested");
+    if (nested && nested->body && !nested->body->stmts.empty()) {
+        const Stmt* match = nested->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && match->arms.size() == 4,
+                  "nested mut match shape")) {
+            const Pattern& first = match->arms.at(0).patterns.at(0);
+            if (check(first.subpatterns.size() == 1 &&
+                          first.subpatterns.at(0)->subpatterns.size() == 1,
+                      "nested mut path shape")) {
+                check(first.subpatterns.at(0)->subpatterns.at(0)->isMutable,
+                      "nested enum payload mut binding isMutable");
+            }
+            const Pattern& either = match->arms.at(2).patterns.at(0);
+            if (check(either.kind == Pattern::Kind::Or && either.alternatives.size() == 2,
+                      "same-mutability or alternative shape")) {
+                const Pattern& left = *either.alternatives.at(0);
+                const Pattern& right = *either.alternatives.at(1);
+                if (check(left.subpatterns.size() == 1 && right.subpatterns.size() == 1,
+                          "same-mutability alternative bindings")) {
+                    check(left.subpatterns.at(0)->isMutable && right.subpatterns.at(0)->isMutable,
+                          "same-mutability alternatives stay mutable");
+                    check(left.subpatterns.at(0)->bindingSlot >= 0 &&
+                              left.subpatterns.at(0)->bindingSlot ==
+                                  right.subpatterns.at(0)->bindingSlot,
+                          "same-mutability alternatives share slot");
+                }
+            }
+        }
+    }
+
+    const Function* typed = freeFunction(program, "Typed");
+    if (typed && typed->body && !typed->body->stmts.empty()) {
+        const Stmt* match = typed->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && !match->arms.empty(),
+                  "typed mut match shape")) {
+            const Pattern& ok = match->arms.at(0).patterns.at(0);
+            if (check(ok.subpatterns.size() == 2 && ok.bindings.size() == 2 &&
+                          ok.subpatterns.at(0)->kind == Pattern::Kind::Binding,
+                      "typed mut binding shape")) {
+                const Pattern& x = *ok.subpatterns.at(0);
+                check(x.name == "x" && x.isMutable && x.hasTypeAscription &&
+                          x.ascriptionType == Type::I32 && ok.bindings.at(0).isMutable &&
+                          ok.bindings.at(0).hasTypeAscription &&
+                          ok.bindings.at(0).ascriptionType == Type::I32,
+                      "typed mut binding metadata");
+            }
+        }
+    }
+
+    const Function* scalar = freeFunction(program, "Scalar");
+    if (scalar && scalar->body && !scalar->body->stmts.empty()) {
+        const Stmt* match = scalar->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && match->arms.size() == 1 &&
+                      match->arms.at(0).patterns.size() == 1,
+                  "scalar mut match shape")) {
+            const Pattern& x = match->arms.at(0).patterns.at(0);
+            check(x.kind == Pattern::Kind::Binding && x.name == "x" && x.isMutable &&
+                      x.bindingSlot >= 0,
+                  "scalar mut binding metadata");
+        }
+    }
+
+    const Function* shorthand = freeFunction(program, "StructShorthand");
+    if (shorthand && shorthand->body && !shorthand->body->stmts.empty()) {
+        const Stmt* match = shorthand->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && !match->arms.empty() &&
+                      match->arms.at(0).patterns.at(0).fields.size() == 2,
+                  "struct shorthand mut shape")) {
+            const Pattern& point = match->arms.at(0).patterns.at(0);
+            const PatternField& mx = point.fields.at(0);
+            const PatternField& y = point.fields.at(1);
+            check(mx.name == "X" && mx.shorthand && mx.pattern &&
+                      mx.pattern->kind == Pattern::Kind::Binding && mx.pattern->isMutable,
+                  "struct shorthand mut field isMutable");
+            check(y.name == "Y" && y.shorthand && y.pattern && !y.pattern->isMutable,
+                  "struct shorthand non-mut field immutable");
+        }
+    }
+
+    const Function* colon = freeFunction(program, "StructColon");
+    if (colon && colon->body && !colon->body->stmts.empty()) {
+        const Stmt* match = colon->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && !match->arms.empty() &&
+                      match->arms.at(0).patterns.at(0).fields.size() == 2,
+                  "struct colon mut shape")) {
+            const Pattern& point = match->arms.at(0).patterns.at(0);
+            const PatternField& mx = point.fields.at(0);
+            const PatternField& y = point.fields.at(1);
+            check(mx.name == "X" && !mx.shorthand && mx.pattern &&
+                      mx.pattern->kind == Pattern::Kind::Binding &&
+                      mx.pattern->name == "x" && mx.pattern->isMutable,
+                  "struct colon mut field isMutable");
+            check(y.name == "Y" && !y.shorthand && y.pattern && !y.pattern->isMutable,
+                  "struct colon non-mut field immutable");
+        }
+    }
+
+    const Function* matchExpr = freeFunction(program, "MatchExpr");
+    if (matchExpr && matchExpr->body && !matchExpr->body->stmts.empty()) {
+        const Stmt* ret = matchExpr->body->stmts.at(0).get();
+        if (check(ret && ret->kind == Stmt::Kind::Return && ret->expr &&
+                      ret->expr->kind == Expr::Kind::Match && !ret->expr->matchArms.empty(),
+                  "match expression mut shape")) {
+            const MatchExprArm& ok = ret->expr->matchArms.at(0);
+            if (check(ok.patterns.size() == 1 && ok.patterns.at(0).subpatterns.size() == 2,
+                      "match expression mut pattern shape")) {
+                const Pattern& x = *ok.patterns.at(0).subpatterns.at(0);
+                check(x.isMutable && x.bindingSlot >= 0, "match expression mut binding metadata");
+                check(ok.guard && ok.guard->kind == Expr::Kind::Binary &&
+                          ok.guard->op == TokenKind::Gt && ok.guard->a &&
+                          ok.guard->a->kind == Expr::Kind::Assign &&
+                          ok.guard->a->op == TokenKind::PlusEq && ok.guard->a->a &&
+                          ok.guard->a->a->kind == Expr::Kind::Var &&
+                          ok.guard->a->a->symbol == x.bindingSlot,
+                      "guard assignment targets mutable binding slot");
+                check(ok.body && ok.body->kind == Expr::Kind::Var &&
+                          ok.body->symbol == x.bindingSlot,
+                      "guard body reads mutated binding slot");
+            }
+        }
+    }
+
+    const Function* comma = freeFunction(program, "CommaSame");
+    if (comma && comma->body && !comma->body->stmts.empty()) {
+        const Stmt* ret = comma->body->stmts.at(0).get();
+        if (check(ret && ret->kind == Stmt::Kind::Return && ret->expr &&
+                      ret->expr->kind == Expr::Kind::Match && !ret->expr->matchArms.empty(),
+                  "comma same-mutability match shape")) {
+            const MatchExprArm& arm = ret->expr->matchArms.at(0);
+            if (check(arm.patterns.size() == 2, "comma same-mutability pattern count")) {
+                const Pattern& left = arm.patterns.at(0);
+                const Pattern& right = arm.patterns.at(1);
+                if (check(left.subpatterns.size() == 1 && right.subpatterns.size() == 1,
+                          "comma same-mutability bindings")) {
+                    check(left.subpatterns.at(0)->isMutable &&
+                              right.subpatterns.at(0)->isMutable &&
+                              left.subpatterns.at(0)->bindingSlot >= 0 &&
+                              left.subpatterns.at(0)->bindingSlot ==
+                                  right.subpatterns.at(0)->bindingSlot,
+                          "comma same-mutability alternatives share mutable slot");
+                }
+            }
+        }
+    }
+
+    const Function* refBorrow = freeFunction(program, "RefBorrow");
+    if (refBorrow && refBorrow->body && !refBorrow->body->stmts.empty()) {
+        const Stmt* match = refBorrow->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && !match->arms.empty(),
+                  "ref borrow mut match shape")) {
+            const Pattern& ok = match->arms.at(0).patterns.at(0);
+            const Stmt* body = match->arms.at(0).body.get();
+            if (check(ok.subpatterns.size() == 2 && ok.subpatterns.at(0)->isMutable && body &&
+                          body->kind == Stmt::Kind::Block && !body->stmts.empty(),
+                      "ref borrow mut arm shape")) {
+                const Stmt* callStmt = body->stmts.at(0).get();
+                if (check(callStmt && callStmt->kind == Stmt::Kind::ExprStmt && callStmt->expr &&
+                              callStmt->expr->kind == Expr::Kind::Call &&
+                              callStmt->expr->args.size() == 1 && callStmt->expr->args.at(0),
+                          "ref borrow helper call shape")) {
+                    const Expr& arg = *callStmt->expr->args.at(0);
+                    check(arg.kind == Expr::Kind::Var && arg.name == "x" &&
+                              arg.symbol == ok.subpatterns.at(0)->bindingSlot &&
+                              arg.mode == Mode::Ref,
+                          "ref borrow resolves mutable binding as ref");
+                }
+            }
+        }
+    }
+
+    const Function* structView = freeFunction(program, "StructView");
+    if (structView && structView->body && !structView->body->stmts.empty()) {
+        const Stmt* match = structView->body->stmts.at(0).get();
+        if (check(match && match->kind == Stmt::Kind::Match && !match->arms.empty(),
+                  "struct view mut match shape")) {
+            const Pattern& holder = match->arms.at(0).patterns.at(0);
+            const Stmt* body = match->arms.at(0).body.get();
+            if (check(holder.subpatterns.size() == 1 && holder.subpatterns.at(0)->isMutable &&
+                          body && body->kind == Stmt::Kind::Block && !body->stmts.empty(),
+                      "struct view mut binding shape")) {
+                const Stmt* view = body->stmts.at(0).get();
+                const int bindingSlot = holder.subpatterns.at(0)->bindingSlot;
+                check(view && view->kind == Stmt::Kind::ViewDecl && view->mode == Mode::Ref &&
+                          view->name == "pv" && view->expr &&
+                          view->expr->kind == Expr::Kind::Var && view->expr->name == "b" &&
+                          view->expr->symbol == bindingSlot && bindingSlot >= 0,
+                      "ref struct view roots at mutable binding");
+            }
+        }
+    }
+
+    const Function* shadow = freeFunction(program, "Shadow");
+    if (shadow && shadow->body && shadow->params.size() == 2 && shadow->params.at(0).slot >= 0) {
+        const Stmt* match = nullptr;
+        for (const auto& stmt : shadow->body->stmts) {
+            if (stmt && stmt->kind == Stmt::Kind::Match) {
+                match = stmt.get();
+                break;
+            }
+        }
+        if (check(match && !match->arms.empty(), "shadow mut match shape")) {
+            const Pattern& ok = match->arms.at(0).patterns.at(0);
+            if (check(ok.subpatterns.size() == 2 && ok.subpatterns.at(0)->isMutable,
+                      "shadow mut binding shape")) {
+                check(ok.subpatterns.at(0)->bindingSlot >= 0 &&
+                          ok.subpatterns.at(0)->bindingSlot != shadow->params.at(0).slot,
+                      "shadow mut binding uses fresh slot");
+            }
+        }
+    }
+
+    analyzeFiles({R"(
+        namespace MutGeneric;
+        public enum Pick<T> { Left(T), Right(T) }
+        private T Choose<T>(Pick<T> p, T replacement) {
+            match (p) {
+                Pick.Left(mut x: T) | Pick.Right(mut x) => { x = replacement; return x; }
+            }
+            return replacement;
+        }
+        public i32 Main() {
+            Pick<i32> p = Pick::<i32>.Left(3);
+            return Choose::<i32>(p, 4);
+        }
+    )"});
+
+    const std::string bad =
+        "namespace Bad; using std; "
+        "public enum Result { Ok(i32, str), Err(i32), None } "
+        "public enum Pick { Left(i32), Right(i32) } "
+        "public struct Point { public i32 X; public i32 Y; } "
+        "private i32 Bump(ref i32 x) => x; public i32 Main() => 0; ";
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { Result.Ok(in x, s) => x, "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { Result.Ok(ref x, s) => x, "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { Result.Ok(mut _, s) => 1, "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(i32 n) => match (n) { mut _ => 0, _ => 1 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(i32 n) => match (n) { mut 0 => 0, _ => 1 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { mut Result.Ok(x, s) => x, "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(Point p) => match (p) { Point { mut _ } => 1 };"}, "E0431");
+    analyzeFiles({bad + "private i32 F(Pick p) => match (p) { Pick.Left(mut x) | Pick.Right(x) => x };"},
+                 "E0441");
+    analyzeFiles({bad + "private i32 F(Pick p) => match (p) { Pick.Left(mut x), Pick.Right(x) => x };"},
+                 "E0441");
+    analyzeFiles({bad + "private i32 F(Pick p) => match (p) { Pick.Left(mut x), Pick.Right(mut x) => x };"});
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { Result.Ok(mut x, x) => 1, "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0430");
+    analyzeFiles({bad + "private i32 F(Result r) => match (r) { Result.Ok(x, s) => Bump(ref x), "
+                        "Result.Err(e) => e, Result.None => 0 };"}, "E0362");
+    analyzeFiles({bad + "private i32 F(Result r) { match (r) { Result.Ok(x, s) => { x = 1; return x; } "
+                        "Result.Err(e) => { return e; } Result.None => { return 0; } } return 0; }"},
+                 "E0320");
+
+    const std::string viewHeader =
+        "namespace ViewMut; using std; "
+        "public struct Point { public i32 X; public i32 Y; } "
+        "public enum Maybe { Some(Point), None } "
+        "public i32 Main() => 0; ";
+    analyzeFiles({viewHeader + R"(
+        private i32 ReadIn(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => { in Point pv = p; return pv.X; }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 WriteRef(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => { ref Point pv = p; pv.X += 1; return pv.X; }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 ReleaseIn(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => {
+                    in Point pv = p;
+                    i32 x = pv.X;
+                    p = Point(3, 4);
+                    return x + p.X;
+                }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 ReleaseRef(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => {
+                    ref Point pv = p;
+                    pv.X += 1;
+                    i32 x = pv.X;
+                    p = Point(3, 4);
+                    return x + p.X;
+                }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+    )"});
+    auto expectViewDiagnostic = [&](const std::string& label, const std::string& functions,
+                                    std::string_view code, std::string_view message) {
+        Diagnostics diags;
+        analyzeSource(viewHeader + functions, diags);
+        check(hasExactDiagnostic(diags, code, message), label);
+    };
+    expectViewDiagnostic(
+        "mut binding in view field mutation exact E0605",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0605", "cannot mutate owner while a local view is live");
+    expectViewDiagnostic(
+        "mut binding in view reassignment exact E0603",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; p = Point(3, 4); return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0603", "owner 'p' cannot be reassigned while borrowed by a live view");
+    expectViewDiagnostic(
+        "mut binding ref view field mutation exact E0605",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "ref Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0605", "cannot mutate owner while a local view is live");
+    expectViewDiagnostic(
+        "mut binding in view call borrow exact E0605",
+        "private i32 Touch(ref Point p) { p.X += 1; return p.X; } "
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; i32 x = Touch(ref p); return x + pv.X; } "
+        "Maybe.None => { return 0; } } return 0; }",
+        "E0605", "call borrow of 'p' conflicts with a live local view");
+    expectViewDiagnostic(
+        "immutable binding ref view exact E0362",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(p) => { "
+        "ref Point pv = p; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0362", "cannot create a 'ref' view from immutable owner 'p'");
+    expectViewDiagnostic(
+        "immutable binding in view field mutation exact E0320",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(p) => { "
+        "in Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0320", "cannot assign to immutable variable 'p'; declare it 'mut'");
 }
 
 void testCoverage() {
@@ -266,7 +829,9 @@ void testProvenance() {
 
 int main() {
     testClone();
+    testMutableClone();
     testSlots();
+    testMutable();
     testCoverage();
     testProvenance();
     testPrivacy();
