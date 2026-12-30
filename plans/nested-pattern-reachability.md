@@ -1,0 +1,83 @@
+# Nested pattern reachability diagnostics
+
+Status: implemented on `feat/nested-pattern-reachability`, based on `development` after PR #66/#67. Scope: extend `E0422` unreachable-pattern checking to nested enum, struct, bool, and scalar patterns using a conservative usefulness matrix; no codegen, ownership, layout, or ABI changes.
+
+## Goal
+
+The shallow coverage pass in `checkMatchArms` reports duplicate top-level variants/literals and some nested `Or` alternatives, but cannot see when a whole nested pattern is already covered by preceding rows. For example:
+
+```nife
+match (p) {
+    Paint.Solid(Color.Red) => 1,
+    Paint.Solid(Color.Red) => 2, // now E0422
+    Paint.Solid(Color.Green) => 3,
+    Paint.Clear => 4,
+}
+```
+
+or a nested `Or` row subsuming a later row:
+
+```nife
+match (p) {
+    Paint.Solid(Color.Red | Color.Green) => 1,
+    Paint.Solid(Color.Red) => 2, // now E0422
+    Paint.Clear => 3,
+}
+```
+
+The nested exhaustiveness matrix from PR #67 proves coverage of all remaining values. Reachability needs the dual test: is there any value matched by the current pattern that is not matched by preceding unguarded rows?
+
+## Implementation
+
+`src/frontend/sema.cpp`:
+
+- Extract the existing type-aware totality helper (`patternTotal`, bool/enum coverage helpers, including `true | false`, finite enum `Or`, and total struct patterns) to `checkMatchArms` scope so both exhaustiveness and reachability use the same semantics.
+- Add a `useful` matrix query with a conservative work/depth/row budget:
+  - Base: all columns consumed -> useful only when no prior row remains.
+  - Type-aware total pattern cells normalize to wildcards; `Or` queries are useful when any alternative is useful; prior `Or` rows expand into rows up to the row cap.
+  - If a prior row is total over all remaining columns, the query is covered (not useful).
+  - Wildcard query over bool/enum/struct checks every constructor; over a scalar column it reduces to the default (wildcard-head) rows.
+  - Constructor queries specialize prior rows and recurse over payload/field columns plus remaining sibling columns; query subpatterns come from the same resolved pattern metadata.
+  - Bool/integer/string literal queries compare exact literal values; integer/string ranges and unexpected/malformed forms return "useful" conservatively. Budget, depth, or row-cap exhaustion also returns "useful" (never emits a false unreachable diagnostic).
+- Maintain `priorRows` across arms: only unguarded arms commit their patterns. Inside an arm each pattern is checked against `priorRows` plus earlier patterns in that arm; guarded arms still diagnose duplicates within themselves/against prior unguarded arms but are not committed for later arms.
+- Only run the matrix fallback when the pattern's `checkPattern` and shallow coverage checks emitted no diagnostics (`diags_.errorCount()` unchanged), so existing error priorities and malformed-pattern behavior remain intact. Shallow `E0422` diagnostics keep their exact messages; the fallback uses `reportUnreachable` (`unreachable match pattern 'Path'` or generic message).
+
+No parser, AST, codegen, ownership, layout, or ABI change.
+
+## Existing positives updated
+
+Stronger nested reachability correctly flags redundant catch-all/total arms that earlier compiled only because nested coverage was shallow:
+
+- `tests/cases/pattern_generics.nife`: remove redundant `_` and `Tagged {}` arms after exhaustive nested patterns.
+- `tests/cases/pattern_option_result.nife`: remove redundant `_` fallback arms after exhaustive nested `Option`/`Result` matches.
+- `tests/cases/pattern_or_alternatives.nife`: remove redundant `_`/`Container {}` arms after exhaustive nested `Or` rows.
+- `tests/cases/pattern_struct_patterns.nife`: remove redundant `Node {}` after exhaustive `State.Busy`/`Idle` matches.
+
+Behavior/output of all positive executables is unchanged (exit 42).
+
+## Tests and fixtures
+
+- New compile-fail fixtures (expect `E0422`):
+  - `pattern_nested_unreachable.nife`: nested duplicate `Paint.Solid(Color.Red)` arm.
+  - `pattern_nested_or_unreachable.nife`: nested `Color.Red | Color.Green` row subsuming later `Color.Red`.
+  - `pattern_nested_struct_unreachable.nife`: total nested struct pattern subsuming a later `Color.Red, true` row.
+- Extend `tests/unit/pattern_match_tests.cpp` `testCoverage`:
+  - duplicate nested enum payload; clean full coverage unchanged;
+  - nested `Or` subsumption; catch-all `_` after nested exhaustive coverage;
+  - guarded prior arm does not subsume later unguarded duplicate;
+  - struct field subsumption and clean non-subsumed counterpart;
+  - nested scalar/string/bool literal duplicates and string non-duplicate clean case.
+
+## Verification plan
+
+- Build `cmake --build build --parallel 8`.
+- Focused units and filters (Linux and `--require-windows`): `pattern_match_unit`, `pattern`, `payload`, `enum_pattern`, `match_guard`.
+- Direct Linux/Wine runs of updated positive cases and new negative fixtures.
+- Full `python3 tests/run_tests.py --nifec build/nifec --require-windows`.
+- Integrated review before merge; record whether full default CTest and native Windows execution were run (do not claim unrun checks).
+
+## Risks and limits
+
+- Usefulness is conservative for nested scalar ranges (returns useful rather than risking false `E0422`).
+- Work budget exhaustion returns useful (may miss an unreachable diagnostic on pathological patterns but never hangs or rejects a value).
+- Deeper nested `Or` alternative duplicates within a single top-level pattern remain governed by existing reachability checks unless the whole pattern is covered.

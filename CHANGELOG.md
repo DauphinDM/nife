@@ -8,6 +8,24 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Nested match pattern reachability: `checkMatchArms` now runs a conservative
+  usefulness-matrix fallback for `E0422` in addition to the shallow coverage
+  pass, using the same type-aware totality rules as nested exhaustiveness.
+  Nested duplicate enum payloads, nested `Or` rows subsuming later rows,
+  total struct patterns subsuming narrower rows, catch-alls after exhaustive
+  nested coverage, and nested bool/integer/string literal duplicates are
+  diagnosed. Only unguarded arms commit prior rows for later arms; guarded
+  arms still check duplicates within themselves/against prior unguarded rows
+  without covering later patterns. Scalar ranges and budget/depth/row-cap
+  exhaustion stay conservative (never emit a false `E0422`), and malformed
+  patterns/erroring `checkPattern` paths skip the fallback. Codegen, ownership,
+  layout, ABI, and `E0423` diagnostics are unchanged. Adds three `E0422`
+  fixtures (`pattern_nested_unreachable.nife`, `pattern_nested_or_unreachable.nife`,
+  `pattern_nested_struct_unreachable.nife`), extends `pattern_match_unit`
+  reachability coverage, and removes now-unreachable redundant `_`/total arms
+  from `pattern_generics.nife`, `pattern_option_result.nife`,
+  `pattern_or_alternatives.nife`, and `pattern_struct_patterns.nife` (all still
+  exit 42). Inventory: 183 positive cases and 974 compile-fail fixtures.
 - Precise nested match exhaustiveness: `checkMatchArms` adds a conservative
   constructor-matrix fallback after the shallow coverage pass, proving nested
   enum, struct, and `bool` patterns (including payload columns, omitted struct
@@ -108,7 +126,7 @@ extracted by `packaging/release_notes.py`.
   2323/0 with `windows_runtime=yes`; the integrated review bug was fixed in
   `7bd6e88` with focused follow-up review clean. Full default CTest was not run,
   and native Windows execution remains unverified. Current inventory: 183
-  positive cases and 971 compile-fail fixtures (42 `generic_delegate_*`).
+  positive cases and 974 compile-fail fixtures (42 `generic_delegate_*`).
 - `Option` and `Result` callback methods: `lib/Option.nife` and `lib/Result.nife`
   export public generic delegate templates `Option.Mapper<T, U>` and
   `Result.Mapper<T, U>` (`public delegate U Mapper<T, U>(T value);`).
