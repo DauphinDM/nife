@@ -2,6 +2,7 @@ namespace Option;
 using std;
 
 public delegate U Mapper<T, U>(T value);
+public delegate bool Predicate<T>(T value);
 
 // Optional value: either missing (None) or present (Some).
 // Methods use match (this).
@@ -27,5 +28,17 @@ public enum Option<T> {
     public Option<U> AndThen<U>(Mapper<T, Option<U>> f) => match (this) {
         Option.Some(v) => f(v),
         Option.None => Option::<U>.None,
+    };
+    public bool IsSomeAnd(Predicate<T> predicate) => match (this) {
+        Option.Some(v) => predicate(v),
+        Option.None => false,
+    };
+    public Option<T> Filter(Predicate<T> predicate) => match (this) {
+        Option.Some(v) => predicate(v) ? Option::<T>.Some(v) : Option::<T>.None,
+        Option.None => Option::<T>.None,
+    };
+    public Option<T> Or(Option<T> fallback) => match (this) {
+        Option.Some(v) => Option::<T>.Some(v),
+        Option.None => fallback,
     };
 }
