@@ -638,6 +638,31 @@ bool irrefutablePattern(const Pattern& pattern) {
     return false;
 }
 
+struct ViewRootChainInfo {
+    bool member = false;
+    bool containsIndex = false;
+    const Expr* rootVar = nullptr;
+};
+
+ViewRootChainInfo viewRootChain(const Expr& expr) {
+    ViewRootChainInfo info;
+    const Expr* current = &expr;
+    if (current->kind == Expr::Kind::Index) {
+        info.containsIndex = true;
+        return info;
+    }
+    while (current && current->kind == Expr::Kind::Member) {
+        info.member = true;
+        current = current->a.get();
+        if (current && current->kind == Expr::Kind::Index) {
+            info.containsIndex = true;
+            return info;
+        }
+    }
+    if (current && current->kind == Expr::Kind::Var) info.rootVar = current;
+    return info;
+}
+
 }
 
 Sema::Sema(Program& program, Diagnostics& diagnostics, bool shared)
@@ -6092,18 +6117,38 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     }
     Expr* init = s.expr.get();
     const bool initWasVar = init && init->kind == Expr::Kind::Var;
-    const bool initWasIndex = init && init->kind == Expr::Kind::Index;
+    const ViewRootChainInfo preChain = init ? viewRootChain(*init) : ViewRootChainInfo{};
+    bool memberCaptureRoot = false;
     if (initWasVar) {
         const LocalInfo* captured = findLocal(init->name);
         if (captured && captured->kind == LocalKind::Capture) {
             reportError(init->loc, "E0712",
                         "cannot borrow captured variable '" + init->name + "'");
         }
+    } else if (preChain.member && preChain.rootVar) {
+        const LocalInfo* captured = findLocal(preChain.rootVar->name);
+        if (captured && captured->kind == LocalKind::Capture) {
+            reportError(init->loc, "E0712",
+                        "cannot borrow captured variable '" + preChain.rootVar->name + "'");
+            memberCaptureRoot = true;
+        }
     }
     if (init) checkExpr(*init, Type::Error);
     const bool initNowVar = init && init->kind == Expr::Kind::Var;
     const bool initNowMember = init && init->kind == Expr::Kind::Member;
-    const bool deferredInitializer = initWasIndex || initNowMember;
+    const ViewRootChainInfo postChain =
+        initNowMember ? viewRootChain(*init) : ViewRootChainInfo{};
+    const bool initHasIndex = preChain.containsIndex || postChain.containsIndex;
+    const Expr* memberRootExpr = nullptr;
+    if (initNowMember) {
+        if (postChain.rootVar) {
+            memberRootExpr = postChain.rootVar;
+        } else if (!initHasIndex && preChain.member && preChain.rootVar) {
+            memberRootExpr = preChain.rootVar;
+        }
+    }
+    const LocalInfo* memberRoot = memberRootExpr ? findLocal(memberRootExpr->name) : nullptr;
+    const bool memberRootIsPlace = memberRoot && memberRoot->kind != LocalKind::Const;
     const bool declaredStr = declaredType == Type::Str;
     std::vector<int> activeDeclared;
     const bool declaredGeneric = declaredType != Type::Error &&
@@ -6116,23 +6161,38 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         std::vector<int> activeOwner;
         ownerGeneric = containsGenericDerived(owner->type, activeOwner);
     }
-    const bool deferred = deferredInitializer || declaredStr || declaredGeneric || ownerGeneric;
+    bool fieldGeneric = false;
+    if (initNowMember && init->type != Type::Error &&
+        (init->type.kind == Type::Kind::Struct || init->type.isArray())) {
+        std::vector<int> activeField;
+        fieldGeneric = containsGenericDerived(init->type, activeField);
+    }
+    bool rootGeneric = false;
+    if (initNowMember && memberRoot && memberRoot->type != Type::Error &&
+        (memberRoot->type.kind == Type::Kind::Struct || memberRoot->type.isArray())) {
+        std::vector<int> activeRoot;
+        rootGeneric = containsGenericDerived(memberRoot->type, activeRoot);
+    }
+    const bool deferred = initHasIndex || declaredStr || declaredGeneric ||
+                          fieldGeneric || ownerGeneric || rootGeneric;
     const bool declaredError = declaredType == Type::Error && !declaredTypeParam;
     const bool declaredSupported = declaredType == Type::Buffer || declaredType.isArray() ||
                                    (declaredType.kind == Type::Kind::Struct &&
                                     declaredType.structId >= 0);
     const bool declaredUnsupported = declaredTypeParam || (!declaredSupported && !declaredError);
-    const bool sourceIsView = initNowVar && owner && owner->kind == LocalKind::View;
+    const LocalInfo* rootLocal = initNowVar ? owner : (initNowMember ? memberRoot : nullptr);
+    const bool sourceIsView = rootLocal && rootLocal->kind == LocalKind::View &&
+                              (initNowVar || initNowMember);
     bool sourceViewValid = false;
     int sourceOwnerSlot = -1;
     if (sourceIsView) {
-        auto vit = viewSlots_.find(owner->slot);
+        auto vit = viewSlots_.find(rootLocal->slot);
         if (vit != viewSlots_.end() && vit->second.valid && vit->second.ownerSlot >= 0) {
             sourceViewValid = true;
             sourceOwnerSlot = vit->second.ownerSlot;
         }
     }
-    const bool initTemporary = init && !initWasVar && !deferredInitializer;
+    const bool initTemporary = init && !initWasVar && !initNowMember && !initHasIndex;
     if (deferred) {
         reportError(s.loc, "E0609", "this view form is deferred");
         ok = false;
@@ -6147,6 +6207,26 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         ok = false;
     } else if (declaredError) {
         ok = false;
+    } else if (initNowMember) {
+        if (init->type == Type::Error) {
+            ok = false;
+        } else if (!memberRootIsPlace) {
+            reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
+            ok = false;
+        } else {
+            if (memberCaptureRoot) ok = false;
+            if (declaredType != init->type) {
+                reportError(init->loc, "E0310", std::string("type mismatch: expected '") +
+                                                     typeName(declaredType) + "', found '" +
+                                                     typeName(init->type) + "'");
+                ok = false;
+            } else if (viewMode == Mode::Ref && !memberRoot->isMutable) {
+                reportError(s.loc, "E0362",
+                            "cannot create a 'ref' view from immutable owner '" +
+                                memberRootExpr->name + "'");
+                ok = false;
+            }
+        }
     } else if (initTemporary) {
         reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
         ok = false;
@@ -6169,8 +6249,8 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     int ownerSlot = -1;
     if (sourceIsView) {
         if (sourceViewValid) ownerSlot = sourceOwnerSlot;
-    } else if (owner) {
-        ownerSlot = owner->slot;
+    } else if (rootLocal) {
+        ownerSlot = rootLocal->slot;
     }
     LocalInfo info;
     info.type = declaredType;
@@ -6180,7 +6260,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     info.kind = LocalKind::View;
     info.ownerSlot = ownerSlot;
     info.provenance = s.provenance;
-    if (owner) mergeProvenance(info.provenance, owner->provenance);
+    if (rootLocal) mergeProvenance(info.provenance, rootLocal->provenance);
     scopes_.back()[s.name] = info;
     ViewInfo view;
     view.slot = slot;
