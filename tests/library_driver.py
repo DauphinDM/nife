@@ -88,6 +88,64 @@ def exercise(compiler, root):
     run(*build, *local, explicit, "--lib", "Top")
     run(*build, explicit)
 
+    prefixlib = root / "prefix libraries"
+    write(prefixlib, "Top", "namespace Top;\npublic i32 Get() => 7;")
+    prefix_args = ["--lib-dir", prefixlib]
+    host_target = "windows-x64" if os.name == "nt" else "linux-x64"
+    suffix = ".exe" if os.name == "nt" else ""
+
+    def run_app(name, *args):
+        out = cwd / f"{name}{suffix}"
+        run("--target", host_target, "-o", out, *args)
+        run(exe=out)
+
+    prefix_single = write(
+        cwd, "prefix_single",
+        "namespace Top.Client;\n"
+        "using Top;\n"
+        "public i32 Main() => Top.Get() == 7 ? 0 : 1;",
+    )
+    prefix_multi_ns = write(
+        cwd, "prefix_multi_ns",
+        "namespace Top.Internal;\n"
+        "public i32 Internal() => 1;",
+    )
+    prefix_multi_app = write(
+        cwd, "prefix_multi_app",
+        "namespace App;\n"
+        "using Top;\n"
+        "public i32 Main() => Top.Get() == 7 ? 0 : 1;",
+    )
+    prefix_selective = write(
+        cwd, "prefix_selective",
+        "namespace Top.Client;\n"
+        "using Top.Get;\n"
+        "public i32 Main() => Get() == 7 ? 0 : 1;",
+    )
+    prefix_alias = write(
+        cwd, "prefix_alias",
+        "namespace Top.Client;\n"
+        "using Top as T;\n"
+        "public i32 Main() => T.Get() == 7 ? 0 : 1;",
+    )
+    prefix_whole_ns = write(
+        cwd, "prefix_whole_ns",
+        "namespace A.B;\n"
+        "public i32 F() => 5;",
+    )
+    prefix_whole_app = write(
+        cwd, "prefix_whole_app",
+        "using A.B;\n"
+        "public i32 Main() => F() == 5 ? 0 : 1;",
+    )
+    run_app("prefix_auto", *prefix_args, prefix_single)
+    run_app("prefix_explicit", *prefix_args, prefix_single, "--lib", "Top")
+    run_app("prefix_multi", *prefix_args, prefix_multi_ns, prefix_multi_app)
+    run_app("prefix_selective", *prefix_args, prefix_selective)
+    run_app("prefix_alias", *prefix_args, prefix_alias)
+    run_app("prefix_whole", *prefix_args, prefix_whole_ns, prefix_whole_app)
+    run("--target", "windows-x64", "-o", "prefix_windows.exe", *prefix_args, prefix_single)
+
     native = root / "native tools"
     native.mkdir()
     linux_helper = native / "libhelper.so"
