@@ -43,7 +43,7 @@
   {"name":"Graphics",   "group":"Graphics",     "description":"Draw shapes, manipulate pixels and use BMP", "requires":[]},
   {"name":"Window",     "group":"Graphics",     "description":"SDL2 windows, events and presentation", "requires":["Graphics"]},
   {"name":"OpenGL",     "group":"Graphics",     "description":"SDL2 contexts and OpenGL rendering", "requires":[]},
-  {"name":"Vulkan",     "group":"Graphics",     "description":"Vulkan 1.0 window and offscreen rendering", "requires":[]},
+  {"name":"Vulkan",     "group":"Graphics",     "description":"Vulkan 1.0 window and offscreen rendering", "requires":["Math"]},
   {"name":"WebFrame",   "group":"Graphics",     "description":"OS WebView windows and nife:// asset packs", "requires":[]},
   {"name":"Neat",       "group":"Graphics",     "description":"Native XML/CSS declarative UI toolkit (GTK 3/Win32)", "requires":[]},
   {"name":"Stack",      "group":"containers",   "description":"Growable generic stack for Copy values", "requires":[]}

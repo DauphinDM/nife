@@ -1,5 +1,6 @@
 namespace Vulkan;
 using std;
+using Math;
 
 extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Vulkan_GetInstanceExtensions(u64 window, ref u32 count, u64 names);
 extern("libSDL2-2.0.so.0", "SDL2.dll") i32 SDL_Vulkan_CreateSurface(u64 window, u64 instance, ref u64 surface);
@@ -1142,37 +1143,11 @@ public void Destroy(ref buffer state) {
     DestroyHandleState(ref state);
     }}
 
-public f32 Sqrt(f32 value) {
-    if (value <= 0.0) { return 0.0; }
-    mut f32 guess = value;
-    if (guess < 1.0) { guess = 1.0; }
-    mut i32 i = 0;
-    while (i < 16) {
-        guess = (guess + value / guess) * 0.5;
-        i += 1;
-    }
-    return guess;
-}
+public f32 Sqrt(f32 value) => Math.Sqrt(value as f64) as f32;
 
-public f32 Sin(f32 angle) {
-    mut f32 x = angle;
-    f32 pi = 3.141592653589793;
-    f32 twoPi = 6.283185307179586;
-    while (x > pi) { x -= twoPi; }
-    while (x < -pi) { x += twoPi; }
-    mut f32 sign = 1.0;
-    if (x > 1.5707963267948966) {
-        x = pi - x;
-    } else if (x < -1.5707963267948966) {
-        x = x + pi;
-        sign = -1.0;
-    }
-    f32 x2 = x * x;
-    f32 poly = 1.0 + x2 * (-0.16666667 + x2 * (0.008333334 + x2 * (-0.0001984127 + x2 * 0.0000027557319)));
-    return sign * x * poly;
-}
+public f32 Sin(f32 angle) => Math.Sin(angle as f64) as f32;
 
-public f32 Cos(f32 angle) => Sin(angle + 1.5707963267948966);
+public f32 Cos(f32 angle) => Math.Cos(angle as f64) as f32;
 
 public f32 Radians(f32 degrees) => degrees * 0.017453292519943295;
 
