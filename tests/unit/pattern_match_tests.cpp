@@ -85,6 +85,13 @@ bool hasExactDiagnostic(const Diagnostics& diags, std::string_view code,
     return false;
 }
 
+bool hasCode(const Diagnostics& diags, std::string_view code) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code) return true;
+    }
+    return false;
+}
+
 int countCode(const std::string& source, std::string_view code) {
     Diagnostics diags;
     Program program = parse(source, diags);
@@ -943,6 +950,202 @@ void testCoverage() {
           "shallow Or sibling diagnostic does not suppress nested duplicate");
 }
 
+void testCoverageWitness() {
+    const auto expectDiagnostic = [&](std::string_view label, const std::string& source,
+                                      std::string_view code, std::string_view message) {
+        Diagnostics diags;
+        analyzeSource(source, diags);
+        check(hasExactDiagnostic(diags, code, message), label);
+    };
+
+    expectDiagnostic(
+        "nested enum witness names missing nested variant",
+        R"(namespace WitnessEnum;
+           public enum Color { Red, Green, Blue }
+           public enum Paint { Solid(Color), Clear }
+           private i32 Read(Paint p) => match (p) {
+               Paint.Solid(Color.Red) => 1,
+               Paint.Solid(Color.Green) => 2,
+               Paint.Clear => 0,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+    expectDiagnostic(
+        "nested Or coverage witness names uncovered value",
+        R"(namespace WitnessOr;
+           public enum Color { Red, Green, Blue }
+           public enum Paint { Solid(Color), Clear }
+           private i32 Read(Paint p) => match (p) {
+               Paint.Solid(Color.Red | Color.Green) => 1,
+               Paint.Clear => 0,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+    expectDiagnostic(
+        "top-level missing variant list preserved with witness",
+        R"(namespace WitnessTop;
+           public enum Color { Red, Green, Blue }
+           private i32 F(Color c) => match (c) { Color.Red => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Color'; missing Green, Blue (for example Color.Green)");
+    expectDiagnostic(
+        "guarded arm excluded from witness coverage",
+        R"(namespace WitnessGuard;
+           public enum Color { Red, Green, Blue }
+           private bool Flag() => false;
+           private i32 F(Color c) => match (c) {
+               Color.Red if Flag() => 1,
+               Color.Green => 2,
+               Color.Blue => 3,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Color'; missing Red (for example Color.Red)");
+    expectDiagnostic(
+        "missing unit variant witness has no payload parens",
+        R"(namespace WitnessUnit;
+           public enum Color { Red, Green }
+           public enum Paint { Solid(Color), Clear }
+           private i32 F(Paint p) => match (p) { Paint.Solid(_) => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Clear (for example Paint.Clear)");
+    expectDiagnostic(
+        "missing bool payload false witness",
+        R"(namespace WitnessBoolFalse;
+           public enum B { Pair(bool, bool), Idle }
+           private i32 F(B b) => match (b) {
+               B.Pair(true, _) => 1,
+               B.Pair(false, true) => 2,
+               B.Idle => 3,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'B'; missing Pair (for example B.Pair(false, false))");
+    expectDiagnostic(
+        "missing bool payload true witness",
+        R"(namespace WitnessBoolTrue;
+           public enum B { Pair(bool, bool), Idle }
+           private i32 F(B b) => match (b) {
+               B.Pair(false, _) => 1,
+               B.Idle => 2,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'B'; missing Pair (for example B.Pair(true, false))");
+    expectDiagnostic(
+        "nested struct field witness",
+        R"(namespace WitnessStruct;
+           public enum Color { Red, Green, Blue }
+           public struct Spec { public Color C; public bool B; }
+           private i32 F(Spec s) => match (s) {
+               Spec { C: Color.Red, B: true } => 1,
+               Spec { C: Color.Red, B: false } => 2,
+               Spec { C: Color.Green, B: false } => 3,
+               Spec { C: Color.Blue, B: false } => 4,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'Spec' (for example Spec { C: Color.Green, B: true })");
+    expectDiagnostic(
+        "nested struct field witness inside enum payload",
+        R"(namespace WitnessNestedStruct;
+           public enum Color { Red, Green, Blue }
+           public struct Spec { public Color C; public bool B; }
+           public enum Wrap { Item(Spec), None }
+           private i32 F(Wrap w) => match (w) {
+               Wrap.Item(Spec { C: Color.Red, B: true }) => 1,
+               Wrap.None => 0,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Wrap'; missing Item (for example Wrap.Item(Spec { C: Color.Red, B: false }))");
+    expectDiagnostic(
+        "nested scalar witness uses type placeholder",
+        R"(namespace WitnessScalar;
+           public enum E { A(i32), B }
+           private i32 F(E e) => match (e) { E.A(1) => 1, E.A(2) => 2, E.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'E'; missing A (for example E.A(<i32>))");
+    expectDiagnostic(
+        "struct scalar field witness uses type placeholder",
+        R"(namespace WitnessStructScalar;
+           public struct S { public i32 N; }
+           private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N: 2 } => 2 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'S' (for example S { N: <i32> })");
+    expectDiagnostic(
+        "generic enum concrete payload witness",
+        R"(namespace WitnessGenericEnum;
+           public enum Box<T> { Value(T), Empty }
+           private i32 Read(Box<bool> b) => match (b) {
+               Box.Value(false) => 1,
+               Box.Empty => 0,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Box'; missing Value (for example Box<bool>.Value(true))");
+    expectDiagnostic(
+        "generic struct concrete field witness",
+        R"(namespace WitnessGenericStruct;
+           public enum Color { Red, Green }
+           public struct Box<T> { public T Value; }
+           private i32 F(Box<Color> b) => match (b) { Box { Value: Color.Red } => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'Box<Color>' (for example Box<Color> { Value: Color.Green })");
+
+    // Depth-cap exhaustion returns Unknown, omitting the witness and keeping
+    // the original diagnostic unchanged.
+    std::string depthSource = "namespace WitnessDepth; public enum E0 { A, B } ";
+    for (int level = 1; level <= 130; ++level) {
+        const std::string prev = "E" + std::to_string(level - 1);
+        const std::string cur = "E" + std::to_string(level);
+        depthSource += "public enum " + cur + " { A(" + prev + "), B(" + prev + ") } ";
+    }
+    std::string depthPattern = "E0.A";
+    for (int level = 1; level <= 130; ++level) {
+        depthPattern = "E" + std::to_string(level) + ".A(" + depthPattern + ")";
+    }
+    depthSource += "private i32 F(E130 e) => match (e) { " + depthPattern +
+                   " => 1 }; public i32 Main() => 0;";
+    expectDiagnostic("depth cap omits witness and keeps old message", depthSource, "E0423",
+                     "non-exhaustive match on enum 'E130'; missing A, B");
+
+    // Erroring patterns do not leak into the witness or crash the search.
+    {
+        Diagnostics diags;
+        analyzeSource(R"(namespace WitnessMalformed;
+            public enum Color { Red, Green }
+            private i32 F(Color c) => match (c) { Color.Red => 1, Color.Nope => 2 };
+            public i32 Main() => 0;)", diags);
+        check(hasCode(diags, "E0412") && hasCode(diags, "E0421"),
+              "malformed variant pattern still reports E0412/E0421");
+        check(hasExactDiagnostic(
+                  diags, "E0423",
+                  "non-exhaustive match on enum 'Color'; missing Green (for example Color.Green)"),
+              "malformed pattern witness uses only valid missing variant");
+    }
+    {
+        Diagnostics diags;
+        analyzeSource(R"(namespace WitnessMalformedArity;
+            public enum Result { Ok(i32), Err }
+            private i32 F(Result r) => match (r) {
+                Result.Ok(1, 2) => 1,
+                Result.Err => 0,
+            };
+            public i32 Main() => 0;)", diags);
+        check(hasCode(diags, "E0429"), "arity-error pattern reports E0429");
+        check(!hasCode(diags, "E0423"),
+              "arity-error binding pattern still counts as covered (no E0423)");
+    }
+}
+
 void testPrivacy() {
     const std::string def = "namespace Lib; public struct S { private i32 N; }";
     const std::string use =
@@ -1040,6 +1243,7 @@ int main() {
     testSlots();
     testMutable();
     testCoverage();
+    testCoverageWitness();
     testProvenance();
     testPrivacy();
     testRanges();
