@@ -1,0 +1,6 @@
+// expect-error: E0360
+namespace Bad;
+public interface I { i32 F<U>(in U x) => 0; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() { S s = S(1); mut i32 v = 2; return s.F(ref v); }

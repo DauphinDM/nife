@@ -30,8 +30,12 @@ std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::v
 std::string genericEnumMethodLinkName(const EnumDef& ownerTemplate, const std::vector<Type>& ownerArgs,
                                       const std::string& methodName, const std::vector<Type>& methodArgs,
                                       const Program& program);
+std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Program& program);
 std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
                                   const std::string& methodName, const Program& program);
+std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
+                                  const std::string& methodName,
+                                  const std::vector<Type>& methodArgs, const Program& program);
 std::string genericTemplateDisplayName(const std::string& name,
                                        const std::vector<TypeParam>& params);
 std::string genericInstanceDisplayName(const std::string& name, const std::vector<Type>& args);

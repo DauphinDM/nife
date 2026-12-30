@@ -1,0 +1,7 @@
+// expect-error: E0506
+namespace Bad;
+public struct Box<T> { public T V; }
+public interface I { i32 Loop<U>(U x) => this.Loop::<Box<U>>(Box::<U>(x)); }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() { S s = S(1); return s.Loop(1); }

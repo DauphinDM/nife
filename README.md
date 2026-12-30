@@ -221,6 +221,13 @@ public i32 Main() {
 - `Option` and `Result` libraries ship in the `core` catalog group.
 - Interfaces declare required/default methods; `impl Interface for Type` covers structs, scalar/payload
   enums, and concrete generic instances. Bounds like `T: Interface` dispatch statically.
+- Interface and impl methods may declare their own non-const type parameters with optional interface
+  bounds (`i32 Score<U: Named>(in U v)`), called with explicit `.Method::<...>` arguments or inferred from
+  value arguments over dot, bound, default-self, and `Interface.Method` UFCS calls. Generic interface
+  defaults monomorphize lazily per receiver and argument tuple; generic impl overrides are checked
+  alpha-normalized against the interface contract; `E0508` now rejects only const own parameters on
+  interface/impl methods (generic interfaces, generic impl headers, and interface type arguments remain
+  `E0234`/`E0502`/`E0503` limits).
 - Typed `const` declarations work at top level and block scope (inside functions, methods, and blocks).
   Values are evaluated at compile time and substituted as typed literals.
 - Constants support numeric scalars, `bool`, and `str`. Initializers accept literals, constants,
@@ -421,7 +428,9 @@ More commands: [tests/README.md](tests/README.md).
   numeric/`bool`/`str` values only.
 - Const generics accept only `i32` parameters with literal, negative, named/local constant,
   const-parameter, and parenthesized inline-expression arguments, plus `[T; N]` inference for array
-  lengths, repeat counts, and patterns. Generic declarations cannot be `export` or `extern`.
+  lengths, repeat counts, and patterns. Interface and impl methods accept non-const own type parameters
+  only; const own parameters on them report `E0508`, and generic declarations cannot be `export` or
+  `extern`.
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
   `Stack` library provides growable owned storage.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through

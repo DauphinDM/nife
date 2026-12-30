@@ -112,6 +112,84 @@ bool isBuiltinTypeName(std::string_view name) {
            name == "isize" || name == "usize";
 }
 
+bool containsSymbolicTypeParam(const Type& type,
+                               const std::unordered_set<std::string>* symbolic) {
+    if (!symbolic) return false;
+    if (type.isTypeParam() || type.isConstParam()) return symbolic->contains(type.name);
+    if (type.isArray() && containsSymbolicTypeParam(type.arrayElement(), symbolic)) return true;
+    for (const auto& arg : type.typeArgs) {
+        if (containsSymbolicTypeParam(arg, symbolic)) return true;
+    }
+    return false;
+}
+
+Type alphaNormalizeType(Type type, const std::unordered_map<std::string, std::string>& names) {
+    if (type.isTypeParam() || type.isConstParam()) {
+        const auto it = names.find(type.name);
+        if (it != names.end()) type.name = it->second;
+        return type;
+    }
+    for (auto& arg : type.typeArgs) arg = alphaNormalizeType(arg, names);
+    return type;
+}
+
+bool wildcardTypeCompatible(const Type& iface, const Type& impl,
+                            const std::unordered_set<std::string>& wildcards,
+                            const Program& program) {
+    if (iface.isTypeParam() && wildcards.contains(iface.name)) return true;
+    if (iface.isArray()) {
+        return impl.isArray() && iface.arrayLength == impl.arrayLength &&
+               wildcardTypeCompatible(iface.arrayElement(), impl.arrayElement(), wildcards,
+                                      program);
+    }
+    if (iface.kind == Type::Kind::Struct && iface.structId < 0 && !iface.name.empty() &&
+        !iface.typeArgs.empty()) {
+        std::string implKey;
+        const std::vector<Type>* implArgs = nullptr;
+        if (impl.kind == Type::Kind::Struct && impl.structId >= 0 &&
+            static_cast<std::size_t>(impl.structId) < program.structs.size()) {
+            const StructDef& def = *program.structs[static_cast<std::size_t>(impl.structId)];
+            implKey = def.namespaceName.empty() ? def.name : def.namespaceName + "." + def.name;
+            implArgs = &def.typeArgs;
+        } else if (impl.isEnum() && impl.enumId >= 0 &&
+                   static_cast<std::size_t>(impl.enumId) < program.enums.size()) {
+            const EnumDef& def = *program.enums[static_cast<std::size_t>(impl.enumId)];
+            implKey = def.namespaceName.empty() ? def.name : def.namespaceName + "." + def.name;
+            implArgs = &def.typeArgs;
+        }
+        if (implKey.empty() || implKey != iface.name || !implArgs ||
+            implArgs->size() != iface.typeArgs.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
+            if (!wildcardTypeCompatible(iface.typeArgs[i], (*implArgs)[i], wildcards, program)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (iface.kind != impl.kind) return false;
+    if (iface.kind == Type::Kind::Struct && iface.structId >= 0) {
+        return iface.structId == impl.structId;
+    }
+    if (iface.isEnum() && iface.enumId >= 0) return iface.enumId == impl.enumId;
+    if (iface.isConstInt()) return iface.constValue == impl.constValue;
+    if (iface.kind == Type::Kind::Delegate && iface.delegateId >= 0) {
+        return iface.delegateId == impl.delegateId;
+    }
+    if (iface.name != impl.name || iface.typeArgs.size() != impl.typeArgs.size()) return false;
+    for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
+        if (!wildcardTypeCompatible(iface.typeArgs[i], impl.typeArgs[i], wildcards, program)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string canonicalOwnParamName(std::size_t index) {
+    return "$m" + std::to_string(index);
+}
+
 std::string qualifiedPath(const Expr& expr) {
     if (expr.kind == Expr::Kind::Var) return expr.name;
     if (expr.kind == Expr::Kind::Member && expr.a && !expr.name.empty()) {
@@ -425,6 +503,10 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
         if (arg == Type::Error) {
             ok = false;
             resolved.push_back(Type::Error);
+            continue;
+        }
+        if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+            resolved.push_back(std::move(arg));
             continue;
         }
         if (!isValidTypeArgument(arg)) {
@@ -746,11 +828,27 @@ void Sema::resolveInterfaces() {
                 continue;
             }
             if (!method.typeParams.empty()) {
-                reportError(method.loc, "E0508",
-                            "method '" + method.name +
-                                "' cannot declare its own type parameters; generic methods are not supported");
-                info.invalidMethods.insert(method.name);
-                continue;
+                const bool paramsOk = validateMethodTypeParams(method, {}, "interface", def.name);
+                bool hasConstParam = false;
+                for (const auto& param : method.typeParams) {
+                    if (param.isConst) {
+                        hasConstParam = true;
+                        break;
+                    }
+                }
+                if (hasConstParam) {
+                    reportError(method.loc, "E0508",
+                                "method '" + method.name + "' of interface '" + def.name +
+                                    "' cannot declare const type parameters; const generic methods are not supported");
+                    info.invalidMethods.insert(method.name);
+                    continue;
+                }
+                if (!paramsOk) {
+                    info.invalidMethods.insert(method.name);
+                    continue;
+                }
+                resolveBoundsForParams(method.typeParams, def.namespaceName, def.usings,
+                                       "method '" + method.name + "' of interface '" + def.name + "'");
             }
             if (method.params.empty() || method.params.front().name != "this" ||
                 method.params.front().type != Type::typeParam("Self") ||
@@ -765,6 +863,12 @@ void Sema::resolveInterfaces() {
                 method.methodKind = method.body ? MethodKind::InterfaceDefault
                                                 : MethodKind::InterfaceRequired;
             }
+            std::unordered_set<std::string> symbolicNames;
+            for (const auto& param : method.typeParams) {
+                if (!param.isConst) symbolicNames.insert(param.name);
+            }
+            const auto* savedSymbolic = symbolicTypeParams_;
+            symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
                                             method.loc);
             std::unordered_set<std::string> paramNames;
@@ -780,6 +884,7 @@ void Sema::resolveInterfaces() {
                     reportError(param.loc, "E0304", "redefinition of '" + param.name + "'");
                 }
             }
+            symbolicTypeParams_ = savedSymbolic;
             method.params.front().type = Type::typeParam("Self");
             method.params.front().mode = method.mutatesReceiver ? Mode::Ref : Mode::In;
             info.methods[method.name] = static_cast<int>(m);
@@ -1069,6 +1174,7 @@ void Sema::registerImpls() {
         ImplDef& def = *program_.impls[i];
         def.id = static_cast<int>(i);
         ImplInfo& info = implInfos_[i];
+        info.implId = static_cast<int>(i);
         if (!def.typeParams.empty()) {
             reportError(def.loc, "E0234",
                         "generic impl headers are not supported in this milestone");
@@ -1162,9 +1268,14 @@ void Sema::appendImplFunctions(ImplDef& def, ImplInfo& info, const InterfaceDef&
     for (std::size_t m = 0; m < def.methods.size(); ++m) {
         Function& src = *def.methods[m];
         if (!seenImplNames.insert(src.name).second) continue;
-        if (!src.typeParams.empty()) continue;
-        if (src.params.empty() || src.params.front().name != "this") continue;
         if (!interfaceInfo.methods.contains(src.name)) continue;
+        if (!src.typeParams.empty()) {
+            if (!info.invalidMethods.contains(src.name)) {
+                info.genericMethods[src.name] = static_cast<int>(m);
+            }
+            continue;
+        }
+        if (src.params.empty() || src.params.front().name != "this") continue;
         const std::string link =
             interfaceImplLinkName(info.self, qualifiedIface, src.name, program_);
         auto clone = cloneFunctionTemplateForInstance(src, {}, -1, {}, link, info.ownerId);
@@ -1195,9 +1306,9 @@ void Sema::appendImplFunctions(ImplDef& def, ImplInfo& info, const InterfaceDef&
             continue;
         }
         const Function& im = *iface.methods[static_cast<std::size_t>(methodIndex)];
-        if (info.methods.contains(im.name)) continue;
+        if (info.methods.contains(im.name) || info.genericMethods.contains(im.name)) continue;
         if (im.methodKind != MethodKind::InterfaceDefault) continue;
-        if (!im.typeParams.empty() || !im.body) continue;
+        if (!im.body) continue;
         if (info.ownerIsEnum && info.ownerId >= 0 &&
             static_cast<std::size_t>(info.ownerId) < program_.enums.size()) {
             const EnumDef& owner = *program_.enums[static_cast<std::size_t>(info.ownerId)];
@@ -1219,6 +1330,7 @@ void Sema::appendImplFunctions(ImplDef& def, ImplInfo& info, const InterfaceDef&
                 }
             }
         }
+        if (!im.typeParams.empty()) continue;
         const std::string link =
             interfaceImplLinkName(info.self, qualifiedIface, im.name, program_);
         auto clone = cloneFunctionTemplateForInstance(im, {}, -1, {}, link, info.ownerId);
@@ -1262,7 +1374,6 @@ void Sema::checkImplContracts() {
         }
         std::unordered_set<std::string> seenNames;
         std::unordered_set<std::string> declaredNames;
-        std::unordered_set<std::string> invalidImplNames;
         std::unordered_map<std::string, int> methodByName;
         for (std::size_t m = 0; m < def.methods.size(); ++m) {
             Function& method = *def.methods[m];
@@ -1285,26 +1396,61 @@ void Sema::checkImplContracts() {
                 continue;
             }
             if (!method.typeParams.empty()) {
-                reportError(method.loc, "E0508",
-                            "method '" + method.name +
-                                "' cannot declare its own type parameters; generic methods are not supported");
-                invalidImplNames.insert(method.name);
-                continue;
+                bool paramsOk = validateMethodTypeParams(
+                    method, {}, info.ownerIsEnum ? "enum" : "struct", info.ownerName);
+                for (const auto& param : method.typeParams) {
+                    if (!param.name.empty() && param.name == iface.name) {
+                        reportError(param.loc, "E0501",
+                                    "type parameter '" + param.name + "' of method '" +
+                                        method.name + "' cannot shadow interface '" + iface.name +
+                                        "'");
+                        paramsOk = false;
+                    }
+                }
+                bool hasConstParam = false;
+                for (const auto& param : method.typeParams) {
+                    if (param.isConst) {
+                        hasConstParam = true;
+                        break;
+                    }
+                }
+                if (hasConstParam) {
+                    reportError(method.loc, "E0508",
+                                "method '" + method.name + "' of impl of interface '" +
+                                    iface.name +
+                                    "' cannot declare const type parameters; const generic methods are not supported");
+                    info.invalidMethods.insert(method.name);
+                    continue;
+                }
+                if (!paramsOk) {
+                    info.invalidMethods.insert(method.name);
+                    continue;
+                }
+                resolveBoundsForParams(method.typeParams, def.namespaceName, def.usings,
+                                       "method '" + method.name + "' of impl of interface '" +
+                                           iface.name + "'");
             }
             if (method.params.empty() || method.params.front().name != "this") {
                 reportError(method.loc, "E0408",
                             "impl method '" + method.name + "' has an invalid receiver");
-                invalidImplNames.insert(method.name);
+                info.invalidMethods.insert(method.name);
                 continue;
             }
             method.params.front().type = info.self;
             method.params.front().mode = method.mutatesReceiver ? Mode::Ref : Mode::In;
+            std::unordered_set<std::string> symbolicNames;
+            for (const auto& param : method.typeParams) {
+                if (!param.isConst) symbolicNames.insert(param.name);
+            }
+            const auto* savedSymbolic = symbolicTypeParams_;
+            symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
                                             method.loc);
             for (std::size_t p = 1; p < method.params.size(); ++p) {
                 Param& param = method.params[p];
                 param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
             }
+            symbolicTypeParams_ = savedSymbolic;
             methodByName[method.name] = static_cast<int>(m);
             if (info.ownerIsEnum && info.ownerId >= 0 &&
                 static_cast<std::size_t>(info.ownerId) < program_.enums.size()) {
@@ -1328,11 +1474,39 @@ void Sema::checkImplContracts() {
                 }
             }
         }
+        auto implBoundsAllowed = [&](const TypeParam& ifaceParam,
+                                     const TypeParam& implParam) {
+            for (const auto& implBound : implParam.bounds) {
+                if (implBound.interfaceId < 0) continue;
+                bool covered = false;
+                for (const auto& ifaceBound : ifaceParam.bounds) {
+                    if (ifaceBound.interfaceId < 0) continue;
+                    if (ifaceBound.interfaceId == implBound.interfaceId) {
+                        covered = true;
+                        break;
+                    }
+                    if (ifaceBound.interfaceId >= 0 &&
+                        static_cast<std::size_t>(ifaceBound.interfaceId) < interfaceInfos_.size()) {
+                        const InterfaceInfo& boundInfo =
+                            interfaceInfos_[static_cast<std::size_t>(ifaceBound.interfaceId)];
+                        for (const int cid : boundInfo.closure) {
+                            if (cid == implBound.interfaceId) {
+                                covered = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (covered) break;
+                }
+                if (!covered) return false;
+            }
+            return true;
+        };
         for (const auto& [name, mIndex] : methodByName) {
             Function& method = *def.methods[static_cast<std::size_t>(mIndex)];
             const auto ifIt = iinfo.methods.find(name);
             if (ifIt == iinfo.methods.end()) {
-                if (iinfo.invalidMethods.contains(name) || invalidImplNames.contains(name)) {
+                if (iinfo.invalidMethods.contains(name) || info.invalidMethods.contains(name)) {
                     continue;
                 }
                 reportError(method.loc, "E0229",
@@ -1348,6 +1522,50 @@ void Sema::checkImplContracts() {
             const std::size_t implCount =
                 method.params.empty() ? 0 : method.params.size() - 1;
             const std::size_t ifaceCount = im.params.empty() ? 0 : im.params.size() - 1;
+            const bool ownParamsMatch =
+                method.typeParams.size() == im.typeParams.size();
+            const bool nonGenericDefaultOverride =
+                method.typeParams.empty() && !im.typeParams.empty() &&
+                im.methodKind == MethodKind::InterfaceDefault && im.body != nullptr;
+            if (!ownParamsMatch && !nonGenericDefaultOverride) {
+                reportError(method.loc, "E0229",
+                            "method '" + name + "' type parameter count does not match interface '" +
+                                iface.name + "'");
+            }
+            std::unordered_map<std::string, std::string> implAlpha;
+            std::unordered_map<std::string, std::string> ifaceAlpha;
+            std::unordered_set<std::string> ifaceWildcards;
+            if (ownParamsMatch) {
+                bool boundsMatch = true;
+                for (std::size_t i = 0; i < method.typeParams.size(); ++i) {
+                    if (method.typeParams[i].isConst != im.typeParams[i].isConst) {
+                        boundsMatch = false;
+                    }
+                    implAlpha[method.typeParams[i].name] = canonicalOwnParamName(i);
+                    ifaceAlpha[im.typeParams[i].name] = canonicalOwnParamName(i);
+                    if (!implBoundsAllowed(im.typeParams[i], method.typeParams[i])) {
+                        boundsMatch = false;
+                    }
+                }
+                if (!boundsMatch) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' type parameter bounds do not match interface '" +
+                                    iface.name + "'");
+                }
+            } else if (nonGenericDefaultOverride) {
+                for (std::size_t i = 0; i < im.typeParams.size(); ++i) {
+                    ifaceAlpha[im.typeParams[i].name] = canonicalOwnParamName(i);
+                    ifaceWildcards.insert(im.typeParams[i].name);
+                }
+            }
+            const bool compareTypes = ownParamsMatch || nonGenericDefaultOverride;
+            auto contractTypesMatch = [&](const Type& ifaceType, const Type& implType) {
+                if (nonGenericDefaultOverride && !ownParamsMatch) {
+                    return wildcardTypeCompatible(ifaceType, implType, ifaceWildcards, program_);
+                }
+                return alphaNormalizeType(implType, implAlpha) ==
+                       alphaNormalizeType(ifaceType, ifaceAlpha);
+            };
             if (implCount != ifaceCount) {
                 reportError(method.loc, "E0229",
                             "method '" + name + "' parameter count does not match interface '" +
@@ -1361,14 +1579,15 @@ void Sema::checkImplContracts() {
                                     "method '" + name + "' parameter mode does not match interface '" +
                                         iface.name + "'");
                     }
-                    if (implParam.type != ifaceParam.type) {
+                    if (compareTypes &&
+                        !contractTypesMatch(ifaceParam.type, implParam.type)) {
                         reportError(implParam.loc, "E0229",
                                     "method '" + name + "' parameter type does not match interface '" +
                                         iface.name + "'");
                     }
                 }
             }
-            if (method.returnType != im.returnType) {
+            if (compareTypes && !contractTypesMatch(im.returnType, method.returnType)) {
                 reportError(method.loc, "E0229",
                             "method '" + name + "' return type does not match interface '" +
                                 iface.name + "'");
@@ -1377,7 +1596,7 @@ void Sema::checkImplContracts() {
         for (const int fIndex : iinfo.methodOrder) {
             const Function& im = *iface.methods[static_cast<std::size_t>(fIndex)];
             if (im.methodKind == MethodKind::InterfaceRequired &&
-                !methodByName.contains(im.name) && !invalidImplNames.contains(im.name)) {
+                !methodByName.contains(im.name) && !info.invalidMethods.contains(im.name)) {
                 reportError(def.loc, "E0229",
                             "implementation of interface '" + iface.name + "' for type '" +
                                 typeName(info.self) + "' is missing required method '" + im.name + "'");
@@ -1433,10 +1652,19 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
                                           "' is not supported as an array element");
             return Type::Error;
         }
-        if (element == Type::Void || (typeArgument && !isValidTypeArgument(element))) {
+        if (element == Type::Void ||
+            (typeArgument && !isValidTypeArgument(element) &&
+             !containsSymbolicTypeParam(element, symbolicTypeParams_))) {
             reportError(loc, typeArgument ? "E0503" : "E0703",
                         "array element '" + typeName(element) + "' must be a Copy value type");
             return Type::Error;
+        }
+        if (containsSymbolicTypeParam(type, symbolicTypeParams_)) {
+            if (type.arrayLength == 0 || type.arrayLength > 0x7FFFFFFFu) {
+                reportError(loc, "E0700", "array length or size exceeds the supported layout range");
+                return Type::Error;
+            }
+            return type;
         }
         const auto size = valueSize(type);
         if (type.arrayLength == 0 || type.arrayLength > 0x7FFFFFFFu || size > 0x7FFFFFFFu) {
@@ -1447,6 +1675,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         return type;
     }
     if (type.isTypeParam()) {
+        if (symbolicTypeParams_ && symbolicTypeParams_->contains(type.name)) return type;
         reportError(loc, "E0503", "type parameter '" + type.name +
                                       "' cannot be used as a concrete type");
         return Type::Error;
@@ -1591,6 +1820,23 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
                                      namespaceName, usings, loc, args)) {
             return Type::Error;
         }
+        bool unresolved = false;
+        for (const auto& arg : args) {
+            if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+                unresolved = true;
+                break;
+            }
+        }
+        if (unresolved) {
+            Type placeholder = type;
+            placeholder.kind = Type::Kind::Struct;
+            placeholder.structId = -1;
+            placeholder.enumId = -1;
+            placeholder.name = qualifyName(tmpl.namespaceName, tmpl.name);
+            placeholder.typeArgs = std::move(args);
+            placeholder.hasExplicitTypeArgs = true;
+            return placeholder;
+        }
         const int id = instantiateStructTemplate(foundId, args, loc);
         if (id < 0) return Type::Error;
         return concreteStructType(id);
@@ -1621,6 +1867,23 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "enum",
                                      namespaceName, usings, loc, args)) {
             return Type::Error;
+        }
+        bool unresolved = false;
+        for (const auto& arg : args) {
+            if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+                unresolved = true;
+                break;
+            }
+        }
+        if (unresolved) {
+            Type placeholder = type;
+            placeholder.kind = Type::Kind::Struct;
+            placeholder.structId = -1;
+            placeholder.enumId = -1;
+            placeholder.name = qualifyName(tmpl.namespaceName, tmpl.name);
+            placeholder.typeArgs = std::move(args);
+            placeholder.hasExplicitTypeArgs = true;
+            return placeholder;
         }
         const int id = instantiateEnumTemplate(foundId, args, loc);
         if (id < 0) return Type::Error;
@@ -3528,6 +3791,20 @@ bool Sema::validateMethodTypeParams(const Function& method,
     std::unordered_set<std::string> ownerNames;
     for (const auto& param : ownerParams) ownerNames.insert(param.name);
     for (const auto& param : method.typeParams) {
+        if (param.name == "Self") {
+            reportError(param.loc, "E0501",
+                        "type parameter '" + param.name + "' of method '" + method.name +
+                            "' cannot shadow the receiver type");
+            ok = false;
+            continue;
+        }
+        if (!ownerName.empty() && param.name == ownerName) {
+            reportError(param.loc, "E0501",
+                        "type parameter '" + param.name + "' of method '" + method.name +
+                            "' cannot shadow " + ownerKind + " '" + ownerName + "'");
+            ok = false;
+            continue;
+        }
         if (!ownerNames.contains(param.name)) continue;
         reportError(param.loc, "E0501",
                     "type parameter '" + param.name + "' of method '" + method.name +
@@ -3853,7 +4130,10 @@ std::vector<Sema::GenericIdentity> Sema::extendChain(const GenericIdentity& iden
 
 void Sema::finishPendingInstance(const PendingFunctionCheck& entry, bool hadErrors) {
     const InstanceState state = hadErrors ? InstanceState::Failed : InstanceState::Complete;
-    if (entry.isEnumMethod) {
+    if (entry.isInterfaceMethod) {
+        const auto it = interfaceMethodInstances_.find(entry.instanceKey);
+        if (it != interfaceMethodInstances_.end()) it->second.state = state;
+    } else if (entry.isEnumMethod) {
         const auto it = enumMethodInstances_.find(entry.instanceKey);
         if (it != enumMethodInstances_.end()) it->second.state = state;
     } else if (entry.isMethod) {
@@ -6554,7 +6834,7 @@ Type Sema::dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& han
         if (!iinfo.registered || iinfo.invalid) continue;
         if (!iinfo.methods.contains(e.name)) continue;
         const ImplInfo* impl = findImpl(static_cast<int>(i), receiverType);
-        if (!impl || !impl->methods.contains(e.name)) continue;
+        if (!impl || !interfaceImplProvidesMethod(iface, iinfo, *impl, e.name)) continue;
         const bool ifaceAccessible =
             isInterfaceAccessible(iface, currentFunction_->namespaceName);
         const bool targetAccessible =
@@ -6572,11 +6852,11 @@ Type Sema::dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& han
         const int ifaceId = eligible.front();
         e.interfaceId = ifaceId;
         const InterfaceDef& iface = *program_.interfaces[static_cast<std::size_t>(ifaceId)];
+        const InterfaceInfo& iinfo = interfaceInfos_[static_cast<std::size_t>(ifaceId)];
         const ImplInfo* impl = findImpl(ifaceId, receiverType);
         if (!impl) return failMethodCall(e);
-        const auto fit = impl->methods.find(e.name);
-        if (fit == impl->methods.end()) return failMethodCall(e);
-        return resolveMethodTarget(e, fit->second, "interface", iface.name, iface.namespaceName);
+        e.interfaceId = ifaceId;
+        return dispatchSelectedInterfaceMethod(e, iface, iinfo, *impl);
     }
     if (eligible.size() > 1) {
         handled = true;
@@ -6611,6 +6891,270 @@ Type Sema::dispatchInterfaceDotCall(Expr& e, const Type& receiverType, bool& han
         return failMethodCall(e);
     }
     return Type::Error;
+}
+
+bool Sema::interfaceImplProvidesMethod(const InterfaceDef& iface, const InterfaceInfo& info,
+                                       const ImplInfo& impl, const std::string& methodName) const {
+    const auto mit = info.methods.find(methodName);
+    if (mit == info.methods.end()) return false;
+    if (impl.methods.contains(methodName) || impl.genericMethods.contains(methodName)) return true;
+    if (mit->second < 0 || static_cast<std::size_t>(mit->second) >= iface.methods.size()) {
+        return false;
+    }
+    const Function& im = *iface.methods[static_cast<std::size_t>(mit->second)];
+    return im.methodKind == MethodKind::InterfaceDefault && im.body != nullptr;
+}
+
+Type Sema::dispatchSelectedInterfaceMethod(Expr& e, const InterfaceDef& iface,
+                                           const InterfaceInfo& info, const ImplInfo& impl) {
+    const auto mit = info.methods.find(e.name);
+    if (mit == info.methods.end() || mit->second < 0 ||
+        static_cast<std::size_t>(mit->second) >= iface.methods.size()) {
+        return failMethodCall(e);
+    }
+    const Function& im = *iface.methods[static_cast<std::size_t>(mit->second)];
+    e.interfaceId = iface.id;
+    if (im.typeParams.empty()) {
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+            return failMethodCall(e);
+        }
+        const auto fit = impl.methods.find(e.name);
+        if (fit == impl.methods.end()) return failMethodCall(e);
+        return resolveMethodTarget(e, fit->second, "interface", iface.name, iface.namespaceName);
+    }
+    const auto nonGenericOverride = impl.methods.find(e.name);
+    if (nonGenericOverride != impl.methods.end()) {
+        if (e.hasExplicitTypeArgs) {
+            if (e.typeArgs.size() != im.typeParams.size()) {
+                reportError(e.loc, "E0502",
+                            "method '" + e.name + "' expects " +
+                                std::to_string(im.typeParams.size()) +
+                                " type argument(s), got " + std::to_string(e.typeArgs.size()));
+                return failMethodCall(e);
+            }
+            if (!currentFunction_) return failMethodCall(e);
+            std::vector<Type> methodArgs;
+            if (!resolveConcreteTypeArgs(e.typeArgs, im.typeParams, im.name, "method",
+                                         currentFunction_->namespaceName, currentFunction_->usings,
+                                         e.loc, methodArgs)) {
+                return failMethodCall(e);
+            }
+            const std::string templateDisplay =
+                qualifyName(iface.namespaceName, iface.name) + "." +
+                genericTemplateDisplayName(im.name, im.typeParams);
+            const std::string display =
+                typeName(impl.self) + "." + genericInstanceDisplayName(im.name, methodArgs);
+            recordBoundObligation(im.typeParams, methodArgs, e.loc, templateDisplay, display,
+                                 nonGenericOverride->second);
+        }
+        return resolveMethodTarget(e, nonGenericOverride->second, "interface", iface.name,
+                                   iface.namespaceName);
+    }
+    return resolveInterfaceGenericMethodCall(e, im, iface, info, impl);
+}
+
+Type Sema::resolveInterfaceGenericMethodCall(Expr& e, const Function& ifaceMethod,
+                                             const InterfaceDef& iface, const InterfaceInfo& info,
+                                             const ImplInfo& impl) {
+    if (e.hasExplicitTypeArgs) {
+        if (e.typeArgs.size() != ifaceMethod.typeParams.size()) {
+            reportError(e.loc, "E0502",
+                        "method '" + e.name + "' expects " +
+                            std::to_string(ifaceMethod.typeParams.size()) +
+                            " type argument(s), got " + std::to_string(e.typeArgs.size()));
+            return failMethodCall(e);
+        }
+        if (!currentFunction_) return failMethodCall(e);
+        std::vector<Type> methodArgs;
+        if (!resolveConcreteTypeArgs(e.typeArgs, ifaceMethod.typeParams, ifaceMethod.name,
+                                     "method", currentFunction_->namespaceName,
+                                     currentFunction_->usings, e.loc, methodArgs)) {
+            return failMethodCall(e);
+        }
+        bool usedDefault = false;
+        const int methodIndex = instantiateInterfaceMethod(iface, info, impl, ifaceMethod,
+                                                           methodArgs, e.loc, usedDefault);
+        if (methodIndex < 0) return failMethodCall(e);
+        return resolveMethodTarget(e, methodIndex, "interface", iface.name, iface.namespaceName);
+    }
+    int rootSlot = -1;
+    Mode receiverMode = Mode::In;
+    if (!prepareMethodReceiver(e, ifaceMethod, "interface", iface.name, iface.namespaceName,
+                               rootSlot, receiverMode)) {
+        return failMethodCall(e);
+    }
+    const std::size_t explicitParams =
+        ifaceMethod.params.empty() ? 0 : ifaceMethod.params.size() - 1;
+    if (e.args.size() != explicitParams) {
+        reportError(e.loc, "E0331", "method '" + e.name + "' expects " +
+                                         std::to_string(explicitParams) +
+                                         " argument(s), got " + std::to_string(e.args.size()));
+    }
+    std::unordered_map<std::string, Type> bindings;
+    bool conflict = false;
+    bool argError = false;
+    std::unordered_map<int, Mode> borrows;
+    if (rootSlot >= 0) borrows.emplace(rootSlot, receiverMode);
+    std::vector<char> hadExpected(e.args.size(), 0);
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        Expr& arg = *e.args[i];
+        const bool hasParam = i < explicitParams;
+        if (!hasParam) {
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            validateArgumentMode(arg, false, Mode::Value, e.name, borrows);
+            continue;
+        }
+        const Param& param = ifaceMethod.params[i + 1];
+        const Type& pattern = param.type;
+        if (!typeContainsTypeParam(pattern)) {
+            checkArgument(arg, true, pattern, param.mode, e.name, borrows);
+            hadExpected[i] = 1;
+            if (arg.type == Type::Error) argError = true;
+        } else {
+            if (isArrayLiteral(arg)) continue;
+            checkExpr(arg, Type::Error);
+            if (arg.type == Type::Error) argError = true;
+            if (directView(arg) && param.mode == Mode::Value) {
+                reportError(arg.loc, "E0608",
+                            "view '" + arg.name + "' cannot be used where an owned value is required");
+            }
+            if (arg.type != Type::Error) {
+                unifyGenericPattern(pattern, arg.type, ifaceMethod.namespaceName,
+                                    ifaceMethod.usings, arg.loc, bindings, conflict,
+                                    &ifaceMethod.typeParams);
+            }
+            validateArgumentMode(arg, true, param.mode, e.name, borrows);
+        }
+    }
+    if (conflict) return Type::Error;
+    std::vector<Type> concreteArgs;
+    if (!finalizeInferredGenericArgs(ifaceMethod.typeParams, bindings, argError, e.loc,
+                                     concreteArgs)) {
+        return Type::Error;
+    }
+    bool usedDefault = false;
+    const int methodIndex = instantiateInterfaceMethod(iface, info, impl, ifaceMethod,
+                                                       concreteArgs, e.loc, usedDefault);
+    if (methodIndex < 0) return Type::Error;
+    const Function& fn = *program_.functions[static_cast<std::size_t>(methodIndex)];
+    for (std::size_t i = 0; i < e.args.size() && i + 1 < fn.params.size(); ++i) {
+        if (hadExpected[i]) continue;
+        Expr& arg = *e.args[i];
+        if (isArrayLiteral(arg)) {
+            const Param& param = fn.params[i + 1];
+            checkArgument(arg, true, param.type, param.mode, e.name, borrows);
+            continue;
+        }
+        if (arg.type == Type::Error || arg.type == fn.params[i + 1].type) continue;
+        reportError(arg.loc, "E0310", "type mismatch: expected '" +
+                                           typeName(fn.params[i + 1].type) + "', found '" +
+                                           typeName(arg.type) + "'");
+    }
+    forwardMethodCall(e, methodIndex);
+    return fn.returnType;
+}
+
+int Sema::instantiateInterfaceMethod(const InterfaceDef& iface, const InterfaceInfo& info,
+                                     const ImplInfo& impl, const Function& ifaceMethod,
+                                     const std::vector<Type>& methodArgs, SourceLoc loc,
+                                     bool& usedDefault) {
+    usedDefault = false;
+    if (impl.implId < 0 ||
+        static_cast<std::size_t>(impl.implId) >= program_.impls.size()) {
+        return -1;
+    }
+    ImplDef& implDef = *program_.impls[static_cast<std::size_t>(impl.implId)];
+    const Function* tmpl = nullptr;
+    int templateIndex = -1;
+    bool isDefault = false;
+    const auto git = impl.genericMethods.find(ifaceMethod.name);
+    if (git != impl.genericMethods.end() && git->second >= 0 &&
+        static_cast<std::size_t>(git->second) < implDef.methods.size()) {
+        tmpl = implDef.methods[static_cast<std::size_t>(git->second)].get();
+        templateIndex = git->second;
+    } else if (ifaceMethod.methodKind == MethodKind::InterfaceDefault && ifaceMethod.body) {
+        const auto mit = info.methods.find(ifaceMethod.name);
+        if (mit != info.methods.end() && mit->second >= 0 &&
+            static_cast<std::size_t>(mit->second) < iface.methods.size()) {
+            tmpl = &ifaceMethod;
+            templateIndex = mit->second;
+            isDefault = true;
+        }
+    }
+    if (!tmpl || tmpl->typeParams.size() != methodArgs.size()) return -1;
+    const std::string selfMangle =
+        impl.selfMangle.empty() ? encodeConcreteTypeMangle(impl.self, program_) : impl.selfMangle;
+    const std::string argsKey = selfMangle + "|" + genericArgsKey(methodArgs, program_);
+    const std::string qualifiedIface = interfaceQualifiedName(impl.interfaceId);
+    GenericIdentity identity;
+    identity.kind = GenericIdentity::Kind::InterfaceMethod;
+    identity.interfaceId = impl.interfaceId;
+    identity.implId = isDefault ? -1 : impl.implId;
+    identity.interfaceDefault = isDefault;
+    identity.methodTemplateIndex = templateIndex;
+    identity.methodName = ifaceMethod.name;
+    identity.argsKey = argsKey;
+    identity.display =
+        typeName(impl.self) + "." + genericInstanceDisplayName(ifaceMethod.name, methodArgs);
+    identity.templateDisplay =
+        qualifiedIface + "." + genericTemplateDisplayName(ifaceMethod.name, ifaceMethod.typeParams);
+    if (!checkGenericChain(identity, loc)) return -1;
+    const std::string cacheKey =
+        std::string(isDefault ? "d|" : "i|") + std::to_string(impl.interfaceId) + "|" +
+        std::to_string(impl.implId) + "|" + std::to_string(templateIndex) + "|" + selfMangle +
+        "|" + ifaceMethod.name + "|" + argsKey;
+    const auto cached = interfaceMethodInstances_.find(cacheKey);
+    if (cached != interfaceMethodInstances_.end()) return cached->second.functionIndex;
+    const std::string linkName =
+        interfaceImplLinkName(impl.self, qualifiedIface, ifaceMethod.name, methodArgs, program_);
+    static const std::vector<TypeParam> noOwnerParams;
+    auto clone = cloneMethodTemplateForInstance(*tmpl, noOwnerParams, {}, methodArgs, -1,
+                                                linkName, impl.ownerId);
+    clone->isMethod = true;
+    clone->isExport = false;
+    clone->ownerIsEnum = impl.ownerIsEnum;
+    clone->ownerId = impl.ownerId;
+    clone->ownerName = impl.ownerName;
+    clone->mutatesReceiver = tmpl->mutatesReceiver;
+    clone->methodKind = isDefault ? MethodKind::SynthesizedDefault : MethodKind::InterfaceImpl;
+    clone->interfaceName = iface.name;
+    clone->resolvedInterfaceName = qualifiedIface;
+    clone->interfaceId = impl.interfaceId;
+    clone->implId = impl.implId;
+    clone->implKey = impl.canonicalKey;
+    clone->namespaceName = isDefault ? iface.namespaceName : implDef.namespaceName;
+    clone->usings = isDefault ? iface.usings : implDef.usings;
+    if (!clone->params.empty()) {
+        clone->params.front().type = impl.self;
+        clone->params.front().mode = clone->mutatesReceiver ? Mode::Ref : Mode::In;
+    }
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ =
+        savedContext.empty() ? identity.display : savedContext + " -> " + identity.display;
+    resolveInstanceSignature(*clone, *tmpl);
+    instantiationContext_ = savedContext;
+    const int index = static_cast<int>(program_.functions.size());
+    program_.functions.push_back(std::move(clone));
+    if (!ifaceMethod.typeParams.empty()) {
+        recordBoundObligation(ifaceMethod.typeParams, methodArgs, loc, identity.templateDisplay,
+                              identity.display, index);
+    }
+    MethodInstance instance;
+    instance.state = InstanceState::InProgress;
+    instance.functionIndex = index;
+    interfaceMethodInstances_[cacheKey] = instance;
+    PendingFunctionCheck pending;
+    pending.functionIndex = index;
+    pending.chain = extendChain(identity);
+    pending.display = identity.display;
+    pending.isMethod = true;
+    pending.isInterfaceMethod = true;
+    pending.instanceKey = cacheKey;
+    pendingChecks_.push_back(std::move(pending));
+    usedDefault = isDefault;
+    return index;
 }
 
 std::vector<int> Sema::expandBoundClosure(const BoundProvenance& provenance) const {
@@ -6687,8 +7231,9 @@ Type Sema::dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
         }
         return failMethodCall(e);
     }
+    const InterfaceInfo& cinfo = interfaceInfos_[static_cast<std::size_t>(ifaceId)];
     const ImplInfo* impl = findImpl(ifaceId, receiverType);
-    if (!impl || !impl->methods.contains(e.name)) {
+    if (!impl || !interfaceImplProvidesMethod(iface, cinfo, *impl, e.name)) {
         if (!reportedBoundFailure_ && !defaultSelf) {
             reportError(e.loc, "E0403",
                         "no implementation of interface '" + iface.name +
@@ -6697,8 +7242,7 @@ Type Sema::dispatchBoundInterfaceCall(Expr& e, const Type& receiverType,
         }
         return failMethodCall(e);
     }
-    const auto fit = impl->methods.find(e.name);
-    return resolveMethodTarget(e, fit->second, "interface", iface.name, iface.namespaceName);
+    return dispatchSelectedInterfaceMethod(e, iface, cinfo, *impl);
 }
 
 Type Sema::dispatchDefaultSelfCall(Expr& e, bool& handled) {
@@ -6724,9 +7268,6 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
     if (e.a && exprChainHasExplicitTypeArgs(e.a.get())) {
         reportError(e.a->loc, "E0502",
                     "interface '" + iface.name + "' does not take type arguments");
-    }
-    if (e.hasExplicitTypeArgs) {
-        reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
     }
     if (e.args.empty()) {
         reportError(e.loc, "E0233",
@@ -6807,14 +7348,13 @@ Type Sema::checkInterfaceQualifiedCall(Expr& e, const InterfaceDef& iface,
                         typeName(receiverType) + "'");
         return failMethodCall(e);
     }
-    const auto fit = impl->methods.find(e.name);
-    if (fit == impl->methods.end()) {
+    if (!interfaceImplProvidesMethod(iface, info, *impl, e.name)) {
         reportError(e.loc, "E0233",
                     "implementation of interface '" + iface.name + "' for type '" +
                         typeName(receiverType) + "' has no callable method '" + e.name + "'");
         return failMethodCall(e);
     }
-    return resolveMethodTarget(e, fit->second, "interface", iface.name, iface.namespaceName);
+    return dispatchSelectedInterfaceMethod(e, iface, info, *impl);
 }
 
 Type Sema::checkMethodCall(Expr& e) {
@@ -7016,16 +7556,10 @@ Type Sema::checkMethodCall(Expr& e) {
     if (receiverType == Type::Error) return finishWithError();
     if (currentFunction_ && currentFunction_->methodKind == MethodKind::SynthesizedDefault &&
         exprRootedAtThis(e.a.get())) {
-        if (e.hasExplicitTypeArgs) {
-            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
-        }
         bool handled = false;
         return dispatchDefaultSelfCall(e, handled);
     }
     if (e.a && e.a->provenance.hasOrigin) {
-        if (e.hasExplicitTypeArgs) {
-            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
-        }
         const std::vector<int> closure = expandBoundClosure(e.a->provenance);
         bool handled = false;
         return dispatchBoundInterfaceCall(e, receiverType, closure, false, handled);
@@ -7090,13 +7624,15 @@ Type Sema::checkMethodCall(Expr& e) {
                 invalidEnumMethods_.contains(methodKey(enumDefId, e.name)) ||
                 (templateOrigin >= 0 &&
                  invalidEnumTemplateMethods_.contains(templateMethodKey(templateOrigin, e.name)));
-            if (e.hasExplicitTypeArgs) {
-                reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
-            }
             if (!invalidDeclared) {
                 bool handled = false;
                 const Type result = dispatchInterfaceDotCall(e, receiverType, handled);
                 if (handled) return result;
+            }
+            if (e.hasExplicitTypeArgs) {
+                reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+            }
+            if (!invalidDeclared) {
                 reportError(e.loc, "E0403", "enum '" + enumName + "' has no method '" + e.name + "'");
             }
             return finishWithError();
@@ -7167,13 +7703,15 @@ Type Sema::checkMethodCall(Expr& e) {
             invalidStructMethods_.contains(methodKey(def.id, e.name)) ||
             (def.templateOrigin >= 0 &&
              invalidStructTemplateMethods_.contains(templateMethodKey(def.templateOrigin, e.name)));
-        if (e.hasExplicitTypeArgs) {
-            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
-        }
         if (!invalidDeclared) {
             bool handled = false;
             const Type result = dispatchInterfaceDotCall(e, receiverType, handled);
             if (handled) return result;
+        }
+        if (e.hasExplicitTypeArgs) {
+            reportError(e.loc, "E0502", "method '" + e.name + "' does not take type arguments");
+        }
+        if (!invalidDeclared) {
             int delegateField = -1;
             for (std::size_t fi = 0; fi < def.fields.size(); ++fi) {
                 if (def.fields[fi].name == e.name) {
@@ -10124,6 +10662,7 @@ bool Sema::analyze() {
     interfaceInfos_.clear();
     implInfos_.clear();
     allowSyntheticThisValue_ = false;
+    symbolicTypeParams_ = nullptr;
     functions_.clear();
     methods_.clear();
     enumMethods_.clear();
@@ -10146,6 +10685,7 @@ bool Sema::analyze() {
     functionInstances_.clear();
     methodInstances_.clear();
     enumMethodInstances_.clear();
+    interfaceMethodInstances_.clear();
     activeStructTemplates_.clear();
     activeEnumTemplates_.clear();
     currentChain_.clear();

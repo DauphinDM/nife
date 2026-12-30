@@ -1,0 +1,5 @@
+// expect-error: E0226
+namespace Bad;
+public interface Named { i32 Score(); }
+public interface I { i32 F<U: Named + Named>(U x); }
+public i32 Main() => 0;

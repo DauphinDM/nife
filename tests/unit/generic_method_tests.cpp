@@ -681,19 +681,55 @@ public i32 Main() {
                "public U First<U>(U x) => x; public T GetLeak() => Missing; } "
                "public i32 Main() { Box<i32> b = Box::<i32>(1); return b.GetLeak(); }",
                "E0321");
-    expectCode("interface method own parameters remain E0508",
-               "namespace ScopeBad; public interface I { i32 F<U>(U x); } "
+    expectClean("interface method own parameters",
+                "namespace ScopeOk; public interface I { i32 F<U>(U x); } "
+                "public i32 Main() => 0;");
+    expectClean("interface default method own parameters",
+                "namespace ScopeOk; public interface I { i32 F<U>(U x) => 0; } "
+                "public i32 Main() => 0;");
+    expectClean("impl method own parameters",
+                "namespace ScopeOk; public interface I { i32 F<U>(U x); } "
+                "public struct S { public i32 x; } impl I for S { i32 F<U>(U x) => 0; } "
+                "public i32 Main() => 0;");
+    expectCode("interface const own parameters report E0508",
+               "namespace ScopeBad; public interface I { i32 F<const N: i32>(); } "
                "public i32 Main() => 0;",
                "E0508");
-    expectCode("interface default method own parameters remain E0508",
-               "namespace ScopeBad; public interface I { i32 F<U>(U x) => 0; } "
-               "public i32 Main() => 0;",
-               "E0508");
-    expectCode("impl method own parameters remain E0508",
+    expectCode("impl const own parameters report E0508",
                "namespace ScopeBad; public interface I { i32 F(); } "
-               "public struct S { public i32 x; } impl I for S { i32 F<U>(U x) => 0; } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<const N: i32>() => 0; } "
                "public i32 Main() => 0;",
                "E0508");
+    expectCode("interface own parameter duplicate",
+               "namespace ScopeBad; public interface I { i32 F<U, U>(U x); } "
+               "public i32 Main() => 0;",
+               "E0501");
+    expectCode("interface own parameter shadowing owner",
+               "namespace ScopeBad; public interface I { i32 F<I>(I x); } "
+               "public i32 Main() => 0;",
+               "E0501");
+    expectCode("interface own parameter shadowing receiver",
+               "namespace ScopeBad; public interface I { i32 F<Self>(Self x); } "
+               "public i32 Main() => 0;",
+               "E0501");
+    expectCode("interface own parameter unknown bound",
+               "namespace ScopeBad; public interface I { i32 F<U: Missing>(U x); } "
+               "public i32 Main() => 0;",
+               "E0225");
+    expectCode("interface own parameter non-interface bound",
+               "namespace ScopeBad; public interface I { i32 F<U: i32>(U x); } "
+               "public i32 Main() => 0;",
+               "E0226");
+    expectCode("interface own parameter duplicate bound",
+               "namespace ScopeBad; public interface Named { i32 N(); } "
+               "public interface I { i32 F<U: Named + Named>(U x); } "
+               "public i32 Main() => 0;",
+               "E0226");
+    expectCode("interface own const parameter kind error",
+               "namespace ScopeBad; public interface I { i32 F<const N: bool>(); } "
+               "public i32 Main() => 0;",
+               "E0900");
     expectCode("unknown own bound reports E0225",
                prefix + "public U Bad<U: Missing>(U x) => x; } public i32 Main() => 0;",
                "E0225");
@@ -2177,6 +2213,392 @@ public i32 Main() => 0;
                  "payload enum with generic method Windows", 24, false, true, true);
 }
 
+void testInterfaceGenericMethodEngine() {
+    expectCode("impl own parameter builtin",
+               "namespace IfBad; public interface I { i32 F<U>(U x); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<i32>(i32 x) => 1; } public i32 Main() => 0;",
+               "E0501");
+    expectCode("impl own parameter shadows owner type",
+               "namespace IfBad; public interface I { i32 F<U>(U x); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<S>(S x) => 1; } public i32 Main() => 0;",
+               "E0501");
+    expectClean("generic interface contract alpha normalization",
+                "namespace IfOk; public interface I { i32 F<A>(A x); } "
+                "public struct S { public i32 x; } "
+                "impl I for S { i32 F<B>(B x) => 1; } public i32 Main() => 0;");
+    expectCode("generic interface contract return mismatch",
+               "namespace IfBad; public interface I { i32 F<A>(A x); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i64 F<B>(B x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("generic interface contract required non-generic override",
+               "namespace IfBad; public interface I { i32 F<U>(U x); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F(i32 x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("generic interface contract non-generic default generic override",
+               "namespace IfBad; public interface I { i32 F() => 0; } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<U>() => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("generic interface contract stricter bounds",
+               "namespace IfBad; public interface Base { i32 B(); } "
+               "public interface Sub : Base { i32 S(); } "
+               "public interface I { i32 F<U: Base>(U x) => 0; } "
+               "public struct T { public i32 x; } "
+               "impl Base for T { i32 B() => 1; } impl Sub for T { i32 S() => 2; } "
+               "impl I for T { i32 F<U: Sub>(U x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectClean("non-generic override of generic default",
+                "namespace IfOk; public interface I { i32 F<U>(U x) => 0; } "
+                "public struct S { public i32 x; } "
+                "impl I for S { i32 F(i32 x) => this.x + x; } "
+                "public i32 Main() { S s = S(1); return s.F(2) + s.F::<i32>(3); }");
+    expectCode("explicit partial generic interface method type args",
+               "namespace IfBad; public interface I { i32 F<A, B>(A a, B b); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<A, B>(A a, B b) => 0; } "
+               "public i32 Main() { S s = S(1); return s.F::<i32>(1, 2); }",
+               "E0502");
+    expectCode("unexpected generic interface method type args",
+               "namespace IfBad; public interface I { i32 F(); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F() => 1; } "
+               "public i32 Main() { S s = S(1); return s.F::<i32>(); }",
+               "E0502");
+    expectCode("explicit void generic interface method type arg",
+               "namespace IfBad; public interface I { i32 F<U>(U x) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.F::<void>(1); }",
+               "E0503");
+    expectCode("explicit buffer generic interface method type arg",
+               "namespace IfBad; public interface I { i32 F<U>(i32 x) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.F::<buffer>(1); }",
+               "E0503");
+    expectCode("inferred generic interface method parameter unbound",
+               "namespace IfBad; public interface I { i32 F<U>(i32 x) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.F(1); }",
+               "E0504");
+    expectCode("inferred generic interface method parameter conflict",
+               "namespace IfBad; public interface I { i32 F<U>(U a, U b) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.F(1, 2 as i64); }",
+               "E0505");
+    expectCode("growing recursion in generic interface default",
+               "namespace IfBad; public struct Box<T> { public T V; } "
+               "public interface I { i32 Loop<U>(U x) => this.Loop::<Box<U>>(Box::<U>(x)); } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.Loop(1); }",
+               "E0506");
+    expectCode("growing recursion in generic interface impl override",
+               "namespace IfBad; public struct Box<T> { public T V; } "
+               "public interface I { i32 Loop<U>(U x); } public struct S { public i32 x; } "
+               "impl I for S { i32 Loop<U>(U x) => this.Loop::<Box<U>>(Box::<U>(x)); } "
+               "public i32 Main() { S s = S(1); return s.Loop(1); }",
+               "E0506");
+    expectCode("generic interface own bound obligation missing default",
+               "namespace IfBad; public interface Named { i32 Score(); } "
+               "public interface I { i32 F<U: Named>(U x) => 1; } "
+               "public struct S { public i32 x; } public struct Bad { public i32 x; } "
+               "impl I for S {} public i32 Main() { S s = S(1); Bad b = Bad(2); return s.F(b); }",
+               "E0230");
+    expectCode("generic interface own bound obligation missing impl override",
+               "namespace IfBad; public interface Named { i32 Score(); } "
+               "public interface I { i32 F<U: Named>(U x); } "
+               "public struct S { public i32 x; } public struct Bad { public i32 x; } "
+               "impl I for S { i32 F<U: Named>(U x) => 1; } "
+               "public i32 Main() { S s = S(1); Bad b = Bad(2); return s.F(b); }",
+               "E0230");
+    expectCode("generic interface bounded own parameter ambiguity",
+               "namespace IfBad; public interface Named { i32 Score(); } "
+               "public interface Other { i32 Score(); } "
+               "public interface I { i32 F<U: Named + Other>(in U v) => v.Score(); } "
+               "public struct S { public i32 x; } "
+               "impl Named for S { i32 Score() => 1; } impl Other for S { i32 Score() => 2; } "
+               "impl I for S {} public i32 Main() { S s = S(1); return s.F(in s); }",
+               "E0231");
+
+    const std::string source = R"(
+namespace IfEngine;
+public interface Named { i32 Score(); }
+public interface Other { i32 Score(); }
+public interface Calc {
+    i32 Zero<U>(U x) => 1;
+    i32 Twice<U>(U x) => 2;
+    i32 Pick<U>(U x);
+    i32 Rec<U>(U x) => x == 0 ? 0 : this.Rec::<U>(x - 1);
+    i32 MutualA<U>(U x) => x == 0 ? 0 : this.MutualB::<U>(x - 1);
+    i32 MutualB<U>(U x) => x == 0 ? 1 : this.MutualA::<U>(x - 1);
+    i32 Bounded<U: Named>(in U v) => v.Score();
+    i32 Multi<U: Named + Other>(in U v) => Named.Score(v) + Other.Score(v);
+    i32 Helper<U>(U x) => 5;
+    i32 Unused<U>(U x) => 6;
+    mut i32 Mutate<U>(U x);
+    i32 DefaultSelf<U>(U x) => this.Twice::<U>(x);
+}
+public struct Host { public i32 x; }
+impl Calc for Host {
+    i32 Pick<U>(U x) => this.x;
+    i32 Helper<U>(U x) => this.x + 1;
+    mut i32 Mutate<U>(U x) { this.x += 1; return this.x; }
+}
+public interface Required { i32 Mix<U: Named>(in U v); }
+impl Required for Host { i32 Mix<U: Named>(in U v) => v.Score(); }
+public struct Player { public i32 score; public i32 Score() => 9999; }
+impl Named for Player { i32 Score() => this.score; }
+impl Other for Player { i32 Score() => this.score + 100; }
+public interface Disambig { i32 Choose<U: Named + Other>(in U v) => Named.Score(v); }
+impl Disambig for Host {}
+public i32 MixTest<T: Required>(in T t, in Player p) => t.Mix(in p);
+public i32 UseBound<T: Calc>(in T t, in Player p) => t.Bounded(in p);
+public i32 Main() {
+    mut Host h = Host(10);
+    Player p = Player(40);
+    return h.Zero::<i32>(1) + h.Zero::<str>("a") + h.Twice(1) + h.Pick(2) +
+        h.Rec(2) + h.MutualA(2) + h.Bounded(in p) + h.Multi(in p) + h.Helper(3) +
+        h.Mutate(1) + h.DefaultSelf(2) + MixTest(h, in p) + Disambig.Choose(h, in p) +
+        UseBound(h, in p);
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "interface generic method engine source analyzes cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+        return;
+    }
+    const StructDef* host = nullptr;
+    const StructDef* player = nullptr;
+    for (const auto& up : program.structs) {
+        if (!up) continue;
+        if (up->name == "Host" && up->templateOrigin < 0) host = up.get();
+        if (up->name == "Player" && up->templateOrigin < 0) player = up.get();
+    }
+    check(host && player, "interface generic engine hosts present");
+    if (!(host && player)) return;
+    const Type hostType = concreteStructType(*host);
+    const Type playerType = concreteStructType(*player);
+    auto findClone = [&](const std::string& owner, const std::string& method,
+                         std::initializer_list<std::string_view> args) -> const Function* {
+        for (const auto& up : program.functions) {
+            if (up && up->isMethod && up->ownerName == owner && up->name == method &&
+                argsMatch(up->methodTypeArgs, args)) {
+                return up.get();
+            }
+        }
+        return nullptr;
+    };
+    const Function* zeroI = findClone("Host", "Zero", {"i32"});
+    const Function* zeroS = findClone("Host", "Zero", {"str"});
+    const Function* twice = findClone("Host", "Twice", {"i32"});
+    const Function* pick = findClone("Host", "Pick", {"i32"});
+    const Function* helper = findClone("Host", "Helper", {"i32"});
+    const Function* rec = findClone("Host", "Rec", {"i32"});
+    const Function* mutualA = findClone("Host", "MutualA", {"i32"});
+    const Function* mutualB = findClone("Host", "MutualB", {"i32"});
+    const Function* bounded = findClone("Host", "Bounded", {"Player"});
+    const Function* multi = findClone("Host", "Multi", {"Player"});
+    const Function* mutate = findClone("Host", "Mutate", {"i32"});
+    const Function* defaultSelf = findClone("Host", "DefaultSelf", {"i32"});
+    const Function* mix = findClone("Host", "Mix", {"Player"});
+    const Function* disambig = findClone("Host", "Choose", {"Player"});
+    check(zeroI && zeroS && twice && pick && helper && rec && mutualA && mutualB && bounded &&
+              multi && mutate && defaultSelf && mix && disambig,
+          "interface generic method specializations created lazily");
+    if (!(zeroI && zeroS && twice && pick && helper && rec && mutualA && mutualB && bounded &&
+          multi && mutate && defaultSelf && mix && disambig)) {
+        return;
+    }
+    check(findClone("Host", "Unused", {"i32"}) == nullptr,
+          "unused generic interface default has no clone");
+    check(zeroI->linkName() != zeroS->linkName() &&
+              zeroI->linkName() ==
+                  interfaceImplLinkName(hostType, "IfEngine.Calc", "Zero", {Type::I32}, program) &&
+              zeroS->linkName() ==
+                  interfaceImplLinkName(hostType, "IfEngine.Calc", "Zero", {Type::Str}, program),
+          "distinct inferred type arguments get distinct interface specialization links");
+    check(twice->linkName() ==
+              interfaceImplLinkName(hostType, "IfEngine.Calc", "Twice", {Type::I32}, program) &&
+              mutate->linkName() ==
+                  interfaceImplLinkName(hostType, "IfEngine.Calc", "Mutate", {Type::I32}, program) &&
+              mix->linkName() ==
+                  interfaceImplLinkName(hostType, "IfEngine.Required", "Mix", {playerType}, program),
+          "generic interface specialization link names resolve deterministically");
+    check(mutate->mutatesReceiver && mutate->params[0].mode == Mode::Ref &&
+              !mutate->isExport && mutate->isMethod && mutate->methodKind == MethodKind::InterfaceImpl,
+          "mut generic interface impl clone keeps metadata");
+    check(twice->methodKind == MethodKind::SynthesizedDefault &&
+              twice->resolvedInterfaceName == "IfEngine.Calc" &&
+              twice->interfaceId >= 0 && twice->implId >= 0 && !twice->implKey.empty() &&
+              twice->ownerId == host->id && twice->ownerName == "Host" &&
+              twice->params[0].type == hostType &&
+              twice->params[0].mode == Mode::In && twice->methodTypeArgs.size() == 1 &&
+              twice->methodTypeArgs[0] == Type::I32 && twice->params.size() == 2 &&
+              twice->params[1].type == Type::I32,
+          "generic interface default clone metadata and substituted signature");
+    check(bounded->params[1].type == playerType && bounded->params[1].mode == Mode::In &&
+              multi->params[1].type == playerType,
+          "generic interface default clone substitutes concrete player types");
+    auto cloneCount = [&](const std::string& method) {
+        int count = 0;
+        for (const auto& up : program.functions) {
+            if (up && up->isMethod && up->ownerName == "Host" && up->name == method &&
+                !up->methodTypeArgs.empty()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    checkEq(cloneCount("Zero"), 2, "two distinct Zero specializations");
+    checkEq(cloneCount("Twice"), 1, "Twice specialization shared by default self call");
+    checkEq(cloneCount("Unused"), 0, "Unused specialization absent");
+    const std::vector<int> recCalls = callSymbolsNamed(rec, "Rec");
+    checkEq(recCalls.size(), 1, "same-key default recursion call count");
+    if (!recCalls.empty()) {
+        check(recCalls[0] == functionIndex(program, rec), "same-key default recursion reuses clone");
+    }
+    const std::vector<int> aCalls = callSymbolsNamed(mutualA, "MutualB");
+    const std::vector<int> bCalls = callSymbolsNamed(mutualB, "MutualA");
+    check(aCalls.size() == 1 && bCalls.size() == 1 &&
+              aCalls[0] == functionIndex(program, mutualB) &&
+              bCalls[0] == functionIndex(program, mutualA),
+          "mutual generic interface default recursion reuses both clones");
+    const std::vector<int> selfCalls = callSymbolsNamed(defaultSelf, "Twice");
+    check(selfCalls.size() == 1 && selfCalls[0] == functionIndex(program, twice),
+          "generic default self call reuses cached Twice specialization");
+    const Function* namedPlayer = nullptr;
+    const Function* otherPlayer = nullptr;
+    for (const auto& up : program.functions) {
+        if (!up || !up->isMethod || up->methodKind != MethodKind::InterfaceImpl) continue;
+        if (up->ownerName == "Player" && up->interfaceName == "Named") namedPlayer = up.get();
+        if (up->ownerName == "Player" && up->interfaceName == "Other") otherPlayer = up.get();
+    }
+    check(namedPlayer && otherPlayer, "bound target impls present");
+    if (namedPlayer && otherPlayer) {
+        const Function* inherentPlayer = nullptr;
+        for (const auto& up : program.functions) {
+            if (up && up->isMethod && !up->isInterfaceMethod() && up->ownerName == "Player" &&
+                up->name == "Score") {
+                inherentPlayer = up.get();
+            }
+        }
+        const std::vector<int> boundedScores = callSymbolsNamed(bounded, "Score");
+        check(boundedScores.size() == 1 &&
+                  boundedScores[0] == functionIndex(program, namedPlayer) &&
+                  (!inherentPlayer || boundedScores[0] != functionIndex(program, inherentPlayer)),
+              "generic interface default bound dispatch ignores inherent Score");
+        const std::vector<int> multiScores = callSymbolsNamed(multi, "Score");
+        checkEq(multiScores.size(), 2, "multi-bound default makes two Score calls");
+        if (multiScores.size() == 2) {
+            check(multiScores[0] == functionIndex(program, namedPlayer) &&
+                      multiScores[1] == functionIndex(program, otherPlayer),
+                  "multi-bound default dispatches each declared interface");
+        }
+        const std::vector<int> mixScores = callSymbolsNamed(mix, "Score");
+        check(mixScores.size() == 1 &&
+                  mixScores[0] == functionIndex(program, namedPlayer),
+              "generic impl override bound dispatch uses Named impl");
+        const std::vector<int> disambigScores = callSymbolsNamed(disambig, "Score");
+        check(disambigScores.size() == 1 &&
+                  disambigScores[0] == functionIndex(program, namedPlayer),
+              "generic default UFCS bound dispatch uses declared interface");
+        const Function* useBound = nullptr;
+        for (const auto& up : program.functions) {
+            if (up && !up->isMethod && up->name == "UseBound" && !up->typeArgs.empty()) {
+                useBound = up.get();
+                break;
+            }
+        }
+        check(useBound != nullptr, "bounded generic function specialization present");
+        if (useBound) {
+            const std::vector<int> calls = callSymbolsNamed(useBound, "Bounded");
+            check(calls.size() == 1 && calls[0] == functionIndex(program, bounded),
+                  "bounded generic function dispatches to cached interface default specialization");
+        }
+    }
+
+    const InterfaceDef* calc = nullptr;
+    const ImplDef* requiredImpl = nullptr;
+    for (const auto& up : program.interfaces) {
+        if (up && up->name == "Calc") calc = up.get();
+    }
+    for (const auto& up : program.impls) {
+        if (up && up->interfaceName == "Required" && up->targetName == "Host") {
+            requiredImpl = up.get();
+        }
+    }
+    check(calc && requiredImpl, "interface and impl templates present");
+    if (calc && requiredImpl) {
+        const Function* boundedTmpl = nullptr;
+        for (const auto& method : calc->methods) {
+            if (method && method->name == "Bounded") boundedTmpl = method.get();
+        }
+        const Function* mixTmpl = nullptr;
+        for (const auto& method : requiredImpl->methods) {
+            if (method && method->name == "Mix") mixTmpl = method.get();
+        }
+        check(boundedTmpl && boundedTmpl->typeParams.size() == 1 &&
+                  boundedTmpl->typeParams[0].name == "U" &&
+                  boundedTmpl->typeParams[0].bounds.size() == 1 &&
+                  boundedTmpl->typeParams[0].bounds[0].resolvedName == "IfEngine.Named" &&
+                  boundedTmpl->typeParams[0].bounds[0].interfaceId >= 0 &&
+                  boundedTmpl->params.size() == 2 &&
+                  boundedTmpl->params[0].type == Type::typeParam("Self") &&
+                  boundedTmpl->params[0].mode == Mode::In &&
+                  boundedTmpl->params[1].type == Type::typeParam("U") &&
+                  boundedTmpl->params[1].mode == Mode::In,
+              "interface generic method template retains own bounds and Self receiver");
+        check(mixTmpl && mixTmpl->typeParams.size() == 1 &&
+                  mixTmpl->typeParams[0].name == "U" &&
+                  mixTmpl->typeParams[0].bounds.size() == 1 &&
+                  mixTmpl->params.size() == 2 &&
+                  mixTmpl->params[0].type == hostType &&
+                  mixTmpl->params[1].type == Type::typeParam("U") &&
+                  mixTmpl->params[1].mode == Mode::In,
+              "impl generic method template retains own bounds and concrete receiver");
+    }
+
+    check(methodTypeArgsMangle({}, program).empty() &&
+              methodTypeArgsMangle({Type::I32}, program) == "$mg1$I" &&
+              methodTypeArgsMangle({Type::I32, Type::Str}, program) == "$mg2$IS",
+          "method type argument mangler exposed and deterministic");
+    check(interfaceImplLinkName(hostType, "IfEngine.Calc", "Twice", {Type::I32}, program) ==
+              interfaceImplLinkName(hostType, "IfEngine.Calc", "Twice", program) + "$mg1$I",
+          "generic interface impl link appends method args to base link");
+
+    std::set<std::string> linkNames;
+    bool duplicate = false;
+    for (const auto& up : program.functions) {
+        if (!up) continue;
+        if (!linkNames.insert(up->linkName()).second) duplicate = true;
+    }
+    check(!duplicate, "interface generic method link names are unique");
+    for (const Target target : {Target::LinuxX64, Target::WindowsX64}) {
+        const std::string targetName = target == Target::LinuxX64 ? "linux" : "windows";
+        std::vector<std::string> exports;
+        const std::set<std::string> symbols =
+            codegenSymbols(program, target, false, targetName + " interface generic engine",
+                           &exports);
+        check(exports.empty(), targetName + " interface generic executable exports nothing");
+        check(symbols.count("IfEngine.Main") == 1, targetName + " interface generic Main emitted");
+        check(symbols.count(zeroI->linkName()) == 1 &&
+                  symbols.count(zeroS->linkName()) == 1 &&
+                  symbols.count(twice->linkName()) == 1 &&
+                  symbols.count(pick->linkName()) == 1 &&
+                  symbols.count(bounded->linkName()) == 1 &&
+                  symbols.count(multi->linkName()) == 1 &&
+                  symbols.count(mutate->linkName()) == 1,
+              targetName + " reachable interface generic specializations emitted once");
+        check(symbols.count(interfaceImplLinkName(hostType, "IfEngine.Calc", "Unused",
+                                                   {Type::I32}, program)) == 0,
+              targetName + " unused interface generic specialization absent");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2188,6 +2610,7 @@ int main() {
     testBoundsAndProvenance();
     testManglingAndIdentityHelpers();
     testCodegenReachabilityAndAbi();
+    testInterfaceGenericMethodEngine();
     if (failures != 0) {
         std::cerr << failures << " generic method unit check(s) failed\n";
     }

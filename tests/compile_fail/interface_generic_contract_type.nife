@@ -1,0 +1,6 @@
+// expect-error: E0229
+namespace Bad;
+public interface I { i32 F<A, B>(A a, B b); }
+public struct S { public i32 x; }
+impl I for S { i64 F<X, Y>(X a, Y b) => 0; }
+public i32 Main() => 0;

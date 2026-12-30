@@ -1,0 +1,6 @@
+// expect-error: E0405
+namespace Bad;
+public interface I { mut i32 F<U>(U x); }
+public struct S { public i32 x; }
+impl I for S { mut i32 F<U>(U x) { this.x += 1; return this.x; } }
+public i32 Main() { S s = S(1); return s.F(0); }

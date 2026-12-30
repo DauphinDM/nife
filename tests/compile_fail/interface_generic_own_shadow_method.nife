@@ -1,0 +1,4 @@
+// expect-error: E0501
+namespace Bad;
+public interface I { i32 F<F>(F x); }
+public i32 Main() => 0;

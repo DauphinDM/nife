@@ -1,0 +1,11 @@
+// expect-error: E0231
+namespace Bad;
+public interface Left { i32 Pick(); }
+public interface Right { i32 Pick(); }
+public interface I { i32 Use<U: Left + Right>(in U v) => v.Pick(); }
+public struct S { public i32 x; }
+public struct Both { public i32 x; }
+impl Left for Both { i32 Pick() => 1; }
+impl Right for Both { i32 Pick() => 2; }
+impl I for S {}
+public i32 Main() { S s = S(0); Both b = Both(1); return s.Use(in b); }
