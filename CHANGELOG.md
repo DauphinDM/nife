@@ -26,15 +26,18 @@ extracted by `packaging/release_notes.py`.
   unchanged. Adds
   `tests/cases/mutable_pattern_bindings.nife` (exit 42), extends
   `pattern_match_unit` and `payload_enum_unit`, adds
-  `tests/compile_fail/pattern_alternative_mut_mismatch.nife` (`E0441`), and
-  repurposes `tests/compile_fail/enum_pattern_modified.nife` to `mut _`
-  `E0431` (fixture count unchanged); 182 positive cases and 970 compile-fail
-  fixtures current. Verified so far: build succeeded; focused units
+  `tests/compile_fail/pattern_alternative_mut_mismatch.nife` (`E0441`),
+  `tests/compile_fail/memory_view_e0605_mut_binding_owner_mutation.nife`
+  (`E0605`) for view conflicts, and repurposes
+  `tests/compile_fail/enum_pattern_modified.nife` to `mut _` `E0431`;
+  182 positive cases and 971 compile-fail fixtures current. Verified: build
+  succeeded; focused units
   `enum_match_unit`/`payload_enum_unit`/`pattern_match_unit`/`generics_unit`/
   `match_guard_unit` passed 5/5; filters `pattern` 137/0, `enum_pattern`
   33/0, and `mutable_pattern` 25/0 with `windows_runtime=yes`; direct Linux
-  and Wine runs exited 42. Full suite is pending and not claimed; native
-  Windows execution remains unverified.
+  and Wine runs exited 42; full `run_tests.py --require-windows` passed
+  2329/0 with `windows_runtime=yes`. Full default CTest was not run, and
+  native Windows execution remains unverified beyond Wine.
 - Generic delegate declarations: `delegate` templates accept ordinary unbounded
   type parameters (`public delegate R Transform<T, R>(T value);`, void-returning
   `Visit<T>` forms) and concrete type positions instantiate them with explicit
@@ -83,7 +86,7 @@ extracted by `packaging/release_notes.py`.
   2323/0 with `windows_runtime=yes`; the integrated review bug was fixed in
   `7bd6e88` with focused follow-up review clean. Full default CTest was not run,
   and native Windows execution remains unverified. Current inventory: 182
-  positive cases and 970 compile-fail fixtures (42 `generic_delegate_*`).
+  positive cases and 971 compile-fail fixtures (42 `generic_delegate_*`).
 - `Option` and `Result` callback methods: `lib/Option.nife` and `lib/Result.nife`
   export public generic delegate templates `Option.Mapper<T, U>` and
   `Result.Mapper<T, U>` (`public delegate U Mapper<T, U>(T value);`).
@@ -107,9 +110,10 @@ extracted by `packaging/release_notes.py`.
   for `windows-x64`; `python3 tests/run_tests.py --nifec build/nifec --filter
   option_result --require-windows` passed 27/0 with `windows_runtime=yes`;
   `python3 tests/libraries.py --nifec build/nifec --no-windows` passed 48
-  libraries/10 groups. Full Windows library suite
-  (`libraries.py --require-windows`) and full `run_tests.py --require-windows`
-  remain pending; native Windows execution remains unverified.
+  libraries/10 groups; `libraries.py --require-windows` passed both Linux and
+  Windows/Wine; and full `run_tests.py --require-windows` passed 2323/0 with
+  `windows_runtime=yes`. Full default CTest was not run; native Windows
+  execution remains unverified beyond Wine.
 
 ### Changed
 

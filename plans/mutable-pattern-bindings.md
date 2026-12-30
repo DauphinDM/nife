@@ -1,6 +1,6 @@
 # Mutable match pattern bindings
 
-Status: implemented on `feat/mutable-pattern-bindings` (source `9f85e17`, tests `a317f29`). Scope: allow `mut` on match pattern bindings without changing ownership, codegen, or ABI.
+Status: implemented on `feat/mutable-pattern-bindings` (source `9f85e17`, tests `a317f29`/`beb9113`). Scope: allow `mut` on match pattern bindings without changing ownership, codegen, or ABI.
 
 ## Goal
 
@@ -47,8 +47,8 @@ Struct patterns accept `Point { mut X, Y }` and `Point { X: mut x }`; bindings a
 
 - Adds `tests/cases/mutable_pattern_bindings.nife` (exit 42): positional/nested/typed/scalar bindings, struct shorthand/colon, match-expression and guard mutations, `ref` borrows, `ref` struct views, generic clones, shadowing, and by-value source isolation.
 - Extends `tests/unit/pattern_match_tests.cpp` and `tests/unit/payload_enum_tests.cpp`.
-- Adds `tests/compile_fail/pattern_alternative_mut_mismatch.nife` (`E0441`); repurposes `tests/compile_fail/enum_pattern_modified.nife` to `mut _` (`E0431`, fixture count unchanged).
-- Inventory: 182 positive cases and 970 compile-fail fixtures (13 `pattern_*`).
+- Adds `tests/compile_fail/pattern_alternative_mut_mismatch.nife` (`E0441`) and `memory_view_e0605_mut_binding_owner_mutation.nife` (`E0605`); repurposes `tests/compile_fail/enum_pattern_modified.nife` to `mut _` (`E0431`).
+- Inventory: 182 positive cases and 971 compile-fail fixtures (13 `pattern_*`, 83 `memory_view_*`).
 
 ## Verification
 
@@ -56,4 +56,4 @@ Struct patterns accept `Point { mut X, Y }` and `Point { X: mut x }`; bindings a
 - Focused units `enum_match_unit`, `payload_enum_unit`, `pattern_match_unit`, `generics_unit`, and `match_guard_unit` passed 5/5.
 - Filters `pattern` 137/0, `enum_pattern` 33/0, and `mutable_pattern` 25/0 with `windows_runtime=yes`.
 - Direct Linux and Wine runs of `mutable_pattern_bindings.nife` exited 42.
-- Full `run_tests.py --require-windows`, full CTest, and native Windows execution remain pending and are not claimed.
+- Full `run_tests.py --require-windows` passed 2329/0 with `windows_runtime=yes`. Review follow-up tests `beb9113` cover same-scope scrutinee isolation and mutable-binding view conflicts (field mutation `E0605`, reassignment `E0603`, call borrow `E0605`). Full default CTest was not run, and native Windows execution remains unverified beyond Wine.
