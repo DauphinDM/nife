@@ -119,13 +119,20 @@ public i32 Main() {
 - Borrows last for the call. Borrowed buffers cannot be returned or moved, and one variable cannot be
   passed twice if either argument is `ref`.
 - Non-escaping local views (`in Type x = owner;` / `ref Type x = owner;`) alias buffers, whole fixed
-  arrays, and non-generic concrete structs, including member-only field chains rooted at a named place
+  arrays, and concrete structs, including concrete generic-derived struct instances (`Box<i32>`,
+  `Box<i64>`, non-generic wrappers containing generic instances, arrays of generic structs, and
+  const-generic instances with their array fields). Member-only field chains rooted at a named place
   (`in Point pv = holder.Inner;`, `in Point deep = holder.Inner.Deep;`, `ref Point rp = this.Inner;`,
-  `in Point v = holderView.Inner;`) for concrete struct, fixed-array, and buffer fields. A local view
-  may alias another local view of the same type (`in` from an `in` or `ref` view, `ref` only from a
-  `ref` view); chained aliases and field views share the canonical underlying owner and its flat,
-  owner-scoped loan checks (mutating any owner field or borrowing the owner while a field view is live
-  conflicts).
+  `in Point v = holderView.Inner;`) work for concrete struct, fixed-array, and buffer fields, including
+  fields through concrete generic owners and generic fields, view aliases and field-of-alias chains,
+  generic function clones instantiated with concrete generic arguments, and `in`/`ref` `this` views in
+  concrete generic and const-generic struct method clones. A local view may alias another local view of
+  the same type (`in` from an `in` or `ref` view, `ref` only from a `ref` view); chained aliases and
+  field views share the canonical underlying owner and its flat, owner-scoped loan checks (mutating any
+  owner field or borrowing the owner while a field view is live conflicts). Existing view rules apply
+  unchanged, including for generic Move structs with `buffer` fields. Byte slices, returned
+  views/borrows, lifetime annotations, view fields declared in structs, and GC remain deferred; generic
+  enum views remain unsupported (`E0606`).
 
 ### Control flow and matching
 
