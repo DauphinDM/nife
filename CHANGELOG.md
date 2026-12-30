@@ -8,12 +8,42 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Concrete generic-derived local views: non-escaping `in`/`ref` views now
+  accept concrete generic-derived struct instances and arrays under the
+  existing view rules, including `Box<i32>`/`Box<i64>`, non-generic wrappers
+  containing generic instances, arrays of generic structs, const-generic
+  struct instances and array fields, field views through concrete generic
+  owners and generic fields, view aliases and field-of-alias chains, generic
+  function clones instantiated with concrete generic arguments, `in`/`ref`
+  `this` views in concrete generic and const-generic struct method clones, and
+  generic Move structs with `buffer` fields. Canonical root-owner loans, NLL,
+  modes/mutability, flat field loans, and existing diagnostics
+  (`E0310`/`E0362`/`E0607`/`E0604`/`E0608`/`E0603`/`E0605`/`E0712`, etc.)
+  apply unchanged; generic-derived layouts complete before body checking and
+  checked bodies retain no symbolic type parameters, with no codegen,
+  ownership, runtime, or ABI changes. Only the view-local
+  `containsGenericDerived` gates were removed; the helper remains for C ABI
+  `E0507`, which still rejects generic-derived export/extern/shared
+  signatures. Generic enum views remain `E0606` (not `E0609`), index/`str`
+  views remain `E0609`, and unresolved type parameters remain `E0606`.
+  Adds `tests/cases/generic_views.nife` (exit 42 on Linux and Wine), extends
+  `view_unit`/`array_unit` coverage (including two `E0310` mismatch rewrites
+  and a recursive layout `E0506` probe), and deletes the obsolete `E0609`
+  fixtures `memory_view_e0609_generic_struct.nife`,
+  `memory_view_e0609_field_generic_owner.nife`,
+  `memory_view_e0609_field_generic_field.nife`, and `array_view_generic.nife`;
+  72 `memory_view_*`, 5 `array_view_*`, and 15 `owned_*` fixtures current.
+  Verified so far: build succeeded, `view_unit`/`array_unit`/`generics_unit`
+  passed, filters `generic_views` 25/0, `memory_view` 179/0, and `array_view`
+  35/0 all with `windows_runtime=yes`, and direct Linux+Wine positive exit 42;
+  full suite pending and not claimed.
 - Field-level local views: `in`/`ref` view declarations accept member-only
   field chains rooted at named places (locals, owned/borrowed parameters and
   `this`, match bindings, and source views), including nested chains
   (`holder.Inner.Deep`), `this.Inner`, and `holderView.Inner`. Supported field
-  types are concrete non-generic structs, concrete fixed arrays, and `buffer`
-  fields; buffer field views load the existing non-owning 8-byte handle from
+  types are concrete structs (including concrete generic-derived structs),
+  concrete fixed arrays, and `buffer` fields; buffer field views load the
+  existing non-owning 8-byte handle from
   the field address and neither own nor extend the allocation, with mutation
   visibility both ways through `ref` views and the owner. Field views resolve
   to the canonical root owner slot (through source views) and use flat,
@@ -22,15 +52,16 @@ extracted by `packaging/release_notes.py`.
   reports `E0603`, and existing moved-state (`E0373`/`E0600`), same-call
   (`E0363`), escape (`E0604`), owned-use (`E0608`), immutable-binding
   (`E0602`/`E0601`), and NLL/source-reborrow rules apply unchanged. Existing
-  diagnostics are reused (`E0609` for index/`str`/generic-derived forms,
+  diagnostics are reused (`E0609` for index/`str` forms,
   `E0607` for temporary member roots, `E0606` for scalar/enum/void fields,
   `E0310` for mismatches, `E0362` for immutable `ref` roots, `E0712` for
   captured roots) with no runtime, allocator, ABI, parser, or diagnostic
   changes. Adds `tests/cases/field_views.nife` (exit 42 on Linux and Wine),
   extends view/array unit coverage, adds 18 `memory_view_*` fixtures, and
   removes the old field-view rejection fixtures (`memory_view_e0609_field.nife`,
-  `owned_field_view.nife`, `array_view_field.nife`); 75 `memory_view_*`,
-  6 `array_view_*`, and 15 `owned_*` fixtures current. Verified so far: build,
+  `owned_field_view.nife`, `array_view_field.nife`); 72 `memory_view_*`,
+  5 `array_view_*`, and 15 `owned_*` fixtures current after the generic-derived
+  view cleanup above. Verified at that milestone: build,
   `view_unit`/`ownership_unit`/`array_unit`/`owned_field_unit` 4/4, filters
   `field_views` 25/0, `memory_view` 185/0, `array_view` 37/0, `owned_field`
   23/0, `ownership` 67/0, and `view_aliases` 25/0 all `windows_runtime=yes`,

@@ -1,9 +1,0 @@
-// expect-error: E0609
-using std;
-public struct Box<T> { public T Value; }
-public struct Wrap { public Box<i32> Item; }
-public void Main() {
-    Box<i32> box = Box::<i32>(1);
-    Wrap wrap = Wrap(box);
-    in i32 value = wrap.Item;
-}

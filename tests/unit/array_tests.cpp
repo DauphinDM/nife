@@ -255,7 +255,26 @@ public i32 Main() {
     analyze("public struct Box<T> { public T Value; } "
             "public struct Wrap { public [Box<i32>; 2] Items; } "
             "public void Main() { Box<i32> b = Box::<i32>(1); Wrap w = Wrap([b, b]); "
-            "in [i32; 2] v = w.Items; }", "E0609");
+            "in [i32; 2] v = w.Items; }", "E0310");
+    analyze("public struct Box<T> { public T Value; } "
+            "public struct Wrap { public [Box<i32>; 2] Items; } "
+            "public void Main() { mut Box<i32> b = Box::<i32>(1); mut Wrap w = Wrap([b, b]); "
+            "in [Box<i32>; 2] v = w.Items; i32 x = v[0].Value; "
+            "ref [Box<i32>; 2] r = w.Items; r[1].Value = 4; "
+            "i32 y = w.Items[1].Value; }");
+    analyze("public struct Box<T> { public T Value; } "
+            "public void Main() { mut [Box<i32>; 2] a = [Box::<i32>(1), Box::<i32>(2)]; "
+            "in [Box<i32>; 2] v = a; i32 x = v[0].Value; "
+            "ref [Box<i32>; 2] r = a; r[0].Value = 3; i32 y = a[0].Value; }");
+    analyze("public struct Box<T> { public T Value; } "
+            "public struct GridBox<T> { public [T; 2] Items; } "
+            "public void Main() { mut GridBox<Box<i32>> g = GridBox::<Box<i32>>([Box::<i32>(1), Box::<i32>(2)]); "
+            "in [Box<i32>; 2] v = g.Items; i32 x = v[1].Value; "
+            "ref [Box<i32>; 2] r = g.Items; r[0].Value = 4; i32 y = g.Items[0].Value; }");
+    analyze("public struct Buf<const N: i32> { public [i32; N] Data; } "
+            "public void Main() { mut Buf<4> b = Buf::<4>([1, 2, 3, 4]); "
+            "in Buf<4> whole = b; in [i32; 4] v = b.Data; i32 x = v[2] + whole.Data[0]; "
+            "ref [i32; 4] r = b.Data; r[1] = 5; i32 y = b.Data[1]; }");
     analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
             "public void Main() { mut Row row = Row(1, [1, 2]); "
             "in [i32; 2] v = row.Items; row = Row(2, [3, 4]); i32 x = v[0]; }", "E0603");

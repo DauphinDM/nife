@@ -6150,31 +6150,8 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     const LocalInfo* memberRoot = memberRootExpr ? findLocal(memberRootExpr->name) : nullptr;
     const bool memberRootIsPlace = memberRoot && memberRoot->kind != LocalKind::Const;
     const bool declaredStr = declaredType == Type::Str;
-    std::vector<int> activeDeclared;
-    const bool declaredGeneric = declaredType != Type::Error &&
-                                 (declaredType.kind == Type::Kind::Struct || declaredType.isArray()) &&
-                                 containsGenericDerived(declaredType, activeDeclared);
     const LocalInfo* owner = initNowVar ? findLocal(init->name) : nullptr;
-    bool ownerGeneric = false;
-    if (owner && owner->kind != LocalKind::View && owner->type != Type::Error &&
-        (owner->type.kind == Type::Kind::Struct || owner->type.isArray())) {
-        std::vector<int> activeOwner;
-        ownerGeneric = containsGenericDerived(owner->type, activeOwner);
-    }
-    bool fieldGeneric = false;
-    if (initNowMember && init->type != Type::Error &&
-        (init->type.kind == Type::Kind::Struct || init->type.isArray())) {
-        std::vector<int> activeField;
-        fieldGeneric = containsGenericDerived(init->type, activeField);
-    }
-    bool rootGeneric = false;
-    if (initNowMember && memberRoot && memberRoot->type != Type::Error &&
-        (memberRoot->type.kind == Type::Kind::Struct || memberRoot->type.isArray())) {
-        std::vector<int> activeRoot;
-        rootGeneric = containsGenericDerived(memberRoot->type, activeRoot);
-    }
-    const bool deferred = initHasIndex || declaredStr || declaredGeneric ||
-                          fieldGeneric || ownerGeneric || rootGeneric;
+    const bool deferred = initHasIndex || declaredStr;
     const bool declaredError = declaredType == Type::Error && !declaredTypeParam;
     const bool declaredSupported = declaredType == Type::Buffer || declaredType.isArray() ||
                                    (declaredType.kind == Type::Kind::Struct &&
@@ -6203,7 +6180,7 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         ok = false;
     } else if (declaredUnsupported) {
         reportError(s.loc, "E0606",
-                    "view type must be 'buffer', a non-generic concrete struct or a concrete array");
+                    "view type must be 'buffer', a concrete struct or a concrete array");
         ok = false;
     } else if (declaredError) {
         ok = false;

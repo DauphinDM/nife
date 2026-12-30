@@ -1,0 +1,454 @@
+// expect-exit: 42
+namespace GenericViews;
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+
+public struct Box<T> {
+    public T Value;
+
+    public T ReadThis() {
+        in Box<T> whole = this;
+        return whole.Value;
+    }
+
+    public mut void AddThis(T delta) {
+        ref Box<T> whole = this;
+        whole.Value = whole.Value + delta;
+    }
+}
+
+public struct Tagged<T> {
+    public Point Mark;
+    public Box<T> Inner;
+    public [i32; 2] Fixed;
+    public [T; 2] Items;
+
+    public T FirstItem() {
+        in [T; 2] view = this.Items;
+        return view[0];
+    }
+
+    public mut void SetFirstItem(T value) {
+        ref [T; 2] view = this.Items;
+        view[0] = value;
+    }
+}
+
+public struct Wrapper {
+    public Box<i32> Item;
+    public Box<Box<i32>> Nested;
+    public Tagged<i32> Labeled;
+}
+
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+
+    public i32 ReadPair(i32 index) {
+        in Buf<N> whole = this;
+        in [i32; N] direct = this.Data;
+        return whole.Data[index] + direct[index];
+    }
+
+    public i32 ReadAlias(i32 index) {
+        in Buf<N> whole = this;
+        in [i32; N] aliasField = whole.Data;
+        return aliasField[index];
+    }
+
+    public mut void SetField(i32 index, i32 value) {
+        ref [i32; N] data = this.Data;
+        data[index] = value;
+    }
+
+    public mut void AddWhole(i32 delta) {
+        ref Buf<N> whole = this;
+        whole.Data[0] = whole.Data[0] + delta;
+    }
+}
+
+public struct MoveBox<T> {
+    public buffer Data;
+    public T Value;
+
+    public i32 Length() => Buffer.Length(in this.Data);
+
+    public i32 FirstByte() {
+        in buffer view = this.Data;
+        return Buffer.ReadByte(in view, 0);
+    }
+
+    public mut void PutByte(i32 index, i32 value) {
+        ref buffer view = this.Data;
+        Buffer.WriteByte(ref view, index, value);
+    }
+}
+
+private i32 ReadAnyValue<T>(in T value) {
+    in T view = value;
+    return view.Value;
+}
+
+private T ReadBoxValue<T>(in Box<T> box) {
+    in Box<T> view = box;
+    return view.Value;
+}
+
+private void AddBoxValue<T>(ref Box<T> box, T delta) {
+    ref Box<T> view = box;
+    view.Value = view.Value + delta;
+}
+
+private i32 ReadNestedBox<T>(in Box<Box<T>> box) {
+    in Box<Box<T>> view = box;
+    in Box<T> inner = view.Value;
+    return inner.Value;
+}
+
+private bool CheckWholeObjectViews() {
+    mut Box<i32> b32 = Box::<i32>(10);
+    {
+        in Box<i32> view = b32;
+        if (view.Value != 10 || b32.Value != 10) { return false; }
+    }
+    b32.Value = 11;
+    if (b32.Value != 11) { return false; }
+    {
+        in Box<i32> view = b32;
+        if (view.Value != 11) { return false; }
+        b32.Value = 12;
+        if (b32.Value != 12) { return false; }
+    }
+    {
+        ref Box<i32> view = b32;
+        view.Value = 13;
+        if (view.Value != 13 || b32.Value != 13) { return false; }
+    }
+    b32.Value = 14;
+    if (b32.Value != 14) { return false; }
+
+    mut Box<i64> b64 = Box::<i64>(5000000000);
+    {
+        in Box<i64> view = b64;
+        if (view.Value != 5000000000 || b64.Value != 5000000000) { return false; }
+    }
+    b64.Value = 6000000000;
+    if (b64.Value != 6000000000) { return false; }
+    {
+        ref Box<i64> view = b64;
+        view.Value = 7000000000;
+        if (view.Value != 7000000000 || b64.Value != 7000000000) { return false; }
+    }
+    return b64.Value == 7000000000;
+}
+
+private bool CheckWrappersAndGenericFields() {
+    mut Wrapper w = Wrapper(
+        Box::<i32>(3),
+        Box::<Box<i32>>(Box::<i32>(4)),
+        Tagged::<i32>(Point(5, 6), Box::<i32>(8), [9, 10], [11, 12])
+    );
+    {
+        in Wrapper wv = w;
+        in Box<i32> item = wv.Item;
+        if (item.Value != 3) { return false; }
+        in Box<Box<i32>> nested = wv.Nested;
+        if (nested.Value.Value != 4) { return false; }
+        in Box<i32> innerNested = nested.Value;
+        if (innerNested.Value != 4) { return false; }
+        in Box<i32> chain = wv.Nested.Value;
+        if (chain.Value != 4) { return false; }
+        in Point mark = wv.Labeled.Mark;
+        if (mark.X != 5 || mark.Y != 6) { return false; }
+    }
+    {
+        in Tagged<i32> tv = w.Labeled;
+        in Box<i32> ti = tv.Inner;
+        if (ti.Value != 8) { return false; }
+        in [i32; 2] fixed = tv.Fixed;
+        if (fixed[0] != 9 || fixed[1] != 10) { return false; }
+        in [i32; 2] items = tv.Items;
+        if (items[0] != 11 || items[1] != 12) { return false; }
+    }
+    {
+        in Point mark = w.Labeled.Mark;
+        if (mark.X != 5 || mark.Y != 6) { return false; }
+        in Box<i32> boxed = w.Labeled.Inner;
+        if (boxed.Value != 8) { return false; }
+    }
+    {
+        ref Tagged<i32> tv = w.Labeled;
+        ref Box<i32> ti = tv.Inner;
+        ti.Value = 81;
+        if (ti.Value != 81 || w.Labeled.Inner.Value != 81) { return false; }
+    }
+    {
+        ref Point mark = w.Labeled.Mark;
+        mark.X = 51;
+        if (mark.X != 51 || w.Labeled.Mark.X != 51) { return false; }
+    }
+    {
+        ref Box<Box<i32>> nr = w.Nested;
+        ref Box<i32> ni = nr.Value;
+        ni.Value = 41;
+        if (ni.Value != 41 || w.Nested.Value.Value != 41) { return false; }
+    }
+    return w.Item.Value == 3 && w.Nested.Value.Value == 41 &&
+           w.Labeled.Mark.X == 51 && w.Labeled.Inner.Value == 81;
+}
+
+private bool CheckArraysAndConstGenerics() {
+    mut [Box<i32>; 2] boxes = [Box::<i32>(1), Box::<i32>(2)];
+    {
+        in [Box<i32>; 2] view = boxes;
+        if (view[0].Value != 1 || view[1].Value != 2) { return false; }
+        in [Box<i32>; 2] alias = view;
+        if (alias[0].Value != 1 || alias[1].Value != 2) { return false; }
+    }
+    {
+        ref [Box<i32>; 2] view = boxes;
+        ref [Box<i32>; 2] alias = view;
+        alias[1].Value = 22;
+        if (alias[1].Value != 22 || boxes[1].Value != 22 || boxes[0].Value != 1) {
+            return false;
+        }
+    }
+    boxes[0].Value = 100;
+    if (boxes[0].Value != 100) { return false; }
+
+    mut Tagged<i32> tagged = Tagged::<i32>(
+        Point(1, 2), Box::<i32>(3), [4, 5], [6, 7]
+    );
+    {
+        in [i32; 2] fixedView = tagged.Fixed;
+        in [i32; 2] itemsView = tagged.Items;
+        if (fixedView[0] != 4 || fixedView[1] != 5 ||
+            itemsView[0] != 6 || itemsView[1] != 7) { return false; }
+    }
+    {
+        ref [i32; 2] fixedRef = tagged.Fixed;
+        fixedRef[1] = 55;
+        if (fixedRef[1] != 55) { return false; }
+    }
+    if (tagged.Fixed[1] != 55) { return false; }
+    {
+        ref [i32; 2] itemsRef = tagged.Items;
+        itemsRef[0] = 66;
+        if (itemsRef[0] != 66) { return false; }
+    }
+    if (tagged.Items[0] != 66) { return false; }
+    if (tagged.FirstItem() != 66) { return false; }
+    tagged.SetFirstItem(70);
+    if (tagged.Items[0] != 70 || tagged.FirstItem() != 70) { return false; }
+
+    mut Buf<3> b3 = Buf::<3>([10, 20, 30]);
+    if (b3.ReadPair(1) != 40 || b3.ReadAlias(2) != 30) { return false; }
+    b3.SetField(1, 21);
+    if (b3.Data[1] != 21 || b3.ReadPair(1) != 42 || b3.ReadAlias(1) != 21) {
+        return false;
+    }
+    b3.AddWhole(9);
+    if (b3.Data[0] != 19 || b3.ReadPair(0) != 38) { return false; }
+
+    mut Buf<4> b4 = Buf::<4>([1, 2, 3, 4]);
+    {
+        in Buf<4> view = b4;
+        in [i32; 4] dataView = view.Data;
+        if (view.Data[3] != 4 || dataView[0] != 1 || dataView[3] != 4) {
+            return false;
+        }
+    }
+    b4.SetField(3, 44);
+    if (b4.ReadPair(3) != 88 || b4.ReadAlias(3) != 44) { return false; }
+    b4.AddWhole(5);
+    if (b4.Data[0] != 6 || b4.ReadPair(0) != 12) { return false; }
+    return true;
+}
+
+private bool CheckGenericFunctionViews() {
+    mut Box<i32> b = Box::<i32>(17);
+    if (ReadAnyValue::<Box<i32>>(in b) != 17) { return false; }
+    if (ReadBoxValue::<i32>(in b) != 17) { return false; }
+    AddBoxValue::<i32>(ref b, 5);
+    if (b.Value != 22 || ReadBoxValue::<i32>(in b) != 22) { return false; }
+    Box<Box<i32>> nested = Box::<Box<i32>>(Box::<i32>(30));
+    if (ReadNestedBox::<i32>(in nested) != 30) { return false; }
+    return true;
+}
+
+private bool CheckThisViewsInMethods() {
+    mut Box<i32> b = Box::<i32>(40);
+    if (b.ReadThis() != 40) { return false; }
+    b.AddThis(2);
+    if (b.Value != 42 || b.ReadThis() != 42) { return false; }
+
+    mut Box<i64> w = Box::<i64>(5000000000);
+    if (w.ReadThis() != 5000000000) { return false; }
+    w.AddThis(1000000000);
+    if (w.Value != 6000000000 || w.ReadThis() != 6000000000) { return false; }
+
+    mut Buf<3> buf = Buf::<3>([1, 2, 3]);
+    if (buf.ReadPair(0) != 2) { return false; }
+    buf.AddWhole(4);
+    if (buf.Data[0] != 5 || buf.ReadPair(0) != 10) { return false; }
+    buf.SetField(1, 99);
+    if (buf.Data[1] != 99 || buf.ReadAlias(1) != 99) { return false; }
+    return true;
+}
+
+private bool CheckAliasesAndChains() {
+    mut Box<i32> b = Box::<i32>(5);
+    {
+        in Box<i32> v = b;
+        in Box<i32> a = v;
+        in Box<i32> aa = a;
+        if (aa.Value != 5 || a.Value != 5) { return false; }
+    }
+    {
+        ref Box<i32> r = b;
+        ref Box<i32> ra = r;
+        ref Box<i32> raa = ra;
+        raa.Value = 9;
+        if (raa.Value != 9) { return false; }
+    }
+    if (b.Value != 9) { return false; }
+    {
+        ref Box<i32> r = b;
+        in Box<i32> sharedFromRef = r;
+        if (sharedFromRef.Value != 9) { return false; }
+    }
+
+    mut Tagged<i32> t = Tagged::<i32>(
+        Point(2, 3), Box::<i32>(4), [5, 6], [7, 8]
+    );
+    {
+        in Tagged<i32> tv = t;
+        in Tagged<i32> ta = tv;
+        in Point mark = ta.Mark;
+        in Box<i32> inner = ta.Inner;
+        in [i32; 2] items = ta.Items;
+        if (mark.X != 2 || mark.Y != 3 || inner.Value != 4 ||
+            items[0] != 7 || items[1] != 8) { return false; }
+    }
+    {
+        ref Tagged<i32> tr = t;
+        ref Tagged<i32> tra = tr;
+        ref Point mark = tra.Mark;
+        mark.X = 20;
+        if (mark.X != 20) { return false; }
+    }
+    if (t.Mark.X != 20) { return false; }
+    {
+        ref Tagged<i32> tr = t;
+        ref Box<i32> inner = tr.Inner;
+        inner.Value = 40;
+        if (inner.Value != 40) { return false; }
+    }
+    if (t.Inner.Value != 40) { return false; }
+
+    mut [Box<i32>; 2] boxes = [Box::<i32>(11), Box::<i32>(12)];
+    {
+        in [Box<i32>; 2] v = boxes;
+        in [Box<i32>; 2] va = v;
+        if (va[0].Value != 11 || va[1].Value != 12) { return false; }
+    }
+    {
+        ref [Box<i32>; 2] v = boxes;
+        ref [Box<i32>; 2] va = v;
+        va[0].Value = 110;
+        if (va[0].Value != 110) { return false; }
+    }
+    if (boxes[0].Value != 110) { return false; }
+
+    mut Buf<3> buf = Buf::<3>([13, 14, 15]);
+    {
+        in Buf<3> bv = buf;
+        in Buf<3> ba = bv;
+        in [i32; 3] data = ba.Data;
+        if (data[0] != 13 || data[1] != 14 || data[2] != 15) { return false; }
+    }
+    return true;
+}
+
+private bool CheckGenericMoveBuffer() {
+    {
+        mut MoveBox<i32> mb = MoveBox::<i32>(Buffer.New(32), 7);
+        u64 ownerPtr = Buffer.Pointer(in mb.Data);
+        if (ownerPtr == 0) { return false; }
+        if (mb.Length() != 32 || mb.Value != 7) { return false; }
+
+        {
+            in buffer view = mb.Data;
+            if (Buffer.Pointer(in view) != ownerPtr || Buffer.Length(in view) != 32) {
+                return false;
+            }
+            if (Buffer.ReadByte(in view, 0) != 0) { return false; }
+        }
+
+        {
+            ref buffer view = mb.Data;
+            Buffer.WriteByte(ref view, 0, 65);
+            view[1] = 66;
+            if (Buffer.Pointer(in view) != ownerPtr || Buffer.Length(in view) != 32) {
+                return false;
+            }
+            if (Buffer.ReadByte(in view, 0) != 65 || view[1] != 66) { return false; }
+        }
+        if (mb.Data[0] != 65 || Buffer.ReadByte(in mb.Data, 1) != 66) {
+            return false;
+        }
+
+        mb.PutByte(2, 67);
+        if (mb.Data[2] != 67 || mb.FirstByte() != 65) { return false; }
+
+        {
+            ref buffer view = mb.Data;
+            Buffer.WriteByte(ref view, 3, 68);
+        }
+        mb.Data[4] = 69;
+        mb.Value = 8;
+        {
+            in buffer finalView = mb.Data;
+            if (finalView[3] != 68 || finalView[4] != 69 ||
+                Buffer.Pointer(in finalView) != ownerPtr) {
+                return false;
+            }
+        }
+
+        drop mb;
+        buffer reused = Buffer.New(32);
+        if (Buffer.Pointer(in reused) != ownerPtr) { return false; }
+        drop reused;
+    }
+
+    mut u64 exitPtr = 0;
+    {
+        mut MoveBox<i64> exiting = MoveBox::<i64>(Buffer.New(16), 9);
+        exitPtr = Buffer.Pointer(in exiting.Data);
+        {
+            in buffer view = exiting.Data;
+            if (Buffer.Pointer(in view) != exitPtr || Buffer.Length(in view) != 16) {
+                return false;
+            }
+        }
+        exiting.Value = 10;
+    }
+    buffer reuseExit = Buffer.New(16);
+    if (Buffer.Pointer(in reuseExit) != exitPtr) { return false; }
+    drop reuseExit;
+    return true;
+}
+
+public i32 Main() {
+    if (!CheckWholeObjectViews()) { return 1; }
+    if (!CheckWrappersAndGenericFields()) { return 2; }
+    if (!CheckArraysAndConstGenerics()) { return 3; }
+    if (!CheckGenericFunctionViews()) { return 4; }
+    if (!CheckThisViewsInMethods()) { return 5; }
+    if (!CheckAliasesAndChains()) { return 6; }
+    if (!CheckGenericMoveBuffer()) { return 7; }
+    return 42;
+}
