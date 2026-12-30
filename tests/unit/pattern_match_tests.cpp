@@ -792,6 +792,39 @@ void testCoverage() {
     wideChain += "private i32 F(W7 e) => match (e) { W7.A(_, true | false) => 1, "
                  "W7.B(_, true | false) => 2 }; public i32 Main() => 0;";
     analyzeFiles({wideChain});
+
+    // Precise nested reachability fallback (E0422) against preceding rows.
+    match("W.Some(S { Item: E.A(_) }) => 1, W.Some(S { Item: E.A(_) }) => 2, "
+          "W.Some(S { Item: E.B(_) }) => 3, W.Some(S { Item: E.C(_) }) => 4, W.None => 0", "E0422");
+    match("W.Some(S { Item: E.A(_) }) => 1, W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.B(_) }) => 1, W.Some(S { Item: E.A(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0", "E0422");
+    match("W.Some(S { Item: E.A(_) }) => 1, W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0, _ => 9", "E0422");
+    match("W.Some(S { Item: E.A(_) }) if true => 1, W.Some(S { Item: E.A(_) }) => 2, "
+          "W.Some(S { Item: E.B(_) }) => 3, W.Some(S { Item: E.C(_) }) => 4, W.None => 0");
+    analyzeFiles({prefix + "private i32 G(S s) => match (s) { "
+                          "S { Item: E.A(_) | E.B(_) | E.C(_), N: _ } => 1, S { N: 5 } => 2 };"},
+                 "E0422");
+    analyzeFiles({prefix + "private i32 G(S s) => match (s) { "
+                          "S { Item: E.A(_) | E.B(_) | E.C(_), N: 0 } => 1, "
+                          "S { Item: E.A(_), N: 5 } => 2, _ => 0 };"});
+    analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { "
+                                 "S { N: 1 } => 1, S { N: 1 } => 2, S { N } => 3 };"},
+                 "E0422");
+    const std::string strNested =
+        "namespace NestedStr; public struct S { public str Text; } public i32 Main() => 0; ";
+    analyzeFiles({strNested + "private i32 F(S s) => match (s) { "
+                              "S { Text: \"a\" } => 1, S { Text: \"a\" } => 2, S { Text } => 3 };"},
+                 "E0422");
+    analyzeFiles({strNested + "private i32 F(S s) => match (s) { "
+                              "S { Text: \"a\" } => 1, S { Text: \"b\" } => 2, S { Text } => 3 };"});
+    const std::string nestedBool =
+        "namespace NestedBool; public struct S { public bool B; } public i32 Main() => 0; ";
+    analyzeFiles({nestedBool + "private i32 F(S s) => match (s) { "
+                                "S { B: true } => 1, S { B: true } => 2, S { B: false } => 3 };"},
+                 "E0422");
 }
 
 void testPrivacy() {

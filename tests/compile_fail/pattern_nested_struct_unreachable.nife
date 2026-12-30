@@ -1,0 +1,12 @@
+// expect-error: E0422
+namespace Bad;
+public enum Color { Red, Green }
+public struct Spec {
+    public Color C;
+    public bool B;
+}
+private i32 Read(Spec s) => match (s) {
+    Spec { C: Color.Red | Color.Green, B: _ } => 1,
+    Spec { C: Color.Red, B: true } => 2,
+};
+public i32 Main() { return 0; }

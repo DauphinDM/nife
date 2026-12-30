@@ -77,7 +77,6 @@ private i32 ScoreOuter(Outer o) => match (o) {
 private i32 ScoreNode(Node n) => match (n) {
     Node { S: State.Busy(v), N: count } => v + count,
     Node { S: State.Idle, N: count } => count,
-    Node {} => -1,
 };
 
 private i32 ScoreBoxedPair(Box<Pair<i32, str>> b) => match (b) {

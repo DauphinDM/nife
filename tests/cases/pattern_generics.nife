@@ -32,7 +32,6 @@ private i32 ScoreOptionPair(Option<Option<i32>> value) => match (value) {
     Option.Some(Option.Some(v)) => v,
     Option.Some(Option.None) => -1,
     Option.None => -2,
-    _ => -3,
 };
 
 private T UnwrapNested<T>(Box<Box<T>> input) => match (input) {
@@ -45,13 +44,11 @@ private i32 ScoreHolder(Holder<i32> h) => match (h) {
     Holder.Nested(Option.Some(Box { Value: v })) => v * 2,
     Holder.Nested(Option.None) => -1,
     Holder.Empty => 0,
-    _ => -10,
 };
 
 private i32 ScoreTagged(Tagged<str> t) => match (t) {
     Tagged { Item: Option.Some(text), Stamp: stamp } => Str.Length(text) + (stamp as i32),
     Tagged { Item: Option.None, Stamp: stamp } => 0 - (stamp as i32),
-    Tagged {} => -1,
 };
 
 private Option<T> WrapIfSome<T>(Option<Box<T>> input) => match (input) {
@@ -68,7 +65,6 @@ private i32 ScoreResult(Result<Option<Note>, str> value) => match (value) {
     Result.Ok(Option.Some(Note { Value: v, Text: t })) => v + Str.Length(t),
     Result.Ok(Option.None) => -1,
     Result.Err(s) => 0 - Str.Length(s),
-    _ => -2,
 };
 
 public i32 Main() {
