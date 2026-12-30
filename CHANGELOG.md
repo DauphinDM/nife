@@ -49,8 +49,13 @@ extracted by `packaging/release_notes.py`.
   definitions) while leaving root-namespace names unqualified, and formatting
   generic/array/delegate type arguments recursively with the same qualifier so
   imported/aliased/shadowed names and same-namespace generic type-argument
-  shadowing stay valid; exceeding display depth/length returns Unknown and
-  omits the witness; omitting cross-namespace private struct fields,
+  shadowing stay valid; exceeding display depth/length returns Unknown, and
+  formatting also fails to Unknown (omitting the suffix) when a root nominal
+  matches active/original generic type or const parameters (including
+  function/struct/enum/impl/interface method templates), when a root nominal
+  would be emitted from a named namespace, or when a qualified path's first
+  namespace segment matches a namespace alias; omitting cross-namespace private
+  struct fields,
   rendering bool literals and unit variants without parentheses, and using
   `<type>` placeholders only for integer/`str` scalar leaves. Full-domain and
   union integer range columns (including binding/wildcard `Or` alternatives) are
@@ -66,9 +71,10 @@ extracted by `packaging/release_notes.py`.
   columns, cross-namespace qualification/private-field omission, imported/
   alias/local/type-parameter shadowing, same-namespace generic type-argument
   shadowing, struct/enum/impl/interface generic method templates, array
-  type-argument names, deep nested depth-cap fallback, scalar `Or` wildcard
-  alternatives, top-level scalar suppression, guarded exclusion, depth/row/
-  work/Or-pass cap fallbacks, malformed safety) with no new cases/fixtures. Verified: build succeeded;
+  type-argument names, root generic-shadow/alias-shadowed omission, deep nested
+  depth-cap fallback, scalar `Or` wildcard alternatives, top-level scalar
+  suppression, guarded exclusion, depth/row/work/Or-pass cap fallbacks,
+  malformed safety) with no new cases/fixtures. Verified: build succeeded;
   `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
   `match_guard_unit` passed 4/4; focused Linux `--no-windows` filters `pattern`
   139/0, `payload` 110/0, and `match_guard` 53/0. Full `run_tests.py`, default
