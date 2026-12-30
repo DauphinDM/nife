@@ -7910,6 +7910,16 @@ Type Sema::resolveInterfaceNonGenericOverrideCall(
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
         } else {
+            const Type substituted = substituteTypeParams(pattern, binding);
+            if (!typeContainsTypeParam(substituted)) {
+                const Type concretePattern =
+                    resolveType(substituted, ifaceMethod.namespaceName, ifaceMethod.usings,
+                                ifaceMethod.loc, false, false);
+                checkArgument(arg, true, concretePattern, param.mode, e.name, borrows);
+                hadExpected[i] = 1;
+                if (arg.type == Type::Error) argError = true;
+                continue;
+            }
             if (isArrayLiteral(arg)) continue;
             checkExpr(arg, Type::Error);
             if (arg.type == Type::Error) argError = true;
@@ -7924,6 +7934,11 @@ Type Sema::resolveInterfaceNonGenericOverrideCall(
             }
             validateArgumentMode(arg, true, param.mode, e.name, borrows);
         }
+    }
+    for (const auto& param : ifaceMethod.typeParams) {
+        if (bindings.contains(param.name)) continue;
+        const auto bound = binding.find(param.name);
+        if (bound != binding.end()) bindings[param.name] = bound->second;
     }
     if (conflict) return Type::Error;
     std::vector<Type> inferredArgs;
