@@ -367,6 +367,43 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- Nested integer literal/range/`Or` patterns in payload enum fields, struct
+  fields, multi-column payloads/fields, and remaining columns now use bounded
+  interval-union product coverage in the nested reachability usefulness matrix.
+  Reusing `scalarIntervalFor` signed/unsigned 32/64-bit ordering keys, the
+  query interval is partitioned at clipped earlier-row boundaries into at most
+  256 cells under the existing work cap, and each cell recurses over all
+  remaining columns with the earlier unguarded rows covering that scalar cell.
+  A nested query is `E0422` only when every cell/remaining-column combination
+  is covered by the union of earlier reachable rows (for example
+  `E.A(1..=5)` then `E.A(2)`/`E.A(2..=4)`, adjacent earlier ranges jointly
+  covering a query, `Pair { X: 1..=5, Y: 1..=5 }` product coverage, or both
+  bool cells of a mixed integer/bool product). Partial overlaps remain
+  reachable, prior wildcard/binding/`Or` rows and nested `Or` query
+  alternatives participate, guarded arms do not commit coverage, and existing
+  messages/locations/order/dedupe are preserved. Valid empty open-start
+  exclusive-min ranges stay conservative/non-diagnosed (prior empty rows add
+  no coverage; empty query ranges return useful, preserving positive empty-row
+  semantics); malformed, both-open, overflow, unsupported, cell-cap, and
+  work-cap cases fall back to useful without false `E0422`. Query
+  wildcard/binding fields keep the prior conservative default-row behavior.
+  The nested exhaustiveness solver/witness, parser/AST, codegen, ownership,
+  layout, and ABI are unchanged. Extends `pattern_match_unit` and
+  `tests/cases/nested_match_exhaustiveness.nife` (exit 42 runtime partial
+  overlap/guard/product/`Or` precedence), adds
+  `pattern_nested_range_unreachable.nife` and
+  `pattern_nested_range_literal_unreachable.nife` (`E0422`), and updates
+  inventory to 183 positive cases and 979 compile-fail fixtures. Docs updated
+  in `lib/README.md`, `README.md`, `tests/README.md`,
+  `plans/range-pattern-reachability.md`, `plans/nested-pattern-reachability.md`,
+  and `plans/README.md`. Verified: Release configure/build succeeded; focused
+  units `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
+  `match_guard_unit` passed 4/4; `run_tests.py --nifec build/nifec` filters
+  `range_pattern --require-windows` passed 59/0 (`windows_runtime=yes`),
+  `pattern --require-windows` passed 153/0 (`windows_runtime=yes`),
+  `payload --no-windows` passed 110/0 (3 Windows skipped), and `match_guard
+  --no-windows` passed 53/0 (2 Windows skipped). Full suite/default CTest left
+  to the conductor.
 - Top-level integer range-pattern reachability now uses interval-union
   coverage instead of treating any overlap as unreachable or only a single
   full-domain span as catch-all. A reachable range/literal fully covered by
@@ -414,7 +451,9 @@ extracted by `packaging/release_notes.py`.
   precedence instead of being rejected on any overlap, while exhaustive splits
   such as `..=5` plus `6..` are catch-all and make later `_`/binding/`else`
   arms unreachable. Language docs and fixtures reflect the new rule; nested
-  range reachability remains conservative.
+  range reachability was initially conservative and is now exact for nested
+  integer literal/range/`Or` queries under the bounded product-coverage fix
+  above.
 
 ## [0.9.0] - 2026-12-30
 

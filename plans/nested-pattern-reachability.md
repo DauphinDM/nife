@@ -79,7 +79,7 @@ Behavior/output of all positive executables is unchanged (exit 42).
 
 ## Risks and limits
 
-- Usefulness is conservative for nested scalar ranges (returns useful rather than risking false `E0422`).
+- Usefulness was conservative for nested scalar ranges in this slice (returned useful rather than risking false `E0422`); the follow-up below makes nested integer literal/range/`Or` queries exact using bounded interval-union product coverage.
 - Work budget exhaustion returns useful (may miss an unreachable diagnostic on pathological patterns but never hangs or rejects a value).
 - Deeper nested `Or` alternative duplicates within a single top-level pattern remain governed by existing reachability checks unless the whole pattern is covered.
 
@@ -91,3 +91,53 @@ Behavior/output of all positive executables is unchanged (exit 42).
 - Integrated review found the nested literal width mask bug; fixed in `ecf5453` with `3140c28` regressions and re-review clean.
 - Full `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2337/0 with `windows_runtime=yes` after the fix.
 - Final inventory: 183 positive cases, 974 compile-fail fixtures. Full default CTest was not run, and native Windows execution remains unverified beyond Wine.
+
+## Follow-up: nested scalar range reachability
+
+Implemented on `feat/nested-range-reachability` without touching the nested
+exhaustiveness solver, witness formatting, parser/AST, codegen, ownership,
+layout, or ABI.
+
+- `isPatternUsefulWithOverrides` now handles integer query columns directly
+  (literal/range and nested `Or` alternatives after the existing query-Or
+  split) by reusing `scalarIntervalFor` ordering keys for `i32`/`i64`/`u32`/`u64`.
+  It collects all earlier expanded rows' scalar intervals (wildcards/bindings
+  cover the full domain, prior `Or` alternatives are already expanded, total
+  patterns normalize to wildcards, empty open-start rows contribute nothing),
+  partitions the query interval at clipped row boundaries into at most 256
+  cells, charges the existing 200000 usefulness work budget, and for every cell
+  recurses on all remaining columns with the rows that cover that cell. The
+  query is useful if any cell's remaining query is useful, so multi-column
+  products require coverage of every cell (for example `i32`+`bool` needs both
+  `true` and `false` rows; `Pair` needs both `X` and `Y` products).
+- Full coverage reports the existing `E0422` at the existing root/alternative
+  location with existing message/order/dedupe rules; partial overlaps remain
+  reachable and extend coverage, guards never commit prior rows, and nested
+  `Or` alternatives still use context overrides plus sibling checks. Unsupported,
+  malformed, overflow, both-open, cell-cap, and work-cap states return useful
+  (never a false `E0422`). Query wildcard/binding integer fields keep the prior
+  conservative default-row behavior.
+- Empty open-start ranges stay conservative/non-diagnosed: prior empty rows add
+  no coverage, and empty query ranges return useful (preserving the existing
+  `nested_match_exhaustiveness.nife` rows after full nested coverage and positive
+  semantics). `E0422`/`E0423` diagnostics, witness text, and codegen output are
+  unchanged.
+- Extends `pattern_match_unit` with covered nested literal/range, union of
+  earlier rows, partial overlaps, wildcard/binding prior rows, mixed bool and
+  two-integer product coverage, nested/prior `Or`, signed/unsigned min/max,
+  exclusive/open/empty ranges, guarded rows, malformed/overflow/cap fallbacks,
+  and exact count/message/order/no-duplicate checks. Extends
+  `tests/cases/nested_match_exhaustiveness.nife` (exit 42) with runtime partial
+  overlap, guard, multi-column product, nested `Or`, and payload-enum range
+  precedence checks. Adds `pattern_nested_range_unreachable.nife` and
+  `pattern_nested_range_literal_unreachable.nife` (`E0422`), bringing inventory
+  to 183 positive cases and 979 compile-fail fixtures.
+- Verification: Release configure/build succeeded; focused units
+  `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/`match_guard_unit`
+  passed 4/4; `--filter range_pattern --require-windows` 59/0
+  (`windows_runtime=yes`), `--filter pattern --require-windows` 153/0
+  (`windows_runtime=yes`), `--filter nested_match_exhaustiveness
+  --require-windows` 25/0 (`windows_runtime=yes`), `--filter payload
+  --no-windows` 110/0 (3 Windows skipped), `--filter match_guard --no-windows`
+  53/0 (2 Windows skipped). Full suite/default CTest and native Windows left to
+  the conductor.
