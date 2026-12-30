@@ -97,7 +97,7 @@ Current active map at `321aab1` (138 codes):
 | --- | --- | --- |
 | `E01xx` | `E0100`–`E0107` | Lexer and literal diagnostics. |
 | `E02xx` | `E0200`–`E0205`, `E0207`, `E0210`, `E0212`, `E0220`–`E0221` | Syntax, declarations, library filename, block braces. `E0210` retires in #6; `E0222`–`E0234` are reserved for #6. |
-| `E03xx` | `E0301`–`E0308`, `E0310`–`E0337`, `E0340`–`E0344`, `E0350`–`E0354`, `E0360`–`E0363`, `E0370`–`E0371`, `E0373`, `E0375`–`E0376`, `E0380`–`E0385`, `E0390`–`E0394`, `E0396`–`E0397` | Names/types/calls/entry rules, call-mode/borrow checks, C ABI/native boundaries. `E0372` and `E0374` are retired. |
+| `E03xx` | `E0301`–`E0308`, `E0310`–`E0336`, `E0340`–`E0344`, `E0350`–`E0354`, `E0360`–`E0363`, `E0370`–`E0371`, `E0373`, `E0375`–`E0376`, `E0380`–`E0385`, `E0390`–`E0394`, `E0396`–`E0397` | Names/types/calls/entry rules, call-mode/borrow checks, C ABI/native boundaries. `E0337`, `E0372`, and `E0374` are retired. |
 | `E04xx` | `E0401`–`E0408`, `E0410`–`E0414`, `E0416`, `E0420`–`E0424`, `E0426`–`E0434` | Structs, enums, methods, patterns, matches. `E0425` is retired; `E0434` is `else`-guard rejection. |
 | `E04xx` | `E0440`–`E0443`, `E0450`–`E0452` | Rich patterns and prefix `try` (operand, return compatibility, guard). |
 | `E05xx` | `E0501`–`E0508` | Generics. #7 reuses `E0501`–`E0507` and `plans/interface-generic-methods.md` narrows `E0508` to const own parameters on interface/impl methods only. |

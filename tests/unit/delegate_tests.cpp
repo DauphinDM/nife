@@ -290,6 +290,11 @@ public i32 Main() {
         !expectCode("delegate view",
                     "public delegate i32 D(i32 x); private i32 F(D d) { ref D v = d; return 0; } public i32 Main() => 0;",
                     "E0704") ||
+        !expectClean("delegate ternary values",
+                     "public delegate i32 D(i32 x); private i32 A(i32 x) => x + 1; private i32 B(i32 x) => x - 1; public i32 Main() { D a = A; D b = B; bool p = true; D c = p ? a : b; D d = false ? A : B; D e = p ? (p ? a : b) : A; return 0; }") ||
+        !expectCode("capturing delegate ternary escape",
+                    "public delegate i32 D(i32 x); private D Make(bool p, i32 n) => p ? (i32 x) => x + n : (i32 x) => x; public i32 Main() => 0;",
+                    "E0711") ||
         !expectClean("capture local snapshot",
                      "public delegate i32 D(i32 x); public i32 Main() { i32 n = 1; D d = (i32 x) => x + n; return 0; }") ||
         !expectClean("capture parameter snapshot",

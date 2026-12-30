@@ -175,11 +175,11 @@ public i32 Main() {
   interface-qualified `Score.Score(MakeP(1))`).
 - Owned rvalue structs, borrowing or assigning temporary fields, and mutating/owned/type-qualified method
   receivers are rejected. Methods cannot be `export` or `extern`.
-- Copy structs, payload enums, and fixed arrays support `cond ? a : b`: the condition runs once and only
-  the selected branch runs.
-- The chosen aggregate copies into a temporary, so fields, elements, and methods work on the result
-  (`(pick ? a : b).X`, `cond ? [1, 2, 3] : arr`). Move aggregates, buffers, and delegates cannot be
-  selected by `?:`.
+- Copy structs, payload enums, Copy delegates, and fixed arrays support `cond ? a : b`: the condition
+  runs once and only the selected branch runs.
+- The chosen value copies into a temporary, so fields, elements, and methods work on the result
+  (`(pick ? a : b).X`, `cond ? [1, 2, 3] : arr`). Move aggregates and buffers cannot be selected by
+  `?:`.
 - Matching Copy structs, payload enums, fixed arrays, and nested combinations support structural
   `==`/`!=`.
 - Structs compare fields in declaration order; payload enums compare the `i32` tag then the active

@@ -1,0 +1,53 @@
+// expect-exit: 42
+using std;
+
+public delegate i32 Bin(i32 x, i32 y);
+public delegate i32 Transform(i32 x);
+
+private i32 Add(i32 a, i32 b) => a + b;
+private i32 Sub(i32 a, i32 b) => a - b;
+
+private Bin Pick(bool left) => left ? Add : Sub;
+
+private bool Toggle(ref i32 calls, bool value) {
+    calls += 1;
+    return value;
+}
+
+private i32 Apply(Bin f, i32 a, i32 b) => f(a, b);
+
+public i32 Main() {
+    Bin a = Add;
+    Bin b = Sub;
+    bool pick = true;
+    Bin f = pick ? a : b;
+    if (f(20, 22) != 42) { return 1; }
+    Bin g = !pick ? a : b;
+    if (g(20, 30) != -10) { return 2; }
+    Bin t1 = pick ? a : b;
+    if (t1(21, 21) != 42) { return 3; }
+    Bin t2 = !pick ? a : b;
+    if (t2(21, 21) != 0) { return 4; }
+    Bin direct = pick ? Add : Sub;
+    if (direct(50, 8) != 58) { return 5; }
+    Bin subPick = Pick(false);
+    if (subPick(10, 3) != 7) { return 6; }
+    if (Apply(pick ? a : b, 19, 23) != 42) { return 7; }
+
+    i32 base = 20;
+    Transform dbl = (i32 x) => x + base;
+    Transform inc = (i32 x) => x + 1;
+    Transform chosen = pick ? dbl : inc;
+    if (chosen(22) != 42) { return 8; }
+    Transform t3 = pick ? inc : dbl;
+    if (t3(1) != 2) { return 9; }
+    Transform nested = pick ? (pick ? dbl : inc) : inc;
+    if (nested(22) != 42) { return 10; }
+
+    mut i32 calls = 0;
+    Transform picked = Toggle(ref calls, true) ? dbl : inc;
+    if (picked(22) != 42 || calls != 1) { return 11; }
+    Transform other = Toggle(ref calls, false) ? dbl : inc;
+    if (other(41) != 42 || calls != 2) { return 12; }
+    return 42;
+}
