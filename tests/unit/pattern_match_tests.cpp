@@ -774,6 +774,24 @@ void testCoverage() {
             "E24.A(E23.A(_) | E23.B(_)) | E24.B(E23.A(_) | E23.B(_)) => 1 }; "
             "public i32 Main() => 0;";
     analyzeFiles({deep});
+
+    // Type-aware totality keeps independently covered products from branching
+    // into exponential row counts.
+    std::string wideBool = "namespace WideBool; public enum Both16 { Both(";
+    for (int i = 0; i < 16; ++i) wideBool += (i ? ", bool" : "bool");
+    wideBool += "), None } private i32 F(Both16 b) => match (b) { Both16.Both(";
+    for (int i = 0; i < 16; ++i) wideBool += (i ? ", true | false" : "true | false");
+    wideBool += ") => 1, Both16.None => 2 }; public i32 Main() => 0;";
+    analyzeFiles({wideBool});
+    std::string wideChain = "namespace WideChain; public enum W0 { A(bool), B(bool) } ";
+    for (int level = 1; level <= 7; ++level) {
+        const std::string prev = "W" + std::to_string(level - 1);
+        const std::string cur = "W" + std::to_string(level);
+        wideChain += "public enum " + cur + " { A(" + prev + ", bool), B(" + prev + ", bool) } ";
+    }
+    wideChain += "private i32 F(W7 e) => match (e) { W7.A(_, true | false) => 1, "
+                 "W7.B(_, true | false) => 2 }; public i32 Main() => 0;";
+    analyzeFiles({wideChain});
 }
 
 void testPrivacy() {
