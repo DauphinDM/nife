@@ -240,7 +240,8 @@ public i32 Main() {
 
 - Generic functions, value structs with methods, generic payload enums, and const generics work; `enum
   Option<T> { None, Some(T), }` can be defined in user code.
-- `Option` and `Result` libraries ship in the `core` catalog group.
+- `Option` and `Result` libraries ship in the `core` catalog group, with `Mapper<T, U>` delegate
+  templates and `Map`/`MapErr`/`AndThen` callback methods (see [lib/README.md](lib/README.md#option-and-result)).
 - Interfaces declare required/default methods; `impl Interface for Type` covers structs, scalar/payload
   enums, and concrete generic instances. Bounds like `T: Interface` dispatch statically.
 - Interface and impl methods may declare their own type and `const N: i32` parameters, with optional
@@ -366,8 +367,9 @@ public i32 Main() {
   Delegate types have no methods, variadics, defaults, or overloads, and there is no default
   type-argument inference in type positions. Delegate declarations cannot be exported or extern.
   Symbolic delegate placeholders in generic/interface signatures use alpha-aware contracts, and generic
-  method own parameters are inferred from concrete generic delegate arguments. `Option`/`Result`
-  `Map`/`AndThen` callback methods remain a follow-up.
+  method own parameters are inferred from concrete generic delegate arguments. `Option` and `Result`
+  export `Mapper<T, U>` delegate templates and `Map`/`MapErr`/`AndThen` callback methods that
+  use these generic delegates.
 - Capturing closures reuse delegate syntax and expected types: `(i32 x) => x + base` copies enclosing
   numeric/bool/enum/struct values into a stack environment and stays non-escaping.
 - Captured snapshots are read-only; `in delegate` parameters are callable without copying out; local
@@ -509,8 +511,9 @@ More commands: [tests/README.md](tests/README.md).
 - Generic delegates accept explicit concrete type arguments in type positions only, with ordinary
   unbounded type parameters. Delegate values remain invalid as generic type arguments, array elements,
   enum payloads, views, constants, `ref` parameters, and C ABI values; delegate methods, variadics,
-  defaults, overloads, default type-argument inference, and C callbacks are unsupported, and
-  `Option`/`Result` `Map`/`AndThen` remain follow-up work.
+  defaults, overloads, default type-argument inference, and C callbacks are unsupported. `Option` and
+  `Result` `Mapper` callbacks use the supported generic delegates; see
+  [lib/README.md](lib/README.md#option-and-result).
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
   `Stack` library provides growable owned storage.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through
