@@ -11726,184 +11726,13 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         const auto scalarPlaceholder = [](const Type& scalarType) {
             return "<" + typeName(scalarType) + ">";
         };
-        const auto typeParamShadowsWitnessName = [&](const std::string& simpleName) -> bool {
-            if (symbolicTypeParams_ && symbolicTypeParams_->contains(simpleName)) return true;
-            if (symbolicConstParams_ && symbolicConstParams_->contains(simpleName)) return true;
-            if (!currentFunction_) return false;
-            const auto hasName = [&](const std::vector<TypeParam>& params) {
-                return std::any_of(params.begin(), params.end(),
-                                   [&](const TypeParam& param) {
-                                       return param.name == simpleName;
-                                   });
-            };
-            if (hasName(currentFunction_->typeParams)) return true;
-            if (currentFunction_->ownerIsEnum) {
-                if (currentFunction_->ownerId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerId) < program_.enums.size() &&
-                    hasName(program_.enums[static_cast<std::size_t>(currentFunction_->ownerId)]
-                                ->typeParams)) {
-                    return true;
-                }
-                if (currentFunction_->ownerTemplateIndex >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                        program_.enumTemplates.size() &&
-                    hasName(program_.enumTemplates[static_cast<std::size_t>(
-                                  currentFunction_->ownerTemplateIndex)]
-                                ->typeParams)) {
-                    return true;
-                }
-            } else {
-                if (currentFunction_->ownerId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerId) < program_.structs.size() &&
-                    hasName(program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)]
-                                ->typeParams)) {
-                    return true;
-                }
-                if (currentFunction_->ownerTemplateIndex >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                        program_.structTemplates.size() &&
-                    hasName(program_.structTemplates[static_cast<std::size_t>(
-                                  currentFunction_->ownerTemplateIndex)]
-                                ->typeParams)) {
-                    return true;
-                }
+        const auto witnessNominalName = [&](const std::string& namespaceName,
+                                            const std::string& simpleName) {
+            if (namespaceName.empty() ||
+                (currentFunction_ && currentFunction_->namespaceName == namespaceName)) {
+                return simpleName;
             }
-            if (!currentFunction_->isMethod) {
-                if (currentFunction_->templateOrigin >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->templateOrigin) <
-                        program_.functionTemplates.size() &&
-                    hasName(program_.functionTemplates[static_cast<std::size_t>(
-                                  currentFunction_->templateOrigin)]
-                                ->typeParams)) {
-                    return true;
-                }
-            } else {
-                const auto methodsHaveName =
-                    [&](const std::vector<std::unique_ptr<Function>>& methods) {
-                        for (const auto& method : methods) {
-                            if (method && method->name == currentFunction_->name &&
-                                hasName(method->typeParams)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    };
-                if (currentFunction_->ownerIsEnum) {
-                    if (currentFunction_->ownerId >= 0 &&
-                        static_cast<std::size_t>(currentFunction_->ownerId) <
-                            program_.enums.size() &&
-                        methodsHaveName(program_.enums[static_cast<std::size_t>(
-                            currentFunction_->ownerId)]->methods)) {
-                        return true;
-                    }
-                    if (currentFunction_->ownerTemplateIndex >= 0 &&
-                        static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                            program_.enumTemplates.size() &&
-                        methodsHaveName(program_.enumTemplates[static_cast<std::size_t>(
-                            currentFunction_->ownerTemplateIndex)]->methods)) {
-                        return true;
-                    }
-                } else {
-                    if (currentFunction_->ownerId >= 0 &&
-                        static_cast<std::size_t>(currentFunction_->ownerId) <
-                            program_.structs.size() &&
-                        methodsHaveName(program_.structs[static_cast<std::size_t>(
-                            currentFunction_->ownerId)]->methods)) {
-                        return true;
-                    }
-                    if (currentFunction_->ownerTemplateIndex >= 0 &&
-                        static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                            program_.structTemplates.size() &&
-                        methodsHaveName(program_.structTemplates[static_cast<std::size_t>(
-                            currentFunction_->ownerTemplateIndex)]->methods)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        const auto simpleTypeNameResolvesTo = [&](const std::string& simpleName,
-                                                  int targetKind, int targetId) -> bool {
-            if (!currentFunction_) return true;
-            if (typeParamShadowsWitnessName(simpleName)) return false;
-            const std::string& ns = currentFunction_->namespaceName;
-            const auto& usings = currentFunction_->usings;
-            if (lookupInterface(simpleName, ns, usings).status !=
-                InterfaceLookup::Status::NotFound) {
-                return false;
-            }
-            int foundKind = -1;
-            int foundId = -1;
-            bool any = false;
-            bool ambiguous = false;
-            const auto considerKey = [&](const std::string& key) {
-                const auto consider = [&](int kind, int id) {
-                    if (!any) {
-                        any = true;
-                        foundKind = kind;
-                        foundId = id;
-                    } else if (foundKind != kind || foundId != id) {
-                        ambiguous = true;
-                    }
-                };
-                const auto sit = structs_.find(key);
-                if (sit != structs_.end()) {
-                    const StructDef& def =
-                        *program_.structs[static_cast<std::size_t>(sit->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(0, sit->second);
-                }
-                const auto eit = enums_.find(key);
-                if (eit != enums_.end()) {
-                    const EnumDef& def =
-                        *program_.enums[static_cast<std::size_t>(eit->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(1, eit->second);
-                }
-                const auto st = structTemplateIndices_.find(key);
-                if (st != structTemplateIndices_.end()) {
-                    const StructDef& def =
-                        *program_.structTemplates[static_cast<std::size_t>(st->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(2, st->second);
-                }
-                const auto et = enumTemplateIndices_.find(key);
-                if (et != enumTemplateIndices_.end()) {
-                    const EnumDef& def =
-                        *program_.enumTemplates[static_cast<std::size_t>(et->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(3, et->second);
-                }
-                const auto dt = delegates_.find(key);
-                if (dt != delegates_.end()) {
-                    const DelegateDef& def =
-                        *program_.delegates[static_cast<std::size_t>(dt->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(4, dt->second);
-                }
-                const auto dtt = delegateTemplateIndices_.find(key);
-                if (dtt != delegateTemplateIndices_.end()) {
-                    const DelegateDef& def =
-                        *program_.delegateTemplates[static_cast<std::size_t>(dtt->second)];
-                    if (def.isPublic || def.namespaceName == ns) consider(5, dtt->second);
-                }
-            };
-            considerKey(qualifyName(ns, simpleName));
-            if (!any) {
-                for (const auto& key : simpleImportTargets(simpleName, usings)) {
-                    considerKey(key);
-                }
-            }
-            return !ambiguous && any && foundKind == targetKind && foundId == targetId;
-        };
-        const auto enumSimpleNameResolves = [&](const std::string& simpleName,
-                                                const EnumDef& def,
-                                                const Type& namedType) -> bool {
-            if (!currentFunction_) return true;
-            if (typeParamShadowsWitnessName(simpleName)) return false;
-            const EnumLookup lookup = lookupEnumName(
-                simpleName, currentFunction_->namespaceName, currentFunction_->usings);
-            if (def.templateOrigin >= 0) {
-                return lookup.status == EnumLookup::Status::TemplateFound &&
-                       lookup.templateId == def.templateOrigin;
-            }
-            return lookup.status == EnumLookup::Status::Found &&
-                   lookup.enumId == namedType.enumId;
+            return qualifyName(namespaceName, simpleName);
         };
         std::function<std::string(const Type&, int)> witnessTypeDisplay;
         witnessTypeDisplay = [&](const Type& namedType, int depth) -> std::string {
@@ -11930,13 +11759,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 static_cast<std::size_t>(namedType.structId) < program_.structs.size()) {
                 const StructDef& def =
                     *program_.structs[static_cast<std::size_t>(namedType.structId)];
-                const int targetKind = def.templateOrigin >= 0 ? 2 : 0;
-                const int targetId =
-                    def.templateOrigin >= 0 ? def.templateOrigin : namedType.structId;
-                const bool simpleVisible =
-                    simpleTypeNameResolvesTo(def.name, targetKind, targetId);
-                return appendTypeArgs(simpleVisible ? def.name
-                                                    : qualifyName(def.namespaceName, def.name));
+                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
             }
             if ((namedType.kind == Type::Kind::Enum ||
                  namedType.kind == Type::Kind::PayloadEnum) &&
@@ -11944,27 +11767,14 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 static_cast<std::size_t>(namedType.enumId) < program_.enums.size()) {
                 const EnumDef& def =
                     *program_.enums[static_cast<std::size_t>(namedType.enumId)];
-                const int targetKind = def.templateOrigin >= 0 ? 3 : 1;
-                const int targetId =
-                    def.templateOrigin >= 0 ? def.templateOrigin : namedType.enumId;
-                const bool simpleVisible =
-                    simpleTypeNameResolvesTo(def.name, targetKind, targetId) &&
-                    enumSimpleNameResolves(def.name, def, namedType);
-                return appendTypeArgs(simpleVisible ? def.name
-                                                    : qualifyName(def.namespaceName, def.name));
+                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
             }
             if (namedType.kind == Type::Kind::Delegate) {
                 if (namedType.delegateId >= 0 &&
                     static_cast<std::size_t>(namedType.delegateId) < program_.delegates.size()) {
                     const DelegateDef& def =
                         *program_.delegates[static_cast<std::size_t>(namedType.delegateId)];
-                    const int targetKind = def.templateOrigin >= 0 ? 5 : 4;
-                    const int targetId =
-                        def.templateOrigin >= 0 ? def.templateOrigin : namedType.delegateId;
-                    const bool simpleVisible =
-                        simpleTypeNameResolvesTo(def.name, targetKind, targetId);
-                    return appendTypeArgs(simpleVisible ? def.name
-                                                        : qualifyName(def.namespaceName, def.name));
+                    return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
                 }
                 return appendTypeArgs(typeName(namedType));
             }
