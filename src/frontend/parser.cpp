@@ -291,6 +291,62 @@ bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
     return scan.consumeClosingGt();
 }
 
+bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::size_t ltPos) {
+    int parens = 0;
+    int brackets = 0;
+    for (std::size_t i = ltPos + 1; i < tokens.size(); ++i) {
+        const TokenKind kind = tokens[i].kind;
+        if (kind == TokenKind::End || kind == TokenKind::Semicolon ||
+            kind == TokenKind::LBrace || kind == TokenKind::RBrace ||
+            kind == TokenKind::Arrow || kind == TokenKind::Eq) {
+            return false;
+        }
+        if (kind == TokenKind::LParen) {
+            ++parens;
+            continue;
+        }
+        if (kind == TokenKind::RParen) {
+            if (parens == 0) return false;
+            --parens;
+            continue;
+        }
+        if (kind == TokenKind::LBracket) {
+            ++brackets;
+            continue;
+        }
+        if (kind == TokenKind::RBracket) {
+            if (brackets > 0) --brackets;
+            continue;
+        }
+        if (parens == 0 && brackets == 0 &&
+            (kind == TokenKind::Gt || kind == TokenKind::GtGt) &&
+            i + 2 < tokens.size() && tokens[i + 1].kind == TokenKind::Identifier &&
+            tokens[i + 2].kind == TokenKind::Eq) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool looksLikeGenericVarDecl(const std::vector<Token>& tokens, std::size_t start) {
+    std::size_t j = 1;
+    while (start + j + 1 < tokens.size() && tokens[start + j].kind == TokenKind::Dot &&
+           tokens[start + j + 1].kind == TokenKind::Identifier) {
+        j += 2;
+    }
+    const std::size_t pathEnd = start + j;
+    if (pathEnd >= tokens.size()) return false;
+    if (tokens[pathEnd].kind == TokenKind::Lt) {
+        TypeLookaheadState scan{tokens, pathEnd, false};
+        if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
+            scan.advance();
+            if (scan.at(TokenKind::Eq)) return true;
+        }
+        return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
+    }
+    return tokens[pathEnd].kind == TokenKind::Identifier;
+}
+
 bool scanTypeLookahead(TypeLookaheadState& scan) {
     if (scan.at(TokenKind::LBracket)) {
         scan.advance();
@@ -771,8 +827,46 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
         recoverConstArg();
         return true;
     };
+    const auto findMalformedGtClose = [&](std::size_t start) -> std::size_t {
+        int parens = 0;
+        int brackets = 0;
+        for (std::size_t p = start; p < tokens_.size(); ++p) {
+            const TokenKind kind = tokens_[p].kind;
+            if (kind == TokenKind::End || kind == TokenKind::Semicolon ||
+                kind == TokenKind::LBrace || kind == TokenKind::RBrace ||
+                kind == TokenKind::Arrow || kind == TokenKind::Eq) {
+                return 0;
+            }
+            if (kind == TokenKind::LParen) {
+                ++parens;
+                continue;
+            }
+            if (kind == TokenKind::RParen) {
+                if (parens == 0) return 0;
+                --parens;
+                continue;
+            }
+            if (kind == TokenKind::LBracket) {
+                ++brackets;
+                continue;
+            }
+            if (kind == TokenKind::RBracket) {
+                if (brackets > 0) --brackets;
+                continue;
+            }
+            if (parens == 0 && brackets == 0 && kind == TokenKind::Gt &&
+                p + 2 < tokens_.size() && tokens_[p + 1].kind == TokenKind::Identifier &&
+                tokens_[p + 2].kind == TokenKind::Eq) {
+                return p + 1;
+            }
+        }
+        return 0;
+    };
+    bool parsedConstExprArg = false;
+    bool consumedClosing = false;
     if (!atTypeClosingGt()) {
         for (;;) {
+            if (consumedClosing) break;
             const bool startsConstExpr = startsConstArgExpressionToken(peek().kind);
             if (!at(TokenKind::Identifier) && !at(TokenKind::LBracket) && !startsConstExpr) {
                 errorHere("E0203", "expected type name");
@@ -790,32 +884,69 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                 } else if (rejectUnparenthesized()) {
                     typeArgs.push_back(Type::Error);
                 } else {
+                    parsedConstExprArg = true;
                     Type arg = constArgTypeFromExpr(std::move(expr));
                     if (arg != Type::Error) typeArgs.push_back(std::move(arg));
                 }
             } else if (at(TokenKind::Identifier)) {
-                Type parsed = parseType();
-                if (rejectUnparenthesized()) {
-                    parsed = Type::Error;
-                } else if (constArgPrecedence(peek().kind) > 0) {
-                    auto lhs = constArgExprFromType(parsed);
-                    if (!lhs) {
-                        errorAt(peek(), "E0901", "invalid constant expression in generic argument");
-                        recoverConstArg();
-                        parsed = Type::Error;
-                    } else {
-                        auto expr = parseConstArgExpressionFrom(std::move(lhs), 1);
-                        if (!expr) {
-                            recoverConstArg();
-                            parsed = Type::Error;
-                        } else if (rejectUnparenthesized()) {
-                            parsed = Type::Error;
-                        } else {
-                            parsed = constArgTypeFromExpr(std::move(expr));
+                bool handled = false;
+                std::size_t j = 1;
+                while (peek(j).kind == TokenKind::Dot &&
+                       peek(j + 1).kind == TokenKind::Identifier) {
+                    j += 2;
+                }
+                if (peek(j).kind == TokenKind::Lt) {
+                    TypeLookaheadState probe{tokens_, pos_, false};
+                    if (scanTypeLookahead(probe) && !probe.at(TokenKind::Comma) &&
+                        !probe.atClosingGt()) {
+                        const Token lt = tokens_[pos_ + j];
+                        errorAt(lt, "E0901",
+                                "constant expression operator '<' must be parenthesized in generic arguments");
+                        pos_ = probe.pos;
+                        if (!at(TokenKind::LParen) && !at(TokenKind::RParen) &&
+                            !at(TokenKind::Comma) && !atTypeClosingGt() &&
+                            !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+                            !at(TokenKind::LBrace) &&
+                            !(at(TokenKind::Identifier) && peek(1).kind == TokenKind::Eq)) {
+                            while (!atEnd() && !at(TokenKind::LParen) &&
+                                   !at(TokenKind::RParen) && !at(TokenKind::Comma) &&
+                                   !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+                                   !at(TokenKind::LBrace) &&
+                                   !(at(TokenKind::Identifier) &&
+                                     peek(1).kind == TokenKind::Eq)) {
+                                advance();
+                            }
                         }
+                        typeArgs.push_back(Type::Error);
+                        consumedClosing = true;
+                        handled = true;
                     }
                 }
-                typeArgs.push_back(std::move(parsed));
+                if (!handled) {
+                    Type parsed = parseType();
+                    if (rejectUnparenthesized()) {
+                        parsed = Type::Error;
+                    } else if (constArgPrecedence(peek().kind) > 0) {
+                        auto lhs = constArgExprFromType(parsed);
+                        if (!lhs) {
+                            errorAt(peek(), "E0901", "invalid constant expression in generic argument");
+                            recoverConstArg();
+                            parsed = Type::Error;
+                        } else {
+                            auto expr = parseConstArgExpressionFrom(std::move(lhs), 1);
+                            if (!expr) {
+                                recoverConstArg();
+                                parsed = Type::Error;
+                            } else if (rejectUnparenthesized()) {
+                                parsed = Type::Error;
+                            } else {
+                                parsedConstExprArg = true;
+                                parsed = constArgTypeFromExpr(std::move(expr));
+                            }
+                        }
+                    }
+                    typeArgs.push_back(std::move(parsed));
+                }
             } else {
                 typeArgs.push_back(parseType());
             }
@@ -830,7 +961,18 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
             break;
         }
     }
-    if (!matchTypeClosingGt()) {
+    if (!consumedClosing && parsedConstExprArg && atTypeClosingGt()) {
+        const std::size_t after = findMalformedGtClose(pos_ + 1);
+        if (after != 0) {
+            const Token op = peek();
+            const std::string spelling = op.kind == TokenKind::GtGt ? ">>" : ">";
+            errorAt(op, "E0901", "constant expression operator '" + spelling +
+                                      "' must be parenthesized in generic arguments");
+            pos_ = after;
+            consumedClosing = true;
+        }
+    }
+    if (!consumedClosing && !matchTypeClosingGt()) {
         errorHere("E0200", "expected '>' after type arguments");
     }
 }
@@ -872,12 +1014,43 @@ std::vector<Type> Parser::parseTurbofish() {
         }
     } else if (next == TokenKind::Integer || next == TokenKind::FloatLiteral ||
                next == TokenKind::True || next == TokenKind::False ||
-               next == TokenKind::Identifier || next == TokenKind::This) {
+               next == TokenKind::Identifier || next == TokenKind::This ||
+               next == TokenKind::Minus || next == TokenKind::Plus ||
+               next == TokenKind::Bang || next == TokenKind::Tilde) {
         errorHere("E0901", "constant expression operator '>' must be parenthesized in generic arguments");
         while (!atEnd() && !at(TokenKind::LParen) && !at(TokenKind::RParen) &&
                !at(TokenKind::Comma) && !at(TokenKind::Semicolon) &&
                !at(TokenKind::RBrace) && !at(TokenKind::LBrace)) {
             advance();
+        }
+    } else if (next == TokenKind::LParen) {
+        std::size_t p = pos_;
+        int parens = 0;
+        for (; p < tokens_.size(); ++p) {
+            const TokenKind kind = tokens_[p].kind;
+            if (kind == TokenKind::LParen) {
+                ++parens;
+                continue;
+            }
+            if (kind == TokenKind::RParen) {
+                if (parens > 0) --parens;
+                if (parens == 0) {
+                    ++p;
+                    break;
+                }
+                continue;
+            }
+            if (kind == TokenKind::End || kind == TokenKind::Semicolon ||
+                kind == TokenKind::LBrace || kind == TokenKind::RBrace) {
+                break;
+            }
+        }
+        if (p + 2 < tokens_.size() && tokens_[p].kind == TokenKind::Gt &&
+            tokens_[p + 1].kind == TokenKind::LParen &&
+            tokens_[p + 2].kind == TokenKind::RParen) {
+            errorAt(tokens_[p], "E0901",
+                    "constant expression operator '>' must be parenthesized in generic arguments");
+            pos_ = p + 1;
         }
     }
     return typeArgs;
@@ -2190,19 +2363,8 @@ std::unique_ptr<Stmt> Parser::parseForInit() {
         return parseVarDecl(true);
     }
     if (at(TokenKind::LBracket) && looksLikeTypedName(tokens_, pos_)) return parseVarDecl(false);
-    if (at(TokenKind::Identifier)) {
-        std::size_t j = 1;
-        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
-        const std::size_t pathEnd = j;
-        if (peek(pathEnd).kind == TokenKind::Lt) {
-            TypeLookaheadState scan{tokens_, pos_ + pathEnd, false};
-            if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
-                scan.advance();
-                if (scan.at(TokenKind::Eq)) return parseVarDecl(false);
-            }
-        } else if (peek(pathEnd).kind == TokenKind::Identifier) {
-            return parseVarDecl(false);
-        }
+    if (at(TokenKind::Identifier) && looksLikeGenericVarDecl(tokens_, pos_)) {
+        return parseVarDecl(false);
     }
     auto s = makeStmt(Stmt::Kind::ExprStmt, peek().loc);
     s->expr = parseExpr();
@@ -2760,18 +2922,7 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
             expect(TokenKind::Semicolon, "';' after drop");
             return s;
         }
-        std::size_t j = 1;
-        while (peek(j).kind == TokenKind::Dot && peek(j + 1).kind == TokenKind::Identifier) j += 2;
-        const std::size_t pathEnd = j;
-        if (peek(pathEnd).kind == TokenKind::Lt) {
-            TypeLookaheadState scan{tokens_, pos_ + pathEnd, false};
-            if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
-                scan.advance();
-                if (scan.at(TokenKind::Eq)) return parseVarDecl(false);
-            }
-        } else if (peek(pathEnd).kind == TokenKind::Identifier) {
-            return parseVarDecl(false);
-        }
+        if (looksLikeGenericVarDecl(tokens_, pos_)) return parseVarDecl(false);
     }
 
     auto s = makeStmt(Stmt::Kind::ExprStmt, peek().loc);

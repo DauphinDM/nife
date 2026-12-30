@@ -441,7 +441,7 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                                    const std::string& targetName, const std::string& targetKind,
                                    const std::string& namespaceName,
                                    const std::vector<UsingDecl>& usings, SourceLoc loc,
-                                   std::vector<Type>& resolved) {
+                                   std::vector<Type>& resolved, bool allowLocalConstants) {
     resolved.clear();
     resolved.reserve(rawArgs.size());
     bool ok = true;
@@ -460,10 +460,13 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                 valid = false;
             } else if (raw.isConstExpr()) {
                 ConstValue cv;
-                const auto localConstants = visibleLocalConstants();
+                const auto localConstants =
+                    allowLocalConstants ? visibleLocalConstants()
+                                        : std::unordered_map<std::string, ConstValue>{};
+                const auto* visibleLocals = allowLocalConstants ? &localConstants : nullptr;
                 if (!constEval_ || !raw.constArgExpr ||
                     !constEval_->evaluateConstant(*raw.constArgExpr, Type::I32, namespaceName,
-                                                  usings, cv, &localConstants)) {
+                                                  usings, cv, visibleLocals)) {
                     reportError(loc, "E0901", "const generic argument expression for '" +
                                                   param.name + "' of " + targetKind + " '" +
                                                   targetName +
@@ -515,7 +518,7 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
             resolved.push_back(Type::Error);
             continue;
         }
-        Type arg = resolveType(raw, namespaceName, usings, loc, true);
+        Type arg = resolveType(raw, namespaceName, usings, loc, true, allowLocalConstants);
         if (arg == Type::Error) {
             ok = false;
             resolved.push_back(Type::Error);
@@ -886,12 +889,13 @@ void Sema::resolveInterfaces() {
             const auto* savedSymbolic = symbolicTypeParams_;
             symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
-                                            method.loc);
+                                            method.loc, false, false);
             std::unordered_set<std::string> paramNames;
             paramNames.insert("this");
             for (std::size_t p = 1; p < method.params.size(); ++p) {
                 Param& param = method.params[p];
-                param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+                param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc,
+                                          false, false);
                 if (param.type == Type::Void) {
                     reportError(param.loc, "E0305",
                                 "parameter '" + param.name + "' cannot have type 'void'");
@@ -1172,7 +1176,7 @@ bool Sema::resolveImplTarget(ImplDef& def, ImplInfo&, Type& resolvedTarget) {
             return false;
         }
     }
-    const Type resolved = resolveType(raw, def.namespaceName, def.usings, loc);
+    const Type resolved = resolveType(raw, def.namespaceName, def.usings, loc, false, false);
     if (resolved == Type::Error) return false;
     if (!isNominalType(resolved)) {
         reportError(loc, "E0227",
@@ -1461,10 +1465,11 @@ void Sema::checkImplContracts() {
             const auto* savedSymbolic = symbolicTypeParams_;
             symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
-                                            method.loc);
+                                            method.loc, false, false);
             for (std::size_t p = 1; p < method.params.size(); ++p) {
                 Param& param = method.params[p];
-                param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+                param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc,
+                                          false, false);
             }
             symbolicTypeParams_ = savedSymbolic;
             methodByName[method.name] = static_cast<int>(m);
@@ -1717,7 +1722,8 @@ void Sema::checkImplContracts() {
 }
 
 Type Sema::resolveType(Type type, const std::string& namespaceName,
-                       const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument) {
+                       const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument,
+                       bool allowLocalConstants) {
     if (type.isArray()) {
         if (type.arrayLengthExpr) {
             if (!constEval_) {
@@ -1725,9 +1731,12 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
                 return Type::Error;
             }
             ConstValue length;
-            const auto localConstants = visibleLocalConstants();
+            const auto localConstants =
+                allowLocalConstants ? visibleLocalConstants()
+                                    : std::unordered_map<std::string, ConstValue>{};
+            const auto* visibleLocals = allowLocalConstants ? &localConstants : nullptr;
             if (!constEval_->evaluateConstant(*type.arrayLengthExpr, Type::I32, namespaceName,
-                                              usings, length, &localConstants)) {
+                                              usings, length, visibleLocals)) {
                 reportError(loc, "E0700", "array length must be an i32 constant expression");
                 return Type::Error;
             }
@@ -1742,7 +1751,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             type.arrayLength = static_cast<std::uint32_t>(resolved);
         }
         Type& element = type.arrayElement();
-        element = resolveType(element, namespaceName, usings, loc, typeArgument);
+        element = resolveType(element, namespaceName, usings, loc, typeArgument, allowLocalConstants);
         if (element == Type::Error) return Type::Error;
         if (element.kind == Type::Kind::Delegate) {
             reportError(loc, "E0704", "delegate type '" + typeName(element) +
@@ -1914,7 +1923,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
         std::vector<Type> args;
         if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "struct",
-                                     namespaceName, usings, loc, args)) {
+                                     namespaceName, usings, loc, args, allowLocalConstants)) {
             return Type::Error;
         }
         bool unresolved = false;
@@ -1962,7 +1971,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
         std::vector<Type> args;
         if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "enum",
-                                     namespaceName, usings, loc, args)) {
+                                     namespaceName, usings, loc, args, allowLocalConstants)) {
             return Type::Error;
         }
         bool unresolved = false;
@@ -2492,7 +2501,8 @@ void Sema::resolveEnumPayloads() {
                 continue;
             }
             for (auto& payloadType : variant.payloadTypes) {
-                payloadType = resolveType(payloadType, def.namespaceName, def.usings, variant.loc);
+                payloadType = resolveType(payloadType, def.namespaceName, def.usings, variant.loc,
+                                          false, false);
                 if (payloadType == Type::Error) continue;
                 if (payloadType == Type::Void || payloadType == Type::Buffer) {
                     reportError(variant.loc, "E0426", "enum variant '" + def.name + "." + variant.name +
@@ -2560,7 +2570,8 @@ void Sema::resolveDelegates() {
                 break;
             }
         }
-        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc);
+        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc,
+                                     false, false);
         if (!validDelegateValueType(def.returnType, true)) {
             reportError(def.loc, "E0700",
                         "delegate '" + def.name + "' has unsupported return type '" +
@@ -2569,7 +2580,8 @@ void Sema::resolveDelegates() {
         }
         std::unordered_set<std::string> names;
         for (auto& param : def.params) {
-            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc, false,
+                                     false);
             if (param.mode != Mode::Value || param.isMut) {
                 reportError(param.loc, "E0700",
                             "delegate parameter '" + param.name + "' must be passed by value");
@@ -2806,9 +2818,11 @@ void Sema::resolveOperators() {
             reportError(def.loc, "E0480", "operator '" + display + "' cannot be generic");
             continue;
         }
-        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc);
+        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc,
+                                     false, false);
         for (auto& param : def.params) {
-            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc);
+            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc, false,
+                                     false);
         }
         const std::string kind = operatorKindName(def.op, def.params.size());
         if (kind.empty()) {
@@ -3777,7 +3791,8 @@ void Sema::resolveStructsAndLayout() {
             if (!fieldNames.emplace(field.name, 1).second) {
                 reportError(field.loc, "E0316", "duplicate field '" + field.name + "' in struct '" + def.name + "'");
             }
-            field.type = resolveType(field.type, def.namespaceName, def.usings, field.loc);
+            field.type = resolveType(field.type, def.namespaceName, def.usings, field.loc, false,
+                                     false);
             if (field.type == Type::Error) continue;
             if (field.type == Type::Void) {
                 reportError(field.loc, "E0319", "struct field '" + field.name + "' cannot have type '" +
@@ -3822,19 +3837,22 @@ void Sema::resolveFunctionSignatures() {
     for (auto& up : program_.functions) {
         Function& fn = *up;
         if (isGenericMethodTemplate(fn)) continue;
-        fn.returnType = resolveType(fn.returnType, fn.namespaceName, fn.usings, fn.loc);
+        fn.returnType = resolveType(fn.returnType, fn.namespaceName, fn.usings, fn.loc, false,
+                                    false);
         for (auto& p : fn.params) {
-            p.type = resolveType(p.type, fn.namespaceName, fn.usings, p.loc);
+            p.type = resolveType(p.type, fn.namespaceName, fn.usings, p.loc, false, false);
         }
     }
 }
 
 void Sema::resolveInstanceSignature(Function& clone, const Function& tmpl) {
-    clone.returnType = resolveType(clone.returnType, clone.namespaceName, clone.usings, clone.loc);
+    clone.returnType = resolveType(clone.returnType, clone.namespaceName, clone.usings, clone.loc,
+                                   false, false);
     for (std::size_t i = 0; i < clone.params.size(); ++i) {
         auto& param = clone.params[i];
         param.isMut = tmpl.params[i].isMut;
-        param.type = resolveType(param.type, clone.namespaceName, clone.usings, param.loc);
+        param.type = resolveType(param.type, clone.namespaceName, clone.usings, param.loc, false,
+                                 false);
     }
 }
 
@@ -4309,7 +4327,8 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
     bool fieldsOk = true;
     for (auto& field : clonePtr->fields) {
-        field.type = resolveType(field.type, clonePtr->namespaceName, clonePtr->usings, field.loc);
+        field.type = resolveType(field.type, clonePtr->namespaceName, clonePtr->usings, field.loc,
+                                 false, false);
         if (field.type == Type::Error) {
             fieldsOk = false;
             continue;
@@ -4435,7 +4454,7 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
         }
         for (auto& payloadType : variant.payloadTypes) {
             payloadType = resolveType(payloadType, clonePtr->namespaceName, clonePtr->usings,
-                                      variant.loc);
+                                      variant.loc, false, false);
             if (payloadType == Type::Error) {
                 payloadOk = false;
                 continue;
@@ -4943,6 +4962,30 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         }
         return true;
     };
+    const auto referencesConstParam = [&](const Expr& expr) {
+        std::function<bool(const Expr&)> visit = [&](const Expr& current) {
+            if (current.kind == Expr::Kind::Var && isConstParamName(current.name)) return true;
+            if (current.a && visit(*current.a)) return true;
+            if (current.b && visit(*current.b)) return true;
+            if (current.c && visit(*current.c)) return true;
+            if (current.arrayCountExpr && visit(*current.arrayCountExpr)) return true;
+            for (const auto& arg : current.args) {
+                if (arg && visit(*arg)) return true;
+            }
+            for (const auto& arm : current.matchArms) {
+                if (arm.guard && visit(*arm.guard)) return true;
+                if (arm.body && visit(*arm.body)) return true;
+            }
+            return false;
+        };
+        return visit(expr);
+    };
+    const auto substitutePatternExpr = [&](const std::shared_ptr<Expr>& expr) {
+        if (!expr) return std::shared_ptr<Expr>{};
+        const Type wrapped = Type::constExpr(expr, false);
+        const Type substituted = substituteTypeParams(wrapped, bindings);
+        return substituted.constArgExpr;
+    };
     if (pattern.isConstParam()) {
         if (!actual.isConstInt()) {
             if (!conflict) {
@@ -4972,14 +5015,22 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         return true;
     }
     if (pattern.isConstExpr()) {
-        ConstValue cv;
-        const auto localConstants = visibleLocalConstants();
-        if (!constEval_ || !pattern.constArgExpr ||
-            !constEval_->evaluateConstant(*pattern.constArgExpr, Type::I32, namespaceName,
-                                          usings, cv, &localConstants)) {
+        const auto expression = substitutePatternExpr(pattern.constArgExpr);
+        if (expression && referencesConstParam(*expression)) {
             if (!conflict) {
                 reportError(loc, "E0902",
                             "cannot infer const parameter from constant expression; supply explicit arguments with '::<...>'");
+            }
+            conflict = true;
+            return false;
+        }
+        ConstValue cv;
+        if (!expression || !constEval_ ||
+            !constEval_->evaluateConstant(*expression, Type::I32, namespaceName, usings, cv,
+                                          nullptr)) {
+            if (!conflict) {
+                reportError(loc, "E0901",
+                            "const generic argument expression in pattern must be an i32 constant expression");
             }
             conflict = true;
             return false;
@@ -5038,17 +5089,8 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                 isConstParamName(pattern.arrayLengthExpr->name)) {
                 if (!bindConst(pattern.arrayLengthExpr->name, actual.arrayLength)) return false;
             } else {
-                std::function<bool(const Expr&)> referencesConstParam = [&](const Expr& expr) {
-                    if (expr.kind == Expr::Kind::Var && isConstParamName(expr.name)) return true;
-                    if (expr.a && referencesConstParam(*expr.a)) return true;
-                    if (expr.b && referencesConstParam(*expr.b)) return true;
-                    if (expr.c && referencesConstParam(*expr.c)) return true;
-                    for (const auto& arg : expr.args) {
-                        if (arg && referencesConstParam(*arg)) return true;
-                    }
-                    return false;
-                };
-                if (referencesConstParam(*pattern.arrayLengthExpr)) {
+                const auto lengthExpression = substitutePatternExpr(pattern.arrayLengthExpr);
+                if (!lengthExpression || referencesConstParam(*lengthExpression)) {
                     if (!conflict) {
                         reportError(loc, "E0902",
                                     "cannot infer const parameter from array length expression; supply explicit arguments with '::<...>'");
@@ -5057,11 +5099,9 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                     return false;
                 }
                 ConstValue length;
-                const auto localConstants = visibleLocalConstants();
                 if (!constEval_ ||
-                    !constEval_->evaluateConstant(*pattern.arrayLengthExpr, Type::I32,
-                                                  namespaceName, usings, length,
-                                                  &localConstants)) {
+                    !constEval_->evaluateConstant(*lengthExpression, Type::I32,
+                                                  namespaceName, usings, length, nullptr)) {
                     if (!conflict) {
                         reportError(loc, "E0700", "array length must be an i32 constant expression");
                     }
@@ -5965,7 +6005,7 @@ Type Sema::checkGenericFunctionCall(Expr& e, int templateIndex) {
         const bool hasParam = i < tmpl.params.size();
         if (hasParam && !typeContainsTypeParam(tmpl.params[i].type)) {
             Type expected = resolveType(tmpl.params[i].type, tmpl.namespaceName, tmpl.usings,
-                                        tmpl.params[i].loc);
+                                        tmpl.params[i].loc, false, false);
             checkArgument(arg, true, expected, tmpl.params[i].mode, e.name, borrows);
             hadExpected[i] = 1;
             if (arg.type == Type::Error) argError = true;
@@ -6082,7 +6122,7 @@ Type Sema::checkGenericConstruct(Expr& e, int templateIndex) {
             const Type& pattern = tmpl.fields[i].type;
             if (!typeContainsTypeParam(pattern)) {
                 Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings,
-                                            tmpl.fields[i].loc);
+                                            tmpl.fields[i].loc, false, false);
                 checkValue(arg, expected);
                 hadExpected[i] = 1;
             } else {
@@ -6240,7 +6280,8 @@ Type Sema::checkGenericEnumVariantCall(Expr& e, int templateIndex) {
         }
         const Type& pattern = tmplVariant.payloadTypes[i];
         if (!typeContainsTypeParam(pattern)) {
-            Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings, arg.loc);
+            Type expected = resolveType(pattern, tmpl.namespaceName, tmpl.usings, arg.loc, false,
+                                        false);
             checkExpr(arg, expected == Type::Error ? Type::Error : expected);
             hadExpected[i] = 1;
         } else {
@@ -6869,7 +6910,8 @@ Type Sema::resolveGenericMethodCall(Expr& e, const Function& methodTmpl,
         const Type pattern = substituteTypeParams(param.type, ownerBindings);
         if (!typeContainsTypeParam(pattern)) {
             const Type expected =
-                resolveType(pattern, methodTmpl.namespaceName, methodTmpl.usings, param.loc);
+                resolveType(pattern, methodTmpl.namespaceName, methodTmpl.usings, param.loc, false,
+                            false);
             checkArgument(arg, true, expected == Type::Error ? Type::Error : expected,
                           param.mode, e.name, borrows);
             hadExpected[i] = 1;

@@ -85,13 +85,30 @@ preserved.
 - Extended `tests/unit/generics_tests.cpp`: clean sema forms, E0901/E0902/
   E0903/E0310 errors, AST shapes for Ternary/Cast/BoolLit/Unary/Binary,
   pending-param flags, and substitution inside ternary/cast nodes.
-- 16 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
+- 27 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
   float logical/shift, divide-by-zero, overflow, invalid cast target/source,
   comparison result, unparenthesized compare/`>`/`>>`/cast/ternary,
-  non-invertible inference, argument mismatch E0310, and pattern conflict
-  E0903; existing `const_generic_expr_*` fixtures unchanged.
+  unparenthesized identifier/`<`/dotted/local declaration forms, invalid
+  constant-only pattern expressions, declaration-time/local shadowing pattern
+  mismatches, non-invertible inference, argument mismatch E0310, and pattern
+  conflict E0903; existing `const_generic_expr_*` fixtures unchanged.
 - Updated `README.md`, `lib/README.md`, `src/README.md`, `tests/README.md`,
   `CHANGELOG.md`, `plans/README.md`, and this plan.
+
+## Follow-up fixes
+
+- Declaration-time cloned template field/signature/array-length expressions
+  evaluate without caller `visibleLocalConstants()` (explicit call-site type
+  arguments keep caller locals), so caller locals cannot shadow globals in
+  instantiated declarations. Pattern `ConstExpr` and array-length expressions
+  in `unifyGenericPattern` substitute current inference bindings, evaluate
+  without caller locals, report `E0902` only for unbound const parameters, and
+  report `E0901` for constant-only invalid expressions.
+- Identifier-`<` comparisons (`F::<X < 2>()`, dotted forms, local declarations)
+  and unparenthesized `>`/`>>` with unary or parenthesized RHS starts are
+  diagnosed as `E0901` across turbofish and local-declaration lookahead paths;
+  parenthesized right-associativity tests now discriminate a `true ? 1 : false
+  ? 2 : 3` chain.
 
 ## Limits and decisions
 

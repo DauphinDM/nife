@@ -9,8 +9,14 @@ public const i64 Wide = 0x100000005;
 public const f64 Frac = -3.9;
 public const bool Yes = true;
 public const bool No = false;
+public const i32 K = 3;
 
 public i32 Add<const N: i32>() => N;
+
+public struct Pair<T, const C: i32> {
+    public T First;
+    public [i32; C] Data;
+}
 
 public struct Buf<const N: i32> {
     public [i32; N] Data;
@@ -35,6 +41,12 @@ public struct Selector<const N: i32> {
     public i32 Len() => Value.Len();
 }
 
+public struct ShadowHolder<const M: i32> {
+    public Buf<((K > 0) ? K : 1)> Value;
+    public [i32; ((K > 0) ? K : 1)] Extra;
+    public i32 Len() => Value.Len();
+}
+
 private i32 Choose<const N: i32>() => Add::<((N > 2) ? N : 2)>();
 
 private i32 TakePattern(Buf<((2 > 1) ? 3 : 4)> b) => b.Len();
@@ -43,7 +55,14 @@ private i32 TernPattern<const N: i32>(Buf<((N > 2) ? N : 2)> b) => N;
 
 private i32 MixPattern<const N: i32>(in [i32; N] a, Buf<((2 > 1) ? 3 : 4)> b) => N + b.Len();
 
+private i32 MixShadow<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+
+private i32 BoundShadow<const N: i32>(in [i32; N] a, Pair<str, ((N > 0) ? N : 1)> p) => N;
+
+private i32 TwiceLen<const N: i32>(in [i32; N] a, in [i32; N * 2] b) => N;
+
 public i32 Main() {
+    const i32 K = 4;
     if (Add::<((X > 2) ? X + 1 : 0)>() != 6) { return 1; }
     if (Add::<((N >> 1) + 1)>() != 4) { return 2; }
     if (Add::<(X as i64 as i32)>() != 5) { return 3; }
@@ -62,7 +81,8 @@ public i32 Main() {
     if (Add::<((!true) ? 0 : 16)>() != 16) { return 16; }
     if (Add::<((No || Yes) ? 17 : 0)>() != 17) { return 17; }
     if (Add::<(true ? false ? 18 : 19 : 20)>() != 19) { return 18; }
-    if (Add::<(false ? 21 : true ? 22 : 23)>() != 22) { return 19; }
+    if (Add::<(true ? 1 : false ? 2 : 3)>() != 1) { return 19; }
+    if (Add::<(false ? 9 : true ? 8 : false ? 7 : 6)>() != 8) { return 38; }
     if (Add::<(true ? 24 : (1 / 0))>() != 24) { return 20; }
     if (Add::<(false ? (1 / 0) : 25)>() != 25) { return 21; }
     if (Add::<((High > 100) ? 26 : 0)>() != 26) { return 22; }
@@ -75,6 +95,7 @@ public i32 Main() {
     [i32; 7] seven = [1, 2, 3, 4, 5, 6, 7];
     [i32; 2] two = [1, 2];
     [i32; 4] four = [1, 2, 3, 4];
+    [i32; 6] six = [1, 2, 3, 4, 5, 6];
 
     Buf<((X > 2) ? N : 2)> b = Buf::<7>(seven);
     if (b.Len() != 7) { return 27; }
@@ -98,5 +119,11 @@ public i32 Main() {
     if (TernPattern::<3>(Buf::<3>(arr)) != 3) { return 35; }
     if (TernPattern::<1>(Buf::<2>(two)) != 1) { return 36; }
     if (MixPattern(arr, Buf::<3>(arr)) != 6) { return 37; }
+
+    ShadowHolder<1> sh = ShadowHolder::<1>(Buf::<3>(arr), arr);
+    if (sh.Len() != 3) { return 39; }
+    if (MixShadow("x", Pair::<str, 3>("x", arr)) != 0) { return 40; }
+    if (BoundShadow(arr, Pair::<str, 3>("x", arr)) != 3) { return 41; }
+    if (TwiceLen(arr, six) != 3) { return 39; }
     return 42;
 }

@@ -1,0 +1,10 @@
+// expect-error: E0903
+namespace Bad;
+public const i32 K = 3;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Mix<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 4] a = [1, 2, 3, 4];
+    return Mix("x", Pair::<str, 4>("x", a));
+}

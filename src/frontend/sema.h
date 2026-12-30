@@ -355,7 +355,7 @@ private:
                                  const std::string& targetName, const std::string& targetKind,
                                  const std::string& namespaceName,
                                  const std::vector<UsingDecl>& usings, SourceLoc loc,
-                                 std::vector<Type>& resolved);
+                                 std::vector<Type>& resolved, bool allowLocalConstants = true);
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc);
@@ -419,7 +419,8 @@ private:
     bool rewriteImplicitField(Expr& expr);
     static const Expr* placeRoot(const Expr* expr);
     Type resolveType(Type type, const std::string& namespaceName,
-                     const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument = false);
+                     const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument = false,
+                     bool allowLocalConstants = true);
     void resolveStructsAndLayout();
     void resolveFunctionSignatures();
     void resolveInstanceSignature(Function& clone, const Function& tmpl);

@@ -51,8 +51,11 @@ extracted by `packaging/release_notes.py`.
   cloning/substitution, declarations/fields/params/patterns, generic bodies,
   struct/enum/method arguments, and nested generic closings are covered;
   boolean intermediates work in conditions while const parameters and final
-  values remain `i32` (`const_generic_operators.nife`, 16
-  `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
+  values remain `i32`. Declaration-time template field/signature expressions
+  resolve global constants without caller-local shadowing, pattern expressions
+  substitute current const bindings before evaluation, and unparenthesized
+  identifier/dotted/local forms report `E0901` (`const_generic_operators.nife`,
+  27 `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
 
 ## [0.8.4] - 2026-12-30
 

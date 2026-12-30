@@ -3603,7 +3603,8 @@ public i32 Main() {
     if (Add::<((1 < 2 && 3 >= 3 && 4 != 5) ? 12 : 0)>() != 12) { return 6; }
     if (Add::<((false && (1 / 0 == 1)) ? 0 : 1)>() != 1) { return 7; }
     if (Add::<(true ? false ? 8 : 9 : 10)>() != 9) { return 8; }
-    if (Add::<(false ? 11 : true ? 12 : 13)>() != 12) { return 9; }
+    if (Add::<(true ? 1 : false ? 2 : 3)>() != 1) { return 9; }
+    if (Add::<(false ? 9 : true ? 8 : false ? 7 : 6)>() != 8) { return 10; }
     if (Add::<((!true) ? 0 : 1)>() != 1) { return 10; }
     Buf<((X > 2) ? N : 2)> b = Buf::<7>(s);
     if (b.Sum::<((X > 2) ? 1 : 2)>() != 8) { return 11; }
@@ -3715,6 +3716,95 @@ public i32 Main() {
     return Mix("x", p);
 }
 )", "E0903");
+    expectClean("const generic declaration-time locals ignore caller shadowing", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Buf<const N: i32> { public [i32; N] Data; public i32 Len() => N; }
+public struct Holder<const M: i32> {
+    public Buf<((K > 0) ? K : 1)> Value;
+    public [i32; ((K > 0) ? K : 1)] Arr;
+}
+private i32 Get<const M: i32>(in [i32; M] a, Buf<((K > 0) ? K : 1)> b) => M;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 3] a = [1, 2, 3];
+    Holder<1> h = Holder::<1>(Buf::<3>(a), a);
+    if (h.Value.Len() != 3) { return 1; }
+    if (Get(a, Buf::<3>(a)) != 3) { return 2; }
+    return 0;
+}
+)");
+    expectClean("const generic pattern bindings and global constants", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Mix<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+private i32 Bound<const N: i32>(in [i32; N] a, Pair<str, ((N > 0) ? N : 1)> p) => N;
+private i32 Twice<const N: i32>(in [i32; N] a, in [i32; N * 2] b) => N;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 3] a = [1, 2, 3];
+    [i32; 6] six = [1, 2, 3, 4, 5, 6];
+    if (Mix("x", Pair::<str, 3>("x", a)) != 0) { return 1; }
+    if (Bound(a, Pair::<str, 3>("x", a)) != 3) { return 2; }
+    if (Twice(a, six) != 3) { return 3; }
+    return 0;
+}
+)");
+    expectCode("const generic pattern ignores caller local shadowing", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Mix<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 4] a = [1, 2, 3, 4];
+    return Mix("x", Pair::<str, 4>("x", a));
+}
+)", "E0903");
+    expectCode("const generic constant-only pattern invalid expression", R"(
+namespace CG;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Bad<T>(T x, Pair<T, ((1 / 0))> p) => 0;
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    return Bad("x", Pair::<str, 3>("x", a));
+}
+)", "E0901");
+    expectCode("const generic array pattern unbound expression", R"(
+namespace CG;
+private i32 Use<const N: i32>(in [i32; N * 2] a) => N;
+public i32 Main() {
+    [i32; 6] a = [1, 2, 3, 4, 5, 6];
+    return Use(a);
+}
+)", "E0902");
+    expectCode("inline const unparenthesized identifier comparison", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<X < 2>();
+)", "E0901");
+    expectCode("inline const unparenthesized dotted comparison", R"(
+namespace CG;
+public const i32 K = 3;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<Tests.K < 2>();
+)", "E0901");
+    expectCode("inline const unparenthesized unary greater-than", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 > -2>();
+)", "E0901");
+    expectCode("inline const unparenthesized parenthesized greater-than", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 > (2)>();
+)", "E0901");
+    expectCode("inline const unparenthesized local cast", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Main() { Buf<1 as i32> b = Buf::<1>([1]); return b.Data[0]; }
+)", "E0901");
 
     Program program;
     const Type four = Type::constInt(4);
