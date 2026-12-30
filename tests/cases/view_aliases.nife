@@ -1,0 +1,185 @@
+// expect-exit: 42
+using std;
+
+public struct Point {
+    public i32 X;
+    public i32 Y;
+    public mut void AddX(i32 d) { this.X = this.X + d; }
+}
+
+public struct Holder {
+    public Point Inner;
+    public i32 Tag;
+}
+
+public enum Side {
+    Left,
+    Right
+}
+
+public i32 Main() {
+    // Buffer aliases: in from in, chains, pointer identity, size checks.
+    mut buffer buf = Buffer.New(24);
+    buf[0] = 7;
+    buf[5] = 41;
+    in buffer bufView = buf;
+    in buffer bufAlias = bufView;
+    in buffer bufChain = bufAlias;
+    u64 bufPtr = Buffer.Pointer(in buf);
+    if (Buffer.Pointer(in bufView) != bufPtr ||
+        Buffer.Pointer(in bufAlias) != bufPtr ||
+        Buffer.Pointer(in bufChain) != bufPtr) { return 1; }
+    if (Buffer.Length(in bufView) != 24 ||
+        Buffer.Length(in bufAlias) != 24 ||
+        Buffer.Length(in bufChain) != 24) { return 2; }
+    if (bufAlias[0] != 7 || bufChain[5] != 41) { return 3; }
+    drop buf;
+
+    // ref alias from ref view; chained aliases; mutations visible.
+    mut buffer rwOwner = Buffer.New(32);
+    u64 rwPtr = Buffer.Pointer(in rwOwner);
+    ref buffer rwV = rwOwner;
+    ref buffer rwA = rwV;
+    ref buffer rwB = rwA;
+    Buffer.Write32(ref rwB, 0, 1122867);
+    rwB[5] = 9;
+    if (Buffer.Pointer(in rwB) != rwPtr) { return 4; }
+    if (Buffer.Length(in rwB) != 32) { return 5; }
+    if (Buffer.Read32(in rwB, 0) != 1122867) { return 6; }
+    if (Buffer.Read32(in rwOwner, 0) != 1122867) { return 28; }
+    if (rwOwner[5] != 9) { return 7; }
+    rwOwner[5] = 10;
+    if (rwOwner[5] != 10) { return 8; }
+    drop rwOwner;
+
+    // in alias from ref view; ref source dies at alias creation; alias reads later.
+    mut buffer fromRefOwner = Buffer.New(16);
+    fromRefOwner[1] = 33;
+    ref buffer fromRef = fromRefOwner;
+    in buffer fromRefAlias = fromRef;
+    i32 fromRefLen = Buffer.Length(in fromRefAlias);
+    i32 fromRefByte = fromRefAlias[1];
+    if (fromRefLen != 16 || fromRefByte != 33) { return 9; }
+    drop fromRefOwner;
+
+    // Struct aliases: in from in/ref, ref from ref, field mutations visible.
+    mut Point p = Point(3, 4);
+    in Point pv = p;
+    in Point pvAlias = pv;
+    in Point pvChain = pvAlias;
+    if (pvAlias.X != 3 || pvChain.Y != 4) { return 10; }
+    ref Point pr = p;
+    ref Point prAlias = pr;
+    prAlias.X = 10;
+    prAlias.AddX(5);
+    if (p.X != 15 || prAlias.X != 15) { return 11; }
+    i32 prLast = prAlias.X + prAlias.Y;
+    p.Y = 20;
+    in Point pafter = p;
+    if (pafter.X != 15 || pafter.Y != 20 || prLast != 19) { return 12; }
+
+    // Nested struct field mutation through ref alias visible to owner.
+    mut Holder h = Holder(Point(1, 2), 7);
+    in Holder hv = h;
+    in Holder hv2 = hv;
+    if (hv2.Inner.X != 1 || hv2.Tag != 7) { return 13; }
+    ref Holder rh = h;
+    ref Holder rh2 = rh;
+    rh2.Inner.Y = 12;
+    rh2.Tag = 9;
+    if (h.Inner.Y != 12 || h.Tag != 9 || rh2.Inner.Y != 12) { return 14; }
+    i32 holderLast = rh2.Inner.Y + rh2.Tag;
+    h = Holder(Point(5, 6), 8);
+    if (h.Inner.X != 5 || h.Tag != 8 || holderLast != 21) { return 15; }
+
+    // Array aliases: in/ref chains and element mutations visible.
+    mut [i32; 3] arr = [10, 20, 30];
+    in [i32; 3] av = arr;
+    in [i32; 3] av2 = av;
+    in [i32; 3] av3 = av2;
+    if (av3[0] != 10 || av2[2] != 30) { return 16; }
+    ref [i32; 3] ar = arr;
+    ref [i32; 3] ar2 = ar;
+    ar2[1] = 99;
+    i32 arrLast = ar2[0] + ar2[1] + ar2[2];
+    if (arr[1] != 99) { return 17; }
+    arr[2] = 77;
+    in [i32; 3] avLast = arr;
+    if (avLast[1] != 99 || avLast[2] != 77 || arrLast != 139) { return 18; }
+
+    // Source-view NLL death after alias creation while alias continues.
+    mut Point nllPoint = Point(8, 9);
+    ref Point nllSrc = nllPoint;
+    in Point nllAlias = nllSrc;
+    i32 nllA = nllAlias.X;
+    i32 nllB = nllAlias.X + nllAlias.Y;
+    if (nllA != 8 || nllB != 17) { return 19; }
+    nllPoint.X = 11;
+    if (nllPoint.X != 11) { return 20; }
+
+    // Alias inside a block.
+    mut Point blockOwner = Point(2, 3);
+    mut i32 blockSum = 0;
+    {
+        in Point bv = blockOwner;
+        in Point ba = bv;
+        blockSum = ba.X + ba.Y;
+        ref Point br = blockOwner;
+        ref Point br2 = br;
+        br2.X = 6;
+        blockSum = blockSum + br2.X;
+    }
+    if (blockSum != 11) { return 21; }
+    blockOwner.Y = 8;
+    if (blockOwner.Y != 8) { return 22; }
+
+    // Alias inside loop iteration; owner mutation after alias last use each round.
+    mut buffer loopOwner = Buffer.New(16);
+    loopOwner[0] = 0;
+    mut i32 loopRound = 0;
+    while (loopRound < 4) {
+        in buffer lv = loopOwner;
+        in buffer lw = lv;
+        i32 seen = lw[0];
+        if (seen != loopRound) { return 23; }
+        loopOwner[0] = loopRound + 1;
+        loopRound = loopRound + 1;
+    }
+    if (loopOwner[0] != 4) { return 24; }
+    drop loopOwner;
+
+    // Alias declared outside a loop continues across iterations.
+    mut buffer acrossOwner = Buffer.New(8);
+    acrossOwner[0] = 5;
+    in buffer acrossBase = acrossOwner;
+    in buffer acrossAlias = acrossBase;
+    mut i32 acrossSum = 0;
+    mut i32 acrossI = 0;
+    while (acrossI < 3) {
+        acrossSum = acrossSum + acrossAlias[0];
+        acrossI = acrossI + 1;
+    }
+    if (acrossSum != 15) { return 25; }
+    drop acrossOwner;
+
+    // Alias declared inside a match guard arm.
+    mut buffer guardOwner = Buffer.New(12);
+    guardOwner[0] = 6;
+    in buffer guardBase = guardOwner;
+    Side side = Side.Left;
+    mut i32 guardResult = 0;
+    match (side) {
+        Side.Left if Buffer.Length(in guardBase) == 12 => {
+            in buffer gv = guardBase;
+            in buffer gw = gv;
+            guardResult = gw[0] + Buffer.Length(in gw);
+        }
+        else => { guardResult = -1; }
+    }
+    if (guardResult != 18) { return 26; }
+    guardOwner[0] = 7;
+    if (guardOwner[0] != 7) { return 27; }
+    drop guardOwner;
+
+    return 42;
+}

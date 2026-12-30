@@ -1,13 +1,26 @@
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
-#include "frontend/sema.h"
 #include "support/diagnostics.h"
+#include "frontend/const_eval.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <iostream>
+#include <memory>
+#include <ostream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
+
+// Test-only access to Sema's view table so alias canonicalization and
+// invalidation can be asserted directly without widening the production API.
+#define private public
+#include "frontend/sema.h"
+#undef private
 
 using namespace nife;
 
@@ -22,14 +35,29 @@ void check(bool condition, const std::string& what) {
     }
 }
 
-Program analyze(const std::string& source, Diagnostics& diags) {
+Program parseSource(const std::string& source, Diagnostics& diags) {
     Lexer lexer(source, diags);
     auto tokens = lexer.lex();
     Parser parser(std::move(tokens), diags);
-    Program program = parser.parse();
+    return parser.parse();
+}
+
+Program analyze(const std::string& source, Diagnostics& diags) {
+    Program program = parseSource(source, diags);
     if (!diags.hasErrors()) {
         Sema sema(program, diags, false);
         sema.analyze();
+    }
+    return program;
+}
+
+Program analyzeInspect(const std::string& source, Diagnostics& diags,
+                       const std::function<void(Sema&, const Program&)>& inspect) {
+    Program program = parseSource(source, diags);
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+        inspect(sema, program);
     }
     return program;
 }
@@ -542,10 +570,6 @@ private void Bad<T>(T x) { in T v = x; }
 public void Main() { Bad::<i32>(1); }
 )",
               "E0606");
-    expectOne("view of view buffer",
-              head + "mut buffer b = Buffer.New(8); in buffer v = b; in buffer w = v; }", "E0606");
-    expectOne("view of view struct",
-              head + "mut Point p = Point(1, 2); in Point v = p; in Point w = v; }", "E0606");
     expectOne("view type mismatch",
               head + "Point p = Point(1, 2); Holder h = Holder(p); in Point pv = h; }", "E0310");
     expectOne("temporary call initializer", head + "in buffer v = Buffer.New(8); }", "E0607");
@@ -1217,6 +1241,466 @@ public i32 Main() {
 )", "E0362");
 }
 
+void testViewAliases() {
+    const std::string source = R"(
+using std;
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer bv = b;
+    in buffer ba = bv;
+    in buffer ba2 = ba;
+    ref buffer br = b;
+    ref buffer bra = br;
+    in buffer brc = bra;
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    in Point pa = pv;
+    in Point pa2 = pa;
+    ref Point pr = p;
+    ref Point pra = pr;
+    in Point prc = pra;
+    mut [i32; 2] data = [1, 2];
+    in [i32; 2] av = data;
+    in [i32; 2] aa = av;
+    in [i32; 2] aaa = aa;
+    ref [i32; 2] ar = data;
+    ref [i32; 2] ara = ar;
+    in [i32; 2] arc = ara;
+}
+)";
+    Diagnostics diags;
+    analyzeInspect(source, diags, [&](Sema& sema, const Program& program) {
+        check(!diags.hasErrors(), "view alias resolution source analyzes cleanly");
+        const Function* fn = findFree(program, "Main");
+        check(fn != nullptr, "view alias resolution Main present");
+        if (!fn) return;
+        const Stmt* bv = findViewDecl(*fn, "bv");
+        const Stmt* pv = findViewDecl(*fn, "pv");
+        const Stmt* av = findViewDecl(*fn, "av");
+        const int bSlot = bv && bv->expr ? bv->expr->symbol : -2;
+        const int pSlot = pv && pv->expr ? pv->expr->symbol : -2;
+        const int aSlot = av && av->expr ? av->expr->symbol : -2;
+        auto checkAlias = [&](const std::string& name, int ownerSlot, Mode mode) {
+            const Stmt* decl = findViewDecl(*fn, name);
+            check(decl != nullptr, "view alias '" + name + "' declaration present");
+            if (!decl) return;
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            check(it != sema.viewSlots_.end(), "view alias '" + name + "' has view table entry");
+            if (it == sema.viewSlots_.end()) return;
+            check(it->second.valid, "view alias '" + name + "' is valid");
+            check(it->second.slot == decl->localSlot, "view alias '" + name + "' keeps one slot");
+            check(it->second.ownerSlot == ownerSlot,
+                  "view alias '" + name + "' resolves canonical ownerSlot");
+            check(it->second.mode == mode, "view alias '" + name + "' has expected mode");
+            check(decl->mode == mode && decl->isMut == (mode == Mode::Ref),
+                  "view alias '" + name + "' AST mode/isMutable matches");
+        };
+        for (const char* name : {"bv", "ba", "ba2"}) {
+            checkAlias(name, bSlot, Mode::In);
+        }
+        checkAlias("br", bSlot, Mode::Ref);
+        checkAlias("bra", bSlot, Mode::Ref);
+        checkAlias("brc", bSlot, Mode::In);
+        for (const char* name : {"pv", "pa", "pa2", "prc"}) {
+            checkAlias(name, pSlot, Mode::In);
+        }
+        checkAlias("pr", pSlot, Mode::Ref);
+        checkAlias("pra", pSlot, Mode::Ref);
+        for (const char* name : {"av", "aa", "aaa", "arc"}) {
+            checkAlias(name, aSlot, Mode::In);
+        }
+        checkAlias("ar", aSlot, Mode::Ref);
+        checkAlias("ara", aSlot, Mode::Ref);
+        const Stmt* ba = findViewDecl(*fn, "ba");
+        const Stmt* aaa = findViewDecl(*fn, "aaa");
+        const Stmt* aa = findViewDecl(*fn, "aa");
+        const Stmt* ara = findViewDecl(*fn, "ara");
+        const Stmt* ar = findViewDecl(*fn, "ar");
+        check(ba && ba->expr && bv && ba->expr->symbol == bv->localSlot,
+              "alias initializer references immediate source view slot");
+        check(aaa && aaa->expr && aa && aaa->expr->symbol == aa->localSlot,
+              "chained alias initializer references immediate source view slot");
+        check(ara && ara->expr && ar && ara->expr->symbol == ar->localSlot,
+              "ref array alias initializer references immediate source view slot");
+        check(sema.viewSlots_.size() == 18, "all view aliases occupy distinct view table slots");
+        check(fn->localCount == 21, "each view alias allocates exactly one local slot");
+    });
+
+    Diagnostics badDiags;
+    const std::string badSource = R"(
+using std;
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+public struct Holder {
+    public Point Inner;
+}
+public void Main() {
+    Point p = Point(1, 2);
+    Holder h = Holder(p);
+    in Point bad = h;
+    in Point badAlias = bad;
+    ref Point badRef = bad;
+}
+)";
+    analyzeInspect(badSource, badDiags, [&](Sema& sema, const Program& program) {
+        const Function* fn = findFree(program, "Main");
+        check(fn != nullptr, "invalid alias source Main present");
+        if (!fn) return;
+        const Stmt* bad = findViewDecl(*fn, "bad");
+        const Stmt* badAlias = findViewDecl(*fn, "badAlias");
+        const Stmt* badRef = findViewDecl(*fn, "badRef");
+        auto infoFor = [&](const Stmt* decl) -> const Sema::ViewInfo* {
+            if (!decl) return nullptr;
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            return it == sema.viewSlots_.end() ? nullptr : &it->second;
+        };
+        const Sema::ViewInfo* badInfo = infoFor(bad);
+        const Sema::ViewInfo* aliasInfo = infoFor(badAlias);
+        const Sema::ViewInfo* refInfo = infoFor(badRef);
+        check(badInfo && !badInfo->valid, "invalid source view is marked invalid");
+        check(aliasInfo && !aliasInfo->valid && aliasInfo->ownerSlot == -1,
+              "alias of invalid source is invalid with ownerSlot -1");
+        check(refInfo && !refInfo->valid && refInfo->ownerSlot == -1,
+              "ref alias of invalid source is invalid with ownerSlot -1");
+        check(sema.viewSlots_.size() == 3, "invalid aliases still allocate one view entry each");
+    });
+    check(badDiags.errorCount() == 2 && hasCode(badDiags, "E0310") && hasCode(badDiags, "E0362"),
+          "invalid alias source reports only independent E0310/E0362 without cascades");
+}
+
+void testViewAliasDiagnostics() {
+    expectOne("alias type mismatch from view",
+              prelude + R"(
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    in Holder hv = pv;
+}
+)",
+              "E0310");
+    expectOne("ref alias from in view",
+              prelude + R"(
+public void Main() {
+    mut Point p = Point(1, 2);
+    in Point pv = p;
+    ref Point pr = pv;
+}
+)",
+              "E0362");
+    expectOne("alias reassign view binding",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    mut buffer c = Buffer.New(4);
+    in buffer v = b;
+    in buffer w = v;
+    w = c;
+}
+)",
+              "E0602");
+    expectOne("alias drop view binding",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    drop w;
+}
+)",
+              "E0601");
+    expectOne("alias escape return",
+              prelude + R"(
+private buffer EscapeAlias() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    return w;
+}
+public void Main() {}
+)",
+              "E0604");
+    expectOne("owned buffer argument from alias",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    ConsumeBuffer(w);
+}
+)",
+              "E0608");
+    expectOne("owned struct argument from alias",
+              prelude + R"(
+public void Main() {
+    Point p = Point(1, 2);
+    in Point pv = p;
+    in Point pw = pv;
+    ConsumePoint(pw);
+}
+)",
+              "E0608");
+    expectOne("alias owner reassignment conflict",
+              prelude + R"(
+private void BadAliasReassign(mut buffer b) {
+    in buffer v = b;
+    in buffer w = v;
+    b = Buffer.New(8);
+    i32 n = Buffer.Length(in w);
+}
+public void Main() {}
+)",
+              "E0603");
+    expectCode("alias owner drop conflict",
+               prelude + R"(
+private void BadAliasDrop(mut buffer b) {
+    in buffer v = b;
+    in buffer w = v;
+    drop b;
+    i32 n = Buffer.Length(in w);
+}
+public void Main() {}
+)",
+               "E0603");
+    expectCode("alias owner move conflict",
+               prelude + R"(
+private void BadAliasMove(buffer b) {
+    in buffer v = b;
+    in buffer w = v;
+    Sink(b);
+    i32 n = Buffer.Length(in w);
+}
+public void Main() {}
+)",
+               "E0603");
+    expectOne("alias owner mutation conflict",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point v = p;
+    in Point w = v;
+    p.X = 3;
+    return w.X;
+}
+)",
+              "E0605");
+    expectOne("alias call borrow conflict",
+              prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    Buffer.Write32(b, 0, 1);
+    return Buffer.Length(in w);
+}
+)",
+              "E0605");
+    expectOne("shared alias conflicts with live ref source",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point r = p;
+    in Point a = r;
+    return r.X + a.X;
+}
+)",
+              "E0605");
+    expectOne("ref alias conflicts with live ref source",
+              prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point r = p;
+    ref Point s = r;
+    return r.X + s.X;
+}
+)",
+              "E0605");
+    expectOne("alias call conflict with owner in one call",
+              prelude + R"(
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer r = b;
+    ref buffer r2 = r;
+    F(ref r2, in b);
+}
+)",
+              "E0363");
+
+    {
+        Diagnostics moved;
+        analyze(prelude + R"(
+public void Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    drop b;
+    in buffer w = v;
+}
+)",
+                moved);
+        check(moved.errorCount() == 2 && hasCode(moved, "E0373") && hasCode(moved, "E0603") &&
+                  !hasCode(moved, "E0605"),
+              "moved owner alias source reports E0373 priority without E0605");
+    }
+    {
+        Diagnostics maybe;
+        analyze(prelude + R"(
+public void Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    bool go = false;
+    if (go) { drop b; }
+    in buffer w = v;
+}
+)",
+                maybe);
+        check(maybe.errorCount() == 2 && hasCode(maybe, "E0600") && hasCode(maybe, "E0603") &&
+                  !hasCode(maybe, "E0605"),
+              "maybe-moved owner alias source reports E0600 priority without E0605");
+    }
+}
+
+void testViewAliasLiveness() {
+    expectClean("shared aliases may overlap declaration", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point v = p;
+    in Point w = v;
+    return v.X + w.X;
+}
+)");
+    expectClean("in alias allowed from dead ref source", prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer r = b;
+    in buffer a = r;
+    i32 n = Buffer.Length(in a);
+    drop b;
+    return n;
+}
+)");
+    expectClean("ref alias allowed from dead ref source", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    ref Point r = p;
+    ref Point r2 = r;
+    r2.X = 9;
+    i32 x = r2.X;
+    p.Y = 5;
+    return x + p.X + p.Y;
+}
+)");
+    expectOne("source use at alias creation extends loan to declaration", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point v = p;
+    p.X = 3;
+    in Point w = v;
+    return w.X;
+}
+)",
+              "E0605");
+    expectClean("alias last use frees owner mutation", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point v = p;
+    in Point w = v;
+    i32 x = w.X;
+    p.X = 9;
+    return x + p.X;
+}
+)");
+    expectClean("alias last use frees owner move", prelude + R"(
+public void Main() {
+    buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    i32 n = Buffer.Length(in w);
+    Sink(b);
+}
+)");
+    expectClean("alias last use frees owner drop and reassignment", prelude + R"(
+public i32 Main() {
+    mut buffer b = Buffer.New(8);
+    in buffer v = b;
+    in buffer w = v;
+    i32 n = Buffer.Length(in w);
+    drop b;
+    b = Buffer.New(n + 4);
+    return Buffer.Length(in b);
+}
+)");
+    expectClean("branch alias last uses allow owner drop", prelude + R"(
+private void BranchAlias(mut buffer b, bool p) {
+    in buffer v = b;
+    in buffer w = v;
+    if (p) {
+        i32 n = Buffer.Length(in w);
+        drop b;
+    } else {
+        i32 m = Buffer.Length(in w);
+        drop b;
+    }
+}
+public void Main() {}
+)");
+    expectOne("branch owner mutation conflicts with live alias", prelude + R"(
+private i32 BranchAliasMutation(mut Point p, bool go) {
+    in Point v = p;
+    in Point w = v;
+    if (go) { p.X = 3; }
+    return w.X;
+}
+public void Main() {}
+)",
+              "E0605");
+    expectClean("loop local alias releases owner between iterations", prelude + R"(
+private void LoopAlias(mut buffer b, bool go) {
+    while (go) {
+        in buffer v = b;
+        in buffer w = v;
+        i32 n = Buffer.Length(in w);
+        b[0] = 1;
+    }
+}
+public void Main() {}
+)");
+    expectOne("loop backedge keeps alias live at owner mutation", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    in Point v = p;
+    in Point w = v;
+    mut bool go = false;
+    while (go) {
+        i32 x = w.X;
+        p.X = 3;
+    }
+    return w.X;
+}
+)",
+              "E0605");
+    expectClean("guard reads through alias release loan for owner mutation", prelude + R"(
+private i32 GuardAlias() {
+    mut buffer b = Buffer.New(8);
+    b[0] = 5;
+    in buffer v = b;
+    in buffer w = v;
+    Side s = Side.Left;
+    i32 r = match (s) {
+        Side.Left if Buffer.Length(in w) > 0 => Buffer.ReadByte(in w, 0),
+        else => 0,
+    };
+    b[0] = 9;
+    return r + b[0];
+}
+public i32 Main() => GuardAlias();
+)");
+}
+
 void testSlotCountAndAst() {
     Diagnostics diags;
     const std::string source = R"(
@@ -1308,6 +1792,9 @@ int main() {
     testEscapesAndOwnedUses();
     testControlFlowAndMovedPriority();
     testMatchGuardViews();
+    testViewAliases();
+    testViewAliasDiagnostics();
+    testViewAliasLiveness();
     testSlotCountAndAst();
     testMiscClean();
     if (failures != 0) {
