@@ -803,6 +803,91 @@ void testCoverage() {
                  "E0423");
     analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N } => 2 };"});
 
+    // Integer scalar columns with remaining columns are partitioned into finite
+    // representative cells over the full signed/unsigned ordered domain.
+    const std::string intMatrixPrefix =
+        "namespace IntMatrix; "
+        "public struct IS { public i32 N; public bool B; } "
+        "public struct I64S { public i64 N; public bool B; } "
+        "public struct U32S { public u32 N; public bool B; } "
+        "public struct U64S { public u64 N; public bool B; } "
+        "public struct PairI { public i32 X; public i32 Y; } "
+        "public enum IE { A(i32, bool), B } "
+        "public i32 Main() => 0; ";
+    auto intMatch = [&](const std::string& body, std::string_view code = {}) {
+        analyzeFiles({intMatrixPrefix + body}, code);
+    };
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..=5, B: true } => 1, IS { N: 6.., B: true } => 2, "
+             "IS { N: ..=5, B: false } => 3, IS { N: 6.., B: false } => 4 };");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..=5, B: true } => 1, IS { N: 6.., B: true } => 2, "
+             "IS { N: ..=5, B: false } => 3 };",
+             "E0423");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: 0..=5, B: true } => 1, IS { N: 6.., B: true } => 2, "
+             "IS { N: 0..=5, B: false } => 3, IS { N: 6.., B: false } => 4 };",
+             "E0423");
+    intMatch("private bool Flag() => false; private i32 F(IS s) => match (s) { "
+             "IS { N: ..=5, B: true } => 1, IS { N: 6.., B: true } if Flag() => 2, "
+             "IS { N: ..=5, B: false } => 3, IS { N: 6.., B: false } => 4 };",
+             "E0423");
+    intMatch("private i32 F(IE e) => match (e) { "
+             "IE.A(..=5, true) => 1, IE.A(6.., true) => 2, "
+             "IE.A(..=5, false) => 3, IE.A(6.., false) => 4, IE.B => 5 };");
+    intMatch("private i32 F(IE e) => match (e) { "
+             "IE.A(..=5, true) => 1, IE.A(6.., true) => 2, "
+             "IE.A(..=5, false) => 3, IE.B => 5 };",
+             "E0423");
+    intMatch("private i32 F(PairI p) => match (p) { "
+             "PairI { X: ..=5, Y: ..=5 } => 1, PairI { X: 6.., Y: ..=5 } => 2, "
+             "PairI { X: ..=5, Y: 6.. } => 3, PairI { X: 6.., Y: 6.. } => 4 };");
+    intMatch("private i32 F(PairI p) => match (p) { "
+             "PairI { X: ..=5, Y: ..=5 } => 1, PairI { X: 6.., Y: ..=5 } => 2, "
+             "PairI { X: ..=5, Y: 6.. } => 3 };",
+             "E0423");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: -2147483648, B: true } => 1, IS { N: -2147483647.., B: true } => 2, "
+             "IS { N: -2147483648, B: false } => 3, IS { N: -2147483647.., B: false } => 4 };");
+    intMatch("private i32 F(I64S s) => match (s) { "
+             "I64S { N: -9223372036854775808, B: true } => 1, "
+             "I64S { N: -9223372036854775807.., B: true } => 2, "
+             "I64S { N: -9223372036854775808, B: false } => 3, "
+             "I64S { N: -9223372036854775807.., B: false } => 4 };");
+    intMatch("private i32 F(U32S s) => match (s) { "
+             "U32S { N: 0..=4294967294, B: true } => 1, U32S { N: 4294967295.., B: true } => 2, "
+             "U32S { N: 0..=4294967294, B: false } => 3, U32S { N: 4294967295.., B: false } => 4 };");
+    intMatch("private i32 F(U64S s) => match (s) { "
+             "U64S { N: 0..=18446744073709551614, B: true } => 1, "
+             "U64S { N: 18446744073709551615.., B: true } => 2, "
+             "U64S { N: 0..=18446744073709551614, B: false } => 3, "
+             "U64S { N: 18446744073709551615.., B: false } => 4 };");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..=-1, B: true } => 1, IS { N: 0..100, B: true } => 2, "
+             "IS { N: 100..=200, B: true } => 3, IS { N: 201.., B: true } => 4, "
+             "IS { N: ..=-1, B: false } => 5, IS { N: 0..100, B: false } => 6, "
+             "IS { N: 100..=200, B: false } => 7, IS { N: 201.., B: false } => 8 };");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..=-1 | 0..=100, B: true } => 1, IS { N: 101.., B: true } => 2, "
+             "IS { N: ..=-1 | 0..=100, B: false } => 3, IS { N: 101.., B: false } => 4 };");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: 0..=5 | _, B: true } => 1, "
+             "IS { N: ..=5, B: false } => 2, IS { N: 6.., B: false } => 3 };");
+    const std::string strMatrixPrefix =
+        "namespace IntMatrixStr; public struct StrS { public str T; public bool B; } "
+        "public i32 Main() => 0; ";
+    analyzeFiles({strMatrixPrefix + "private i32 F(StrS s) => match (s) { "
+                                       "StrS { T: \"a\", B: true } => 1, StrS { T: \"b\", B: true } => 2, "
+                                       "StrS { T: \"a\", B: false } => 3, StrS { T: \"b\", B: false } => 4 };"},
+                 "E0423");
+    const std::string floatMatrixPrefix =
+        "namespace IntMatrixFloat; public struct FloatS { public f64 V; public bool B; } "
+        "public i32 Main() => 0; ";
+    analyzeFiles({floatMatrixPrefix + "private i32 F(FloatS s) => match (s) { "
+                                       "FloatS { V: 1, B: true } => 1, FloatS { V: 2, B: true } => 2, "
+                                       "FloatS { V: 1, B: false } => 3, FloatS { V: 2, B: false } => 4 };"},
+                 "E0423");
+
     // Deep nested wildcard payloads must short-circuit instead of walking the
     // full 2^N constructor tree (regression for exponential matrix work).
     std::string deep = "namespace Deep; public enum E0 { A, B } ";
@@ -1566,6 +1651,57 @@ void testCoverageWitness() {
            public i32 Main() => 0;)",
         "E0423",
         "non-exhaustive match on enum 'E'; missing A (for example WitnessOrScalarWildcard.E.A(<i32>, false))");
+
+    // Integer scalar partition witnesses pick a concrete uncovered scalar value.
+    expectDiagnostic(
+        "integer partition missing cell witness",
+        R"(namespace WitnessIntPartition;
+           public struct S { public i32 N; public bool B; }
+           private i32 F(S s) => match (s) {
+               S { N: ..=5, B: true } => 1,
+               S { N: 6.., B: true } => 2,
+               S { N: ..=5, B: false } => 3,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'S' (for example WitnessIntPartition.S { N: 6, B: false })");
+    expectDiagnostic(
+        "enum integer partition missing cell witness",
+        R"(namespace WitnessIntEnum;
+           public enum E { A(i32, bool), B }
+           private i32 F(E e) => match (e) {
+               E.A(..=5, true) => 1,
+               E.A(6.., true) => 2,
+               E.A(..=5, false) => 3,
+               E.B => 4,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'E'; missing A (for example WitnessIntEnum.E.A(6, false))");
+    expectDiagnostic(
+        "partial signed integer partition stays non-exhaustive with negative witness",
+        R"(namespace WitnessIntSignedPartial;
+           public struct S { public i32 N; public bool B; }
+           private i32 F(S s) => match (s) {
+               S { N: 0..=5, B: true } => 1,
+               S { N: 6.., B: true } => 2,
+               S { N: 0..=5, B: false } => 3,
+               S { N: 6.., B: false } => 4,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'S' (for example WitnessIntSignedPartial.S { N: -2147483648, B: false })");
+    std::string intCellCapSource =
+        "namespace WitnessIntCellCap; public struct S { public i32 N; public bool B; } "
+        "private i32 F(S s) => match (s) { ";
+    for (int k = 0; k < 129; ++k) {
+        if (k != 0) intCellCapSource += ", ";
+        intCellCapSource += "S { N: " + std::to_string(2 * k) + ", B: true }";
+    }
+    intCellCapSource += " => 1 }; public i32 Main() => 0;";
+    expectDiagnostic("integer partition cell cap omits witness and keeps old message",
+                     intCellCapSource, "E0423",
+                     "non-exhaustive match on struct 'S'");
 
     // Top-level scalar placeholders are not values/patterns and are omitted.
     expectDiagnostic(

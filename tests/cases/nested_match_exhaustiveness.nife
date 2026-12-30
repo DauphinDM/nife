@@ -15,6 +15,10 @@ public struct Spec {
 public enum Wrap { Value(Shade), Empty }
 public enum Pair { Both(bool, bool), Other(bool) }
 public enum Switch { Pair(bool, bool), Idle }
+public struct IntPart { public i32 N; public bool B; }
+public enum IntChoice { A(i32, bool), B }
+public struct IntGrid { public i32 X; public i32 Y; }
+public struct UIntPart { public u32 N; public bool B; }
 
 private bool Flag() => false;
 
@@ -80,6 +84,35 @@ private i32 NoFallthrough(Paint p) {
     }
 }
 
+private i32 IntPartScore(IntPart s) => match (s) {
+    IntPart { N: ..=5, B: true } => 1,
+    IntPart { N: 6.., B: true } => 2,
+    IntPart { N: ..=5, B: false } => 3,
+    IntPart { N: 6.., B: false } => 4,
+};
+
+private i32 IntChoiceScore(IntChoice c) => match (c) {
+    IntChoice.A(..=5, true) => 1,
+    IntChoice.A(6.., true) => 2,
+    IntChoice.A(..=5, false) => 3,
+    IntChoice.A(6.., false) => 4,
+    IntChoice.B => 5,
+};
+
+private i32 IntGridScore(IntGrid g) => match (g) {
+    IntGrid { X: ..=5, Y: ..=5 } => 1,
+    IntGrid { X: 6.., Y: ..=5 } => 2,
+    IntGrid { X: ..=5, Y: 6.. } => 3,
+    IntGrid { X: 6.., Y: 6.. } => 4,
+};
+
+private i32 UIntPartScore(UIntPart s) => match (s) {
+    UIntPart { N: 0..=4294967294, B: true } => 1,
+    UIntPart { N: 4294967295.., B: true } => 2,
+    UIntPart { N: 0..=4294967294, B: false } => 3,
+    UIntPart { N: 4294967295.., B: false } => 4,
+};
+
 public i32 Main() {
     if (PaintScore(Paint.Solid(Shade.Light)) != 1) { return 1; }
     if (PaintScore(Paint.Solid(Shade.Dark)) != 2) { return 2; }
@@ -100,5 +133,15 @@ public i32 Main() {
     if (GuardedPaint(Paint.Solid(Shade.Dark)) != 2) { return 17; }
     if (GuardedPaint(Paint.Clear) != 3) { return 18; }
     if (NoFallthrough(Paint.Solid(Shade.Dark)) != 2) { return 19; }
+    if (IntPartScore(IntPart(-7, true)) != 1) { return 20; }
+    if (IntPartScore(IntPart(6, true)) != 2) { return 21; }
+    if (IntPartScore(IntPart(6, false)) != 4) { return 22; }
+    if (IntChoiceScore(IntChoice.A(-3, false)) != 3) { return 23; }
+    if (IntChoiceScore(IntChoice.A(8, true)) != 2) { return 24; }
+    if (IntChoiceScore(IntChoice.B) != 5) { return 25; }
+    if (IntGridScore(IntGrid(-1, 10)) != 3) { return 26; }
+    if (IntGridScore(IntGrid(7, 8)) != 4) { return 27; }
+    if (UIntPartScore(UIntPart(4294967295, false)) != 4) { return 28; }
+    if (UIntPartScore(UIntPart(0, true)) != 1) { return 29; }
     return 42;
 }
