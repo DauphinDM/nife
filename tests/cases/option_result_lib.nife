@@ -22,6 +22,17 @@ private i32 UnwrapNested(Option.Option<Result.Result<i32, str>> value, i32 fallb
         Option.Option.None => fallback,
     };
 
+private i32 Inc(i32 x) => x + 1;
+private i32 Double(i32 x) => x * 2;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+private i32 Length(str s) => Str.Length(s);
+private str FlagText(bool b) => b ? "yes" : "no";
+private i64 Inc64(i64 x) => x + 1;
+private Option.Option<str> OptionText(i32 x) => Option.Option.Some("txt");
+private Option.Option<i32> OptionNone(i32 x) => Option.Option::<i32>.None;
+private Result.Result<str, str> ResultOkText(i32 x) => Result.Result::<str, str>.Ok("yes");
+private Result.Result<str, str> ResultErrText(i32 x) => Result.Result::<str, str>.Err("bad");
+
 public i32 Main() {
     Option localOption = Option.LocalOn;
     Result localResult = Result.LocalGood;
@@ -116,5 +127,240 @@ public i32 Main() {
     if (wide.UnwrapOr(0) != 5) { return 21; }
     Result.Result<i64, i32> wideErr = Result.Result::<i64, i32>.Err(-7);
     if (wideErr.UnwrapOr(9) != 9 || wideErr.ErrOr(0) != -7) { return 22; }
+
+    // Option.Map with function references, typed inference, literals, None skip.
+    Option.Mapper<i32, i32> incMapper = Inc;
+    Option.Option<i32> mappedSome = some.Map(incMapper);
+    if (!mappedSome.IsSome() || mappedSome.UnwrapOr(0) != 8) { return 23; }
+    Option.Option<i32> mappedSomeExplicit = some.Map::<i32>(Inc);
+    if (mappedSomeExplicit.UnwrapOr(0) != 8) { return 24; }
+    Option.Option<i32> mappedSomeLiteral = some.Map::<i32>((i32 x) => x + 1);
+    if (mappedSomeLiteral.UnwrapOr(0) != 8) { return 25; }
+    Option.Option<str> mappedRender = some.Map::<str>(Render);
+    if (!mappedRender.IsSome() || mappedRender.UnwrapOr("none") != "pos") { return 26; }
+    Option.Mapper<i32, str> renderMapper = Render;
+    Option.Option<str> mappedRenderInferred = some.Map(renderMapper);
+    if (mappedRenderInferred.UnwrapOr("none") != "pos") { return 27; }
+    Option.Option<str> mappedRenderLiteral = some.Map::<str>((i32 x) => x > 0 ? "pos" : "neg");
+    if (mappedRenderLiteral.UnwrapOr("none") != "pos") { return 28; }
+    Option.Option<str> mappedNoneText = none.Map::<str>(Render);
+    if (mappedNoneText.IsSome() || mappedNoneText.UnwrapOr("none") != "none") { return 29; }
+    Option.Option<i32> mappedNone = none.Map::<i32>(Inc);
+    if (mappedNone.IsSome() || mappedNone.UnwrapOr(99) != 99) { return 30; }
+    Option.Option<i32> textMapped = text.Map::<i32>(Length);
+    if (!textMapped.IsSome() || textMapped.UnwrapOr(0) != 4) { return 31; }
+    Option.Option<i32> textMappedLiteral = text.Map::<i32>((str s) => Str.Length(s));
+    if (textMappedLiteral.UnwrapOr(0) != 4) { return 32; }
+
+    // Option.AndThen with Some -> Some/None and None skip.
+    Option.Mapper<i32, Option.Option<str>> optionTextMapper =
+        (i32 x) => Option.Option.Some("lit");
+    Option.Option<str> andThenSomeInferred = some.AndThen(optionTextMapper);
+    if (!andThenSomeInferred.IsSome() || andThenSomeInferred.UnwrapOr("none") != "lit") { return 33; }
+    Option.Option<str> andThenSomeRef = some.AndThen::<str>(OptionText);
+    if (andThenSomeRef.UnwrapOr("none") != "txt") { return 34; }
+    Option.Option<str> andThenSomeLiteral =
+        some.AndThen::<str>((i32 x) => Option.Option.Some("ok"));
+    if (andThenSomeLiteral.UnwrapOr("none") != "ok") { return 35; }
+    Option.Option<i32> andThenToNone = some.AndThen::<i32>(OptionNone);
+    if (andThenToNone.IsSome() || andThenToNone.UnwrapOr(7) != 7) { return 36; }
+    Option.Option<str> andThenNone = none.AndThen::<str>(OptionText);
+    if (andThenNone.IsSome() || andThenNone.UnwrapOr("skip") != "skip") { return 37; }
+
+    // Chained Option callbacks, including rvalue receiver.
+    Option.Option<i32> chainedOption = Option.Option.Some(1)
+        .Map::<i32>(Inc)
+        .Map::<str>(Render)
+        .AndThen::<i32>((str s) => Option.Option.Some(Str.Length(s)));
+    if (chainedOption.UnwrapOr(0) != 3) { return 38; }
+    Option.Option<i32> chainedOptionFns = Option.Option.Some(1)
+        .Map::<i32>(Inc)
+        .AndThen::<str>(OptionText)
+        .Map::<i32>(Length);
+    if (chainedOptionFns.UnwrapOr(0) != 3) { return 39; }
+    Option.Option<i32> chainedNone = none
+        .Map::<i32>(Inc)
+        .AndThen::<str>(OptionText)
+        .Map::<i32>(Length);
+    if (chainedNone.IsSome() || chainedNone.UnwrapOr(0) != 0) { return 40; }
+
+    // Option i64/bool/str payload callbacks.
+    Option.Option<i64> wideSome = Option.Option::<i64>.Some(40);
+    Option.Option<i64> wideMapped = wideSome.Map::<i64>(Inc64);
+    if (!wideMapped.IsSome() || wideMapped.UnwrapOr(0) != 41) { return 41; }
+    Option.Option<i64> wideNone = Option.Option::<i64>.None;
+    if (wideNone.Map::<i64>(Inc64).IsSome() ||
+        wideNone.Map::<i64>(Inc64).UnwrapOr(0) != 0) { return 43; }
+    Option.Option<str> boolMapped = flag.Map::<str>(FlagText);
+    if (boolMapped.UnwrapOr("no") != "yes") { return 44; }
+    Option.Option<bool> boolMappedLiteral = flag.Map::<bool>((bool b) => !b);
+    if (!boolMappedLiteral.IsSome() || boolMappedLiteral.UnwrapOr(true)) { return 45; }
+    if (noFlag.Map::<str>(FlagText).IsSome()) { return 46; }
+
+    // Nested Option and Option<Result> callbacks.
+    Option.Option<Option.Option<i32>> optionOfOption =
+        Option.Option.Some(Option.Option.Some(7));
+    Option.Option<i32> nestedOptionMapped = optionOfOption.Map::<i32>(
+        (Option.Option<i32> inner) => inner.UnwrapOr(0));
+    if (nestedOptionMapped.UnwrapOr(0) != 7) { return 47; }
+    Option.Option<i32> nestedOptionAndThen = optionOfOption.AndThen::<i32>(
+        (Option.Option<i32> inner) => inner.Map::<i32>(Inc));
+    if (nestedOptionAndThen.UnwrapOr(0) != 8) { return 48; }
+    Option.Option<str> nestedOptionMappedText = optionOfOption.Map::<str>(
+        (Option.Option<i32> inner) =>
+            inner.Map::<i32>(Inc).Map::<str>(Render).UnwrapOr("none"));
+    if (nestedOptionMappedText.UnwrapOr("none") != "pos") { return 49; }
+    Option.Option<i32> nestedOkMapped = nestedOk.Map::<i32>(
+        (Result.Result<i32, str> r) => r.UnwrapOr(0));
+    if (nestedOkMapped.UnwrapOr(0) != 42) { return 50; }
+    Option.Option<i32> nestedErrMapped = nestedErr.Map::<i32>(
+        (Result.Result<i32, str> r) => r.ErrOr("none") == "no" ? 2 : 0);
+    if (nestedErrMapped.UnwrapOr(0) != 2) { return 51; }
+    Option.Option<i32> nestedNoneMapped = nestedNone.Map::<i32>(
+        (Result.Result<i32, str> r) => r.UnwrapOr(0));
+    if (nestedNoneMapped.IsSome()) { return 52; }
+    Option.Option<str> nestedAndThen = nestedOk.AndThen::<str>(
+        (Result.Result<i32, str> r) => Option.Option.Some(r.IsOk() ? "ok" : r.ErrOr("err")));
+    if (nestedAndThen.UnwrapOr("none") != "ok") { return 53; }
+    Option.Option<str> nestedAndThenNone = nestedNone.AndThen::<str>(
+        (Result.Result<i32, str> r) => Option.Option.Some("called"));
+    if (nestedAndThenNone.IsSome()) { return 54; }
+
+    // Result.Map with Ok/Err, typed inference, literals and callback skip.
+    Result.Mapper<i32, str> resultRenderMapper = Render;
+    Result.Result<str, str> resultMappedInferred = ok.Map(resultRenderMapper);
+    if (!resultMappedInferred.IsOk() || resultMappedInferred.UnwrapOr("no") != "pos") { return 55; }
+    Result.Result<str, str> resultMappedExplicit = ok.Map::<str>(Render);
+    if (resultMappedExplicit.UnwrapOr("no") != "pos") { return 56; }
+    Result.Result<str, str> resultMappedLiteral =
+        ok.Map::<str>((i32 x) => x > 0 ? "pos" : "neg");
+    if (resultMappedLiteral.UnwrapOr("no") != "pos") { return 57; }
+    Result.Result<str, str> resultMappedErrSkip = err.Map::<str>(Render);
+    if (!resultMappedErrSkip.IsErr() || resultMappedErrSkip.ErrOr("none") != "oops") { return 58; }
+    if (resultMappedErrSkip.UnwrapOr("x") != "x") { return 59; }
+
+    // Result.MapErr changing the error type and leaving Ok alone.
+    Result.Result<i32, i32> resultMapErr = err.MapErr::<i32>(Length);
+    if (!resultMapErr.IsErr() || resultMapErr.ErrOr(0) != 4 ||
+        resultMapErr.UnwrapOr(0) != 0) { return 60; }
+    Result.Mapper<str, i32> errLenMapper = Length;
+    Result.Result<i32, i32> resultMapErrInferred = err.MapErr(errLenMapper);
+    if (!resultMapErrInferred.IsErr() || resultMapErrInferred.ErrOr(0) != 4) { return 61; }
+    Result.Result<i32, i32> resultOkMapErr = ok.MapErr::<i32>(Length);
+    if (!resultOkMapErr.IsOk() || resultOkMapErr.UnwrapOr(0) != 11 ||
+        resultOkMapErr.ErrOr(-1) != -1) { return 62; }
+    Result.Result<i32, bool> changedErrType = err.MapErr::<bool>(
+        (str s) => s == "oops");
+    if (!changedErrType.IsErr() || !changedErrType.ErrOr(false) ||
+        changedErrType.UnwrapOr(0) != 0) { return 63; }
+    Result.Result<i32, bool> errMapErrLiteral = err.MapErr::<bool>(
+        (str s) => Str.Length(s) == 4);
+    if (!errMapErrLiteral.IsErr() || !errMapErrLiteral.ErrOr(false)) { return 64; }
+
+    // Result.AndThen with Ok -> Ok/Err and Err skip.
+    Result.Mapper<i32, Result.Result<str, str>> resultTextMapper =
+        (i32 x) => Result.Result::<str, str>.Ok("lit");
+    Result.Result<str, str> resultAndThenInferred = ok.AndThen(resultTextMapper);
+    if (!resultAndThenInferred.IsOk() || resultAndThenInferred.UnwrapOr("no") != "lit") { return 65; }
+    Result.Result<str, str> resultAndThenRef = ok.AndThen::<str>(ResultOkText);
+    if (resultAndThenRef.UnwrapOr("no") != "yes") { return 66; }
+    Result.Result<str, str> resultAndThenErr = ok.AndThen::<str>(ResultErrText);
+    if (!resultAndThenErr.IsErr() || resultAndThenErr.ErrOr("none") != "bad") { return 67; }
+    Result.Result<str, str> resultAndThenSkip = err.AndThen::<str>(ResultOkText);
+    if (!resultAndThenSkip.IsErr() || resultAndThenSkip.ErrOr("none") != "oops") { return 68; }
+
+    // Chained Result callbacks.
+    Result.Result<i32, str> checked = ok
+        .Map::<i32>(Inc)
+        .AndThen::<i32>((i32 v) => Result.Result::<i32, str>.Ok(v * 2));
+    if (!checked.IsOk() || checked.UnwrapOr(0) != 24) { return 69; }
+    Result.Result<i32, str> checkedErr = checked
+        .AndThen::<i32>((i32 v) =>
+            v > 100 ? Result.Result::<i32, str>.Ok(v) : Result.Result::<i32, str>.Err("low"));
+    if (!checkedErr.IsErr() || checkedErr.ErrOr("none") != "low") { return 70; }
+    Result.Result<i32, i32> fullChain = err
+        .MapErr::<i32>(Length)
+        .AndThen::<i32>((i32 e) => Result.Result::<i32, i32>.Ok(e + 1));
+    if (!fullChain.IsErr() || fullChain.ErrOr(0) != 4) { return 71; }
+    Result.Result<i32, str> okChain = ok
+        .Map::<i32>(Double)
+        .Map::<str>(Render)
+        .AndThen::<i32>((str s) => Result.Result::<i32, str>.Ok(Length(s)));
+    if (!okChain.IsOk() || okChain.UnwrapOr(0) != 3) { return 72; }
+
+    // Result i64/bool/str payload callbacks.
+    Result.Result<i64, bool> wideOk = Result.Result::<i64, bool>.Ok(40);
+    Result.Result<i64, bool> wideOkMapped = wideOk.Map::<i64>(Inc64);
+    if (!wideOkMapped.IsOk() || wideOkMapped.UnwrapOr(0) != 41) { return 73; }
+    Result.Result<i64, bool> wideBoolErr = Result.Result::<i64, bool>.Err(true);
+    Result.Result<i64, bool> wideErrMapSkip = wideBoolErr.Map::<i64>(Inc64);
+    if (!wideErrMapSkip.IsErr() || !wideErrMapSkip.ErrOr(false)) { return 74; }
+    Result.Result<i64, str> wideErrMapped = wideBoolErr.MapErr::<str>(
+        (bool b) => b ? "yes" : "no");
+    if (!wideErrMapped.IsErr() || wideErrMapped.ErrOr("none") != "yes" ||
+        wideErrMapped.UnwrapOr(0) != 0) { return 75; }
+    Result.Result<bool, i64> boolResult = Result.Result::<bool, i64>.Ok(true);
+    Result.Result<str, i64> boolMappedResult = boolResult.Map::<str>(FlagText);
+    if (!boolMappedResult.IsOk() || boolMappedResult.UnwrapOr("no") != "yes") { return 76; }
+    Result.Result<bool, i64> negResult = Result.Result::<bool, i64>.Err(-7);
+    Result.Result<bool, str> negResultMapped = negResult.MapErr::<str>(
+        (i64 n) => n < 0 ? "negative" : "other");
+    if (!negResultMapped.IsErr() || negResultMapped.ErrOr("none") != "negative") { return 77; }
+    Result.Result<str, i32> textResult = Result.Result::<str, i32>.Ok("nife");
+    Result.Result<i32, i32> textLenResult = textResult.Map::<i32>(Length);
+    if (!textLenResult.IsOk() || textLenResult.UnwrapOr(0) != 4) { return 78; }
+    Result.Result<i32, i32> codeErrMapSkip = codeErr.Map::<i32>(Length);
+    if (!codeErrMapSkip.IsErr() || codeErrMapSkip.ErrOr(0) != 404 ||
+        codeErrMapSkip.UnwrapOr(0) != 0) { return 79; }
+    Result.Result<str, str> codeErrMapped = codeErr.MapErr::<str>(
+        (i32 n) => n == 404 ? "missing" : "other");
+    if (!codeErrMapped.IsErr() || codeErrMapped.ErrOr("none") != "missing") { return 80; }
+
+    // Nested Result<Option> and Result<Result> callbacks.
+    Result.Result<i32, str> mappedResultOfOption = resultOfOption.Map::<i32>(
+        (Option.Option<i32> o) => o.UnwrapOr(0));
+    if (!mappedResultOfOption.IsOk() || mappedResultOfOption.UnwrapOr(0) != 3) { return 81; }
+    Result.Result<str, str> andThenResultOfOption = resultOfOption.AndThen::<str>(
+        (Option.Option<i32> o) =>
+            Result.Result::<str, str>.Ok(o.IsSome() ? "some" : "none"));
+    if (!andThenResultOfOption.IsOk() ||
+        andThenResultOfOption.UnwrapOr("no") != "some") { return 82; }
+    Result.Result<Option.Option<i32>, str> errOfOption =
+        Result.Result::<Option.Option<i32>, str>.Err("outer");
+    Result.Result<i32, str> errOfOptionMap =
+        errOfOption.Map::<i32>((Option.Option<i32> o) => o.UnwrapOr(0));
+    if (!errOfOptionMap.IsErr() || errOfOptionMap.ErrOr("none") != "outer") { return 83; }
+    Result.Result<Option.Option<i32>, i32> errOfOptionMapErr =
+        errOfOption.MapErr::<i32>(Length);
+    if (!errOfOptionMapErr.IsErr() || errOfOptionMapErr.ErrOr(0) != 5) { return 84; }
+    Result.Result<str, str> errOfOptionAndThen =
+        errOfOption.AndThen::<str>(
+            (Option.Option<i32> o) => Result.Result::<str, str>.Ok("called"));
+    if (!errOfOptionAndThen.IsErr() || errOfOptionAndThen.ErrOr("none") != "outer") { return 85; }
+
+    Result.Result<Result.Result<i32, str>, bool> nestedResult =
+        Result.Result::<Result.Result<i32, str>, bool>.Ok(
+            Result.Result::<i32, str>.Ok(5));
+    Result.Result<i32, bool> nestedResultMapped = nestedResult.Map::<i32>(
+        (Result.Result<i32, str> inner) => inner.UnwrapOr(0));
+    if (!nestedResultMapped.IsOk() || nestedResultMapped.UnwrapOr(0) != 5) { return 86; }
+    Result.Result<i32, bool> nestedResultAndThen = nestedResult.AndThen::<i32>(
+        (Result.Result<i32, str> inner) =>
+            inner.IsOk()
+                ? Result.Result::<i32, bool>.Ok(inner.UnwrapOr(0))
+                : Result.Result::<i32, bool>.Err(true));
+    if (!nestedResultAndThen.IsOk() || nestedResultAndThen.UnwrapOr(0) != 5) { return 87; }
+    Result.Result<Result.Result<i32, str>, bool> nestedResultErr =
+        Result.Result::<Result.Result<i32, str>, bool>.Ok(
+            Result.Result::<i32, str>.Err("inner"));
+    Result.Result<i32, bool> flatNestedErr = nestedResultErr.AndThen::<i32>(
+        (Result.Result<i32, str> inner) =>
+            inner.IsOk()
+                ? Result.Result::<i32, bool>.Ok(inner.UnwrapOr(0))
+                : Result.Result::<i32, bool>.Err(true));
+    if (!flatNestedErr.IsErr() || !flatNestedErr.ErrOr(false)) { return 88; }
+
+    // Local shadow enums remain independent of the library modules.
+    if (localOption != Option.LocalOn || localResult != Result.LocalGood) { return 89; }
     return 42;
 }

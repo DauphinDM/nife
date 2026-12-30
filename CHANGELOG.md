@@ -40,8 +40,7 @@ extracted by `packaging/release_notes.py`.
   substitute to an unsupported delegate value type (for example an array) report
   `E0700`. Delegate types have no methods, variadics, defaults, or overloads, no
   default type-argument inference in type positions, and delegate declarations
-  cannot be exported or extern. `Option`/`Result` `Map`/`AndThen` callback methods
-  remain a follow-up. Adds four exit-42 positive cases `generic_delegates.nife`,
+  cannot be exported or extern. Adds four exit-42 positive cases `generic_delegates.nife`,
   `generic_delegates_generics.nife`, `generic_delegates_interfaces.nife`, and
   `generic_delegates_closures.nife`; 42 `generic_delegate_*` compile-fail fixtures;
   removes now-valid `delegate_generic.nife` (keeping `delegate_generic_arg.nife` for
@@ -53,10 +52,37 @@ extracted by `packaging/release_notes.py`.
   `generics_unit`/`generic_method_unit`/`interface_unit`/`closure_unit` passed 5/5,
   filters `generic_delegate` 115/0, `delegate` 183/0, `generic` 645/0, `closure`
   105/0, and `interface` 329/0 all with `windows_runtime=yes`, and all four positive
-  cases exited 42 on Linux and Wine. Full `run_tests.py --require-windows`, full
-  default CTest, and integrated review remain pending; native Windows execution
-  remains unverified. Current inventory: 181 positive cases and 969 compile-fail
-  fixtures (42 `generic_delegate_*`).
+  cases exited 42 on Linux and Wine. Full `run_tests.py --require-windows` passed
+  2323/0 with `windows_runtime=yes`; the integrated review bug was fixed in
+  `7bd6e88` with focused follow-up review clean. Full default CTest was not run,
+  and native Windows execution remains unverified. Current inventory: 181
+  positive cases and 969 compile-fail fixtures (42 `generic_delegate_*`).
+- `Option` and `Result` callback methods: `lib/Option.nife` and `lib/Result.nife`
+  export public generic delegate templates `Option.Mapper<T, U>` and
+  `Result.Mapper<T, U>` (`public delegate U Mapper<T, U>(T value);`).
+  `Option<T>` adds `Map<U>(Mapper<T, U> f) -> Option<U>` and
+  `AndThen<U>(Mapper<T, Option<U>> f) -> Option<U>`; `Result<T, E>` adds
+  `Map<U>(Mapper<T, U> f) -> Result<U, E>`,
+  `MapErr<F>(Mapper<E, F> f) -> Result<T, F>`, and
+  `AndThen<U>(Mapper<T, Result<U, E>> f) -> Result<U, E>`. Callbacks are
+  by-value delegate parameters: plain function references and non-capturing
+  literals work, capturing closures hit the existing `E0713` by-value rule, and
+  the method's own type parameter is explicit with turbofish or inferred from a
+  typed delegate variable. `Map`/`AndThen` invoke the callback once for
+  `Some`/`Ok` and skip it for `None`/`Err`; `MapErr` invokes once for `Err` and
+  skips `Ok`. Nested `Option`/`Result` payloads, qualified
+  `Option.Option`/`Result.Result` paths, and local `Option`/`Result` shadowing
+  are preserved. This is a library-only change on `feat/option-result-callbacks`
+  (`54bb2af`): no compiler source, layout, ABI, codegen, runtime, or diagnostic
+  changes beyond the generic delegates already landed. Updates
+  `tests/cases/option_result_lib.nife` and `tests/libraries/core.nife`. Verified
+  so far: build succeeded; the positive case exited 42 on Linux and under Wine
+  for `windows-x64`; `python3 tests/run_tests.py --nifec build/nifec --filter
+  option_result --require-windows` passed 27/0 with `windows_runtime=yes`;
+  `python3 tests/libraries.py --nifec build/nifec --no-windows` passed 48
+  libraries/10 groups. Full Windows library suite
+  (`libraries.py --require-windows`) and full `run_tests.py --require-windows`
+  remain pending; native Windows execution remains unverified.
 
 ## [0.9.0] - 2026-12-30
 
