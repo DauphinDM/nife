@@ -28,7 +28,8 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB_DIR = ROOT / "lib"
-VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+BASE_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+VERSION = os.environ.get("NIFE_BUILD_VERSION", "").strip() or BASE_VERSION
 EXPORTS = (
     "nifeweb_abi_version",
     "nifeweb_host_create",

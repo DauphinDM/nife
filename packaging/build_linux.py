@@ -23,8 +23,15 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import version_identity
+
 REPO = Path(__file__).resolve().parent.parent
-VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+IDENTITY = version_identity.identity_from_env(REPO)
+BASE_VERSION = IDENTITY.base
+VERSION = IDENTITY.display
 DIST = REPO / "dist"
 TMP_BASE = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
 
@@ -374,7 +381,10 @@ class Stager:
         if not cache_exists:
             candidate.mkdir(parents=True, exist_ok=True)
             configure += ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"]
-        configure += ["-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON"]
+        configure += [
+            "-DNIFE_WEBFRAME_REQUIRE_WEBKITGTK=ON",
+            f"-DNIFE_BUILD_VERSION={IDENTITY.display}",
+        ]
         run(configure)
         run([
             "cmake", "--build", str(candidate),
@@ -460,7 +470,10 @@ def build_src(work: Path, args: argparse.Namespace, stager: Stager | None = None
 def ensure_src(work: Path, args: argparse.Namespace) -> Path:
     output = build_src(work, args)
     if getattr(args, "update_aur_checksum", False):
-        update_aur_checksum(sha256_file(output))
+        if IDENTITY.is_nightly:
+            log("nightly: skipping tracked packaging/aur checksum update")
+        else:
+            update_aur_checksum(sha256_file(output))
     return output
 
 
@@ -509,24 +522,38 @@ def build_arch(work: Path, args: argparse.Namespace, stager: Stager | None = Non
     if not shutil.which("makepkg"):
         raise SystemExit("makepkg not found; Arch package can only be built on an Arch host")
     source_tar = ensure_src(work, args)
-    expected = pkgbuild_sha256()
-    actual = sha256_file(source_tar)
-    if expected != actual:
-        if args.update_aur_checksum:
-            update_aur_checksum(actual)
-            expected = actual
-        else:
-            raise SystemExit(
-                f"packaging/aur/nife/PKGBUILD sha256sums ({expected}) does not match "
-                f"{source_tar.relative_to(REPO)} ({actual}); rebuild the source tarball "
-                "and pass --update-aur-checksum (or update the PKGBUILD checksum)"
-            )
+    pkgbuild_source = REPO / "packaging" / "aur" / "nife" / "PKGBUILD"
+    pkgbuild_text: str | None = None
+    if IDENTITY.is_nightly:
+        digest = sha256_file(source_tar)
+        pkgbuild_text = version_identity.render_pkgbuild(
+            pkgbuild_source.read_text(encoding="utf-8"),
+            IDENTITY,
+            digest,
+            source_tar.name,
+        )
+    else:
+        expected = pkgbuild_sha256()
+        actual = sha256_file(source_tar)
+        if expected != actual:
+            if args.update_aur_checksum:
+                update_aur_checksum(actual)
+                expected = actual
+            else:
+                raise SystemExit(
+                    f"packaging/aur/nife/PKGBUILD sha256sums ({expected}) does not match "
+                    f"{source_tar.relative_to(REPO)} ({actual}); rebuild the source tarball "
+                    "and pass --update-aur-checksum (or update the PKGBUILD checksum)"
+                )
 
     build_dir = work / "arch-build"
     output_dir = work / "arch-out"
     build_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(REPO / "packaging" / "aur" / "nife" / "PKGBUILD", build_dir / "PKGBUILD")
+    if pkgbuild_text is not None:
+        (build_dir / "PKGBUILD").write_text(pkgbuild_text, encoding="utf-8")
+    else:
+        shutil.copy2(pkgbuild_source, build_dir / "PKGBUILD")
     shutil.copy2(source_tar, build_dir / source_tar.name)
 
     env = os.environ.copy()
@@ -537,7 +564,7 @@ def build_arch(work: Path, args: argparse.Namespace, stager: Stager | None = Non
         cwd=build_dir,
         env=env,
     )
-    expected_name = f"nife-{VERSION}-1-x86_64.pkg.tar.zst"
+    expected_name = IDENTITY.arch_package
     built = output_dir / expected_name
     if not built.is_file():
         candidates = sorted(output_dir.glob("*.pkg.tar.*"))
@@ -613,21 +640,39 @@ def build_deb(work: Path, args: argparse.Namespace, stager: Stager) -> Path:
     doc_dir = package_root / "usr" / "share" / "doc" / "nife"
     doc_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(REPO / "packaging" / "debian" / "copyright", doc_dir / "copyright")
-    changelog = (REPO / "packaging" / "debian" / "changelog").read_bytes()
+    changelog_source = REPO / "packaging" / "debian" / "changelog"
+    if IDENTITY.is_nightly:
+        changelog_text = version_identity.render_deb_changelog(
+            changelog_source.read_text(encoding="utf-8"), IDENTITY
+        )
+        version_match = re.search(
+            r"^nife \(([^)]+)\)", changelog_text, re.MULTILINE
+        )
+        if not version_match:
+            raise SystemExit("cannot parse generated nightly Debian changelog version")
+        deb_version = version_match.group(1)
+        if deb_version != IDENTITY.deb_version:
+            raise SystemExit(
+                f"generated Debian version {deb_version} does not match "
+                f"{IDENTITY.deb_version}"
+            )
+        changelog = changelog_text.encode("utf-8")
+    else:
+        changelog = changelog_source.read_bytes()
+        version_match = re.search(
+            r"^nife \(([^)]+)\)", changelog.decode("utf-8"), re.MULTILINE
+        )
+        if not version_match:
+            raise SystemExit("cannot parse package version from packaging/debian/changelog")
+        deb_version = version_match.group(1)
+        if not deb_version.startswith(f"{BASE_VERSION}-"):
+            raise SystemExit(
+                f"packaging/debian/changelog version {deb_version} does not match "
+                f"VERSION {BASE_VERSION}"
+            )
     (doc_dir / "changelog.Debian.gz").write_bytes(gzip_bytes(changelog))
     os.chmod(doc_dir / "copyright", 0o644)
     os.chmod(doc_dir / "changelog.Debian.gz", 0o644)
-
-    version_match = re.search(
-        r"^nife \(([^)]+)\)", changelog.decode("utf-8"), re.MULTILINE
-    )
-    if not version_match:
-        raise SystemExit("cannot parse package version from packaging/debian/changelog")
-    deb_version = version_match.group(1)
-    if not deb_version.startswith(f"{VERSION}-"):
-        raise SystemExit(
-            f"packaging/debian/changelog version {deb_version} does not match VERSION {VERSION}"
-        )
 
     stanzas = parse_control_stanzas(
         (REPO / "packaging" / "debian" / "control").read_text(encoding="utf-8")
@@ -701,7 +746,14 @@ def build_rpm(work: Path, args: argparse.Namespace, stager: Stager | None = None
     for name in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
         (topdir / name).mkdir(parents=True, exist_ok=True)
     shutil.copy2(source_tar, topdir / "SOURCES" / source_tar.name)
-    shutil.copy2(REPO / "packaging" / "rpm" / "nife.spec", topdir / "SPECS" / "nife.spec")
+    spec_source = REPO / "packaging" / "rpm" / "nife.spec"
+    if IDENTITY.is_nightly:
+        spec_text = version_identity.render_rpm_spec(
+            spec_source.read_text(encoding="utf-8"), IDENTITY, source_tar.name
+        )
+        (topdir / "SPECS" / "nife.spec").write_text(spec_text, encoding="utf-8")
+    else:
+        shutil.copy2(spec_source, topdir / "SPECS" / "nife.spec")
 
     script = (
         "set -euo pipefail; "
@@ -718,7 +770,7 @@ def build_rpm(work: Path, args: argparse.Namespace, stager: Stager | None = None
         capture=True,
         timeout=1800,
     )
-    expected_name = f"nife-{VERSION}-1.x86_64.rpm"
+    expected_name = IDENTITY.rpm_package
     candidates = sorted(
         path for path in (topdir / "RPMS").rglob("*.rpm")
         if not path.name.endswith(".src.rpm")
@@ -813,7 +865,7 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
             archive.extractall(source_root, filter="data")
         except TypeError:
             archive.extractall(source_root)
-    extracted = source_root / f"nife-{VERSION}"
+    extracted = source_root / IDENTITY.source_top
 
     nix_flags = "--extra-experimental-features 'nix-command flakes'"
     steps = [
@@ -828,7 +880,7 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
             "path:/src#packages.x86_64-linux.default --print-out-paths)",
             '"$out/bin/nifec" --version',
             '"$out/bin/nifec" --list-libs',
-            f'test "$("$out/bin/nifeweb-pack" --version)" = "nifeweb-pack {VERSION}"',
+            f'test "$("$out/bin/nifeweb-pack" --version)" = "nifeweb-pack {BASE_VERSION}"',
             'test -f "$out/share/nife/native/linux-x64/libnifeweb.so"',
             'test -f "$out/share/nife/native/linux-x64/libneatui.so"',
             '"$out/bin/nifec" --target linux-x64 -o /tmp/codec "$out/share/nife/examples/codec.nife"',
@@ -847,10 +899,10 @@ def build_nix(work: Path, args: argparse.Namespace, stager: Stager | None = None
     lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
     if len(lines) < 2:
         raise SystemExit(f"unexpected nix eval output: {lines!r}")
-    if lines[0] != f"nife-{VERSION}" or lines[1] != "nifec":
+    if lines[0] != f"nife-{BASE_VERSION}" or lines[1] != "nifec":
         raise SystemExit(f"unexpected nix eval values: {lines[:2]!r}")
     if args.nix_build:
-        expected = [f"nifec {VERSION}", *sorted(path.stem for path in (REPO / "lib").glob("*.nife"))]
+        expected = [f"nifec {BASE_VERSION}", *sorted(path.stem for path in (REPO / "lib").glob("*.nife"))]
         if lines[2:] != expected:
             raise SystemExit(f"unexpected Nix compiler version or library list: {lines[2:]!r}")
     log("nix: flake evaluation passed" + (" and package build passed" if args.nix_build else ""))

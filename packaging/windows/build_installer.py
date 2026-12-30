@@ -140,7 +140,8 @@ def has_webframe(tree: Path) -> bool:
 
 
 def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
-                dest: Path, with_webview2: bool = False) -> tuple[Path, dict[str, Path]]:
+                dest: Path, with_webview2: bool = False,
+                build_version: str | None = None) -> tuple[Path, dict[str, Path]]:
     log(args, f"==> cross-building nifec.exe from {tree}")
     configure = [
         "cmake", "-S", str(tree), "-B", str(build_dir),
@@ -152,6 +153,8 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
         "-DCMAKE_SHARED_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
         "-DBUILD_TESTING=OFF",
     ]
+    if build_version is not None:
+        configure.append(f"-DNIFE_BUILD_VERSION={build_version}")
     webframe = has_webframe(tree)
     run(configure, verbose=args.verbose, what="cmake configure (nifec)")
     targets = ["nifec"]

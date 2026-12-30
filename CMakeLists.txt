@@ -1,9 +1,32 @@
 cmake_minimum_required(VERSION 3.20)
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" NIFE_VERSION LIMIT_COUNT 1)
-if(NOT NIFE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" NIFE_BASE_VERSION LIMIT_COUNT 1)
+if(NOT NIFE_BASE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     message(FATAL_ERROR "VERSION must contain a semantic version such as 0.5.0")
 endif()
-project(nife VERSION ${NIFE_VERSION} LANGUAGES CXX)
+set(NIFE_BUILD_VERSION "" CACHE STRING
+    "Build/display version override: root VERSION or <base>-nightly.<YYYYMMDD>")
+if(NIFE_BUILD_VERSION STREQUAL "")
+    if(DEFINED ENV{NIFE_BUILD_VERSION} AND NOT "$ENV{NIFE_BUILD_VERSION}" STREQUAL "")
+        set(NIFE_BUILD_VERSION "$ENV{NIFE_BUILD_VERSION}")
+    else()
+        set(NIFE_BUILD_VERSION "${NIFE_BASE_VERSION}")
+    endif()
+endif()
+if(NOT NIFE_BUILD_VERSION STREQUAL NIFE_BASE_VERSION)
+    string(FIND "${NIFE_BUILD_VERSION}" "${NIFE_BASE_VERSION}-nightly." _nife_build_version_prefix)
+    string(LENGTH "${NIFE_BUILD_VERSION}" _nife_build_version_length)
+    string(LENGTH "${NIFE_BASE_VERSION}-nightly." _nife_nightly_prefix_length)
+    math(EXPR _nife_nightly_length "${_nife_nightly_prefix_length} + 8")
+    if(NOT _nife_build_version_prefix EQUAL 0
+       OR NOT _nife_build_version_length EQUAL _nife_nightly_length
+       OR NOT NIFE_BUILD_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]+$")
+        message(FATAL_ERROR
+            "NIFE_BUILD_VERSION must be ${NIFE_BASE_VERSION} or "
+            "${NIFE_BASE_VERSION}-nightly.YYYYMMDD, got '${NIFE_BUILD_VERSION}'")
+    endif()
+endif()
+set(NIFE_VERSION "${NIFE_BUILD_VERSION}")
+project(nife VERSION ${NIFE_BASE_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +51,9 @@ add_library(nife_core STATIC
     src/driver/driver.cpp
 )
 target_include_directories(nife_core PUBLIC src)
-target_compile_definitions(nife_core PRIVATE NIFE_VERSION="${NIFE_VERSION}")
+target_compile_definitions(nife_core PRIVATE
+    NIFE_VERSION="${NIFE_VERSION}"
+    NIFE_BASE_VERSION="${NIFE_BASE_VERSION}")
 
 add_executable(nifec src/main.cpp)
 target_link_libraries(nifec PRIVATE nife_core)
@@ -261,6 +286,10 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/library_driver.py
                     --nifec $<TARGET_FILE:nifec> --build-dir "${CMAKE_CURRENT_BINARY_DIR}"
                     --cmake "${CMAKE_COMMAND}" --config "$<CONFIG>")
+        add_test(NAME version_identity
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/version_identity.py
+                    --nifec $<TARGET_FILE:nifec>
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>)
         add_test(NAME libraries
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/libraries.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME window

@@ -36,6 +36,9 @@
 #ifndef NIFE_VERSION
 #define NIFE_VERSION "0.0.0"
 #endif
+#ifndef NIFE_BASE_VERSION
+#define NIFE_BASE_VERSION NIFE_VERSION
+#endif
 
 namespace nife {
 
@@ -228,8 +231,22 @@ std::optional<std::string> defaultMarkerVersion(const fs::path& root) {
     while (last > first && std::isspace(static_cast<unsigned char>((*text)[last - 1]))) --last;
     if (first == last) return std::nullopt;
     std::string version = text->substr(first, last - first);
-    if (version != NIFE_VERSION && version != "nightly") return std::nullopt;
+    if (version != NIFE_VERSION && version != NIFE_BASE_VERSION && version != "nightly") {
+        return std::nullopt;
+    }
     return version;
+}
+
+fs::path versionedDir(const fs::path& root, const std::string& marker, const fs::path& subdir) {
+    if (marker == NIFE_VERSION || marker == NIFE_BASE_VERSION) {
+        const std::string candidates[] = {marker, NIFE_VERSION, NIFE_BASE_VERSION};
+        for (const auto& candidate : candidates) {
+            if (fs::is_directory(root / candidate / subdir)) return root / candidate / subdir;
+        }
+        return root / marker / subdir;
+    }
+    if (fs::is_directory(root / marker / subdir)) return root / marker / subdir;
+    return {};
 }
 
 fs::path libraryDir(const char* command) {
@@ -239,8 +256,8 @@ fs::path libraryDir(const char* command) {
     if (dir.filename() != "bin" || fs::is_directory(dir / libraries)) return dir / libraries;
     const auto root = dir.parent_path();
     if (const auto version = defaultMarkerVersion(root)) {
-        if (*version == NIFE_VERSION) return root / NIFE_VERSION / libraries;
-        if (fs::is_directory(root / *version / libraries)) return root / *version / libraries;
+        const auto resolved = versionedDir(root, *version, libraries);
+        if (!resolved.empty()) return resolved;
     }
     return root / libraries;
 }
@@ -252,8 +269,8 @@ fs::path nativeDir(const char* command, Target target) {
     if (dir.filename() != "bin" || fs::is_directory(dir / natives)) return dir / natives;
     const auto root = dir.parent_path();
     if (const auto version = defaultMarkerVersion(root)) {
-        if (*version == NIFE_VERSION) return root / NIFE_VERSION / natives;
-        if (fs::is_directory(root / *version / natives)) return root / *version / natives;
+        const auto resolved = versionedDir(root, *version, natives);
+        if (!resolved.empty()) return resolved;
     }
     return root / natives;
 }

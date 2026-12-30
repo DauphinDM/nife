@@ -1984,7 +1984,10 @@ def main() -> int:
         failures.append("--help check failed")
     else:
         passed += 1
-    version_expected = "nifec " + (root.parent / "VERSION").read_text(encoding="utf-8").strip()
+    expected_version = os.environ.get("NIFE_BUILD_VERSION", "").strip()
+    if not expected_version:
+        expected_version = (root.parent / "VERSION").read_text(encoding="utf-8").strip()
+    version_expected = "nifec " + expected_version
     version_res = run([str(nifec), "--version"], 10)
     if version_res.returncode != 0 or version_res.stdout.strip() != version_expected:
         failures.append(f"--version check failed: expected {version_expected!r}, got "

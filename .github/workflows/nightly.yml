@@ -18,6 +18,7 @@ jobs:
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       date: ${{ steps.source.outputs.date }}
+      base_version: ${{ steps.source.outputs.base_version }}
       version: ${{ steps.source.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -30,19 +31,25 @@ jobs:
         run: |
           commit="$(git rev-parse HEAD)"
           date="$(date -u +%Y%m%d)"
-          version="$(tr -d '[:space:]' < VERSION)"
+          base_version="$(tr -d '[:space:]' < VERSION)"
+          printf '%s\n' "$base_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          version="${base_version}-nightly.${date}"
           test -n "$commit"
           test -n "$date"
+          test -n "$base_version"
           test -n "$version"
           {
             echo "commit=$commit"
             echo "date=$date"
+            echo "base_version=$base_version"
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
 
   linux:
     runs-on: ubuntu-24.04
     needs: prepare
+    env:
+      NIFE_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,12 +64,12 @@ jobs:
         run: python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers
       - name: Test libraries from the portable Linux toolchain
         run: |
-          toolchain="nife-$(cat VERSION)-linux-x64"
+          toolchain="nife-${NIFE_BUILD_VERSION}-linux-x64"
           tar -xzf "dist/linux/$toolchain.tar.gz" -C "$RUNNER_TEMP"
           python3 tests/libraries.py --nifec "$RUNNER_TEMP/$toolchain/bin/nifec" --no-windows
       - name: Test WebFrame from the portable Linux toolchain
         run: |
-          toolchain="nife-$(cat VERSION)-linux-x64"
+          toolchain="nife-${NIFE_BUILD_VERSION}-linux-x64"
           root="$RUNNER_TEMP/$toolchain"
           python3 tests/webframe.py --nifec "$root/bin/nifec" --nifeweb-pack "$root/bin/nifeweb-pack" --build-dir "$root" --mode pack,abi,runtime --require-runtime
       - uses: actions/upload-artifact@v4
@@ -78,6 +85,8 @@ jobs:
   rpm:
     runs-on: ubuntu-24.04
     needs: [prepare, linux]
+    env:
+      NIFE_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,13 +103,13 @@ jobs:
           path: incoming
       - name: Build RPM
         run: |
-          version="$(cat VERSION)"
+          version="${NIFE_BUILD_VERSION}"
           source_tar="$(find incoming -name "nife-${version}.tar.gz" -print -quit)"
           test -n "$source_tar"
           topdir="$PWD/rpmbuild"
           mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
           cp "$source_tar" "$topdir/SOURCES/"
-          cp packaging/rpm/nife.spec "$topdir/SPECS/"
+          python3 packaging/version_identity.py rpm-spec packaging/rpm/nife.spec > "$topdir/SPECS/nife.spec"
           rpmbuild -ba --nodeps --define "_topdir $topdir" "$topdir/SPECS/nife.spec"
           mkdir -p dist/rpm
           cp "$topdir"/RPMS/x86_64/nife-*.rpm dist/rpm/
@@ -113,6 +122,8 @@ jobs:
   arch:
     runs-on: ubuntu-24.04
     needs: prepare
+    env:
+      NIFE_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
     container: archlinux:base-devel
     steps:
       - name: Install build tools
@@ -126,7 +137,7 @@ jobs:
         run: |
           useradd -m builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          runuser -u builder -- bash -lc "cd '$GITHUB_WORKSPACE' && python3 packaging/build_linux.py --format src,arch --update-aur-checksum"
+          runuser -u builder -- bash -lc "cd '$GITHUB_WORKSPACE' && NIFE_BUILD_VERSION='$NIFE_BUILD_VERSION' python3 packaging/build_linux.py --format src,arch"
       - uses: actions/upload-artifact@v4
         with:
           name: arch-artifact
@@ -136,6 +147,8 @@ jobs:
   windows:
     runs-on: ubuntu-24.04
     needs: prepare
+    env:
+      NIFE_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -182,6 +195,7 @@ jobs:
         env:
           NIGHTLY_COMMIT: ${{ needs.prepare.outputs.commit }}
           NIGHTLY_DATE: ${{ needs.prepare.outputs.date }}
+          NIGHTLY_BASE_VERSION: ${{ needs.prepare.outputs.base_version }}
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           test "$(git rev-parse HEAD)" = "$NIGHTLY_COMMIT"
@@ -195,7 +209,8 @@ jobs:
             printf '%s\n\n' '> **Nightly preview build.** This release is built automatically from the latest `development` commit. It is not a stable release; use a stable `v*` release for production. AUR and package repositories are not updated for nightlies.'
             printf '**Channel:** Nightly (rolling prerelease)\n'
             printf '**Date (UTC):** %s\n' "$NIGHTLY_DATE"
-            printf '**Base version:** %s\n' "$NIGHTLY_VERSION"
+            printf '**Base version:** %s\n' "$NIGHTLY_BASE_VERSION"
+            printf '**Nightly version:** %s\n' "$NIGHTLY_VERSION"
             printf '**Commit:** [%s](https://github.com/%s/commit/%s)\n' "$NIGHTLY_COMMIT" "$GITHUB_REPOSITORY" "$NIGHTLY_COMMIT"
             if [ -n "$previous" ]; then
               printf '**Compare to last stable `%s`**: https://github.com/%s/compare/%s...%s\n' "$previous" "$GITHUB_REPOSITORY" "$previous" "$NIGHTLY_COMMIT"

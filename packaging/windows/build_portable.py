@@ -14,11 +14,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
-VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+if str(SCRIPT_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
 import build_installer as installer
+import version_identity
+
+IDENTITY = version_identity.identity_from_env(REPO)
+BASE_VERSION = IDENTITY.base
+VERSION = IDENTITY.display
+DEFAULT_OUTPUT = REPO / "dist" / "windows" / IDENTITY.windows_zip
 
 BuildError = installer.BuildError
 run = installer.run
@@ -84,6 +91,10 @@ def verify_staging(staged: Path, wine: str, env: dict[str, str],
     names = proc.stdout.decode("utf-8").splitlines()
     if names != sorted(p.stem for p in expected.values()):
         raise BuildError(f"unexpected portable nifec --list-libs output: {names!r}")
+    proc = run([wine, str(compiler), "--version"], env=env)
+    version = proc.stdout.decode("utf-8").strip()
+    if version != f"nifec {VERSION}":
+        raise BuildError(f"unexpected portable nifec --version: {version!r}")
 
     tool = staged / "bin" / "nifeweb-pack.exe"
     helper = staged / "share" / "nife" / "native" / "windows-x64" / "nifeweb.dll"
@@ -174,7 +185,7 @@ def stage_components(staged: Path,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
-                        default=REPO / "dist" / "windows" / f"nife-{VERSION}-windows-x64.zip")
+                        default=DEFAULT_OUTPUT)
     parser.add_argument("--wine", default=shutil.which("wine") or "wine")
     parser.add_argument("--verbose", action="store_true", help="print commands and tool output")
     parser.add_argument("--keep-temp", action="store_true")
@@ -198,7 +209,7 @@ def main() -> int:
         print(f"==> work directory: {temp_root}", flush=True)
         built_nifec, webframe_tools = installer.build_nifec(
             build_args, REPO, temp_root / "build", temp_root / "nifec.exe",
-            with_webview2=True)
+            with_webview2=True, build_version=VERSION)
         if not webframe_tools:
             raise BuildError("current source did not build the WebFrame tools")
 
