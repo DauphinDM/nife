@@ -34,12 +34,10 @@ private i32 CommaScore(Choice c) => match (c) {
 private i32 NestedOr(Outer o) => match (o) {
     Outer.One(Inner.A(n) | Inner.B(n)) | Outer.Two(Inner.A(n) | Inner.B(n)) => n + 10,
     Outer.Empty => -1,
-    _ => -2,
 };
 
 private i32 StructOr(Container c) => match (c) {
     Container { In: Inner.A(n) | Inner.B(n), Tag: _ } => n + 20,
-    Container {} => -1,
 };
 
 private i32 GuardedOr(Choice c, ref i32 trace) => match (c) {

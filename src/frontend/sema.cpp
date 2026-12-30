@@ -10941,6 +10941,408 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     bool seenFalse = false;
     bool seenElse = false;
     bool catchAll = false;
+    // Type-aware totality check. It recognizes semantically irrefutable
+    // patterns such as bool `true | false`, finite enum Or-coverage with
+    // total payloads, and fully-total struct patterns, so the matrix does
+    // not branch over independently covered products.
+    std::function<bool(const Pattern*, const Type&, int)> patternTotal;
+    std::function<void(const Pattern*, bool&, bool&, int)> markBoolCoverage;
+    std::function<void(const Pattern*, const Type&, std::vector<char>&, int)> markEnumCoverage;
+    markBoolCoverage = [&](const Pattern* pattern, bool& seenTrue, bool& seenFalse, int depth) {
+        if (!pattern || depth > 256) return;
+        if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
+            seenTrue = seenFalse = true;
+            return;
+        }
+        if (pattern->kind == Pattern::Kind::Or) {
+            for (const auto& alt : pattern->alternatives) {
+                markBoolCoverage(alt.get(), seenTrue, seenFalse, depth + 1);
+            }
+            return;
+        }
+        if (pattern->kind == Pattern::Kind::Literal && !pattern->literalIsString &&
+            !pattern->literalIsRange) {
+            if (pattern->literalBits & 1ULL) seenTrue = true;
+            else seenFalse = true;
+        }
+    };
+    markEnumCoverage = [&](const Pattern* pattern, const Type& enumType,
+                           std::vector<char>& covered, int depth) {
+        if (!pattern || depth > 256 || enumType.enumId < 0 ||
+            static_cast<std::size_t>(enumType.enumId) >= program_.enums.size()) {
+            return;
+        }
+        if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
+            std::fill(covered.begin(), covered.end(), 1);
+            return;
+        }
+        if (pattern->kind == Pattern::Kind::Or) {
+            for (const auto& alt : pattern->alternatives) {
+                markEnumCoverage(alt.get(), enumType, covered, depth + 1);
+            }
+            return;
+        }
+        if (pattern->kind != Pattern::Kind::Path || pattern->enumId != enumType.enumId ||
+            pattern->variant < 0) {
+            return;
+        }
+        const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumType.enumId)];
+        if (static_cast<std::size_t>(pattern->variant) >= def.variants.size() ||
+            static_cast<std::size_t>(pattern->variant) >= covered.size()) {
+            return;
+        }
+        const auto& payloadTypes = def.variants[static_cast<std::size_t>(pattern->variant)].payloadTypes;
+        if (pattern->subpatterns.size() != payloadTypes.size()) return;
+        for (std::size_t i = 0; i < payloadTypes.size(); ++i) {
+            if (!patternTotal(pattern->subpatterns[i].get(), payloadTypes[i], depth + 1)) return;
+        }
+        covered[static_cast<std::size_t>(pattern->variant)] = 1;
+    };
+    patternTotal = [&](const Pattern* pattern, const Type& expected, int depth) -> bool {
+        if (!pattern) return depth <= 256;
+        if (depth > 256) return false;
+        if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
+            return true;
+        }
+        if (expected == Type::Bool) {
+            bool seenTrue = false;
+            bool seenFalse = false;
+            markBoolCoverage(pattern, seenTrue, seenFalse, depth + 1);
+            return seenTrue && seenFalse;
+        }
+        if ((expected.kind == Type::Kind::Enum || expected.kind == Type::Kind::PayloadEnum) &&
+            expected.enumId >= 0) {
+            const EnumDef& def = *program_.enums[static_cast<std::size_t>(expected.enumId)];
+            std::vector<char> covered(def.variants.size(), 0);
+            markEnumCoverage(pattern, expected, covered, depth + 1);
+            return std::all_of(covered.begin(), covered.end(), [](char c) { return c; });
+        }
+        if (expected.kind == Type::Kind::Struct && expected.structId >= 0 &&
+            static_cast<std::size_t>(expected.structId) < program_.structs.size()) {
+            if (pattern->kind != Pattern::Kind::Struct || pattern->structId != expected.structId) {
+                return false;
+            }
+            const StructDef& def = *program_.structs[static_cast<std::size_t>(expected.structId)];
+            for (std::size_t i = 0; i < def.fields.size(); ++i) {
+                const Pattern* fieldPattern = nullptr;
+                for (const auto& field : pattern->fields) {
+                    if (field.fieldIndex == static_cast<int>(i)) {
+                        fieldPattern = field.pattern.get();
+                        break;
+                    }
+                }
+                if (!patternTotal(fieldPattern, def.fields[i].type, depth + 1)) return false;
+            }
+            return true;
+        }
+        if (pattern->kind == Pattern::Kind::Or) {
+            for (const auto& alt : pattern->alternatives) {
+                if (patternTotal(alt.get(), expected, depth + 1)) return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<const Pattern*> priorRows;
+    const auto isPatternUseful = [&](const std::vector<const Pattern*>& prior,
+                                     const Pattern& queryPattern) -> bool {
+        if (type == Type::Error) return true;
+        if (prior.size() > 4096) return true;
+        std::size_t work = 0;
+        constexpr std::size_t kUsefulWorkLimit = 200000;
+        const auto isWild = [](const Pattern* pattern) {
+            return pattern == nullptr || pattern->kind == Pattern::Kind::Binding ||
+                   pattern->kind == Pattern::Kind::Wildcard;
+        };
+        std::function<bool(const std::vector<Type>&, const std::vector<std::vector<const Pattern*>>&,
+                           const std::vector<const Pattern*>&, int)> useful;
+        useful = [&](const std::vector<Type>& columns,
+                     const std::vector<std::vector<const Pattern*>>& rows,
+                     const std::vector<const Pattern*>& query, int depth) -> bool {
+            if (columns.empty()) return rows.empty();
+            if (depth > 128 || rows.size() > 4096) return true;
+            work += rows.size() + query.size() + 1;
+            if (work > kUsefulWorkLimit) return true;
+            const Type head = columns.front();
+            std::vector<const Pattern*> q = query;
+            if (!q.empty() && q.front() && !isWild(q.front()) &&
+                patternTotal(q.front(), head, 0)) {
+                q.front() = nullptr;
+            }
+            if (!q.empty() && q.front() && q.front()->kind == Pattern::Kind::Or) {
+                for (const auto& alt : q.front()->alternatives) {
+                    auto altQuery = q;
+                    altQuery.front() = alt.get();
+                    if (useful(columns, rows, altQuery, depth + 1)) return true;
+                }
+                return false;
+            }
+            std::vector<std::vector<const Pattern*>> expanded = rows;
+            for (int pass = 0; pass < 64; ++pass) {
+                bool any = false;
+                std::vector<std::vector<const Pattern*>> next;
+                next.reserve(expanded.size());
+                for (const auto& row : expanded) {
+                    if (row.empty()) continue;
+                    work += 1;
+                    if (work > kUsefulWorkLimit) return true;
+                    const Pattern* pattern = row.front();
+                    if (pattern && !isWild(pattern) && patternTotal(pattern, head, 0)) {
+                        any = true;
+                        auto copy = row;
+                        copy.front() = nullptr;
+                        next.push_back(std::move(copy));
+                    } else if (pattern && pattern->kind == Pattern::Kind::Or) {
+                        any = true;
+                        for (const auto& alt : pattern->alternatives) {
+                            auto copy = row;
+                            copy.front() = alt.get();
+                            next.push_back(std::move(copy));
+                            if (next.size() > 4096) return true;
+                        }
+                    } else {
+                        next.push_back(row);
+                    }
+                }
+                expanded = std::move(next);
+                if (!any) break;
+                if (pass == 63) return true;
+            }
+            if (expanded.empty()) return true;
+            for (const auto& row : expanded) {
+                bool allTotal = row.size() == columns.size();
+                if (allTotal) {
+                    for (std::size_t i = 0; i < columns.size(); ++i) {
+                        if (!patternTotal(row[i], columns[i], 0)) {
+                            allTotal = false;
+                            break;
+                        }
+                    }
+                }
+                if (allTotal) return false;
+            }
+            std::vector<Type> restColumns(columns.begin() + 1, columns.end());
+            std::vector<const Pattern*> qRest(q.begin() + 1, q.end());
+            const auto makeRestRow = [](const std::vector<const Pattern*>& prefix,
+                                        const std::vector<const Pattern*>& row) {
+                std::vector<const Pattern*> out = prefix;
+                out.insert(out.end(), row.begin() + 1, row.end());
+                return out;
+            };
+            const Pattern* qFront = q.empty() ? nullptr : q.front();
+            if (isWild(qFront)) {
+                if (head == Type::Bool) {
+                    for (bool value : {false, true}) {
+                        std::vector<std::vector<const Pattern*>> spec;
+                        for (const auto& row : expanded) {
+                            const Pattern* p = row.front();
+                            if (isWild(p) ||
+                                (p->kind == Pattern::Kind::Literal && !p->literalIsString &&
+                                 !p->literalIsRange &&
+                                 ((p->literalBits & 1ULL) != 0) == value)) {
+                                spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                            }
+                        }
+                        if (useful(restColumns, spec, qRest, depth + 1)) return true;
+                    }
+                    return false;
+                }
+                if ((head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) &&
+                    head.enumId >= 0 &&
+                    static_cast<std::size_t>(head.enumId) < program_.enums.size()) {
+                    const EnumDef& def = *program_.enums[static_cast<std::size_t>(head.enumId)];
+                    for (std::size_t variant = 0; variant < def.variants.size(); ++variant) {
+                        const auto& payloadTypes = def.variants[variant].payloadTypes;
+                        std::vector<std::vector<const Pattern*>> spec;
+                        for (const auto& row : expanded) {
+                            const Pattern* p = row.front();
+                            if (isWild(p)) {
+                                spec.push_back(makeRestRow(
+                                    std::vector<const Pattern*>(payloadTypes.size(), nullptr), row));
+                                continue;
+                            }
+                            if (p->kind != Pattern::Kind::Path || p->enumId != head.enumId ||
+                                p->variant != static_cast<int>(variant)) {
+                                continue;
+                            }
+                            std::vector<const Pattern*> fields(payloadTypes.size(), nullptr);
+                            if (p->subpatterns.size() == payloadTypes.size()) {
+                                for (std::size_t i = 0; i < payloadTypes.size(); ++i) {
+                                    fields[i] = p->subpatterns[i].get();
+                                }
+                            }
+                            spec.push_back(makeRestRow(fields, row));
+                        }
+                        std::vector<Type> nextColumns = payloadTypes;
+                        nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                        std::vector<const Pattern*> nextQuery(payloadTypes.size(), nullptr);
+                        nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
+                        if (useful(nextColumns, spec, nextQuery, depth + 1)) return true;
+                    }
+                    return false;
+                }
+                if (head.kind == Type::Kind::Struct && head.structId >= 0 &&
+                    static_cast<std::size_t>(head.structId) < program_.structs.size()) {
+                    const StructDef& def = *program_.structs[static_cast<std::size_t>(head.structId)];
+                    std::vector<Type> fieldTypes;
+                    fieldTypes.reserve(def.fields.size());
+                    for (const auto& field : def.fields) fieldTypes.push_back(field.type);
+                    std::vector<std::vector<const Pattern*>> spec;
+                    for (const auto& row : expanded) {
+                        const Pattern* p = row.front();
+                        if (isWild(p)) {
+                            spec.push_back(makeRestRow(
+                                std::vector<const Pattern*>(fieldTypes.size(), nullptr), row));
+                            continue;
+                        }
+                        if (p->kind != Pattern::Kind::Struct || p->structId != head.structId) continue;
+                        std::vector<const Pattern*> fields(fieldTypes.size(), nullptr);
+                        for (const auto& field : p->fields) {
+                            if (field.fieldIndex >= 0 && field.pattern &&
+                                static_cast<std::size_t>(field.fieldIndex) < fields.size()) {
+                                fields[static_cast<std::size_t>(field.fieldIndex)] = field.pattern.get();
+                            }
+                        }
+                        spec.push_back(makeRestRow(fields, row));
+                    }
+                    std::vector<Type> nextColumns = fieldTypes;
+                    nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                    std::vector<const Pattern*> nextQuery(fieldTypes.size(), nullptr);
+                    nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
+                    return useful(nextColumns, spec, nextQuery, depth + 1);
+                }
+                std::vector<std::vector<const Pattern*>> defaultRows;
+                for (const auto& row : expanded) {
+                    if (isWild(row.front())) {
+                        defaultRows.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                    }
+                }
+                if (defaultRows.empty()) return true;
+                return useful(restColumns, defaultRows, qRest, depth + 1);
+            }
+            if (qFront->kind == Pattern::Kind::Path &&
+                (head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) &&
+                head.enumId >= 0 &&
+                static_cast<std::size_t>(head.enumId) < program_.enums.size()) {
+                const EnumDef& def = *program_.enums[static_cast<std::size_t>(head.enumId)];
+                if (qFront->enumId != head.enumId || qFront->variant < 0 ||
+                    static_cast<std::size_t>(qFront->variant) >= def.variants.size()) {
+                    return true;
+                }
+                const auto& payloadTypes = def.variants[static_cast<std::size_t>(qFront->variant)].payloadTypes;
+                if (qFront->subpatterns.size() != payloadTypes.size()) return true;
+                std::vector<std::vector<const Pattern*>> spec;
+                for (const auto& row : expanded) {
+                    const Pattern* p = row.front();
+                    if (isWild(p)) {
+                        spec.push_back(makeRestRow(
+                            std::vector<const Pattern*>(payloadTypes.size(), nullptr), row));
+                        continue;
+                    }
+                    if (p->kind != Pattern::Kind::Path || p->enumId != head.enumId ||
+                        p->variant != qFront->variant) {
+                        continue;
+                    }
+                    std::vector<const Pattern*> fields(payloadTypes.size(), nullptr);
+                    if (p->subpatterns.size() == payloadTypes.size()) {
+                        for (std::size_t i = 0; i < payloadTypes.size(); ++i) {
+                            fields[i] = p->subpatterns[i].get();
+                        }
+                    }
+                    spec.push_back(makeRestRow(fields, row));
+                }
+                std::vector<Type> nextColumns = payloadTypes;
+                nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                std::vector<const Pattern*> nextQuery;
+                nextQuery.reserve(payloadTypes.size() + qRest.size());
+                for (const auto& child : qFront->subpatterns) nextQuery.push_back(child.get());
+                nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
+                return useful(nextColumns, spec, nextQuery, depth + 1);
+            }
+            if (qFront->kind == Pattern::Kind::Struct && head.kind == Type::Kind::Struct &&
+                head.structId >= 0 &&
+                static_cast<std::size_t>(head.structId) < program_.structs.size()) {
+                if (qFront->structId != head.structId) return true;
+                const StructDef& def = *program_.structs[static_cast<std::size_t>(head.structId)];
+                std::vector<Type> fieldTypes;
+                fieldTypes.reserve(def.fields.size());
+                for (const auto& field : def.fields) fieldTypes.push_back(field.type);
+                std::vector<std::vector<const Pattern*>> spec;
+                for (const auto& row : expanded) {
+                    const Pattern* p = row.front();
+                    if (isWild(p)) {
+                        spec.push_back(makeRestRow(
+                            std::vector<const Pattern*>(fieldTypes.size(), nullptr), row));
+                        continue;
+                    }
+                    if (p->kind != Pattern::Kind::Struct || p->structId != head.structId) continue;
+                    std::vector<const Pattern*> fields(fieldTypes.size(), nullptr);
+                    for (const auto& field : p->fields) {
+                        if (field.fieldIndex >= 0 && field.pattern &&
+                            static_cast<std::size_t>(field.fieldIndex) < fields.size()) {
+                            fields[static_cast<std::size_t>(field.fieldIndex)] = field.pattern.get();
+                        }
+                    }
+                    spec.push_back(makeRestRow(fields, row));
+                }
+                std::vector<const Pattern*> nextFields(fieldTypes.size(), nullptr);
+                for (const auto& field : qFront->fields) {
+                    if (field.fieldIndex >= 0 &&
+                        static_cast<std::size_t>(field.fieldIndex) < nextFields.size()) {
+                        nextFields[static_cast<std::size_t>(field.fieldIndex)] = field.pattern.get();
+                    }
+                }
+                std::vector<Type> nextColumns = fieldTypes;
+                nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                std::vector<const Pattern*> nextQuery = nextFields;
+                nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
+                return useful(nextColumns, spec, nextQuery, depth + 1);
+            }
+            if (qFront->kind == Pattern::Kind::Literal && head == Type::Bool) {
+                std::vector<std::vector<const Pattern*>> spec;
+                for (const auto& row : expanded) {
+                    const Pattern* p = row.front();
+                    if (isWild(p) || (p->kind == Pattern::Kind::Literal && !p->literalIsString &&
+                                      !p->literalIsRange &&
+                                      ((p->literalBits & 1ULL) == (qFront->literalBits & 1ULL)))) {
+                        spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                    }
+                }
+                return useful(restColumns, spec, qRest, depth + 1);
+            }
+            if (qFront->kind == Pattern::Kind::Literal &&
+                (isInteger(head) || head == Type::Str)) {
+                if (qFront->literalIsRange || qFront->literalOverflow) return true;
+                const std::uint64_t nestedLiteralMask =
+                    is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+                std::vector<std::vector<const Pattern*>> spec;
+                for (const auto& row : expanded) {
+                    const Pattern* p = row.front();
+                    if (p->kind == Pattern::Kind::Literal && p->literalIsRange) return true;
+                    if (!isWild(p) && p->kind != Pattern::Kind::Literal) continue;
+                    bool matches = isWild(p);
+                    if (!matches && head == Type::Str) {
+                        matches = p->literalIsString && qFront->literalIsString &&
+                                  p->literalText == qFront->literalText;
+                    } else if (!matches && isInteger(head)) {
+                        matches = !p->literalIsString && !p->literalIsRange &&
+                                  (p->literalBits & nestedLiteralMask) ==
+                                      (qFront->literalBits & nestedLiteralMask);
+                    }
+                    if (matches) {
+                        spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                    }
+                }
+                return useful(restColumns, spec, qRest, depth + 1);
+            }
+            return true;
+        };
+        std::vector<std::vector<const Pattern*>> rows;
+        rows.reserve(prior.size());
+        for (const Pattern* pattern : prior) rows.push_back({pattern});
+        return useful({type}, rows, {&queryPattern}, 0);
+    };
+
     const FrameEnvState preMatch = snapshotFrameEnv();
     FrameEnvState mergedFrameEnv = preMatch;
     for (auto& arm : arms) {
@@ -10960,6 +11362,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             bool armTrue = seenTrue;
             bool armFalse = seenFalse;
             bool armCatchAll = catchAll;
+            auto armPriorRows = priorRows;
             const auto cover = [&](const Pattern& pattern) {
                 if (pattern.kind == Pattern::Kind::Path) {
                     if (pattern.variant < 0) return;
@@ -11063,8 +11466,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             };
             PatternNames first;
             for (auto& pattern : arm.patterns) {
+                const int errorsBefore = diags_.errorCount();
                 PatternNames bound;
                 checkPattern(pattern, type, scrutinee->provenance, bound);
+                const int errorsAfterCheck = diags_.errorCount();
                 if (&pattern == &arm.patterns.front()) {
                     first = std::move(bound);
                 } else if (bound != first) {
@@ -11079,6 +11484,12 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 } else {
                     cover(pattern);
                 }
+                const int errorsAfterCover = diags_.errorCount();
+                if (!seenElse && errorsAfterCover == errorsBefore &&
+                    !isPatternUseful(armPriorRows, pattern)) {
+                    reportUnreachable(pattern);
+                }
+                if (errorsAfterCheck == errorsBefore) armPriorRows.push_back(&pattern);
             }
             if (arm.guard) {
                 const bool outerGuard = inMatchGuard_;
@@ -11093,6 +11504,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 seenRanges = std::move(armRanges);
                 seenTrue = armTrue;
                 seenFalse = armFalse;
+                priorRows = std::move(armPriorRows);
                 if (type == Type::Bool && seenTrue && seenFalse) covered[0] = 1;
             }
         }
@@ -11121,108 +11533,6 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             for (const auto& pattern : arm.patterns) initialRows.push_back({&pattern});
         }
         if (initialRows.empty()) return false;
-
-        // Type-aware totality check. It recognizes semantically irrefutable
-        // patterns such as bool `true | false`, finite enum Or-coverage with
-        // total payloads, and fully-total struct patterns, so the matrix does
-        // not branch over independently covered products.
-        std::function<bool(const Pattern*, const Type&, int)> patternTotal;
-        std::function<void(const Pattern*, bool&, bool&, int)> markBoolCoverage;
-        std::function<void(const Pattern*, const Type&, std::vector<char>&, int)> markEnumCoverage;
-        markBoolCoverage = [&](const Pattern* pattern, bool& seenTrue, bool& seenFalse, int depth) {
-            if (!pattern || depth > 256) return;
-            if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
-                seenTrue = seenFalse = true;
-                return;
-            }
-            if (pattern->kind == Pattern::Kind::Or) {
-                for (const auto& alt : pattern->alternatives) {
-                    markBoolCoverage(alt.get(), seenTrue, seenFalse, depth + 1);
-                }
-                return;
-            }
-            if (pattern->kind == Pattern::Kind::Literal && !pattern->literalIsString &&
-                !pattern->literalIsRange) {
-                if (pattern->literalBits & 1ULL) seenTrue = true;
-                else seenFalse = true;
-            }
-        };
-        markEnumCoverage = [&](const Pattern* pattern, const Type& enumType,
-                               std::vector<char>& covered, int depth) {
-            if (!pattern || depth > 256 || enumType.enumId < 0 ||
-                static_cast<std::size_t>(enumType.enumId) >= program_.enums.size()) {
-                return;
-            }
-            if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
-                std::fill(covered.begin(), covered.end(), 1);
-                return;
-            }
-            if (pattern->kind == Pattern::Kind::Or) {
-                for (const auto& alt : pattern->alternatives) {
-                    markEnumCoverage(alt.get(), enumType, covered, depth + 1);
-                }
-                return;
-            }
-            if (pattern->kind != Pattern::Kind::Path || pattern->enumId != enumType.enumId ||
-                pattern->variant < 0) {
-                return;
-            }
-            const EnumDef& def = *program_.enums[static_cast<std::size_t>(enumType.enumId)];
-            if (static_cast<std::size_t>(pattern->variant) >= def.variants.size() ||
-                static_cast<std::size_t>(pattern->variant) >= covered.size()) {
-                return;
-            }
-            const auto& payloadTypes = def.variants[static_cast<std::size_t>(pattern->variant)].payloadTypes;
-            if (pattern->subpatterns.size() != payloadTypes.size()) return;
-            for (std::size_t i = 0; i < payloadTypes.size(); ++i) {
-                if (!patternTotal(pattern->subpatterns[i].get(), payloadTypes[i], depth + 1)) return;
-            }
-            covered[static_cast<std::size_t>(pattern->variant)] = 1;
-        };
-        patternTotal = [&](const Pattern* pattern, const Type& expected, int depth) -> bool {
-            if (!pattern) return depth <= 256;
-            if (depth > 256) return false;
-            if (pattern->kind == Pattern::Kind::Binding || pattern->kind == Pattern::Kind::Wildcard) {
-                return true;
-            }
-            if (expected == Type::Bool) {
-                bool seenTrue = false;
-                bool seenFalse = false;
-                markBoolCoverage(pattern, seenTrue, seenFalse, depth + 1);
-                return seenTrue && seenFalse;
-            }
-            if ((expected.kind == Type::Kind::Enum || expected.kind == Type::Kind::PayloadEnum) &&
-                expected.enumId >= 0) {
-                const EnumDef& def = *program_.enums[static_cast<std::size_t>(expected.enumId)];
-                std::vector<char> covered(def.variants.size(), 0);
-                markEnumCoverage(pattern, expected, covered, depth + 1);
-                return std::all_of(covered.begin(), covered.end(), [](char c) { return c; });
-            }
-            if (expected.kind == Type::Kind::Struct && expected.structId >= 0 &&
-                static_cast<std::size_t>(expected.structId) < program_.structs.size()) {
-                if (pattern->kind != Pattern::Kind::Struct || pattern->structId != expected.structId) {
-                    return false;
-                }
-                const StructDef& def = *program_.structs[static_cast<std::size_t>(expected.structId)];
-                for (std::size_t i = 0; i < def.fields.size(); ++i) {
-                    const Pattern* fieldPattern = nullptr;
-                    for (const auto& field : pattern->fields) {
-                        if (field.fieldIndex == static_cast<int>(i)) {
-                            fieldPattern = field.pattern.get();
-                            break;
-                        }
-                    }
-                    if (!patternTotal(fieldPattern, def.fields[i].type, depth + 1)) return false;
-                }
-                return true;
-            }
-            if (pattern->kind == Pattern::Kind::Or) {
-                for (const auto& alt : pattern->alternatives) {
-                    if (patternTotal(alt.get(), expected, depth + 1)) return true;
-                }
-            }
-            return false;
-        };
 
         std::function<bool(const std::vector<Type>&, const std::vector<std::vector<const Pattern*>>&,
                            int)> complete;

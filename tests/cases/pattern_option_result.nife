@@ -18,14 +18,12 @@ private i32 SumWhole(Option.Option<Option.Option<i32>> value) => match (value) {
     Option.Option.Some(Option.Option.Some(v)) => v,
     Option.Option.Some(Option.Option.None) => -1,
     Option.Option.None => -2,
-    _ => -3,
 };
 
 private i32 NestedDepth(Option.Option<Option.Option<i32>> value) => match (value) {
     Option.Option.Some(Option.Option.Some(v)) => v,
     Option.Option.Some(Option.Option.None) => -1,
     Option.Option.None => -2,
-    _ => -3,
 };
 
 private i32 TypedBinding(Option.Option<i32> value) => match (value) {
@@ -64,14 +62,12 @@ private i32 GuardedNested(Option.Option<Option.Option<i32>> value, ref i32 trace
     Option.Option.Some(Option.Option.Some(v)) => v,
     Option.Option.Some(Option.Option.None) => -1,
     Option.Option.None => -2,
-    _ => -3,
 };
 
 private i32 ScoreResult(Result.Result<Option.Option<i32>, str> value) => match (value) {
     Result.Result.Ok(Option.Option.Some(v)) => v,
     Result.Result.Ok(Option.Option.None) => -1,
     Result.Result.Err(s) => 0 - Str.Length(s),
-    _ => -2,
 };
 
 private i32 DeepResult(Result.Result<Option.Option<Result.Result<i32, str>>, str> value) => match (value) {
@@ -79,7 +75,6 @@ private i32 DeepResult(Result.Result<Option.Option<Result.Result<i32, str>>, str
     Result.Result.Ok(Option.Option.Some(Result.Result.Err(s))) => 0 - Str.Length(s),
     Result.Result.Ok(Option.Option.None) => -1,
     Result.Result.Err(s) => 100 + Str.Length(s),
-    _ => -2,
 };
 
 private Option.Option<Option.Option<i32>> Observe(ref i32 count, i32 which) {
@@ -108,7 +103,6 @@ private i32 SingleScrutineeStmt(ref i32 count) {
         Option.Option.Some(Option.Option.Some(v)) => { out = v; }
         Option.Option.Some(Option.Option.None) => { out = -3; }
         Option.Option.None => { out = -1; }
-        _ => { out = -2; }
     }
     if (count != 1 || out != -3) { return 1; }
     return 0;
