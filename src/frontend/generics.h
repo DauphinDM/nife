@@ -14,6 +14,8 @@ Type substituteTypeParams(const Type& type, const std::unordered_map<std::string
 
 // Structural, collision-free internal encoding and link names.
 std::string encodeConcreteTypeMangle(const Type& type, const Program& program);
+std::string encodeDelegateTypeMangle(const Type& type, const Program& program);
+std::string genericDelegateTemplateName(const Type& type, const Program& program);
 std::string encodeTypeArgsMangle(const std::vector<Type>& args, const Program& program);
 std::string genericArgsKey(const std::vector<Type>& args, const Program& program);
 std::string genericMethodArgsKey(const std::vector<Type>& ownerArgs,
@@ -61,6 +63,9 @@ std::unique_ptr<Function> cloneMethodTemplateForInstance(
     int ownerTemplateOrigin, const std::string& linkName, int ownerId);
 std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     const EnumDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs);
+std::unique_ptr<DelegateDef> cloneDelegateTemplateForInstance(
+    const DelegateDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
     int templateOrigin, const std::vector<Type>& concreteArgs);
 
 } // namespace nife
