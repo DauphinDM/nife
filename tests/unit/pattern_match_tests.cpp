@@ -924,6 +924,23 @@ void testCoverage() {
                   "public i32 Main() => 0; "
                   "private i32 F(G<i32> g) => match (g) { "
                   "G.V(1 | 1) => 1, G.V(_) => 2, G.N => 3 };"}, "E0422");
+    const std::string totalEnclose =
+        "namespace TotalEnclose; public enum E { A, B } public struct S { public E Item; } "
+        "public i32 Main() => 0; ";
+    analyzeFiles({totalEnclose + "private i32 F(S s) => match (s) { "
+                                  "S { Item: E.A } => 1, S { Item: E.A | E.B } => 2 };"},
+                 "E0422");
+    check(countCode(exactPrefix +
+                        "private i32 F(W w) => match (w) { _ => 1, "
+                        "W.Some(S { Item: E.A(_) | E.A(_) }) => 2 };",
+                    "E0422") == 1,
+          "unreachable enclosing pattern does not cascade nested Or diagnostics");
+    check(countCode(exactPrefix +
+                        "private i32 F(W w) => match (w) { W.None => 0, "
+                        "W.None | W.Some(S { Item: E.A(_) | E.A(_) }) => 1, "
+                        "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3 };",
+                    "E0422") == 2,
+          "shallow Or sibling diagnostic does not suppress nested duplicate");
 }
 
 void testPrivacy() {
