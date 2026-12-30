@@ -8,6 +8,36 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- `Option`/`Result` lazy fallback methods: `lib/Option.nife` and
+  `lib/Result.nife` export `public delegate T Provider<T>();` and add
+  `Option<T>.UnwrapOrElse(Provider<T> provider) -> T`,
+  `Option<T>.OrElse(Provider<Option<T>> provider) -> Option<T>`,
+  `Result<T, E>.UnwrapOrElse(Provider<T> provider) -> T`,
+  `Result<T, E>.ErrOrElse(Provider<E> provider) -> E`, and
+  `Result<T, E>.OrElse(Provider<Result<T, E>> provider) -> Result<T, E>`.
+  Providers run only on the missing/failure branch (`None` for `Option`
+  unwrap/or-else, `Err` for `Result` unwrap/or-else, and `Ok` for
+  `Result.ErrOrElse`) and are skipped for `Some`/`Ok`; existing eager
+  `UnwrapOr`/`ErrOr`/`Or` behavior is unchanged. Function references, typed
+  `Option.Provider<T>`/`Result.Provider<T>` variables, non-capturing closures,
+  and explicit generic helpers work; capturing closures keep the existing
+  `E0713` by-value rule. These are ordinary owner-parameter `match (this)`
+  methods with no compiler source, layout, ABI, codegen, or diagnostic changes.
+  Extends `tests/cases/option_result_lib.nife` (exit 42) and
+  `tests/libraries/core.nife` with trap-provider laziness checks on skipped
+  branches, and updates `lib/README.md`, `tests/README.md`,
+  `plans/option-result-lazy.md`, and `plans/README.md`. Verified:
+  `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` and
+  `cmake --build build --parallel 8` succeeded; direct Linux and Wine runs of
+  `tests/cases/option_result_lib.nife` exited 42 and
+  `tests/libraries/core.nife` exited 0;
+  `python3 tests/run_tests.py --nifec build/nifec --filter option_result --require-windows`
+  passed 27/0 with `windows_runtime=yes`;
+  `python3 tests/libraries.py --nifec build/nifec --require-windows` passed
+  48 libraries/10 groups on both targets;
+  `ctest --test-dir build --output-on-failure -R '^(delegate_unit|generics_unit)$'`
+  passed 2/2. Full `run_tests.py` and full default CTest remain for the
+  conductor; inventory remains 183 positive cases and 977 compile-fail fixtures.
 - `Option`/`Result` predicate and fallback methods: `lib/Option.nife` exports
   `public delegate bool Predicate<T>(T value);` and adds
   `IsSomeAnd(Predicate<T> predicate) -> bool`,
