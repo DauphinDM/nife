@@ -360,8 +360,11 @@ public i32 Main() {
 - Current-namespace declarations win over imports, whole imports come before selective ones, and aliases
   work only in explicit qualified paths. Invalid or ambiguous imports fail.
 - Every `using` path's first segment names a library root; `using Base64;` auto-loads that module and its
-  dependencies, and transitive imports load their roots through `--lib`/`--lib-dir`. Explicit source files
-  skip auto-loading.
+  dependencies, and transitive imports load their roots through `--lib`/`--lib-dir`. A matching library
+  file still auto-loads when an input declares only a subnamespace under that root
+  (`namespace Base64.Client;`); when no library file exists, a root covered by a provided namespace
+  (`namespace A.B;` with `using A.B;`) remains a whole-namespace import. Explicit source files declaring
+  the root namespace skip auto-loading.
 - `delegate` declares a nominal first-class function type (`public delegate i32 Transform(i32 value);`).
   Generic delegate declarations take ordinary unbounded type parameters and may return `void`
   (`public delegate R Transform<T, R>(T value);`, `public delegate void Visit<T>(T item);`). Concrete
@@ -412,7 +415,7 @@ Use `using Stack;` to load the growable [Stack library](lib/README.md#stack).
 
 The compiler installs `.nife` libraries in ten groups. `using Base64;` auto-loads the module and dependencies from the toolchain; `using Base64.Encode;` and `using Base64 as B;` load the same module through selective and alias forms.
 
-`std` is built in, and explicit source files skip auto-loading. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
+`std` is built in, and an explicit source file declaring a library's root namespace skips auto-loading that library. `nifec --list-libs` lists modules; `--lib Name` loads explicitly; `--lib-dir DIR` overrides the library directory.
 
 | Group | Modules |
 |---|---|

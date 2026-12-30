@@ -18,6 +18,7 @@ The following historical milestone labels are not package versions:
 - [Language completeness](language-completeness.md) tracks removal of temporary language, platform, library and tooling limits.
 - [Compile-time constants](compile-time-constants.md) records M4 implementation decisions and verification evidence (top-level typed `const`, evaluator, substitution, diagnostics `E0460`–`E0467`); connect it to the [language expressiveness](language-expressiveness.md) M4 contract.
 - [Module imports](module-imports.md) records M5 implementation decisions and verification evidence (selective `using`, namespace aliases, `E0470`–`E0474`, root-based library loading).
+- [Driver library prefix resolution](driver-library-prefix.md) records the driver fix that loads an existing library file when inputs declare only a subnamespace under its root, while preserving whole-namespace imports when no library file exists.
 - [Delegates](delegates.md) records M6 implementation decisions and verification evidence (nominal delegate types, function references/thunks, non-capturing literals, indirect calls, `E0700`–`E0705`).
 - [Operators and conversions](operators.md) records M7 implementation decisions and verification evidence (top-level operator/conversion declarations, exact lookup, internal `$op$` calls, `!=` derivation, compound assignment, `E0480`–`E0483`).
 - [Capturing closures](closures.md) records M8 gate review, implementation decisions, and verification evidence (stack environments, EnvLoad, escape/provenance rules, `in delegate`, `E0710`–`E0713`).
