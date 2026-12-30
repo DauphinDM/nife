@@ -23,11 +23,11 @@ struct Type {
     bool hasExplicitTypeArgs = false;
     std::uint32_t arrayLength = 0;
     int delegateId = -1;
-    std::shared_ptr<Expr> arrayLengthExpr;  // Parser-only unresolved length; cleared by resolveType.
+    std::shared_ptr<Expr> arrayLengthExpr;  // Unresolved length expression; may persist through symbolic interface/impl signature resolution.
     std::int64_t constValue = 0;            // ConstInt concrete value (i32 range).
-    bool arrayLengthHasConstParam = false;  // Parser-only: length expression references a const parameter.
-    std::shared_ptr<Expr> constArgExpr;       // ConstExpr: deferred inline const generic argument expression.
-    bool constArgHasConstParam = false;       // Parser-only: constArgExpr references a const parameter.
+    bool arrayLengthHasConstParam = false;  // Length expression references a const parameter; may persist through symbolic interface/impl signature resolution.
+    std::shared_ptr<Expr> constArgExpr;       // ConstExpr: deferred inline const generic argument expression; may persist through symbolic interface/impl signature resolution.
+    bool constArgHasConstParam = false;       // constArgExpr references a const parameter; may persist through symbolic interface/impl signature resolution.
 
     static const Type Error;
     static const Type Void;

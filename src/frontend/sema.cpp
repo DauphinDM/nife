@@ -112,43 +112,272 @@ bool isBuiltinTypeName(std::string_view name) {
            name == "isize" || name == "usize";
 }
 
-bool containsSymbolicTypeParam(const Type& type,
-                               const std::unordered_set<std::string>* symbolic) {
-    if (!symbolic) return false;
-    if (type.isTypeParam() || type.isConstParam()) return symbolic->contains(type.name);
-    if (type.isArray() && containsSymbolicTypeParam(type.arrayElement(), symbolic)) return true;
-    for (const auto& arg : type.typeArgs) {
-        if (containsSymbolicTypeParam(arg, symbolic)) return true;
+bool exprReferencesSymbolicConstParam(const Expr& expr,
+                                      const std::unordered_set<std::string>* symbolicConsts) {
+    if (!symbolicConsts) return false;
+    if (expr.kind == Expr::Kind::Var && symbolicConsts->contains(expr.name)) return true;
+    if (expr.a && exprReferencesSymbolicConstParam(*expr.a, symbolicConsts)) return true;
+    if (expr.b && exprReferencesSymbolicConstParam(*expr.b, symbolicConsts)) return true;
+    if (expr.c && exprReferencesSymbolicConstParam(*expr.c, symbolicConsts)) return true;
+    if (expr.arrayCountExpr &&
+        exprReferencesSymbolicConstParam(*expr.arrayCountExpr, symbolicConsts)) {
+        return true;
+    }
+    for (const auto& arg : expr.args) {
+        if (arg && exprReferencesSymbolicConstParam(*arg, symbolicConsts)) return true;
+    }
+    for (const auto& arm : expr.matchArms) {
+        if (arm.guard && exprReferencesSymbolicConstParam(*arm.guard, symbolicConsts)) return true;
+        if (arm.body && exprReferencesSymbolicConstParam(*arm.body, symbolicConsts)) return true;
     }
     return false;
 }
 
-Type alphaNormalizeType(Type type, const std::unordered_map<std::string, std::string>& names) {
-    if (type.isTypeParam() || type.isConstParam()) {
-        const auto it = names.find(type.name);
-        if (it != names.end()) type.name = it->second;
-        return type;
+bool containsSymbolicParams(const Type& type,
+                            const std::unordered_set<std::string>* symbolicTypes,
+                            const std::unordered_set<std::string>* symbolicConsts) {
+    if (type.isTypeParam()) {
+        return symbolicTypes && symbolicTypes->contains(type.name);
     }
-    for (auto& arg : type.typeArgs) arg = alphaNormalizeType(arg, names);
-    return type;
+    if (type.isConstParam()) {
+        return symbolicConsts && symbolicConsts->contains(type.name);
+    }
+    if (type.isConstExpr()) {
+        return type.constArgExpr &&
+               exprReferencesSymbolicConstParam(*type.constArgExpr, symbolicConsts);
+    }
+    if (type.isArray()) {
+        if (type.arrayLengthExpr &&
+            exprReferencesSymbolicConstParam(*type.arrayLengthExpr, symbolicConsts)) {
+            return true;
+        }
+        return containsSymbolicParams(type.arrayElement(), symbolicTypes, symbolicConsts);
+    }
+    for (const auto& arg : type.typeArgs) {
+        if (containsSymbolicParams(arg, symbolicTypes, symbolicConsts)) return true;
+    }
+    return false;
 }
 
-bool unifyContractType(const Type& iface, const Type& impl,
-                       const std::unordered_set<std::string>& ifaceParams,
-                       std::unordered_map<std::string, Type>& bindings,
-                       const Program& program) {
-    if (iface.isTypeParam() && ifaceParams.contains(iface.name)) {
+std::string canonicalContractName(const std::string& name,
+                                  const std::unordered_map<std::string, std::string>& alpha) {
+    const auto it = alpha.find(name);
+    return it == alpha.end() ? name : it->second;
+}
+
+bool contractExprEqual(const Expr* a, const Expr* b,
+                       const std::unordered_map<std::string, std::string>& aAlpha,
+                       const std::unordered_map<std::string, std::string>& bAlpha);
+
+bool contractTypeEqual(const Type& a, const Type& b,
+                       const std::unordered_map<std::string, std::string>& aAlpha,
+                       const std::unordered_map<std::string, std::string>& bAlpha) {
+    if (a.kind != b.kind) return false;
+    switch (a.kind) {
+        case Type::Kind::TypeParam:
+        case Type::Kind::ConstParam:
+            return canonicalContractName(a.name, aAlpha) ==
+                   canonicalContractName(b.name, bAlpha);
+        case Type::Kind::ConstInt:
+            return a.constValue == b.constValue;
+        case Type::Kind::ConstExpr:
+            if (!a.constArgExpr || !b.constArgExpr) return !a.constArgExpr && !b.constArgExpr;
+            return contractExprEqual(a.constArgExpr.get(), b.constArgExpr.get(), aAlpha, bAlpha);
+        case Type::Kind::Array:
+            if (a.typeArgs.size() != b.typeArgs.size()) return false;
+            for (std::size_t i = 0; i < a.typeArgs.size(); ++i) {
+                if (!contractTypeEqual(a.typeArgs[i], b.typeArgs[i], aAlpha, bAlpha)) return false;
+            }
+            if (a.arrayLengthExpr || b.arrayLengthExpr) {
+                if (!a.arrayLengthExpr || !b.arrayLengthExpr) return false;
+                return contractExprEqual(a.arrayLengthExpr.get(), b.arrayLengthExpr.get(), aAlpha,
+                                         bAlpha);
+            }
+            return a.arrayLength == b.arrayLength;
+        case Type::Kind::Struct:
+            if (a.structId >= 0 || b.structId >= 0) {
+                if (a.structId != b.structId) return false;
+            } else if (a.name != b.name) {
+                return false;
+            }
+            break;
+        case Type::Kind::Enum:
+        case Type::Kind::PayloadEnum:
+            if (a.enumId >= 0 || b.enumId >= 0) {
+                if (a.enumId != b.enumId) return false;
+            } else if (a.name != b.name) {
+                return false;
+            }
+            break;
+        case Type::Kind::Delegate:
+            if (a.delegateId != b.delegateId || a.name != b.name) return false;
+            break;
+        default:
+            break;
+    }
+    if (a.typeArgs.size() != b.typeArgs.size()) return false;
+    for (std::size_t i = 0; i < a.typeArgs.size(); ++i) {
+        if (!contractTypeEqual(a.typeArgs[i], b.typeArgs[i], aAlpha, bAlpha)) return false;
+    }
+    return true;
+}
+
+bool contractExprEqual(const Expr* a, const Expr* b,
+                       const std::unordered_map<std::string, std::string>& aAlpha,
+                       const std::unordered_map<std::string, std::string>& bAlpha) {
+    if (!a || !b) return a == b;
+    if (a->kind != b->kind) return false;
+    switch (a->kind) {
+        case Expr::Kind::Var:
+            return canonicalContractName(a->name, aAlpha) ==
+                   canonicalContractName(b->name, bAlpha);
+        case Expr::Kind::Member:
+            return a->name == b->name &&
+                   contractExprEqual(a->a.get(), b->a.get(), aAlpha, bAlpha);
+        case Expr::Kind::IntLit:
+            return a->intValue == b->intValue && a->intOverflow == b->intOverflow;
+        case Expr::Kind::BoolLit:
+            return a->boolValue == b->boolValue;
+        case Expr::Kind::FloatLit:
+        case Expr::Kind::StringLit:
+            return a->name == b->name;
+        case Expr::Kind::Unary:
+            return a->op == b->op &&
+                   contractExprEqual(a->a.get(), b->a.get(), aAlpha, bAlpha);
+        case Expr::Kind::Binary:
+            return a->op == b->op &&
+                   contractExprEqual(a->a.get(), b->a.get(), aAlpha, bAlpha) &&
+                   contractExprEqual(a->b.get(), b->b.get(), aAlpha, bAlpha);
+        case Expr::Kind::Ternary:
+            return contractExprEqual(a->a.get(), b->a.get(), aAlpha, bAlpha) &&
+                   contractExprEqual(a->b.get(), b->b.get(), aAlpha, bAlpha) &&
+                   contractExprEqual(a->c.get(), b->c.get(), aAlpha, bAlpha);
+        case Expr::Kind::Cast:
+            return contractTypeEqual(a->castType, b->castType, aAlpha, bAlpha) &&
+                   contractExprEqual(a->a.get(), b->a.get(), aAlpha, bAlpha);
+        default:
+            return false;
+    }
+}
+
+enum class ContractUnifyResult { Match, Mismatch, NonInvertible };
+
+void collectExprConstParamNames(const Expr& expr,
+                                const std::unordered_set<std::string>& constParams,
+                                std::vector<std::string>& out) {
+    if (expr.kind == Expr::Kind::Var && constParams.contains(expr.name) &&
+        std::find(out.begin(), out.end(), expr.name) == out.end()) {
+        out.push_back(expr.name);
+    }
+    if (expr.a) collectExprConstParamNames(*expr.a, constParams, out);
+    if (expr.b) collectExprConstParamNames(*expr.b, constParams, out);
+    if (expr.c) collectExprConstParamNames(*expr.c, constParams, out);
+    if (expr.arrayCountExpr) collectExprConstParamNames(*expr.arrayCountExpr, constParams, out);
+    for (const auto& arg : expr.args) {
+        if (arg) collectExprConstParamNames(*arg, constParams, out);
+    }
+    for (const auto& arm : expr.matchArms) {
+        if (arm.guard) collectExprConstParamNames(*arm.guard, constParams, out);
+        if (arm.body) collectExprConstParamNames(*arm.body, constParams, out);
+    }
+}
+
+bool directConstParamVar(const Expr* expr,
+                         const std::unordered_set<std::string>& constParams,
+                         std::string& name) {
+    if (expr && expr->kind == Expr::Kind::Var && constParams.contains(expr->name)) {
+        name = expr->name;
+        return true;
+    }
+    return false;
+}
+
+bool bindContractConst(const std::string& name, std::int64_t value,
+                       std::unordered_map<std::string, Type>& bindings) {
+    const Type arg = Type::constInt(value);
+    const auto it = bindings.find(name);
+    if (it == bindings.end()) {
+        bindings[name] = arg;
+        return true;
+    }
+    return it->second.isConstInt() && it->second.constValue == value;
+}
+
+ContractUnifyResult unifyContractType(
+    const Type& iface, const Type& impl,
+    const std::unordered_set<std::string>& ifaceTypeParams,
+    const std::unordered_set<std::string>& ifaceConstParams,
+    std::unordered_map<std::string, Type>& bindings,
+    std::vector<std::string>& nonInvertible, const Program& program) {
+    if (iface.isTypeParam() && ifaceTypeParams.contains(iface.name)) {
         const auto it = bindings.find(iface.name);
         if (it == bindings.end()) {
             bindings[iface.name] = impl;
-            return true;
+            return ContractUnifyResult::Match;
         }
-        return it->second == impl;
+        return it->second == impl ? ContractUnifyResult::Match
+                                  : ContractUnifyResult::Mismatch;
+    }
+    if (iface.isConstParam() && ifaceConstParams.contains(iface.name)) {
+        if (!impl.isConstInt()) return ContractUnifyResult::Mismatch;
+        return bindContractConst(iface.name, impl.constValue, bindings)
+                   ? ContractUnifyResult::Match
+                   : ContractUnifyResult::Mismatch;
+    }
+    if (iface.isConstExpr()) {
+        if (!impl.isConstInt()) return ContractUnifyResult::Mismatch;
+        std::string directName;
+        if (directConstParamVar(iface.constArgExpr.get(), ifaceConstParams, directName)) {
+            return bindContractConst(directName, impl.constValue, bindings)
+                       ? ContractUnifyResult::Match
+                       : ContractUnifyResult::Mismatch;
+        }
+        std::vector<std::string> refs;
+        if (iface.constArgExpr) {
+            collectExprConstParamNames(*iface.constArgExpr, ifaceConstParams, refs);
+        }
+        if (!refs.empty()) {
+            for (const auto& ref : refs) {
+                if (std::find(nonInvertible.begin(), nonInvertible.end(), ref) ==
+                    nonInvertible.end()) {
+                    nonInvertible.push_back(ref);
+                }
+            }
+            return ContractUnifyResult::NonInvertible;
+        }
+        return ContractUnifyResult::Mismatch;
     }
     if (iface.isArray()) {
-        return impl.isArray() && iface.arrayLength == impl.arrayLength &&
-               unifyContractType(iface.arrayElement(), impl.arrayElement(), ifaceParams, bindings,
-                                 program);
+        if (!impl.isArray()) return ContractUnifyResult::Mismatch;
+        if (iface.arrayLengthExpr) {
+            if (impl.arrayLengthExpr) return ContractUnifyResult::Mismatch;
+            std::string directName;
+            if (directConstParamVar(iface.arrayLengthExpr.get(), ifaceConstParams, directName)) {
+                if (impl.arrayLength == 0) return ContractUnifyResult::Mismatch;
+                if (!bindContractConst(directName, static_cast<std::int64_t>(impl.arrayLength),
+                                       bindings)) {
+                    return ContractUnifyResult::Mismatch;
+                }
+            } else {
+                std::vector<std::string> refs;
+                collectExprConstParamNames(*iface.arrayLengthExpr, ifaceConstParams, refs);
+                if (!refs.empty()) {
+                    for (const auto& ref : refs) {
+                        if (std::find(nonInvertible.begin(), nonInvertible.end(), ref) ==
+                            nonInvertible.end()) {
+                            nonInvertible.push_back(ref);
+                        }
+                    }
+                    return ContractUnifyResult::NonInvertible;
+                }
+                return ContractUnifyResult::Mismatch;
+            }
+        } else {
+            if (impl.arrayLengthExpr) return ContractUnifyResult::Mismatch;
+            if (iface.arrayLength != impl.arrayLength) return ContractUnifyResult::Mismatch;
+        }
+        return unifyContractType(iface.arrayElement(), impl.arrayElement(), ifaceTypeParams,
+                                 ifaceConstParams, bindings, nonInvertible, program);
     }
     if (iface.kind == Type::Kind::Struct && iface.structId < 0 && !iface.name.empty() &&
         !iface.typeArgs.empty()) {
@@ -170,36 +399,37 @@ bool unifyContractType(const Type& iface, const Type& impl,
         }
         if (implKey.empty() || implKey != iface.name || !implArgs ||
             implArgs->size() != iface.typeArgs.size()) {
-            return false;
+            return ContractUnifyResult::Mismatch;
         }
         for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
-            if (!unifyContractType(iface.typeArgs[i], (*implArgs)[i], ifaceParams, bindings,
-                                   program)) {
-                return false;
-            }
+            const ContractUnifyResult result =
+                unifyContractType(iface.typeArgs[i], (*implArgs)[i], ifaceTypeParams,
+                                  ifaceConstParams, bindings, nonInvertible, program);
+            if (result != ContractUnifyResult::Match) return result;
         }
-        return true;
+        return ContractUnifyResult::Match;
     }
-    if (iface.kind != impl.kind) return false;
+    if (iface.kind != impl.kind) return ContractUnifyResult::Mismatch;
     if (iface.kind == Type::Kind::Struct && iface.structId >= 0) {
-        if (iface.structId != impl.structId) return false;
+        if (iface.structId != impl.structId) return ContractUnifyResult::Mismatch;
     } else if (iface.isEnum() && iface.enumId >= 0) {
-        if (iface.enumId != impl.enumId) return false;
+        if (iface.enumId != impl.enumId) return ContractUnifyResult::Mismatch;
     } else if (iface.isConstInt()) {
-        return iface.constValue == impl.constValue;
+        return iface.constValue == impl.constValue ? ContractUnifyResult::Match
+                                                   : ContractUnifyResult::Mismatch;
     } else if (iface.kind == Type::Kind::Delegate && iface.delegateId >= 0) {
-        return iface.delegateId == impl.delegateId;
+        if (iface.delegateId != impl.delegateId) return ContractUnifyResult::Mismatch;
     } else if (iface.name != impl.name) {
-        return false;
+        return ContractUnifyResult::Mismatch;
     }
-    if (iface.typeArgs.size() != impl.typeArgs.size()) return false;
+    if (iface.typeArgs.size() != impl.typeArgs.size()) return ContractUnifyResult::Mismatch;
     for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
-        if (!unifyContractType(iface.typeArgs[i], impl.typeArgs[i], ifaceParams, bindings,
-                               program)) {
-            return false;
-        }
+        const ContractUnifyResult result =
+            unifyContractType(iface.typeArgs[i], impl.typeArgs[i], ifaceTypeParams,
+                              ifaceConstParams, bindings, nonInvertible, program);
+        if (result != ContractUnifyResult::Match) return result;
     }
-    return true;
+    return ContractUnifyResult::Match;
 }
 
 std::string canonicalOwnParamName(std::size_t index) {
@@ -455,10 +685,21 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
             if (raw.isConstInt()) {
                 value = raw.constValue;
             } else if (raw.isConstParam()) {
+                if (symbolicConstParams_ && symbolicConstParams_->contains(raw.name)) {
+                    resolved.push_back(raw);
+                    continue;
+                }
                 reportError(loc, "E0901", "const parameter '" + raw.name +
                                               "' cannot be resolved in this context");
                 valid = false;
             } else if (raw.isConstExpr()) {
+                if (raw.constArgExpr &&
+                    exprReferencesSymbolicConstParam(*raw.constArgExpr, symbolicConstParams_)) {
+                    Type preserved = raw;
+                    preserved.constArgHasConstParam = true;
+                    resolved.push_back(std::move(preserved));
+                    continue;
+                }
                 ConstValue cv;
                 const auto localConstants =
                     allowLocalConstants ? visibleLocalConstants()
@@ -477,6 +718,10 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                 }
             } else if (raw.kind == Type::Kind::Struct && raw.structId < 0 &&
                        raw.typeArgs.empty() && !raw.hasExplicitTypeArgs && !raw.name.empty()) {
+                if (symbolicConstParams_ && symbolicConstParams_->contains(raw.name)) {
+                    resolved.push_back(Type::constParam(raw.name));
+                    continue;
+                }
                 const ConstLookup found =
                     constEval_ ? constEval_->lookup(raw.name, namespaceName, usings) : ConstLookup{};
                 if (found.status == ConstLookup::Status::Found && found.index >= 0) {
@@ -524,7 +769,7 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
             resolved.push_back(Type::Error);
             continue;
         }
-        if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+        if (containsSymbolicParams(arg, symbolicTypeParams_, symbolicConstParams_)) {
             resolved.push_back(std::move(arg));
             continue;
         }
@@ -848,20 +1093,6 @@ void Sema::resolveInterfaces() {
             }
             if (!method.typeParams.empty()) {
                 const bool paramsOk = validateMethodTypeParams(method, {}, "interface", def.name);
-                bool hasConstParam = false;
-                for (const auto& param : method.typeParams) {
-                    if (param.isConst) {
-                        hasConstParam = true;
-                        break;
-                    }
-                }
-                if (hasConstParam) {
-                    reportError(method.loc, "E0508",
-                                "method '" + method.name + "' of interface '" + def.name +
-                                    "' cannot declare const type parameters; const generic methods are not supported");
-                    info.invalidMethods.insert(method.name);
-                    continue;
-                }
                 if (!paramsOk) {
                     info.invalidMethods.insert(method.name);
                     continue;
@@ -882,12 +1113,16 @@ void Sema::resolveInterfaces() {
                 method.methodKind = method.body ? MethodKind::InterfaceDefault
                                                 : MethodKind::InterfaceRequired;
             }
-            std::unordered_set<std::string> symbolicNames;
+            std::unordered_set<std::string> symbolicTypes;
+            std::unordered_set<std::string> symbolicConsts;
             for (const auto& param : method.typeParams) {
-                if (!param.isConst) symbolicNames.insert(param.name);
+                if (param.isConst) symbolicConsts.insert(param.name);
+                else symbolicTypes.insert(param.name);
             }
-            const auto* savedSymbolic = symbolicTypeParams_;
-            symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
+            const auto* savedSymbolicTypes = symbolicTypeParams_;
+            const auto* savedSymbolicConsts = symbolicConstParams_;
+            symbolicTypeParams_ = &symbolicTypes;
+            symbolicConstParams_ = &symbolicConsts;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
                                             method.loc, false, false);
             std::unordered_set<std::string> paramNames;
@@ -904,7 +1139,8 @@ void Sema::resolveInterfaces() {
                     reportError(param.loc, "E0304", "redefinition of '" + param.name + "'");
                 }
             }
-            symbolicTypeParams_ = savedSymbolic;
+            symbolicTypeParams_ = savedSymbolicTypes;
+            symbolicConstParams_ = savedSymbolicConsts;
             method.params.front().type = Type::typeParam("Self");
             method.params.front().mode = method.mutatesReceiver ? Mode::Ref : Mode::In;
             info.methods[method.name] = static_cast<int>(m);
@@ -1427,21 +1663,6 @@ void Sema::checkImplContracts() {
                         paramsOk = false;
                     }
                 }
-                bool hasConstParam = false;
-                for (const auto& param : method.typeParams) {
-                    if (param.isConst) {
-                        hasConstParam = true;
-                        break;
-                    }
-                }
-                if (hasConstParam) {
-                    reportError(method.loc, "E0508",
-                                "method '" + method.name + "' of impl of interface '" +
-                                    iface.name +
-                                    "' cannot declare const type parameters; const generic methods are not supported");
-                    info.invalidMethods.insert(method.name);
-                    continue;
-                }
                 if (!paramsOk) {
                     info.invalidMethods.insert(method.name);
                     continue;
@@ -1458,12 +1679,16 @@ void Sema::checkImplContracts() {
             }
             method.params.front().type = info.self;
             method.params.front().mode = method.mutatesReceiver ? Mode::Ref : Mode::In;
-            std::unordered_set<std::string> symbolicNames;
+            std::unordered_set<std::string> symbolicTypes;
+            std::unordered_set<std::string> symbolicConsts;
             for (const auto& param : method.typeParams) {
-                if (!param.isConst) symbolicNames.insert(param.name);
+                if (param.isConst) symbolicConsts.insert(param.name);
+                else symbolicTypes.insert(param.name);
             }
-            const auto* savedSymbolic = symbolicTypeParams_;
-            symbolicTypeParams_ = symbolicNames.empty() ? savedSymbolic : &symbolicNames;
+            const auto* savedSymbolicTypes = symbolicTypeParams_;
+            const auto* savedSymbolicConsts = symbolicConstParams_;
+            symbolicTypeParams_ = &symbolicTypes;
+            symbolicConstParams_ = &symbolicConsts;
             method.returnType = resolveType(method.returnType, def.namespaceName, def.usings,
                                             method.loc, false, false);
             for (std::size_t p = 1; p < method.params.size(); ++p) {
@@ -1471,7 +1696,8 @@ void Sema::checkImplContracts() {
                 param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc,
                                           false, false);
             }
-            symbolicTypeParams_ = savedSymbolic;
+            symbolicTypeParams_ = savedSymbolicTypes;
+            symbolicConstParams_ = savedSymbolicConsts;
             methodByName[method.name] = static_cast<int>(m);
             if (info.ownerIsEnum && info.ownerId >= 0 &&
                 static_cast<std::size_t>(info.ownerId) < program_.enums.size()) {
@@ -1577,16 +1803,22 @@ void Sema::checkImplContracts() {
             std::unordered_map<std::string, std::string> implAlpha;
             std::unordered_map<std::string, std::string> ifaceAlpha;
             if (ownParamsMatch && !nonGenericDefaultOverride) {
+                bool kindMatch = true;
                 bool boundsMatch = true;
                 for (std::size_t i = 0; i < method.typeParams.size(); ++i) {
                     if (method.typeParams[i].isConst != im.typeParams[i].isConst) {
-                        boundsMatch = false;
+                        kindMatch = false;
                     }
                     implAlpha[method.typeParams[i].name] = canonicalOwnParamName(i);
                     ifaceAlpha[im.typeParams[i].name] = canonicalOwnParamName(i);
                     if (!implBoundsAllowed(im.typeParams[i], method.typeParams[i])) {
                         boundsMatch = false;
                     }
+                }
+                if (!kindMatch) {
+                    reportError(method.loc, "E0229",
+                                "method '" + name + "' type parameter kind does not match interface '" +
+                                    iface.name + "'");
                 }
                 if (!boundsMatch) {
                     reportError(method.loc, "E0229",
@@ -1595,10 +1827,28 @@ void Sema::checkImplContracts() {
                 }
             }
             if (nonGenericDefaultOverride && !ownParamsMatch) {
-                std::unordered_set<std::string> ifaceParams;
-                for (const auto& param : im.typeParams) ifaceParams.insert(param.name);
+                std::unordered_set<std::string> ifaceTypeParams;
+                std::unordered_set<std::string> ifaceConstParams;
+                for (const auto& param : im.typeParams) {
+                    if (param.isConst) ifaceConstParams.insert(param.name);
+                    else ifaceTypeParams.insert(param.name);
+                }
                 std::unordered_map<std::string, Type> bindings;
+                std::vector<std::string> nonInvertible;
+                std::unordered_set<std::string> reportedNonInvertible;
+                bool unificationFailed = false;
+                const auto reportNonInvertible = [&](SourceLoc atLoc) {
+                    for (const auto& paramName : nonInvertible) {
+                        if (!reportedNonInvertible.insert(paramName).second) continue;
+                        reportError(atLoc, "E0229",
+                                    "method '" + name +
+                                        "' cannot override generic default of interface '" +
+                                        iface.name + "': const parameter '" + paramName +
+                                        "' cannot be determined (not invertible in the non-generic override)");
+                    }
+                };
                 if (implCount != ifaceCount) {
+                    unificationFailed = true;
                     reportError(method.loc, "E0229",
                                 "method '" + name + "' parameter count does not match interface '" +
                                     iface.name + "'");
@@ -1612,8 +1862,14 @@ void Sema::checkImplContracts() {
                                             "' parameter mode does not match interface '" +
                                             iface.name + "'");
                         }
-                        if (!unifyContractType(ifaceParam.type, implParam.type, ifaceParams,
-                                               bindings, program_)) {
+                        const ContractUnifyResult result =
+                            unifyContractType(ifaceParam.type, implParam.type, ifaceTypeParams,
+                                              ifaceConstParams, bindings, nonInvertible, program_);
+                        if (result == ContractUnifyResult::NonInvertible) {
+                            unificationFailed = true;
+                            reportNonInvertible(implParam.loc);
+                        } else if (result == ContractUnifyResult::Mismatch) {
+                            unificationFailed = true;
                             reportError(implParam.loc, "E0229",
                                         "method '" + name +
                                             "' parameter type does not match interface '" +
@@ -1621,8 +1877,14 @@ void Sema::checkImplContracts() {
                         }
                     }
                 }
-                if (!unifyContractType(im.returnType, method.returnType, ifaceParams, bindings,
-                                       program_)) {
+                const ContractUnifyResult returnResult =
+                    unifyContractType(im.returnType, method.returnType, ifaceTypeParams,
+                                      ifaceConstParams, bindings, nonInvertible, program_);
+                if (returnResult == ContractUnifyResult::NonInvertible) {
+                    unificationFailed = true;
+                    reportNonInvertible(method.loc);
+                } else if (returnResult == ContractUnifyResult::Mismatch) {
+                    unificationFailed = true;
                     reportError(method.loc, "E0229",
                                 "method '" + name + "' return type does not match interface '" +
                                     iface.name + "'");
@@ -1631,15 +1893,48 @@ void Sema::checkImplContracts() {
                 for (const auto& param : im.typeParams) {
                     const auto binding = bindings.find(param.name);
                     if (binding == bindings.end()) {
-                        reportError(method.loc, "E0229",
-                                    "method '" + name +
-                                        "' cannot override generic default of interface '" +
-                                        iface.name + "': type parameter '" + param.name +
-                                        "' is not determined by the non-generic override");
+                        if (reportedNonInvertible.contains(param.name)) {
+                            validMapping = false;
+                            continue;
+                        }
+                        if (param.isConst) {
+                            reportError(method.loc, "E0229",
+                                        "method '" + name +
+                                            "' cannot override generic default of interface '" +
+                                            iface.name + "': const parameter '" + param.name +
+                                            "' is not determined by the non-generic override");
+                        } else {
+                            reportError(method.loc, "E0229",
+                                        "method '" + name +
+                                            "' cannot override generic default of interface '" +
+                                            iface.name + "': type parameter '" + param.name +
+                                            "' is not determined by the non-generic override");
+                        }
                         validMapping = false;
                         continue;
                     }
                     const Type& mapped = binding->second;
+                    if (param.isConst) {
+                        if (!mapped.isConstInt()) {
+                            reportError(method.loc, "E0229",
+                                        "method '" + name + "' const parameter '" + param.name +
+                                            "' substitution is not a valid i32 constant for interface '" +
+                                            iface.name + "'");
+                            validMapping = false;
+                            continue;
+                        }
+                        if (mapped.constValue <
+                                static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+                            mapped.constValue >
+                                static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())) {
+                            reportError(method.loc, "E0229",
+                                        "method '" + name + "' const parameter '" + param.name +
+                                            "' substitution is out of range for 'i32' for interface '" +
+                                            iface.name + "'");
+                            validMapping = false;
+                        }
+                        continue;
+                    }
                     if (!isValidTypeArgument(mapped)) {
                         reportError(method.loc, "E0229",
                                     "method '" + name + "' type parameter '" + param.name +
@@ -1656,14 +1951,13 @@ void Sema::checkImplContracts() {
                         validMapping = false;
                     }
                 }
-                if (validMapping) {
+                if (validMapping && !unificationFailed) {
                     info.genericOverrideBindings[name] = std::move(bindings);
                 }
             } else {
                 const bool compareTypes = ownParamsMatch;
                 auto contractTypesMatch = [&](const Type& ifaceType, const Type& implType) {
-                    return alphaNormalizeType(implType, implAlpha) ==
-                           alphaNormalizeType(ifaceType, ifaceAlpha);
+                    return contractTypeEqual(ifaceType, implType, ifaceAlpha, implAlpha);
                 };
                 if (implCount != ifaceCount) {
                     reportError(method.loc, "E0229",
@@ -1725,30 +2019,37 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
                        const std::vector<UsingDecl>& usings, SourceLoc loc, bool typeArgument,
                        bool allowLocalConstants) {
     if (type.isArray()) {
+        bool symbolicLength = false;
         if (type.arrayLengthExpr) {
-            if (!constEval_) {
-                reportError(loc, "E0700", "array length constant cannot be resolved here");
-                return Type::Error;
+            if (exprReferencesSymbolicConstParam(*type.arrayLengthExpr, symbolicConstParams_)) {
+                type.arrayLength = 0;
+                type.arrayLengthHasConstParam = true;
+                symbolicLength = true;
+            } else {
+                if (!constEval_) {
+                    reportError(loc, "E0700", "array length constant cannot be resolved here");
+                    return Type::Error;
+                }
+                ConstValue length;
+                const auto localConstants =
+                    allowLocalConstants ? visibleLocalConstants()
+                                        : std::unordered_map<std::string, ConstValue>{};
+                const auto* visibleLocals = allowLocalConstants ? &localConstants : nullptr;
+                if (!constEval_->evaluateConstant(*type.arrayLengthExpr, Type::I32, namespaceName,
+                                                  usings, length, visibleLocals)) {
+                    reportError(loc, "E0700", "array length must be an i32 constant expression");
+                    return Type::Error;
+                }
+                const std::int32_t resolved =
+                    static_cast<std::int32_t>(static_cast<std::uint32_t>(length.bits));
+                type.arrayLengthExpr.reset();
+                type.arrayLengthHasConstParam = false;
+                if (resolved <= 0) {
+                    reportError(loc, "E0700", "array length must be a positive i32 constant");
+                    return Type::Error;
+                }
+                type.arrayLength = static_cast<std::uint32_t>(resolved);
             }
-            ConstValue length;
-            const auto localConstants =
-                allowLocalConstants ? visibleLocalConstants()
-                                    : std::unordered_map<std::string, ConstValue>{};
-            const auto* visibleLocals = allowLocalConstants ? &localConstants : nullptr;
-            if (!constEval_->evaluateConstant(*type.arrayLengthExpr, Type::I32, namespaceName,
-                                              usings, length, visibleLocals)) {
-                reportError(loc, "E0700", "array length must be an i32 constant expression");
-                return Type::Error;
-            }
-            const std::int32_t resolved =
-                static_cast<std::int32_t>(static_cast<std::uint32_t>(length.bits));
-            type.arrayLengthExpr.reset();
-            type.arrayLengthHasConstParam = false;
-            if (resolved <= 0) {
-                reportError(loc, "E0700", "array length must be a positive i32 constant");
-                return Type::Error;
-            }
-            type.arrayLength = static_cast<std::uint32_t>(resolved);
         }
         Type& element = type.arrayElement();
         element = resolveType(element, namespaceName, usings, loc, typeArgument, allowLocalConstants);
@@ -1760,13 +2061,15 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
         if (element == Type::Void ||
             (typeArgument && !isValidTypeArgument(element) &&
-             !containsSymbolicTypeParam(element, symbolicTypeParams_))) {
+             !containsSymbolicParams(element, symbolicTypeParams_, symbolicConstParams_))) {
             reportError(loc, typeArgument ? "E0503" : "E0703",
                         "array element '" + typeName(element) + "' must be a Copy value type");
             return Type::Error;
         }
-        if (containsSymbolicTypeParam(type, symbolicTypeParams_)) {
-            if (type.arrayLength == 0 || type.arrayLength > 0x7FFFFFFFu) {
+        if (symbolicLength ||
+            containsSymbolicParams(type, symbolicTypeParams_, symbolicConstParams_)) {
+            if (!symbolicLength &&
+                (type.arrayLength == 0 || type.arrayLength > 0x7FFFFFFFu)) {
                 reportError(loc, "E0700", "array length or size exceeds the supported layout range");
                 return Type::Error;
             }
@@ -1928,7 +2231,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
         bool unresolved = false;
         for (const auto& arg : args) {
-            if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+            if (containsSymbolicParams(arg, symbolicTypeParams_, symbolicConstParams_)) {
                 unresolved = true;
                 break;
             }
@@ -1976,7 +2279,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         }
         bool unresolved = false;
         for (const auto& arg : args) {
-            if (containsSymbolicTypeParam(arg, symbolicTypeParams_)) {
+            if (containsSymbolicParams(arg, symbolicTypeParams_, symbolicConstParams_)) {
                 unresolved = true;
                 break;
             }
@@ -10908,6 +11211,7 @@ bool Sema::analyze() {
     implInfos_.clear();
     allowSyntheticThisValue_ = false;
     symbolicTypeParams_ = nullptr;
+    symbolicConstParams_ = nullptr;
     functions_.clear();
     methods_.clear();
     enumMethods_.clear();
