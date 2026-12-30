@@ -3356,8 +3356,12 @@ public i32 Main() {
     if (h.Text::<i32>(Render, 41) != "pos") { return 2; }
     if (h.Boost::<i32>(Inc, 40) != 43) { return 3; }
     if (h.Fixed(Inc, 40) != 42) { return 4; }
-    if (f.Map(inc, 40) != 42) { return 5; }
-    if (f.Map::<i32>(Inc, 40) != 42) { return 6; }
+    if (f.Map(Inc, 40) != 42) { return 5; }
+    if (f.Map((i32 x) => x + 1, 40) != 42) { return 6; }
+    if (f.Map(inc, 40) != 42) { return 7; }
+    if (f.Map::<i32>(Inc, 40) != 42) { return 8; }
+    if (Mapper.Map(f, Inc, 40) != 42) { return 9; }
+    if (Mapper.Map(f, (i32 x) => x + 1, 40) != 42) { return 10; }
     return 0;
 }
 )";
@@ -3492,9 +3496,22 @@ private i32 Inc(i32 x) => x + 1;
 public i32 Main() {
     S s = S(1);
     Transform<i32, i32> inc = Inc;
-    return s.Run(inc, 40) + s.Run::<i32>(Inc, 40);
+    return s.Run(Inc, 40) + s.Run((i32 x) => x + 1, 40) + s.Run(inc, 40) +
+           s.Run::<i32>(Inc, 40);
 }
 )");
+    expectCode("non-generic delegate override mismatched bare callback reports E0701", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Map<A>(Transform<A, i32> f, A value) => f(value); }
+public struct S { public i32 X; }
+impl I for S { i32 Map(Transform<i32, i32> f, i32 value) => f(value) + this.X; }
+private i32 Bad(i64 x) => 1;
+public i32 Main() {
+    S s = S(1);
+    return s.Map(Bad, 40);
+}
+)", "E0701");
     expectCode("non-generic delegate override template mismatch reports E0229", R"(
 namespace Alpha;
 public delegate R Transform<T, R>(T value);

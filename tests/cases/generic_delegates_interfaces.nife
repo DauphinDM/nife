@@ -70,8 +70,12 @@ public i32 Main() {
 
     FixedHost fh = FixedHost(1);
     if (fh.Map(inc, 40) != 42) { return 14; }
-    if (fh.Map::<i32>(Inc, 40) != 42) { return 15; }
-    if (Mapper.Map::<i32>(fh, Inc, 40) != 42) { return 16; }
+    if (fh.Map(Inc, 40) != 42) { return 15; }
+    if (fh.Map((i32 x) => x + 1, 40) != 42) { return 16; }
+    if (fh.Map::<i32>(Inc, 40) != 42) { return 17; }
+    if (Mapper.Map::<i32>(fh, Inc, 40) != 42) { return 18; }
+    if (Mapper.Map(fh, Inc, 40) != 42) { return 19; }
+    if (Mapper.Map(fh, (i32 x) => x + 1, 40) != 42) { return 20; }
 
     return 42;
 }
