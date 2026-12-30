@@ -181,6 +181,12 @@ struct Sema::OwnershipFlow {
         popScope();
     }
 
+    static const Expr* memberRoot(const Expr* expr) {
+        if (!expr || expr->kind != Expr::Kind::Member) return nullptr;
+        while (expr && expr->kind == Expr::Kind::Member) expr = expr->a.get();
+        return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
+    }
+
     std::string rootName(const Expr* expr) const {
         if (const Expr* root = placeRoot(expr)) return root->name;
         return {};
@@ -803,6 +809,31 @@ struct Sema::OwnershipFlow {
                         use.mode = src->second.mode;
                         use.name = init.name;
                         addEvent(std::move(use));
+                    } else if (const Expr* root = memberRoot(&init)) {
+                        if (root->symbol >= 0) {
+                            const auto rootView = views.find(root->symbol);
+                            if (rootView != views.end() && rootView->second.valid &&
+                                rootView->second.ownerSlot >= 0) {
+                                Event use;
+                                use.kind = EventKind::ViewUse;
+                                use.loc = root->loc;
+                                use.expr = root;
+                                use.slot = rootView->second.ownerSlot;
+                                use.ownerSlot = rootView->second.ownerSlot;
+                                use.viewSlot = root->symbol;
+                                use.mode = rootView->second.mode;
+                                use.name = root->name;
+                                addEvent(std::move(use));
+                            } else if (movePlace(root->symbol)) {
+                                Event access;
+                                access.kind = EventKind::OwnerAccess;
+                                access.loc = root->loc;
+                                access.expr = root;
+                                access.slot = root->symbol;
+                                access.name = root->name;
+                                addEvent(std::move(access));
+                            }
+                        }
                     } else if (program.isMove(vit->second.type)) {
                         expression(init);
                     }
