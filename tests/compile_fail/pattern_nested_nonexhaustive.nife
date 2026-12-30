@@ -1,6 +1,6 @@
 // expect-error: E0423
 namespace Bad;
-public enum Color { Red, Green }
+public enum Color { Red, Green, Blue }
 public enum Paint { Solid(Color), Clear }
 private i32 Read(Paint p) => match (p) {
     Paint.Solid(Color.Red) => 1,

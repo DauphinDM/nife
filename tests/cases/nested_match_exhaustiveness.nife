@@ -1,0 +1,104 @@
+// expect-exit: 42
+namespace TestsNestedExhaustiveness;
+
+public enum Shade { Light, Dark }
+public enum Paint { Solid(Shade), Clear }
+public struct Tone {
+    public Shade Tint;
+    public i32 Amount;
+}
+public enum Finish { Matte, Gloss }
+public struct Spec {
+    public Tone T;
+    public Finish F;
+}
+public enum Wrap { Value(Shade), Empty }
+public enum Pair { Both(bool, bool), Other(bool) }
+public enum Switch { Pair(bool, bool), Idle }
+
+private bool Flag() => false;
+
+private i32 PaintScore(Paint p) {
+    match (p) {
+        Paint.Solid(Shade.Light) => { return 1; }
+        Paint.Solid(Shade.Dark) => { return 2; }
+        Paint.Clear => { return 3; }
+    }
+}
+
+private i32 ToneScore(Tone t) {
+    match (t) {
+        Tone { Tint: Shade.Light } => { return 10; }
+        Tone { Tint: Shade.Dark, Amount } => { return 20 + Amount; }
+    }
+}
+
+private i32 SpecScore(Spec s) {
+    match (s) {
+        Spec { T: Tone { Tint: Shade.Light }, F: Finish.Matte } => { return 1; }
+        Spec { T: Tone { Tint: Shade.Light }, F: Finish.Gloss } => { return 2; }
+        Spec { T: Tone { Tint: Shade.Dark } } => { return 3; }
+    }
+}
+
+private i32 OrScore(Wrap w) => match (w) {
+    Wrap.Value(Shade.Light | Shade.Dark) => 10,
+    Wrap.Empty => 20,
+};
+
+private i32 PairScore(Pair p) {
+    match (p) {
+        Pair.Both(true, _) => { return 1; }
+        Pair.Both(false, true) => { return 2; }
+        Pair.Both(false, false) => { return 3; }
+        Pair.Other(true) => { return 4; }
+        Pair.Other(false) => { return 5; }
+    }
+}
+
+private i32 SwitchScore(Switch s) => match (s) {
+    Switch.Pair(true, true) => 1,
+    Switch.Pair(true, false) => 2,
+    Switch.Pair(false, _) => 3,
+    Switch.Idle => 4,
+};
+
+private i32 GuardedPaint(Paint p) {
+    match (p) {
+        Paint.Solid(Shade.Light) if Flag() => { return 100; }
+        Paint.Solid(Shade.Dark) => { return 2; }
+        Paint.Solid(Shade.Light) => { return 1; }
+        Paint.Clear => { return 3; }
+    }
+}
+
+private i32 NoFallthrough(Paint p) {
+    match (p) {
+        Paint.Solid(Shade.Light) => { return 1; }
+        Paint.Solid(Shade.Dark) => { return 2; }
+        Paint.Clear => { return 3; }
+    }
+}
+
+public i32 Main() {
+    if (PaintScore(Paint.Solid(Shade.Light)) != 1) { return 1; }
+    if (PaintScore(Paint.Solid(Shade.Dark)) != 2) { return 2; }
+    if (PaintScore(Paint.Clear) != 3) { return 3; }
+    if (ToneScore(Tone(Shade.Light, 9)) != 10) { return 4; }
+    if (ToneScore(Tone(Shade.Dark, 9)) != 29) { return 5; }
+    if (SpecScore(Spec(Tone(Shade.Light, 0), Finish.Matte)) != 1) { return 6; }
+    if (SpecScore(Spec(Tone(Shade.Light, 0), Finish.Gloss)) != 2) { return 7; }
+    if (SpecScore(Spec(Tone(Shade.Dark, 0), Finish.Gloss)) != 3) { return 8; }
+    if (OrScore(Wrap.Value(Shade.Dark)) != 10 || OrScore(Wrap.Empty) != 20) { return 9; }
+    if (PairScore(Pair.Both(true, false)) != 1) { return 10; }
+    if (PairScore(Pair.Both(false, true)) != 2) { return 11; }
+    if (PairScore(Pair.Both(false, false)) != 3) { return 12; }
+    if (PairScore(Pair.Other(true)) != 4 || PairScore(Pair.Other(false)) != 5) { return 13; }
+    if (SwitchScore(Switch.Pair(true, true)) != 1) { return 14; }
+    if (SwitchScore(Switch.Pair(false, true)) != 3 || SwitchScore(Switch.Idle) != 4) { return 15; }
+    if (GuardedPaint(Paint.Solid(Shade.Light)) != 1) { return 16; }
+    if (GuardedPaint(Paint.Solid(Shade.Dark)) != 2) { return 17; }
+    if (GuardedPaint(Paint.Clear) != 3) { return 18; }
+    if (NoFallthrough(Paint.Solid(Shade.Dark)) != 2) { return 19; }
+    return 42;
+}

@@ -1,6 +1,6 @@
 # Mutable match pattern bindings
 
-Status: implemented on `feat/mutable-pattern-bindings` (source `9f85e17`, tests `a317f29`/`beb9113`). Scope: allow `mut` on match pattern bindings without changing ownership, codegen, or ABI.
+Status: implemented on `feat/mutable-pattern-bindings` (source `5ec831a`, tests `eaea17f`/`96b427c`). Scope: allow `mut` on match pattern bindings without changing ownership, codegen, or ABI.
 
 ## Goal
 
@@ -56,4 +56,4 @@ Struct patterns accept `Point { mut X, Y }` and `Point { X: mut x }`; bindings a
 - Focused units `enum_match_unit`, `payload_enum_unit`, `pattern_match_unit`, `generics_unit`, and `match_guard_unit` passed 5/5.
 - Filters `pattern` 137/0, `enum_pattern` 33/0, and `mutable_pattern` 25/0 with `windows_runtime=yes`.
 - Direct Linux and Wine runs of `mutable_pattern_bindings.nife` exited 42.
-- Full `run_tests.py --require-windows` passed 2329/0 with `windows_runtime=yes`. Review follow-up tests `beb9113` cover same-scope scrutinee isolation and mutable-binding view conflicts (field mutation `E0605`, reassignment `E0603`, call borrow `E0605`). Full default CTest was not run, and native Windows execution remains unverified beyond Wine.
+- Full `run_tests.py --require-windows` passed 2329/0 with `windows_runtime=yes`. Review follow-up tests `96b427c` cover same-scope scrutinee isolation and mutable-binding view conflicts (field mutation `E0605`, reassignment `E0603`, call borrow `E0605`). Full default CTest was not run, and native Windows execution remains unverified beyond Wine.

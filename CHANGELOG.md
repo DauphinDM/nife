@@ -8,6 +8,28 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Precise nested match exhaustiveness: `checkMatchArms` adds a conservative
+  constructor-matrix fallback after the shallow coverage pass, proving nested
+  enum, struct, and `bool` patterns (including payload columns, omitted struct
+  fields, nested `Or` alternatives, and multi-column product patterns) without
+  weakening existing diagnostics. Guarded/`else` arms still do not cover,
+  scalar columns require wildcard/binding rows, malformed arity patterns keep
+  covering their variant, type-aware total patterns (bool `true | false`,
+  finite enum `Or` coverage with total payloads, total struct patterns) and
+  all-total rows short-circuit before branching, and a global matrix work
+  budget plus recursion/row caps fail conservatively (deep 24-level and wide
+  16-bool/7-level product regressions in `pattern_match_unit`). Codegen,
+  ownership, layout, ABI, and `E0422` reachability are unchanged. Adds
+  `tests/cases/nested_match_exhaustiveness.nife` (exit 42), extends
+  `pattern_match_unit` coverage, and updates
+  `tests/compile_fail/pattern_nested_nonexhaustive.nife` with a missing
+  `Color.Blue` variant so it remains genuinely non-exhaustive (fixture count
+  unchanged). Verified: build succeeded; `pattern_match_unit` passed; focused
+  `--require-windows` filter `nested_match_exhaustiveness` passed 25/0 with
+  `windows_runtime=yes`; direct Linux/Wine runs exited 42; full
+  `run_tests.py --require-windows` passed 2331/0 with `windows_runtime=yes`.
+  Full default CTest was not run and native Windows execution remains
+  unverified beyond Wine.
 - Mutable match pattern bindings: bindings may be prefixed with `mut` in
   positional/nested/typed payload patterns (`Variant(mut x)`,
   `Variant(Inner(mut x))`, `Variant(mut x: i32)`), scalar bindings (`mut x`,
@@ -30,7 +52,7 @@ extracted by `packaging/release_notes.py`.
   `tests/compile_fail/memory_view_e0605_mut_binding_owner_mutation.nife`
   (`E0605`) for view conflicts, and repurposes
   `tests/compile_fail/enum_pattern_modified.nife` to `mut _` `E0431`;
-  182 positive cases and 971 compile-fail fixtures current. Verified: build
+  182 positive cases and 971 compile-fail fixtures at that change (183 positive cases after nested exhaustiveness). Verified: build
   succeeded; focused units
   `enum_match_unit`/`payload_enum_unit`/`pattern_match_unit`/`generics_unit`/
   `match_guard_unit` passed 5/5; filters `pattern` 137/0, `enum_pattern`
@@ -85,7 +107,7 @@ extracted by `packaging/release_notes.py`.
   cases exited 42 on Linux and Wine. Full `run_tests.py --require-windows` passed
   2323/0 with `windows_runtime=yes`; the integrated review bug was fixed in
   `7bd6e88` with focused follow-up review clean. Full default CTest was not run,
-  and native Windows execution remains unverified. Current inventory: 182
+  and native Windows execution remains unverified. Current inventory: 183
   positive cases and 971 compile-fail fixtures (42 `generic_delegate_*`).
 - `Option` and `Result` callback methods: `lib/Option.nife` and `lib/Result.nife`
   export public generic delegate templates `Option.Mapper<T, U>` and
