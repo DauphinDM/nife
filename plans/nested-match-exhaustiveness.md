@@ -36,7 +36,8 @@ This change adds a conservative, sound exhaustiveness fallback using a pattern m
   - Struct specialization selects matching `Struct` patterns by `structId`, maps resolved `fieldIndex` values into field columns, and fills omitted fields with null.
   - Bool specialization checks `true` and `false` literal constructors.
   - Scalar specialization keeps only wildcard rows, drops the column, and recurses (conservative).
-  - Recursion depth is bounded and row expansion is capped; exceeding either returns false (conservative).
+  - A type-aware totality check recognizes bool `true | false`, finite enum `Or` coverage with total payloads, and total struct patterns, and rows whose remaining patterns are all total short-circuit to complete immediately. This prevents deep wildcard payloads from walking the full constructor tree and keeps wide independently-covered bool products from branching into exponential rows.
+  - A global matrix work budget bounds total row/call work, and recursion depth / row expansion are capped; exceeding any limit returns false (conservative).
 - Build the fallback rows from all unguarded arm patterns (all comma-separated patterns in an arm) and consult it after the existing `std::all_of(covered...)` check.
 
 No parser, AST, type-checking, ownership, or codegen changes are needed; codegen already recursively lowers nested patterns.
@@ -57,7 +58,9 @@ No parser, AST, type-checking, ownership, or codegen changes are needed; codegen
   - still-`E0423` missing nested constructor and guarded-only nested coverage;
   - struct field nested enum coverage with omitted fields;
   - arity-mismatch no-`E0423` preservation;
-  - nested scalar literal-only remains conservative `E0423` unless a wildcard is present.
+  - nested scalar literal-only remains conservative `E0423` unless a wildcard is present;
+  - a 24-level two-variant payload-enum chain with nested wildcard `Or` coverage completes quickly (review regression for exponential matrix work);
+  - a 16-bool payload variant matched with `true | false` per field and a 7-level two-variant enum chain matched with `_` and `true | false` per payload are accepted without row/shortcut regression (review follow-up).
 - Update `tests/README.md`, `CHANGELOG.md`, and `plans/README.md` with exact counts and verification evidence.
 
 ## Verification plan
@@ -83,4 +86,5 @@ No parser, AST, type-checking, ownership, or codegen changes are needed; codegen
 - Pre-merge `--require-windows` filter `nested_match_exhaustiveness` passed 25/0 with `windows_runtime=yes`.
 - Direct Linux and Wine runs of `tests/cases/nested_match_exhaustiveness.nife` exited 42; the repurposed `pattern_nested_nonexhaustive.nife` reported `E0423`.
 - After merging `feat/mutable-pattern-bindings` (PR #66), full `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2331/0 with `windows_runtime=yes`.
+- Integrated review follow-ups: `69e4ce5` bounded matrix total work, `cba6103` added the 24-level deep regression; `9a611b3` added type-aware total-pattern pruning (`true | false`, finite enum `Or`, total structs), `c3ab6d0` added 16-bool and 7-level wide-product regressions; final re-review clean and post-fix full `run_tests.py --require-windows` passed 2331/0 with `windows_runtime=yes`.
 - Final inventory: 183 positive cases, 971 compile-fail fixtures. Full default CTest was not run, and native Windows execution remains unverified beyond Wine.

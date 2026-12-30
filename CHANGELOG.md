@@ -14,7 +14,11 @@ extracted by `packaging/release_notes.py`.
   fields, nested `Or` alternatives, and multi-column product patterns) without
   weakening existing diagnostics. Guarded/`else` arms still do not cover,
   scalar columns require wildcard/binding rows, malformed arity patterns keep
-  covering their variant, and recursion/row caps fail conservatively. Codegen,
+  covering their variant, type-aware total patterns (bool `true | false`,
+  finite enum `Or` coverage with total payloads, total struct patterns) and
+  all-total rows short-circuit before branching, and a global matrix work
+  budget plus recursion/row caps fail conservatively (deep 24-level and wide
+  16-bool/7-level product regressions in `pattern_match_unit`). Codegen,
   ownership, layout, ABI, and `E0422` reachability are unchanged. Adds
   `tests/cases/nested_match_exhaustiveness.nife` (exit 42), extends
   `pattern_match_unit` coverage, and updates
