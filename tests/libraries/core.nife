@@ -97,5 +97,26 @@ public i32 Main() {
         Result.Err(e) => -2,
     };
     if (deep != 3) { return 17; }
+
+    Option.Mapper<i32, str> renderOption = (i32 x) => x > 0 ? "pos" : "neg";
+    Option<str> mappedOption = some.Map(renderOption);
+    if (!mappedOption.IsSome() || mappedOption.UnwrapOr("no") != "pos") { return 18; }
+    Option<i32> chainedOption = some
+        .Map::<i32>((i32 x) => x + 1)
+        .AndThen::<i32>((i32 v) => Option.Some(v * 2));
+    if (chainedOption.UnwrapOr(0) != 16) { return 19; }
+    if (none.Map::<str>(renderOption).IsSome()) { return 20; }
+
+    Result.Mapper<i32, str> renderResult = (i32 x) => x > 0 ? "pos" : "neg";
+    Result<str, str> mappedResult = ok.Map(renderResult);
+    if (!mappedResult.IsOk() || mappedResult.UnwrapOr("no") != "pos") { return 21; }
+    Result<i32, i32> mappedResultErr = err.MapErr::<i32>((str s) => Str.Length(s));
+    if (!mappedResultErr.IsErr() || mappedResultErr.ErrOr(0) != 4) { return 22; }
+    Result<str, str> chainedResult = ok.AndThen::<str>(
+        (i32 v) => Result::<str, str>.Ok(v > 0 ? "yes" : "no"));
+    if (!chainedResult.IsOk() || chainedResult.UnwrapOr("no") != "yes") { return 23; }
+    Result<str, str> skippedResult = err.AndThen::<str>(
+        (i32 v) => Result::<str, str>.Ok("called"));
+    if (!skippedResult.IsErr() || skippedResult.ErrOr("none") != "oops") { return 24; }
     return 0;
 }

@@ -1,6 +1,8 @@
 namespace Option;
 using std;
 
+public delegate U Mapper<T, U>(T value);
+
 // Optional value: either missing (None) or present (Some).
 // Methods use match (this).
 public enum Option<T> {
@@ -17,5 +19,13 @@ public enum Option<T> {
     public T UnwrapOr(T fallback) => match (this) {
         Option.Some(v) => v,
         Option.None => fallback,
+    };
+    public Option<U> Map<U>(Mapper<T, U> f) => match (this) {
+        Option.Some(v) => Option::<U>.Some(f(v)),
+        Option.None => Option::<U>.None,
+    };
+    public Option<U> AndThen<U>(Mapper<T, Option<U>> f) => match (this) {
+        Option.Some(v) => f(v),
+        Option.None => Option::<U>.None,
     };
 }

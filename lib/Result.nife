@@ -1,6 +1,8 @@
 namespace Result;
 using std;
 
+public delegate U Mapper<T, U>(T value);
+
 // Fallible result: either success (Ok) or failure (Err).
 // Methods use match (this).
 public enum Result<T, E> {
@@ -21,5 +23,17 @@ public enum Result<T, E> {
     public E ErrOr(E fallback) => match (this) {
         Result.Ok(v) => fallback,
         Result.Err(e) => e,
+    };
+    public Result<U, E> Map<U>(Mapper<T, U> f) => match (this) {
+        Result.Ok(v) => Result::<U, E>.Ok(f(v)),
+        Result.Err(e) => Result::<U, E>.Err(e),
+    };
+    public Result<T, F> MapErr<F>(Mapper<E, F> f) => match (this) {
+        Result.Ok(v) => Result::<T, F>.Ok(v),
+        Result.Err(e) => Result::<T, F>.Err(f(e)),
+    };
+    public Result<U, E> AndThen<U>(Mapper<T, Result<U, E>> f) => match (this) {
+        Result.Ok(v) => f(v),
+        Result.Err(e) => Result::<U, E>.Err(e),
     };
 }
