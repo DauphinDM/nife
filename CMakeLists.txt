@@ -12,6 +12,13 @@ if(NIFE_BUILD_VERSION STREQUAL "")
         set(NIFE_BUILD_VERSION "${NIFE_BASE_VERSION}")
     endif()
 endif()
+function(_nife_decimal out value)
+    string(REGEX REPLACE "^0+" "" _nife_stripped "${value}")
+    if(_nife_stripped STREQUAL "")
+        set(_nife_stripped "0")
+    endif()
+    set(${out} "${_nife_stripped}" PARENT_SCOPE)
+endfunction()
 if(NOT NIFE_BUILD_VERSION STREQUAL NIFE_BASE_VERSION)
     string(FIND "${NIFE_BUILD_VERSION}" "${NIFE_BASE_VERSION}-nightly." _nife_build_version_prefix)
     string(LENGTH "${NIFE_BUILD_VERSION}" _nife_build_version_length)
@@ -23,6 +30,46 @@ if(NOT NIFE_BUILD_VERSION STREQUAL NIFE_BASE_VERSION)
         message(FATAL_ERROR
             "NIFE_BUILD_VERSION must be ${NIFE_BASE_VERSION} or "
             "${NIFE_BASE_VERSION}-nightly.YYYYMMDD, got '${NIFE_BUILD_VERSION}'")
+    endif()
+    string(SUBSTRING "${NIFE_BUILD_VERSION}" ${_nife_nightly_prefix_length} 8 _nife_nightly_date)
+    string(SUBSTRING "${_nife_nightly_date}" 0 4 _nife_year_text)
+    string(SUBSTRING "${_nife_nightly_date}" 4 2 _nife_month_text)
+    string(SUBSTRING "${_nife_nightly_date}" 6 2 _nife_day_text)
+    _nife_decimal(_nife_year "${_nife_year_text}")
+    _nife_decimal(_nife_month "${_nife_month_text}")
+    _nife_decimal(_nife_day "${_nife_day_text}")
+    if(_nife_year LESS 1 OR _nife_month LESS 1 OR _nife_month GREATER 12 OR _nife_day LESS 1)
+        message(FATAL_ERROR
+            "NIFE_BUILD_VERSION nightly date must be a valid calendar date "
+            "YYYYMMDD, got '${NIFE_BUILD_VERSION}'")
+    endif()
+    if(_nife_month EQUAL 2)
+        math(EXPR _nife_mod4 "${_nife_year} % 4")
+        math(EXPR _nife_mod100 "${_nife_year} % 100")
+        math(EXPR _nife_mod400 "${_nife_year} % 400")
+        set(_nife_leap FALSE)
+        if(_nife_mod4 EQUAL 0)
+            if(NOT _nife_mod100 EQUAL 0)
+                set(_nife_leap TRUE)
+            elseif(_nife_mod400 EQUAL 0)
+                set(_nife_leap TRUE)
+            endif()
+        endif()
+        if(_nife_leap)
+            set(_nife_max_day 29)
+        else()
+            set(_nife_max_day 28)
+        endif()
+    elseif(_nife_month EQUAL 4 OR _nife_month EQUAL 6
+           OR _nife_month EQUAL 9 OR _nife_month EQUAL 11)
+        set(_nife_max_day 30)
+    else()
+        set(_nife_max_day 31)
+    endif()
+    if(_nife_day GREATER _nife_max_day)
+        message(FATAL_ERROR
+            "NIFE_BUILD_VERSION nightly date must be a valid calendar date "
+            "YYYYMMDD, got '${NIFE_BUILD_VERSION}'")
     endif()
 endif()
 set(NIFE_VERSION "${NIFE_BUILD_VERSION}")
@@ -275,7 +322,9 @@ if(BUILD_TESTING)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME integration
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py --nifec $<TARGET_FILE:nifec>)
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.py
+                    --nifec $<TARGET_FILE:nifec>
+                    --expected-version "${NIFE_VERSION}")
         add_test(NAME neat
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/neat.py
                     --nifec $<TARGET_FILE:nifec>
@@ -289,7 +338,9 @@ if(BUILD_TESTING)
         add_test(NAME version_identity
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/version_identity.py
                     --nifec $<TARGET_FILE:nifec>
-                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>)
+                    --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
+                    --expected-version "${NIFE_VERSION}"
+                    --cmake "${CMAKE_COMMAND}")
         add_test(NAME libraries
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/libraries.py --nifec $<TARGET_FILE:nifec>)
         add_test(NAME window
@@ -318,17 +369,20 @@ if(BUILD_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
                         --mode pack --nifec $<TARGET_FILE:nifec>
                         --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+                        --build-dir "$<TARGET_FILE_DIR:nifec>"
+                        --expected-version "${NIFE_VERSION}")
             add_test(NAME webframe_abi
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
                         --mode abi --nifec $<TARGET_FILE:nifec>
                         --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+                        --build-dir "$<TARGET_FILE_DIR:nifec>"
+                        --expected-version "${NIFE_VERSION}")
             add_test(NAME webframe
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/webframe.py
                         --mode runtime --nifec $<TARGET_FILE:nifec>
                         --nifeweb-pack $<TARGET_FILE:nifeweb-pack>
-                        --build-dir "$<TARGET_FILE_DIR:nifec>")
+                        --build-dir "$<TARGET_FILE_DIR:nifec>"
+                        --expected-version "${NIFE_VERSION}")
             add_test(NAME neat_runtime
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/neat_runtime.py
                         --nifec $<TARGET_FILE:nifec>

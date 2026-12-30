@@ -99,18 +99,27 @@ extracted by `packaging/release_notes.py`.
   keeps `.default` markers with the base version resolving libraries/natives
   for nightly toolchains, and `.github/workflows/nightly.yml` sets the derived
   identity for all build/test/publish jobs, finds renamed assets, prunes stale
-  assets, and reports both base and nightly versions. Adds
-  `packaging/version_identity.py`, `tests/version_identity.py` (CTest
-  `version_identity`), and docs. Verified: default Release build and
-  `nifec 0.9.0`/`nifeweb-pack 0.9.0`; override build
-  `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230` reports
+  assets, and reports both base and nightly versions. CMake validates real
+  calendar dates (leap-year aware) and passes resolved `${NIFE_VERSION}` to
+  integration/version_identity/webframe tests via `--expected-version` so
+  cache-only nightly builds and conflicting `NIFE_BUILD_VERSION` environment
+  values cannot change expected binary versions; tests cover a pure-Python
+  pacman `vercmp` oracle, mocked-run Windows `verify_staging --version`
+  assertions, and nightly Arch `--update-aur-checksum` no-mutation snapshots
+  with skip logging. Adds `packaging/version_identity.py`,
+  `tests/version_identity.py` (CTest `version_identity`), and docs. Verified:
+  default Release build and `nifec 0.9.0`/`nifeweb-pack 0.9.0`; override
+  cache-only build `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230` reports
   `nifec 0.9.0-nightly.20261230` and
-  `nifeweb-pack 0.9.0-nightly.20261230`; invalid override rejected;
-  `tests/version_identity.py` passes against both builds; targeted
-  `tests/webframe.py --mode pack`, `run_tests.py --filter option_result`, and
-  Python `py_compile` pass; workflow YAML parses with PyYAML. Limits:
-  containerized RPM/Arch/Nix and Windows cross-builds were not executed
-  locally; builder tests use isolated fake packaging/staging commands.
+  `nifeweb-pack 0.9.0-nightly.20261230`; invalid dates rejected by CMake;
+  `tests/version_identity.py` passes against both builds (including
+  conflicting env); CTest `version_identity`/`webframe_pack` pass on both
+  builds and with conflicting env; focused `tests/webframe.py --mode pack`,
+  `run_tests.py --filter option_result --no-windows` (25/0), and Python
+  `py_compile` pass; workflow YAML parses with PyYAML. Limits: `integration`
+  CTest timed out at 600 s locally; containerized RPM/Arch/Nix and Windows
+  cross-builds were not executed locally; builder tests use isolated fake
+  packaging/staging commands.
 - Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
   matched type and a recursive alternative walk checks `Or` alternatives at
   the top level and inside nested enum/struct patterns with enclosing context

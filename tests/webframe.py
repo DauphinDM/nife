@@ -29,7 +29,15 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 LIB_DIR = ROOT / "lib"
 BASE_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-VERSION = os.environ.get("NIFE_BUILD_VERSION", "").strip() or BASE_VERSION
+
+
+def resolve_expected_version(explicit: str | None) -> str:
+    if explicit is not None and explicit.strip():
+        return explicit.strip()
+    return os.environ.get("NIFE_BUILD_VERSION", "").strip() or BASE_VERSION
+
+
+VERSION = resolve_expected_version(None)
 EXPORTS = (
     "nifeweb_abi_version",
     "nifeweb_host_create",
@@ -2610,11 +2618,14 @@ def parse_modes(parser, args) -> list[str]:
 
 
 def main() -> int:
-    global _LOG_TO_STDERR
+    global _LOG_TO_STDERR, VERSION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nifec", type=Path, default=Path("build") / "nifec")
     parser.add_argument("--nifeweb-pack", type=Path)
     parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--expected-version",
+                        help="expected nifeweb-pack --version value "
+                             "(default: NIFE_BUILD_VERSION or VERSION)")
     parser.add_argument("--mode", help="pack, abi, runtime, bench, all (comma-separated allowed)")
     parser.add_argument("--require-pack", action="store_true",
                         help="run deterministic pack+ABI checks when --mode is omitted")
@@ -2627,6 +2638,7 @@ def main() -> int:
     parser.add_argument("--bench", action="store_true",
                         help="emit benchmark metrics JSON to stdout")
     args = parser.parse_args()
+    VERSION = resolve_expected_version(args.expected_version)
     _LOG_TO_STDERR = args.bench
     nifec = args.nifec.resolve()
     if not nifec.is_file():

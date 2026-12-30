@@ -13,6 +13,15 @@ from pathlib import Path
 TARGETS = ("linux-x64", "windows-x64")
 
 
+def resolve_expected_version(explicit: str | None, version_file: Path) -> str:
+    if explicit is not None and explicit.strip():
+        return explicit.strip()
+    env_version = os.environ.get("NIFE_BUILD_VERSION", "").strip()
+    if env_version:
+        return env_version
+    return version_file.read_text(encoding="utf-8").strip()
+
+
 def parse_directive(path: Path, name: str):
     prefix = "// " + name + ":"
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -1888,6 +1897,8 @@ def check_vector_call_fallback(nifec: Path, temp_root: Path):
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nifec", default=str(Path("build") / "nifec"))
+    parser.add_argument("--expected-version",
+                        help="expected nifec --version value (default: NIFE_BUILD_VERSION or VERSION)")
     parser.add_argument("--no-windows", action="store_true")
     parser.add_argument("--require-windows", action="store_true")
     parser.add_argument("--filter", default="")
@@ -1984,9 +1995,7 @@ def main() -> int:
         failures.append("--help check failed")
     else:
         passed += 1
-    expected_version = os.environ.get("NIFE_BUILD_VERSION", "").strip()
-    if not expected_version:
-        expected_version = (root.parent / "VERSION").read_text(encoding="utf-8").strip()
+    expected_version = resolve_expected_version(args.expected_version, root.parent / "VERSION")
     version_expected = "nifec " + expected_version
     version_res = run([str(nifec), "--version"], 10)
     if version_res.returncode != 0 or version_res.stdout.strip() != version_expected:

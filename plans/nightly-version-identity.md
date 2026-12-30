@@ -12,16 +12,27 @@ without changing stable builds, stable tags, root `VERSION`, or
   mutate it for nightly builds.
 - Add build-time override `NIFE_BUILD_VERSION` (CMake cache variable
   `-DNIFE_BUILD_VERSION=...`, with environment fallback for cache/scripts).
-  Accepted values are `<base>` or `<base>-nightly.<YYYYMMDD>`; defaults to
-  `<base>`. CMake keeps `project(nife VERSION <base>)` and passes
-  `NIFE_VERSION=<display>` plus `NIFE_BASE_VERSION=<base>` to `nifec`, and
-  `NIFEWEB_PACK_VERSION=<display>` to `nifeweb-pack`.
+  Accepted values are `<base>` or `<base>-nightly.<YYYYMMDD>` where the date
+  is a real calendar date (year > 0, month/day bounds, leap-year rules incl.
+  `20240229`; invalid shapes/dates like `20261340`, `20260231`, `00000000`,
+  and non-leap `20260229` are rejected); defaults to `<base>`. CMake keeps
+  `project(nife VERSION <base>)` and passes `NIFE_VERSION=<display>` plus
+  `NIFE_BASE_VERSION=<base>` to `nifec`, and `NIFEWEB_PACK_VERSION=<display>`
+  to `nifeweb-pack`. CMake passes resolved `${NIFE_VERSION}` to
+  `integration`, `version_identity`, and webframe tests via explicit
+  `--expected-version` so cache-only nightly builds (or conflicting exported
+  `NIFE_BUILD_VERSION`) cannot make tests expect the wrong binary version;
+  env remains fallback for packaging/builder derivation.
 - Nightly display identity is `<base>-nightly.<YYYYMMDD>` from the UTC date
   already captured by the `prepare` job. Package-manager mappings:
   - Debian: `0.9.0~nightly.YYYYMMDD-1` (`~` sorts before stable `0.9.0-1`).
   - RPM: `0.9.0~nightly.YYYYMMDD` with `Release: 1` (`~` prerelease).
-  - Arch: `pkgver=0.9.0nightly.YYYYMMDD`, `pkgrel=1` (no hyphen in `pkgver`;
-    `vercmp` confirms prerelease sorting below `0.9.0` and date ordering).
+  - Arch policy: `pkgver=0.9.0nightly.YYYYMMDD`, `pkgrel=1` (no hyphen in
+    `pkgver`). Pacman `vercmp` treats the trailing alpha segment as a
+    prerelease (`0.9.0nightly.YYYYMMDD-1` sorts below `0.9.0-1`, above
+    `0.8.9-1`, below `0.9.1-1`, and dates sort ascending); no epoch change is
+    needed. Tests include a pure-Python pacman `vercmp` oracle used on every
+    platform, cross-checked against system `vercmp` when present.
   - Tarballs, source archive, AppImage, and Windows ZIP/SHA256 use the display
     identity in names and top-level directories.
 - Tracked stable metadata (`packaging/debian/changelog`,
@@ -49,16 +60,24 @@ without changing stable builds, stable tags, root `VERSION`, or
 
 - Default Release build and `nifec 0.9.0` / `nifeweb-pack 0.9.0` output
   unchanged.
-- Override build `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230` reports the
-  nightly identity from both tools; invalid overrides rejected by CMake.
+- Override cache-only build `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230`
+  reports the nightly identity from both tools; valid/invalid calendar dates
+  configure-tested (`20240229`/`20261230` accepted; `20261340`, `20260231`,
+  `20260229`, `00000000`, `20260000` rejected).
 - `tests/version_identity.py` checks stable/nightly identity derivation,
-  package-version ordering, ephemeral metadata rendering without source file
-  mutation, isolated stable/nightly Linux builder naming/metadata (tar/source/
-  deb/arch/rpm with fake staging/packaging commands; no podman/network),
-  Windows builder default output names, CMake/workflow wiring, `--version`
-  checks, and `.default` base/display/nightly marker lookup.
-- Targeted existing tests (`tests/webframe.py --mode pack`, `run_tests.py`
-  filter) and Python `py_compile`; workflow YAML parsed with PyYAML.
-- Limits: full containerized RPM/Arch/Nix builds, Windows cross-build under
-  Wine, and live GitHub Actions runs were not executed locally; builder checks
-  use isolated staging and fake packaging commands.
+  Arch `vercmp` oracle ordering, ephemeral metadata rendering without source
+  file mutation (including nightly `--update-aur-checksum` skip log and
+  PKGBUILD/.SRCINFO snapshots), isolated stable/nightly Linux builder
+  naming/metadata (tar/source/deb/arch/rpm with fake staging/packaging
+  commands; no podman/network), Windows mocked-run `verify_staging`
+  `--version` positive/negative assertions and CMake override propagation,
+  workflow wiring, compiled `--version` checks with explicit expected version
+  winning over conflicting env, and `.default` marker lookup.
+- CTest `version_identity` and `webframe_pack` pass on both default and
+  cache-only nightly builds and with conflicting exported
+  `NIFE_BUILD_VERSION`; filtered `run_tests.py --filter option_result
+  --no-windows` passes 25/0; Python `py_compile` and workflow YAML parse pass.
+- Limits: full `integration` CTest timed out at 600 s locally (conductor full
+  suite pending); full containerized RPM/Arch/Nix builds, Windows cross-build
+  under Wine, and live GitHub Actions runs were not executed locally; builder
+  checks use isolated staging and fake packaging commands.

@@ -69,6 +69,81 @@ def run_vercmp(a: str, b: str) -> int | None:
     return int(proc.stdout.strip())
 
 
+def _arch_rpmvercmp(a: str, b: str) -> int:
+    """Pure-Python pacman rpmvercmp oracle for Arch pkgver ordering."""
+    if a == b:
+        return 0
+    i = j = 0
+    prev_i = prev_j = 0
+    length_a, length_b = len(a), len(b)
+    while i < length_a and j < length_b:
+        while i < length_a and not a[i].isalnum():
+            i += 1
+        while j < length_b and not b[j].isalnum():
+            j += 1
+        if not (i < length_a and j < length_b):
+            break
+        if (i - prev_i) != (j - prev_j):
+            return -1 if (i - prev_i) < (j - prev_j) else 1
+        start_i, start_j = i, j
+        is_numeric = a[i].isdigit()
+        if is_numeric:
+            while i < length_a and a[i].isdigit():
+                i += 1
+            while j < length_b and b[j].isdigit():
+                j += 1
+        else:
+            while i < length_a and a[i].isalpha():
+                i += 1
+            while j < length_b and b[j].isalpha():
+                j += 1
+        if start_i == i:
+            return -1
+        if start_j == j:
+            return 1 if is_numeric else -1
+        segment_a = a[start_i:i]
+        segment_b = b[start_j:j]
+        if is_numeric:
+            segment_a = segment_a.lstrip("0")
+            segment_b = segment_b.lstrip("0")
+            if len(segment_a) != len(segment_b):
+                return 1 if len(segment_a) > len(segment_b) else -1
+        if segment_a != segment_b:
+            return -1 if segment_a < segment_b else 1
+        prev_i, prev_j = i, j
+    if i >= length_a and j >= length_b:
+        return 0
+    if i >= length_a:
+        return 1 if (j < length_b and b[j].isalpha()) else -1
+    return -1 if a[i].isalpha() else 1
+
+
+def arch_vercmp(a: str, b: str) -> int:
+    """Compare Arch [epoch:]pkgver[-pkgrel] values like pacman vercmp."""
+    def split(value: str) -> tuple[str, str, str | None]:
+        epoch = "0"
+        if ":" in value:
+            epoch, value = value.split(":", 1)
+        if "-" in value:
+            version, release = value.rsplit("-", 1)
+        else:
+            version, release = value, None
+        return epoch, version, release
+
+    epoch_a, ver_a, rel_a = split(a)
+    epoch_b, ver_b, rel_b = split(b)
+    if epoch_a != epoch_b:
+        if epoch_a.isdigit() and epoch_b.isdigit():
+            return 1 if int(epoch_a) > int(epoch_b) else -1
+        return -1 if epoch_a < epoch_b else 1
+    result = _arch_rpmvercmp(ver_a, ver_b)
+    if result:
+        return result
+    if rel_a is not None and rel_b is not None:
+        return _arch_rpmvercmp(rel_a, rel_b)
+    return 0
+
+
 def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdentity, vi.BuildIdentity]:
     stable = vi.make_identity(base)
     check(stable.stable and not stable.is_nightly, "stable identity marked nightly")
@@ -110,13 +185,27 @@ def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdenti
           "NIFE_BUILD_VERSION did not derive nightly identity")
 
     later = vi.make_identity(base, f"{base}-nightly.20261231")
-    check_run = run_vercmp(nightly.arch_version, base)
-    if check_run is not None:
-        check(check_run < 0, f"Arch nightly {nightly.arch_version} does not sort before {base}")
-        check((run_vercmp(later.arch_version, nightly.arch_version) or 0) > 0,
-              "Arch nightly versions do not sort by date")
-    else:
-        check(nightly.arch_version.startswith(base), "Arch nightly prefix missing")
+    major, minor, patch = (int(part) for part in base.split("."))
+    next_stable = f"{major}.{minor}.{patch + 1}"
+    ordering_pairs = (
+        (nightly.arch_version, base, -1),
+        (f"{nightly.arch_version}-1", f"{base}-1", -1),
+        (later.arch_version, nightly.arch_version, 1),
+        (f"{later.arch_version}-1", f"{nightly.arch_version}-1", 1),
+        (nightly.arch_version, next_stable, -1),
+        (f"{nightly.arch_version}-1", f"{next_stable}-1", -1),
+    )
+    for left, right, expected_sign in ordering_pairs:
+        result = arch_vercmp(left, right)
+        actual_sign = 1 if result > 0 else (-1 if result < 0 else 0)
+        check(actual_sign == expected_sign,
+              f"Arch vercmp oracle wrong for {left!r} vs {right!r}: "
+              f"got {result}, expected sign {expected_sign}")
+        system_result = run_vercmp(left, right)
+        if system_result is not None:
+            check(system_result == actual_sign,
+                  f"system vercmp disagrees with oracle for {left!r} vs {right!r}: "
+                  f"system {system_result}, oracle {actual_sign}")
 
     for bad in (
         f"1.0.0-nightly.{display_date}",
@@ -244,6 +333,7 @@ def make_builder_repo(tmp: Path, base: str) -> Path:
         "packaging/debian/copyright",
         "packaging/rpm/nife.spec",
         "packaging/aur/nife/PKGBUILD",
+        "packaging/aur/nife/.SRCINFO",
     ):
         dest = repo / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +361,14 @@ def check_build_linux_builder(base: str, nightly: vi.BuildIdentity) -> None:
             module.DIST = repo / "dist"
             work = tmp / "work"
             work.mkdir()
-            args = types.SimpleNamespace(update_aur_checksum=False, no_containers=False)
+            pkg_dir = repo / "packaging/aur/nife"
+            initial_pkg_snapshot = {
+                "PKGBUILD": (pkg_dir / "PKGBUILD").read_bytes(),
+                ".SRCINFO": (pkg_dir / ".SRCINFO").read_bytes(),
+            }
+            args = types.SimpleNamespace(
+                update_aur_checksum=identity.is_nightly, no_containers=False
+            )
 
             source = module.build_src(work, args)
             check(source == repo / "dist/src" / identity.source_tarball,
@@ -325,14 +422,26 @@ def check_build_linux_builder(base: str, nightly: vi.BuildIdentity) -> None:
                 )
                 check(count == 1, "test setup failed to update stable PKGBUILD checksum")
                 pkgbuild.write_text(text, encoding="utf-8")
+            pkg_snapshot = {
+                "PKGBUILD": (pkg_dir / "PKGBUILD").read_bytes(),
+                ".SRCINFO": (pkg_dir / ".SRCINFO").read_bytes(),
+            }
+            arch_log = io.StringIO()
             original_which = shutil.which
-            with mock.patch.object(module.shutil, "which",
-                                   side_effect=lambda name: "/usr/bin/makepkg" if name == "makepkg" else original_which(name)):
-                with mock.patch.object(module, "run", side_effect=fake_run):
-                    arch = module.build_arch(work, args)
+            with contextlib.redirect_stdout(arch_log):
+                with mock.patch.object(module.shutil, "which",
+                                       side_effect=lambda name: "/usr/bin/makepkg" if name == "makepkg" else original_which(name)):
+                    with mock.patch.object(module, "run", side_effect=fake_run):
+                        arch = module.build_arch(work, args)
             check(arch == repo / "dist/arch" / expected_arch,
                   f"{label} Arch package name mismatch: {arch.name}")
+            check(
+                {key: (pkg_dir / key).read_bytes() for key in pkg_snapshot} == pkg_snapshot,
+                f"{label} Arch build mutated tracked AUR metadata",
+            )
             if identity.is_nightly:
+                check("skipping tracked packaging/aur checksum update" in arch_log.getvalue(),
+                      "nightly Arch build did not log skipping tracked AUR checksum update")
                 rendered = captured["pkgbuild"]
                 check(f"pkgver={identity.arch_version}\n" in rendered,
                       "nightly Arch build did not use ephemeral pkgver")
@@ -340,10 +449,13 @@ def check_build_linux_builder(base: str, nightly: vi.BuildIdentity) -> None:
                       "nightly Arch build did not use nightly source tarball")
                 check(f"-DNIFE_BUILD_VERSION={identity.display}" in rendered,
                       "nightly Arch build missing CMake override")
-                check(not (repo / "packaging/aur/nife/.SRCINFO").exists(),
-                      "nightly Arch build unexpectedly wrote AUR metadata")
+                check(
+                    {key: (pkg_dir / key).read_bytes() for key in initial_pkg_snapshot}
+                    == initial_pkg_snapshot,
+                    "nightly Arch build mutated tracked AUR metadata before arch step",
+                )
             else:
-                check(captured["pkgbuild"] == (repo / "packaging/aur/nife/PKGBUILD").read_text(encoding="utf-8"),
+                check(captured["pkgbuild"] == (pkg_dir / "PKGBUILD").read_text(encoding="utf-8"),
                       "stable Arch build did not preserve stable PKGBUILD")
 
             expected_rpm = identity.rpm_package
@@ -387,11 +499,154 @@ def check_build_portable(base: str, nightly: vi.BuildIdentity) -> None:
           "nightly Windows portable identity mismatch")
     check(mod.DEFAULT_OUTPUT.name == f"nife-{nightly.display}-windows-x64.zip",
           "nightly Windows portable output name mismatch")
-    source = (ROOT / "packaging/windows/build_portable.py").read_text(encoding="utf-8")
-    check("nifec --version" in source and "nifeweb-pack --version" in source,
-          "Windows portable verification checks missing version assertions")
-    check("build_version=VERSION" in source, "Windows portable build did not pass version override")
+    check_build_portable_verify_staging(base, nightly)
     ok("Windows portable builder identity and output names")
+
+
+def check_build_portable_verify_staging(base: str, nightly: vi.BuildIdentity) -> None:
+    installer = sys.modules["build_installer"]
+    lib_names = sorted(path.stem for path in (ROOT / "lib").glob("*.nife"))
+    for label, build_version, expected_version in (
+        ("stable", None, base),
+        ("nightly", nightly.display, nightly.display),
+    ):
+        mod = load_module(
+            f"nife_build_portable_verify_{label}",
+            ROOT / "packaging/windows/build_portable.py",
+            build_version,
+        )
+        check(mod.VERSION == expected_version,
+              f"{label} verify_staging module version mismatch")
+
+        def make_stage(root: Path) -> Path:
+            staged = root / "staged"
+            (staged / "bin").mkdir(parents=True)
+            (staged / "share/nife/lib").mkdir(parents=True)
+            (staged / "share/nife/native/windows-x64").mkdir(parents=True)
+            (staged / "bin/nifec.exe").write_bytes(b"MZ fake nifec")
+            (staged / "bin/nifeweb-pack.exe").write_bytes(b"MZ fake pack")
+            (staged / "share/nife/native/windows-x64/nifeweb.dll").write_bytes(
+                b"MZ fake native helper"
+            )
+            for source in (ROOT / "lib").glob("*.nife"):
+                shutil.copy2(source, staged / "share/nife/lib" / source.name)
+            return staged
+
+        def run_verify(staged: Path, work: Path, compiler_version: str,
+                       pack_version: str) -> list[list[str]]:
+            invoked: list[list[str]] = []
+            compiler = str(staged / "bin/nifec.exe")
+            packer = str(staged / "bin/nifeweb-pack.exe")
+
+            def fake_run(cmd, **kwargs):
+                argv = [str(part) for part in cmd]
+                invoked.append(argv)
+                if len(argv) >= 2 and argv[1] == compiler:
+                    if argv[-1] == "--list-libs":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, "\n".join(lib_names).encode(), b""
+                        )
+                    if argv[-1] == "--version":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, compiler_version.encode() + b"\n", b""
+                        )
+                if len(argv) >= 2 and argv[1] == packer:
+                    if argv[2] == "--version":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, pack_version.encode() + b"\n", b""
+                        )
+                    if argv[2] == "create":
+                        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+                    if argv[2] == "pack":
+                        output = Path(kwargs["cwd"]) / argv[argv.index("-o") + 1]
+                        output.write_bytes(b"NWPK" + b"\0" * 8)
+                        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+                    if argv[2] == "inspect":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, b'{"format": "NWPK", "version": 1}', b""
+                        )
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            with mock.patch.object(mod, "run", side_effect=fake_run):
+                with mock.patch.object(mod.shutil, "which", return_value=None):
+                    mod.verify_staging(staged, "wine", {}, work)
+            return invoked
+
+        with tempfile.TemporaryDirectory(prefix=f"nife-portable-verify-{label}-") as raw:
+            tmp = Path(raw)
+            staged = make_stage(tmp)
+            invoked = run_verify(
+                staged,
+                tmp / "work-ok",
+                f"nifec {expected_version}",
+                f"nifeweb-pack {expected_version}",
+            )
+            version_calls = [argv for argv in invoked if argv[-1] == "--version"]
+            check(any(argv[1].endswith("nifec.exe") for argv in version_calls),
+                  f"{label} verify_staging did not invoke nifec --version")
+            check(any(argv[1].endswith("nifeweb-pack.exe") for argv in version_calls),
+                  f"{label} verify_staging did not invoke nifeweb-pack --version")
+
+            for failing_compiler, failing_packer, fragment in (
+                (
+                    "nifec 0.0.0-wrong",
+                    f"nifeweb-pack {expected_version}",
+                    "unexpected portable nifec --version",
+                ),
+                (
+                    f"nifec {expected_version}",
+                    "nifeweb-pack 0.0.0-wrong",
+                    "unexpected portable nifeweb-pack --version",
+                ),
+            ):
+                try:
+                    with tempfile.TemporaryDirectory() as bad_raw:
+                        bad_tmp = Path(bad_raw)
+                        run_verify(
+                            make_stage(bad_tmp),
+                            bad_tmp / "work-bad",
+                            failing_compiler,
+                            failing_packer,
+                        )
+                except mod.BuildError as exc:
+                    check(fragment in str(exc),
+                          f"{label} verify_staging wrong error: {exc}")
+                else:
+                    raise AssertionError(
+                        f"{label} verify_staging accepted mismatched {fragment.split()[-2:]}"
+                    )
+
+    args = types.SimpleNamespace(verbose=False, quiet=True)
+    with tempfile.TemporaryDirectory(prefix="nife-portable-configure-") as raw:
+        tmp = Path(raw)
+        tree = tmp / "tree"
+        tree.mkdir()
+        (tree / "CMakeLists.txt").write_text("project(nife)\n", encoding="utf-8")
+        build_dir = tmp / "build"
+        build_dir.mkdir()
+        (build_dir / "nifec.exe").write_bytes(b"MZ" + b"\0" * 100_000)
+        dest = tmp / "out/nifec.exe"
+        configure_commands: list[list[str]] = []
+
+        def fake_installer_run(cmd, **kwargs):
+            argv = [str(part) for part in cmd]
+            configure_commands.append(argv)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with mock.patch.object(installer, "run", side_effect=fake_installer_run):
+            installer.build_nifec(
+                args, tree, build_dir, dest, with_webview2=False,
+                build_version=nightly.display,
+            )
+        configure = next(
+            (argv for argv in configure_commands if argv[:1] == ["cmake"] and "-S" in argv),
+            [],
+        )
+        check(
+            f"-DNIFE_BUILD_VERSION={nightly.display}" in configure,
+            "build_nifec did not pass nightly version override to CMake",
+        )
+    ok("Windows portable strict --version verify_staging and CMake override propagation")
 
 
 def check_cmake_and_workflow(base: str, nightly: vi.BuildIdentity, display_date: str) -> None:
@@ -439,6 +694,8 @@ def check_cmake_and_workflow(base: str, nightly: vi.BuildIdentity, display_date:
           "nightly publish lost stale asset pruning")
     check("NIFE_BUILD_VERSION" not in release_yaml,
           "stable release workflow must remain unchanged")
+    check(cmake.count('--expected-version "${NIFE_VERSION}"') >= 5,
+          "CMake tests do not receive the resolved NIFE_VERSION")
     try:
         import yaml  # type: ignore
     except ImportError:
@@ -449,6 +706,53 @@ def check_cmake_and_workflow(base: str, nightly: vi.BuildIdentity, display_date:
               "nightly YAML did not parse as expected")
         yaml.safe_load(release_yaml)
     ok("CMake override wiring and nightly workflow propagation")
+
+
+def check_cmake_date_validation(base: str, cmake: Path | None, display_date: str) -> None:
+    if cmake is None:
+        ok("CMake calendar date validation skipped (cmake not found)")
+        return
+    valid_versions = (
+        base,
+        f"{base}-nightly.{display_date}",
+        f"{base}-nightly.20240229",
+    )
+    invalid_versions = (
+        f"{base}-nightly.20261340",
+        f"{base}-nightly.20260231",
+        f"{base}-nightly.20260229",
+        f"{base}-nightly.00000000",
+        f"{base}-nightly.20260000",
+    )
+    for version in valid_versions:
+        with tempfile.TemporaryDirectory(prefix="nife-cmake-date-ok-") as raw:
+            proc = subprocess.run(
+                [
+                    str(cmake), "-S", str(ROOT), "-B", str(Path(raw) / "build"),
+                    f"-DNIFE_BUILD_VERSION={version}",
+                    "-DBUILD_TESTING=OFF", "-DNIFE_WEBFRAME_WINDOWS=off",
+                ],
+                capture_output=True, text=True, timeout=120, check=False,
+            )
+            output = proc.stdout + proc.stderr
+            check(proc.returncode == 0,
+                  f"CMake rejected valid build version {version!r}: {output[-800:]}")
+    for version in invalid_versions:
+        with tempfile.TemporaryDirectory(prefix="nife-cmake-date-bad-") as raw:
+            proc = subprocess.run(
+                [
+                    str(cmake), "-S", str(ROOT), "-B", str(Path(raw) / "build"),
+                    f"-DNIFE_BUILD_VERSION={version}",
+                    "-DBUILD_TESTING=OFF", "-DNIFE_WEBFRAME_WINDOWS=off",
+                ],
+                capture_output=True, text=True, timeout=120, check=False,
+            )
+            output = proc.stdout + proc.stderr
+            check(proc.returncode != 0,
+                  f"CMake accepted invalid build version {version!r}")
+            check("NIFE_BUILD_VERSION" in output,
+                  f"CMake invalid-date error for {version!r} missing context: {output[-800:]}")
+    ok("CMake accepts valid dates (incl. leap day) and rejects invalid calendar dates")
 
 
 def check_binaries(args, identity: vi.BuildIdentity) -> None:
@@ -539,6 +843,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nifec", type=Path)
     parser.add_argument("--nifeweb-pack", type=Path)
+    parser.add_argument("--expected-version",
+                        help="expected binary build version "
+                             "(overrides NIFE_BUILD_VERSION for --version checks)")
+    parser.add_argument("--cmake", type=Path)
     parser.add_argument("--display-date", default="20261230")
     args = parser.parse_args(argv)
     base = vi.read_base_version(ROOT)
@@ -548,7 +856,16 @@ def main(argv: list[str] | None = None) -> int:
     check_build_linux_builder(base, nightly)
     check_build_portable(base, nightly)
     check_cmake_and_workflow(base, nightly, args.display_date)
-    identity = vi.identity_from_env(ROOT)
+    cmake = args.cmake
+    if cmake is None:
+        found = shutil.which("cmake")
+        cmake = Path(found) if found else None
+    check_cmake_date_validation(base, cmake, args.display_date)
+    if args.expected_version is not None and args.expected_version.strip():
+        expected_version = args.expected_version.strip()
+    else:
+        expected_version = vi.identity_from_env(ROOT).display
+    identity = vi.make_identity(base, expected_version)
     check_binaries(args, identity)
     print("version_identity: PASS")
     return 0

@@ -35,8 +35,9 @@ The Python builders write distribution files under `dist/`. Set
 `NIFE_BUILD_VERSION=0.9.0-nightly.20261230`) when running
 `packaging/build_linux.py` or `packaging/windows/build_portable.py` to exercise
 nightly versions without editing root `VERSION`; CMake accepts the same name as
-a cache variable (`-DNIFE_BUILD_VERSION=...`) or environment fallback. Default
-builds keep stable `<base>` versions and artifact names. Nightly builds render
+a cache variable (`-DNIFE_BUILD_VERSION=...`) or environment fallback and
+requires a real calendar `YYYYMMDD` date (including leap-year validation).
+Default builds keep stable `<base>` versions and artifact names. Nightly builds render
 Debian, RPM, and Arch metadata ephemerally instead of changing tracked source
 files, and never update AUR metadata or checksums. The checksum option on a
 stable build also updates the local Arch recipe and `.SRCINFO`; it does not
