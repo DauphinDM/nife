@@ -112,6 +112,18 @@ bool isBuiltinTypeName(std::string_view name) {
            name == "isize" || name == "usize";
 }
 
+const std::vector<Type>* genericDelegateArgs(const Type& type, const Program& program) {
+    if (type.kind != Type::Kind::Delegate) return nullptr;
+    if (type.delegateId >= 0 &&
+        static_cast<std::size_t>(type.delegateId) < program.delegates.size()) {
+        const DelegateDef& def = *program.delegates[static_cast<std::size_t>(type.delegateId)];
+        if (def.templateOrigin < 0) return nullptr;
+        return &def.typeArgs;
+    }
+    if (type.delegateId < 0 && !type.name.empty()) return &type.typeArgs;
+    return nullptr;
+}
+
 bool exprReferencesSymbolicConstParam(const Expr& expr,
                                       const std::unordered_set<std::string>* symbolicConsts) {
     if (!symbolicConsts) return false;
@@ -401,6 +413,22 @@ ContractUnifyResult unifyContractType(
         }
         return unifyContractType(iface.arrayElement(), impl.arrayElement(), ifaceTypeParams,
                                  ifaceConstParams, bindings, nonInvertible, program);
+    }
+    if (iface.kind == Type::Kind::Delegate && iface.delegateId < 0 && !iface.name.empty()) {
+        const std::string ifaceTemplate = genericDelegateTemplateName(iface, program);
+        const std::string implTemplate = genericDelegateTemplateName(impl, program);
+        const std::vector<Type>* implArgs = genericDelegateArgs(impl, program);
+        if (ifaceTemplate.empty() || implTemplate.empty() || implTemplate != ifaceTemplate ||
+            !implArgs || implArgs->size() != iface.typeArgs.size()) {
+            return ContractUnifyResult::Mismatch;
+        }
+        for (std::size_t i = 0; i < iface.typeArgs.size(); ++i) {
+            const ContractUnifyResult result =
+                unifyContractType(iface.typeArgs[i], (*implArgs)[i], ifaceTypeParams,
+                                  ifaceConstParams, bindings, nonInvertible, program);
+            if (result != ContractUnifyResult::Match) return result;
+        }
+        return ContractUnifyResult::Match;
     }
     if (iface.kind == Type::Kind::Struct && iface.structId < 0 && !iface.name.empty() &&
         !iface.typeArgs.empty()) {
@@ -898,8 +926,8 @@ Sema::InterfaceLookup Sema::lookupInterface(const std::string& name,
     const auto hasOtherSymbol = [&](const std::string& key) {
         return structs_.contains(key) || enums_.contains(key) || delegates_.contains(key) ||
                structTemplateIndices_.contains(key) || enumTemplateIndices_.contains(key) ||
-               functions_.contains(key) || functionTemplateIndices_.contains(key) ||
-               isBuiltin(key);
+               functionTemplateIndices_.contains(key) || delegateTemplateIndices_.contains(key) ||
+               functions_.contains(key) || isBuiltin(key);
     };
     if (resolvedName.find('.') != std::string::npos) {
         consider(resolvedName);
@@ -936,8 +964,8 @@ bool Sema::isNonInterfaceSymbol(const std::string& name, const std::string& name
     const auto known = [&](const std::string& key) {
         return structs_.contains(key) || enums_.contains(key) || delegates_.contains(key) ||
                structTemplateIndices_.contains(key) || enumTemplateIndices_.contains(key) ||
-               functions_.contains(key) || functionTemplateIndices_.contains(key) ||
-               isBuiltin(key);
+               functionTemplateIndices_.contains(key) || delegateTemplateIndices_.contains(key) ||
+               functions_.contains(key) || isBuiltin(key);
     };
     if (name.find('.') != std::string::npos) return known(rewriteUsingAlias(name, usings));
     if (known(qualifyName(namespaceName, name))) return true;
@@ -973,6 +1001,9 @@ bool Sema::isKnownNamespaceName(const std::string& name) const {
         if (up && match(up->namespaceName)) return true;
     }
     for (const auto& up : program_.functionTemplates) {
+        if (up && match(up->namespaceName)) return true;
+    }
+    for (const auto& up : program_.delegateTemplates) {
         if (up && match(up->namespaceName)) return true;
     }
     for (const auto& up : program_.constants) {
@@ -2224,7 +2255,7 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         const auto check = [&](int kind, int id, bool isPublic, const std::string& ns) {
             if (!isPublic && ns != namespaceName) {
                 if (kind == 0 || kind == 2) privateStruct = true;
-                else if (kind == 4) privateDelegate = true;
+                else if (kind == 4 || kind == 5) privateDelegate = true;
                 else privateEnum = true;
                 return;
             }
@@ -2260,6 +2291,12 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
         if (dt != delegates_.end()) {
             const DelegateDef& def = *program_.delegates[static_cast<std::size_t>(dt->second)];
             check(4, dt->second, def.isPublic, def.namespaceName);
+        }
+        const auto dtt = delegateTemplateIndices_.find(key);
+        if (dtt != delegateTemplateIndices_.end()) {
+            const DelegateDef& def =
+                *program_.delegateTemplates[static_cast<std::size_t>(dtt->second)];
+            check(5, dtt->second, def.isPublic, def.namespaceName);
         }
     };
     if (name.find('.') != std::string::npos) {
@@ -2335,6 +2372,49 @@ Type Sema::resolveType(Type type, const std::string& namespaceName,
             return Type::Error;
         }
         return delegateTypeFor(foundId);
+    }
+    if (foundKind == 5) {
+        if (invalidDelegateTemplates_.contains(foundId)) return Type::Error;
+        const DelegateDef& tmpl = *program_.delegateTemplates[static_cast<std::size_t>(foundId)];
+        if (!type.hasTypeArgs()) {
+            reportError(loc, "E0502", "generic delegate '" + name + "' requires " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s); supply them with '<...>'");
+            return Type::Error;
+        }
+        if (type.typeArgs.size() != tmpl.typeParams.size()) {
+            reportError(loc, "E0502", "generic delegate '" + name + "' expects " +
+                                          std::to_string(tmpl.typeParams.size()) +
+                                          " type argument(s), got " +
+                                          std::to_string(type.typeArgs.size()));
+            return Type::Error;
+        }
+        std::vector<Type> args;
+        if (!resolveConcreteTypeArgs(type.typeArgs, tmpl.typeParams, tmpl.name, "delegate",
+                                     namespaceName, usings, loc, args, allowLocalConstants)) {
+            return Type::Error;
+        }
+        bool unresolved = false;
+        for (const auto& arg : args) {
+            if (containsSymbolicParams(arg, symbolicTypeParams_, symbolicConstParams_)) {
+                unresolved = true;
+                break;
+            }
+        }
+        if (unresolved) {
+            Type placeholder = type;
+            placeholder.kind = Type::Kind::Delegate;
+            placeholder.structId = -1;
+            placeholder.enumId = -1;
+            placeholder.delegateId = -1;
+            placeholder.name = qualifyName(tmpl.namespaceName, tmpl.name);
+            placeholder.typeArgs = std::move(args);
+            placeholder.hasExplicitTypeArgs = true;
+            return placeholder;
+        }
+        const int id = instantiateDelegateTemplate(foundId, args, loc);
+        if (id < 0) return Type::Error;
+        return delegateTypeFor(id);
     }
     if (foundKind == 3) {
         const EnumDef& tmpl = *program_.enumTemplates[static_cast<std::size_t>(foundId)];
@@ -2909,7 +2989,10 @@ void Sema::resolveEnumPayloads() {
 Type Sema::delegateTypeFor(int id) const {
     if (id < 0 || static_cast<std::size_t>(id) >= program_.delegates.size()) return Type::Error;
     const DelegateDef& def = *program_.delegates[static_cast<std::size_t>(id)];
-    return Type::delegateType(id, def.name);
+    Type type = Type::delegateType(id, def.name);
+    type.typeArgs = def.typeArgs;
+    type.hasExplicitTypeArgs = false;
+    return type;
 }
 
 bool Sema::validDelegateValueType(const Type& type, bool allowVoid) const {
@@ -2927,8 +3010,47 @@ bool Sema::validDelegateValueType(const Type& type, bool allowVoid) const {
     return false;
 }
 
+bool Sema::resolveDelegateSignature(DelegateDef& def) {
+    bool ok = true;
+    def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc,
+                                 false, false);
+    if (def.returnType == Type::Error) {
+        ok = false;
+    } else if (!validDelegateValueType(def.returnType, true)) {
+        reportError(def.loc, "E0700",
+                    "delegate '" + def.name + "' has unsupported return type '" +
+                        typeName(def.returnType) + "'");
+        ok = false;
+    }
+    std::unordered_set<std::string> names;
+    for (auto& param : def.params) {
+        param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc, false,
+                                 false);
+        if (param.mode != Mode::Value || param.isMut) {
+            reportError(param.loc, "E0700",
+                        "delegate parameter '" + param.name + "' must be passed by value");
+            ok = false;
+        }
+        if (param.type == Type::Error) {
+            ok = false;
+        } else if (!validDelegateValueType(param.type, false)) {
+            reportError(param.loc, "E0700",
+                        "delegate parameter '" + param.name + "' has unsupported type '" +
+                            typeName(param.type) + "'");
+            ok = false;
+        }
+        if (param.name.empty() || !names.insert(param.name).second) {
+            reportError(param.loc, "E0700",
+                        "delegate '" + def.name + "' has a missing or duplicate parameter name");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 void Sema::resolveDelegates() {
-    for (std::size_t i = 0; i < program_.delegates.size(); ++i) {
+    const std::size_t originalCount = program_.delegates.size();
+    for (std::size_t i = 0; i < originalCount; ++i) {
         DelegateDef& def = *program_.delegates[i];
         def.id = static_cast<int>(i);
         const std::string key = qualifyName(def.namespaceName, def.name);
@@ -2939,7 +3061,8 @@ void Sema::resolveDelegates() {
         if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
             functions_.contains(key) || structTemplateIndices_.contains(key) ||
             enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
-            isBuiltin(key) || isBuiltinTypeName(def.name)) {
+            delegateTemplateIndices_.contains(key) || isBuiltin(key) ||
+            isBuiltinTypeName(def.name)) {
             reportError(def.loc, "E0700",
                         "delegate '" + def.name + "' conflicts with an existing symbol");
             invalid = true;
@@ -2952,35 +3075,7 @@ void Sema::resolveDelegates() {
                 break;
             }
         }
-        def.returnType = resolveType(def.returnType, def.namespaceName, def.usings, def.loc,
-                                     false, false);
-        if (!validDelegateValueType(def.returnType, true)) {
-            reportError(def.loc, "E0700",
-                        "delegate '" + def.name + "' has unsupported return type '" +
-                            typeName(def.returnType) + "'");
-            invalid = true;
-        }
-        std::unordered_set<std::string> names;
-        for (auto& param : def.params) {
-            param.type = resolveType(param.type, def.namespaceName, def.usings, param.loc, false,
-                                     false);
-            if (param.mode != Mode::Value || param.isMut) {
-                reportError(param.loc, "E0700",
-                            "delegate parameter '" + param.name + "' must be passed by value");
-                invalid = true;
-            }
-            if (!validDelegateValueType(param.type, false)) {
-                reportError(param.loc, "E0700",
-                            "delegate parameter '" + param.name + "' has unsupported type '" +
-                                typeName(param.type) + "'");
-                invalid = true;
-            }
-            if (param.name.empty() || !names.insert(param.name).second) {
-                reportError(param.loc, "E0700",
-                            "delegate '" + def.name + "' has a missing or duplicate parameter name");
-                invalid = true;
-            }
-        }
+        if (!resolveDelegateSignature(def)) invalid = true;
         (void)invalid;
     }
 }
@@ -3913,7 +4008,8 @@ void Sema::resolveImports() {
         if (structs_.contains(key) || enums_.contains(key) || delegates_.contains(key) ||
             interfaces_.contains(key) || functions_.contains(key) ||
             structTemplateIndices_.contains(key) || enumTemplateIndices_.contains(key) ||
-            functionTemplateIndices_.contains(key) || isBuiltin(key)) {
+            functionTemplateIndices_.contains(key) || delegateTemplateIndices_.contains(key) ||
+            isBuiltin(key)) {
             return true;
         }
         for (const auto& c : program_.constants) {
@@ -3955,6 +4051,9 @@ void Sema::resolveImports() {
         }
         if (const auto it = functionTemplateIndices_.find(key); it != functionTemplateIndices_.end()) {
             see(program_.functionTemplates[static_cast<std::size_t>(it->second)]->isPublic);
+        }
+        if (const auto it = delegateTemplateIndices_.find(key); it != delegateTemplateIndices_.end()) {
+            see(program_.delegateTemplates[static_cast<std::size_t>(it->second)]->isPublic);
         }
         for (const auto& c : program_.constants) {
             if (c && qualifyName(c->namespaceName, c->name) == key) see(c->isPublic);
@@ -4137,6 +4236,9 @@ void Sema::resolveImports() {
         for (auto& method : def->methods) {
             if (method) visitFunctionList(*method);
         }
+    }
+    for (auto& def : program_.delegateTemplates) {
+        if (def) processList(def->usings, def->namespaceName);
     }
     for (auto& def : program_.delegates) {
         if (def) processList(def->usings, def->namespaceName);
@@ -4379,6 +4481,9 @@ void Sema::validateAndRegisterTemplates() {
     for (std::size_t i = 0; i < program_.functionTemplates.size(); ++i) {
         validateFunctionTemplate(static_cast<int>(i));
     }
+    for (std::size_t i = 0; i < program_.delegateTemplates.size(); ++i) {
+        validateDelegateTemplate(static_cast<int>(i));
+    }
 }
 
 void Sema::validateStructTemplate(int index) {
@@ -4550,6 +4655,63 @@ void Sema::validateFunctionTemplate(int index) {
     functionTemplateIndices_.emplace(key, index);
 }
 
+void Sema::validateDelegateTemplate(int index) {
+    DelegateDef& tmpl = *program_.delegateTemplates[static_cast<std::size_t>(index)];
+    bool invalid = !validateTypeParams(tmpl.typeParams, tmpl.name);
+    for (const auto& param : tmpl.typeParams) {
+        if (param.isConst) {
+            reportError(param.loc, "E0700",
+                        "delegate '" + tmpl.name + "' cannot declare const type parameters");
+            invalid = true;
+        }
+        if (!param.bounds.empty()) {
+            reportError(param.loc, "E0700",
+                        "delegate '" + tmpl.name + "' type parameters cannot have interface bounds");
+            invalid = true;
+        }
+    }
+    std::unordered_set<std::string> paramNames;
+    for (const auto& param : tmpl.params) {
+        if (param.mode != Mode::Value || param.isMut) {
+            reportError(param.loc, "E0700",
+                        "delegate parameter '" + param.name + "' must be passed by value");
+            invalid = true;
+        }
+        if (param.name.empty() || !paramNames.insert(param.name).second) {
+            reportError(param.loc, "E0700",
+                        "delegate '" + tmpl.name + "' has a missing or duplicate parameter name");
+            invalid = true;
+        }
+    }
+    const std::string key = qualifyName(tmpl.namespaceName, tmpl.name);
+    bool conflict = false;
+    if (delegateTemplateIndices_.contains(key)) {
+        reportError(tmpl.loc, "E0700", "duplicate delegate '" + key + "'");
+        conflict = true;
+    } else if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
+               functions_.contains(key) || structTemplateIndices_.contains(key) ||
+               enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
+               delegates_.contains(key) || isBuiltin(key) || isBuiltinTypeName(tmpl.name)) {
+        reportError(tmpl.loc, "E0700",
+                    "delegate '" + tmpl.name + "' conflicts with an existing symbol");
+        conflict = true;
+    }
+    for (const auto& c : program_.constants) {
+        if (c && qualifyName(c->namespaceName, c->name) == key) {
+            reportError(tmpl.loc, "E0700",
+                        "delegate '" + tmpl.name + "' conflicts with a constant");
+            conflict = true;
+            break;
+        }
+    }
+    if (conflict) {
+        invalidDelegateTemplates_.insert(index);
+        return;
+    }
+    if (invalid) invalidDelegateTemplates_.insert(index);
+    delegateTemplateIndices_.emplace(key, index);
+}
+
 int Sema::findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
                                   const std::vector<UsingDecl>& usings) const {
     const auto find = [&](const std::string& key) -> int {
@@ -4577,6 +4739,28 @@ int Sema::findEnumTemplateIndex(const std::string& name, const std::string& name
         const auto it = enumTemplateIndices_.find(key);
         if (it == enumTemplateIndices_.end()) return -1;
         const EnumDef& def = *program_.enumTemplates[static_cast<std::size_t>(it->second)];
+        if (!def.isPublic && def.namespaceName != namespaceName) return -1;
+        return it->second;
+    };
+    const std::string resolvedName =
+        name.find('.') != std::string::npos ? rewriteUsingAlias(name, usings) : name;
+    if (resolvedName.find('.') != std::string::npos) return find(resolvedName);
+    const int local = find(qualifyName(namespaceName, resolvedName));
+    if (local >= 0) return local;
+    for (const auto& key : simpleImportTargets(resolvedName, usings)) {
+        const int found = find(key);
+        if (found >= 0) return found;
+    }
+    return -1;
+}
+
+int Sema::findDelegateTemplateIndex(const std::string& name, const std::string& namespaceName,
+                                    const std::vector<UsingDecl>& usings) const {
+    const auto find = [&](const std::string& key) -> int {
+        const auto it = delegateTemplateIndices_.find(key);
+        if (it == delegateTemplateIndices_.end()) return -1;
+        const DelegateDef& def =
+            *program_.delegateTemplates[static_cast<std::size_t>(it->second)];
         if (!def.isPublic && def.namespaceName != namespaceName) return -1;
         return it->second;
     };
@@ -4896,6 +5080,83 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
         const auto it = enumInstances_.find(cacheKey);
         if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
         return -1;
+    }
+    return id;
+}
+
+int Sema::instantiateDelegateTemplate(int templateIndex, const std::vector<Type>& args,
+                                      SourceLoc loc) {
+    if (templateIndex < 0 ||
+        static_cast<std::size_t>(templateIndex) >= program_.delegateTemplates.size()) {
+        return -1;
+    }
+    if (invalidDelegateTemplates_.contains(templateIndex)) return -1;
+    const DelegateDef& tmpl = *program_.delegateTemplates[static_cast<std::size_t>(templateIndex)];
+    if (tmpl.typeParams.size() != args.size()) {
+        reportError(loc, "E0502", "generic delegate '" + tmpl.name + "' expects " +
+                                      std::to_string(tmpl.typeParams.size()) +
+                                      " type argument(s), got " + std::to_string(args.size()));
+        return -1;
+    }
+    const std::string templateDisplay = genericTemplateDisplayName(tmpl.name, tmpl.typeParams);
+    const std::string display = genericInstanceDisplayName(tmpl.name, args);
+    const std::string argsKey = genericArgsKey(args, program_);
+    const std::string cacheKey = std::to_string(templateIndex) + "#" + argsKey;
+    const auto cached = delegateInstances_.find(cacheKey);
+    if (cached != delegateInstances_.end()) {
+        if ((cached->second.state == InstanceState::Complete ||
+             cached->second.state == InstanceState::InProgress) &&
+            cached->second.delegateId >= 0) {
+            return cached->second.delegateId;
+        }
+        if (cached->second.state == InstanceState::InProgress) {
+            reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                          "' with type arguments '" + display + "'");
+        }
+        return -1;
+    }
+    const auto activeIt = activeDelegateTemplates_.find(templateIndex);
+    if (activeIt != activeDelegateTemplates_.end()) {
+        reportError(loc, "E0506", "recursive generic instantiation of '" + templateDisplay +
+                                      "' with different type arguments");
+        return -1;
+    }
+
+    std::unordered_map<std::string, Type> bindings;
+    for (std::size_t i = 0; i < tmpl.typeParams.size(); ++i) {
+        bindings[tmpl.typeParams[i].name] = args[i];
+    }
+    auto clone = cloneDelegateTemplateForInstance(tmpl, bindings, templateIndex, args);
+    const int id = static_cast<int>(program_.delegates.size());
+    clone->id = id;
+    DelegateDef* clonePtr = clone.get();
+    program_.delegates.push_back(std::move(clone));
+    delegateInstances_[cacheKey] = DelegateInstance{InstanceState::InProgress, id};
+    activeDelegateTemplates_[templateIndex] = argsKey;
+
+    const std::string savedContext = instantiationContext_;
+    instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
+    const auto* savedSymbolicTypes = symbolicTypeParams_;
+    const auto* savedSymbolicConsts = symbolicConstParams_;
+    symbolicTypeParams_ = nullptr;
+    symbolicConstParams_ = nullptr;
+    const bool ok = resolveDelegateSignature(*clonePtr);
+    instantiationContext_ = savedContext;
+    symbolicTypeParams_ = savedSymbolicTypes;
+    symbolicConstParams_ = savedSymbolicConsts;
+    const auto active = activeDelegateTemplates_.find(templateIndex);
+    if (active != activeDelegateTemplates_.end() && active->second == argsKey) {
+        activeDelegateTemplates_.erase(active);
+    }
+    if (!ok) {
+        const auto it = delegateInstances_.find(cacheKey);
+        if (it != delegateInstances_.end()) it->second.state = InstanceState::Failed;
+        return -1;
+    }
+    const auto it = delegateInstances_.find(cacheKey);
+    if (it != delegateInstances_.end()) {
+        it->second.delegateId = id;
+        it->second.state = InstanceState::Complete;
     }
     return id;
 }
@@ -5474,6 +5735,50 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         return true;
     }
     if (!typeContainsTypeParam(pattern)) return true;
+    const auto unifyDelegateInstance = [&](int templateIndex, const std::vector<Type>& patternArgs,
+                                           const Type& actualType) -> bool {
+        const auto fail = [&]() {
+            if (!conflict) {
+                reportError(loc, "E0505",
+                            "cannot infer type parameters from argument of type '" +
+                                typeName(actualType) + "' for parameter type '" +
+                                typeName(pattern) + "'");
+            }
+            conflict = true;
+            return false;
+        };
+        if (templateIndex < 0 || actualType.kind != Type::Kind::Delegate ||
+            actualType.delegateId < 0 ||
+            static_cast<std::size_t>(actualType.delegateId) >= program_.delegates.size()) {
+            return fail();
+        }
+        const DelegateDef& actualDef =
+            *program_.delegates[static_cast<std::size_t>(actualType.delegateId)];
+        const std::vector<Type>* actualArgs = genericDelegateArgs(actualType, program_);
+        if (actualDef.templateOrigin != templateIndex || !actualArgs ||
+            actualArgs->size() != patternArgs.size()) {
+            return fail();
+        }
+        bool ok = true;
+        for (std::size_t i = 0; i < patternArgs.size(); ++i) {
+            if (!unifyGenericPattern(patternArgs[i], (*actualArgs)[i], namespaceName, usings, loc,
+                                     bindings, conflict, params)) {
+                ok = false;
+            }
+        }
+        return ok;
+    };
+    if (pattern.kind == Type::Kind::Delegate) {
+        int templateIndex = -1;
+        if (const auto it = delegateTemplateIndices_.find(pattern.name);
+            it != delegateTemplateIndices_.end()) {
+            templateIndex = it->second;
+        }
+        if (templateIndex < 0) {
+            templateIndex = findDelegateTemplateIndex(pattern.name, namespaceName, usings);
+        }
+        return unifyDelegateInstance(templateIndex, pattern.typeArgs, actual);
+    }
     if (pattern.isArray()) {
         if (!actual.isArray()) {
             if (!conflict) {
@@ -5580,6 +5885,10 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
                 }
             }
             return ok;
+        }
+        if (actual.kind == Type::Kind::Delegate) {
+            const int templateIndex = findDelegateTemplateIndex(pattern.name, namespaceName, usings);
+            return unifyDelegateInstance(templateIndex, pattern.typeArgs, actual);
         }
         if (!conflict) {
             reportError(loc, "E0505",
@@ -5702,8 +6011,18 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
         }
         return false;
     };
+    const auto visibleDelegateTemplate = [&](const std::string& key) {
+        const auto dit = delegateTemplateIndices_.find(key);
+        if (dit != delegateTemplateIndices_.end()) {
+            const DelegateDef& def =
+                *program_.delegateTemplates[static_cast<std::size_t>(dit->second)];
+            if (def.isPublic || def.namespaceName == namespaceName) return true;
+        }
+        return false;
+    };
     const auto hasVisibleCandidate = [&](const std::string& key) {
-        return visibleEnum(key) || visibleStruct(key) || visibleFunction(key);
+        return visibleEnum(key) || visibleStruct(key) || visibleFunction(key) ||
+               visibleDelegateTemplate(key);
     };
     const auto consider = [&](const std::string& key) {
         bool keyEnum = false;
@@ -5736,7 +6055,8 @@ Sema::EnumLookup Sema::lookupEnumName(const std::string& name, const std::string
                 sawEnum = true;
             }
         }
-        const bool keyOther = visibleStruct(key) || visibleFunction(key);
+        const bool keyOther = visibleStruct(key) || visibleFunction(key) ||
+                              visibleDelegateTemplate(key);
         if (keyOther) {
             sawOther = true;
             if (keyEnum) ambiguous = true;
@@ -5949,7 +6269,7 @@ bool Sema::hasLocalNonConstantSymbol(const std::string& name) const {
     return structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
            functions_.contains(key) || structTemplateIndices_.contains(key) ||
            enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
-           isBuiltin(key);
+           delegateTemplateIndices_.contains(key) || isBuiltin(key);
 }
 
 bool Sema::checkIntLiteralRange(const Expr& expr, Type target, bool negated) {
@@ -8804,7 +9124,10 @@ int Sema::functionIndexForDelegateReference(const std::string& path, const Deleg
 }
 
 int Sema::ensureDelegateThunk(int targetIndex, const DelegateDef& delegate, SourceLoc loc) {
-    if (const auto it = delegateThunks_.find(targetIndex); it != delegateThunks_.end()) {
+    if (delegate.id < 0) return -1;
+    const std::string cacheKey =
+        std::to_string(targetIndex) + "#" + std::to_string(delegate.id);
+    if (const auto it = delegateThunks_.find(cacheKey); it != delegateThunks_.end()) {
         return it->second;
     }
     if (targetIndex < 0 || static_cast<std::size_t>(targetIndex) >= program_.functions.size()) {
@@ -8819,7 +9142,9 @@ int Sema::ensureDelegateThunk(int targetIndex, const DelegateDef& delegate, Sour
     thunk->isUnsafe = target.isUnsafe;
     thunk->loc = loc;
     thunk->returnType = delegate.returnType;
-    thunk->explicitLinkName = "$delegate$thunk$" + target.linkName();
+    thunk->explicitLinkName = "$delegate$thunk$" +
+                              encodeConcreteTypeMangle(delegateTypeFor(delegate.id), program_) +
+                              "$" + target.linkName();
     Param env;
     env.type = Type::U64;
     env.mode = Mode::Value;
@@ -8864,7 +9189,7 @@ int Sema::ensureDelegateThunk(int targetIndex, const DelegateDef& delegate, Sour
     thunk->body = std::move(body);
     const int index = static_cast<int>(program_.functions.size());
     program_.functions.push_back(std::move(thunk));
-    delegateThunks_[targetIndex] = index;
+    delegateThunks_[cacheKey] = index;
     checkDelegateFunction(*program_.functions[static_cast<std::size_t>(index)], false);
     return index;
 }
@@ -11357,6 +11682,7 @@ bool Sema::analyze() {
     structTemplateIndices_.clear();
     enumTemplateIndices_.clear();
     functionTemplateIndices_.clear();
+    delegateTemplateIndices_.clear();
     structTemplateMethods_.clear();
     enumTemplateMethods_.clear();
     concreteStructMethodTemplates_.clear();
@@ -11368,14 +11694,17 @@ bool Sema::analyze() {
     invalidStructTemplates_.clear();
     invalidEnumTemplates_.clear();
     invalidFunctionTemplates_.clear();
+    invalidDelegateTemplates_.clear();
     structInstances_.clear();
     enumInstances_.clear();
+    delegateInstances_.clear();
     functionInstances_.clear();
     methodInstances_.clear();
     enumMethodInstances_.clear();
     interfaceMethodInstances_.clear();
     activeStructTemplates_.clear();
     activeEnumTemplates_.clear();
+    activeDelegateTemplates_.clear();
     currentChain_.clear();
     pendingChecks_.clear();
     pendingBoundObligations_.clear();
@@ -11566,7 +11895,7 @@ bool Sema::analyze() {
         if (structs_.contains(key) || enums_.contains(key) || interfaces_.contains(key) ||
             functions_.contains(key) || structTemplateIndices_.contains(key) ||
             enumTemplateIndices_.contains(key) || functionTemplateIndices_.contains(key) ||
-            isBuiltin(key)) {
+            delegateTemplateIndices_.contains(key) || isBuiltin(key)) {
             reportError(up->loc, "E0464",
                         "constant '" + up->name + "' conflicts with an existing symbol");
         }
