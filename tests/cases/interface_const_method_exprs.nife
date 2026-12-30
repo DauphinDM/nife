@@ -85,6 +85,16 @@ impl Shapes for Host {
 
 impl GlobalNames for Host {}
 
+public i32 ShadowLocalConsts(Host h) {
+    i32 K = 2;
+    {
+        const i32 L = 4;
+        if (h.ConstValue::<InterfaceConstExprs.K>() != 5) { return 1; }
+        if (h.ConstValue::<L>() != 4) { return 2; }
+    }
+    return K == 2 ? 0 : 3;
+}
+
 public i32 Main() {
     const i32 Base = 100;
     const i32 Offset = 50;
@@ -132,5 +142,6 @@ public i32 Main() {
     if (h.ParenArray(three) != 4 || h.ParenArray::<3>(three) != 4) { return 25; }
     if (h.ParenAlpha(b3) != 6 || h.ParenAlpha::<3>(b3) != 6) { return 26; }
     if (h.ParenAlphaRev(b3) != 6 || h.ParenAlphaRev::<3>(b3) != 6) { return 27; }
+    if (ShadowLocalConsts(h) != 0) { return 28; }
     return 42;
 }

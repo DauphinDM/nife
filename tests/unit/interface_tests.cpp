@@ -3263,6 +3263,61 @@ public i32 Main() {
                "public struct S { public i32 x; } impl I for S {} "
                "public i32 Main() { S s = S(0); const str K = \"x\"; return s.F::<K>(); }",
                "E0901");
+    expectCode("local nonconstant i32 shadow rejects raw const argument",
+               "namespace Bad; public const i32 K = 5; "
+               "public interface I { i32 F<const N: i32>() => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); i32 K = 2; return s.F::<K>(); }",
+               "E0901");
+    expectCode("parameter nonconstant i32 shadow rejects raw const argument",
+               "namespace Bad; public const i32 K = 5; "
+               "public interface I { i32 F<const N: i32>() => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Use(S s, i32 K) => s.F::<K>(); "
+               "public i32 Main() { S s = S(0); return Use(s, 2); }",
+               "E0901");
+    {
+        const std::string lexicalSource = R"(
+namespace Lexical;
+public const i32 K = 5;
+public interface I { i32 F<const N: i32>() => N; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 UnderShadow(S s) {
+    i32 K = 2;
+    {
+        const i32 L = 4;
+        return s.F::<Lexical.K>() + s.F::<L>() + K;
+    }
+}
+public i32 Main() {
+    S s = S(0);
+    return UnderShadow(s);
+}
+)";
+        Diagnostics lexDiags;
+        Program lex = analyze(lexicalSource, lexDiags);
+        check(!lexDiags.hasErrors(),
+              "qualified global and nested local const resolve under nonconstant shadow");
+        if (lexDiags.hasErrors()) {
+            printErrors(lexDiags);
+        } else {
+            const StructDef* host = structNamed(lex, "S");
+            check(host != nullptr, "lexical shadow host present");
+            if (host) {
+                const Type hostType = concreteStructType(*host);
+                const std::string globalLink = interfaceImplLinkName(
+                    hostType, "Lexical.I", "F", {Type::constInt(5)}, lex);
+                const std::string localLink = interfaceImplLinkName(
+                    hostType, "Lexical.I", "F", {Type::constInt(4)}, lex);
+                const std::string badLink = interfaceImplLinkName(
+                    hostType, "Lexical.I", "F", {Type::constInt(2)}, lex);
+                check(hasLinkName(lex, globalLink) && hasLinkName(lex, localLink) &&
+                          !hasLinkName(lex, badLink),
+                      "lexical fallback uses global K=5 and local const L=4 not local K=2");
+            }
+        }
+    }
 }
 
 } // namespace
