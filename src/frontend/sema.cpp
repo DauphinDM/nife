@@ -11313,6 +11313,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if (qFront->kind == Pattern::Kind::Literal &&
                 (isInteger(head) || head == Type::Str)) {
                 if (qFront->literalIsRange || qFront->literalOverflow) return true;
+                const std::uint64_t nestedLiteralMask =
+                    is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
                 std::vector<std::vector<const Pattern*>> spec;
                 for (const auto& row : expanded) {
                     const Pattern* p = row.front();
@@ -11324,7 +11326,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                                   p->literalText == qFront->literalText;
                     } else if (!matches && isInteger(head)) {
                         matches = !p->literalIsString && !p->literalIsRange &&
-                                  (p->literalBits & literalMask) == (qFront->literalBits & literalMask);
+                                  (p->literalBits & nestedLiteralMask) ==
+                                      (qFront->literalBits & nestedLiteralMask);
                     }
                     if (matches) {
                         spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
