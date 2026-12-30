@@ -1937,9 +1937,9 @@ void testRanges() {
             _ => 0,
         };
         private i32 H(i32 x) => match (x) { 0..2 => 1, 2..4 => 2, 4..=5 => 3, _ => 0 };
-        private i32 O(i32 x) => match (x) { ..-10 => 1, -10..0 => 2, 0..Rng.Lo => 3, Rng.Lo.. => 4, _ => 0 };
+        private i32 O(i32 x) => match (x) { ..-10 => 1, -10..0 => 2, 0..Rng.Lo => 3, Rng.Lo.. => 4 };
         private i32 P(u32 x) => match (x) { 0.. => 1 };
-        private i32 Q(i32 x) { const i32 N = 7; return match (x) { ..N => 1, N.. => 2, _ => 3 }; }
+        private i32 Q(i32 x) { const i32 N = 7; return match (x) { ..N => 1, N.. => 2 }; }
         public i32 Main() => 0;
     )";
     analyzeFiles({clean});
@@ -1947,9 +1947,9 @@ void testRanges() {
     analyzeFiles({prefix + "match (x) { 5..=4 => 1, _ => 0 };"}, "E0440");
     analyzeFiles({prefix + "match (x) { 5..5 => 1, _ => 0 };"}, "E0440");
     analyzeFiles({prefix + "match (x) { 1..=3 => 1, 2 => 2, _ => 0 };"}, "E0422");
-    analyzeFiles({prefix + "match (x) { 2 => 1, 1..=3 => 2, _ => 0 };"}, "E0422");
+    analyzeFiles({prefix + "match (x) { 2 => 1, 1..=3 => 2, _ => 0 }; public i32 Main() => 0;"});
     analyzeFiles({prefix + "match (x) { 0..=99999999999999999999999 => 1, _ => 0 };"}, "E0302");
-    analyzeFiles({prefix + "match (x) { 0..=1 | 1..=2 => 1, _ => 0 };"}, "E0422");
+    analyzeFiles({prefix + "match (x) { 0..=1 | 1..=2 => 1, _ => 0 }; public i32 Main() => 0;"});
     analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { -1..=3 => 1, _ => 0 };"}, "E0310");
     analyzeFiles({"namespace Rng; private i32 F(bool b) => match (b) { true..=false => 1, _ => 0 };"}, "E0440");
     analyzeFiles({R"(namespace Rng; private i32 F(str s) => match (s) { "a"..="z" => 1, _ => 0 };)"}, "E0440");
@@ -1962,7 +1962,171 @@ void testRanges() {
     analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { .. => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
     analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 5..= => 1, _ => 0 }; public i32 Main() => 0;"}, "E0440");
     analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { 0.. => 1, 5 => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
-    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { ..=5 => 1, 3.. => 2, _ => 0 }; public i32 Main() => 0;"}, "E0422");
+    analyzeFiles({"namespace Rng; private i32 F(i32 x) => match (x) { ..=5 => 1, 3.. => 2 }; public i32 Main() => 0;"});
+    const auto expectCleanSource = [&](std::string_view label, const std::string& source) {
+        Diagnostics diags;
+        analyzeSource(source, diags);
+        if (!check(!diags.hasErrors(), label)) {
+            for (const auto& diagnostic : diags.items()) {
+                std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+            }
+        }
+    };
+    const auto expectUnreachable = [&](std::string_view label, const std::string& source,
+                                       std::string_view message,
+                                       int expectedCount = 1) {
+        Diagnostics diags;
+        analyzeSource(source, diags);
+        int count = 0;
+        bool messageOk = true;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code != "E0422") continue;
+            ++count;
+            if (diagnostic.message != message) messageOk = false;
+        }
+        const bool ok = count == expectedCount && messageOk &&
+                        diags.errorCount() == expectedCount;
+        if (!check(ok, label)) {
+            for (const auto& diagnostic : diags.items()) {
+                std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+            }
+        }
+    };
+    expectCleanSource(
+        "partial overlap: two ranges",
+        prefix + "match (x) { 1..=3 => 1, 3..=5 => 2, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "partial overlap: literal then range in Or",
+        prefix + "match (x) { 1 | 1..=3 => 1, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "partial overlap: ranges in Or",
+        prefix + "match (x) { 1..=3 | 3..=5 => 1, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "full split is exhaustive without wildcard",
+        prefix + "match (x) { ..=5 => 1, 6.. => 2 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "full split in Or is exhaustive without wildcard",
+        prefix + "match (x) { ..=5 | 6.. => 1 }; public i32 Main() => 0;");
+    expectUnreachable(
+        "full split makes wildcard unreachable",
+        prefix + "match (x) { ..=5 => 1, 6.. => 2, _ => 3 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "full split makes binding unreachable",
+        prefix + "match (x) { ..=5 => 1, 6.. => 2, y => y }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "full split makes else unreachable",
+        prefix + "match (x) { ..=5 => 1, 6.. => 2, else => 3 }; public i32 Main() => 0;",
+        "unreachable 'else' after catch-all pattern");
+    expectUnreachable(
+        "full split makes covered literal unreachable",
+        prefix + "match (x) { ..=5 => 1, 6.. => 2, 7 => 3 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "full split in Or makes later alternative unreachable",
+        prefix + "match (x) { ..=5 | 6.. | 7 => 1 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "fully covered literal after range",
+        prefix + "match (x) { 1..=3 => 1, 2 => 2, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "fully covered closed range after open range",
+        prefix + "match (x) { ..=5 => 1, 3..=5 => 2, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "union coverage across multiple earlier ranges",
+        prefix + "match (x) { 1..=2 => 1, 3..=4 => 2, 2..=3 => 3, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "union coverage across multiple earlier ranges (prompt case)",
+        prefix + "match (x) { ..=5 => 1, 6..=10 => 2, 7..=8 => 3, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "fully covered range alternative",
+        prefix + "match (x) { 1..=3 | 2..=3 => 1, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "Or alternative spans earlier Or intervals",
+        prefix + "match (x) { 0..=1 | 2..=3 | 1..=2 => 1, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectUnreachable(
+        "fully covered literal alternative in Or",
+        prefix + "match (x) { 1..=3 | 2 => 1, _ => 0 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectCleanSource(
+        "guarded range does not cover later range overlap",
+        prefix + "match (x) { ..=5 if x > 0 => 1, 3..=5 => 2, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "guarded range does not cover later split",
+        prefix + "match (x) { ..=5 if x > 0 => 1, 6.. => 2, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "guarded full split does not cover wildcard",
+        prefix + "match (x) { ..=5 => 1, 6.. if x > 100 => 2, _ => 3 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "signed i32 min split exhaustive",
+        "namespace Rng; private i32 F(i32 x) => match (x) { ..=-2147483648 => 1, -2147483647.. => 2 }; public i32 Main() => 0;");
+    expectUnreachable(
+        "signed i32 min split makes wildcard unreachable",
+        "namespace Rng; private i32 F(i32 x) => match (x) { ..=-2147483648 => 1, -2147483647.. => 2, _ => 3 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectCleanSource(
+        "signed i32 max full-domain lower split exhaustive",
+        "namespace Rng; private i32 F(i32 x) => match (x) { -2147483648.. => 1 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "unsigned u32 max split exhaustive",
+        "namespace Rng; private i32 F(u32 x) => match (x) { 0..=4294967294 => 1, 4294967295.. => 2 }; public i32 Main() => 0;");
+    expectUnreachable(
+        "unsigned u32 max split makes wildcard unreachable",
+        "namespace Rng; private i32 F(u32 x) => match (x) { 0..=4294967294 => 1, 4294967295.. => 2, _ => 3 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectCleanSource(
+        "signed i64 min split exhaustive",
+        "namespace Rng; private i32 F(i64 x) => match (x) { ..=-9223372036854775808 => 1, -9223372036854775807.. => 2 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "unsigned u64 max split exhaustive",
+        "namespace Rng; private i32 F(u64 x) => match (x) { 0..=18446744073709551614 => 1, 18446744073709551615.. => 2 }; public i32 Main() => 0;");
+    expectUnreachable(
+        "unsigned u64 max split makes wildcard unreachable",
+        "namespace Rng; private i32 F(u64 x) => match (x) { 0..=18446744073709551614 => 1, 18446744073709551615.. => 2, _ => 3 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectCleanSource(
+        "empty open-start exclusive min range does not cover",
+        "namespace Rng; private i32 F(u32 x) => match (x) { ..0 => 1, 0 => 2, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "empty signed open-start exclusive min range does not cover",
+        "namespace Rng; private i32 F(i32 x) => match (x) { ..-2147483648 => 1, -2147483648 => 2, _ => 0 }; public i32 Main() => 0;");
+    expectCleanSource(
+        "empty open-start range does not block full split",
+        "namespace Rng; private i32 F(u32 x) => match (x) { ..0 => 1, ..=5 => 2, 6.. => 3 }; public i32 Main() => 0;");
+    expectUnreachable(
+        "empty open-start range precedes unreachable wildcard after full split",
+        "namespace Rng; private i32 F(u32 x) => match (x) { ..0 => 1, ..=5 => 2, 6.. => 3, _ => 4 }; public i32 Main() => 0;",
+        "unreachable match pattern");
+    expectCleanSource(
+        "nested partial range overlap stays conservative",
+        "namespace Rng; public enum E { A(i32), B } private i32 F(E e) => match (e) { E.A(..=5) => 1, E.A(3..) => 2, E.B => 3 }; public i32 Main() => 0;");
+    {
+        const std::string ordered =
+            "namespace Rng; private i32 F(i32 x) => match (x) { 1..=3 => 1, 2 => 2, 4..=5 => 3, 4 => 4, _ => 0 }; public i32 Main() => 0;";
+        Diagnostics diags;
+        analyzeSource(ordered, diags);
+        int count = 0;
+        bool messagesOk = true;
+        bool offsetsOrdered = true;
+        std::size_t previousOffset = 0;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code != "E0422") continue;
+            ++count;
+            if (diagnostic.message != "unreachable match pattern") messagesOk = false;
+            if (diagnostic.loc.offset <= previousOffset) offsetsOrdered = false;
+            previousOffset = diagnostic.loc.offset;
+        }
+        check(count == 2 && messagesOk && offsetsOrdered &&
+                  diags.errorCount() == 2,
+              "range diagnostics preserve exact message, count, and source order");
+    }
     analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { ..=-1 => 1, _ => 0 }; public i32 Main() => 0;"}, "E0310");
     analyzeFiles({"namespace Rng; private i32 F(u32 x) => match (x) { 0.. => 1 }; public i32 Main() => 0;"});
 }

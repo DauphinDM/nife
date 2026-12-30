@@ -83,22 +83,46 @@ private i32 OpenRange(i32 x) => match (x) {
     -10..0 => 2,
     0..Tests.Lo => 3,
     Tests.Lo.. => 4,
-    _ => 0,
 };
 
 private i32 OpenWide(i64 x) => match (x) {
     ..=-100 => 1,
     -99..100 => 2,
     100.. => 3,
-    _ => 0,
 };
 
 private i32 OpenLocal(i32 x) {
     const i32 N = 7;
-    return match (x) { ..N => 1, N.. => 2, _ => 3, };
+    return match (x) { ..N => 1, N.. => 2, };
 }
 
 private i32 OpenExhaustive(u32 x) => match (x) { 0.. => 1, };
+
+private i32 PartialOverlap(i32 x) => match (x) {
+    2 => 1,
+    1..=3 => 2,
+    _ => 0,
+};
+
+private i32 OpenPartialOverlap(i32 x) => match (x) {
+    ..=5 => 1,
+    3..=7 => 2,
+    _ => 0,
+};
+
+private i32 SplitFull(i32 x) => match (x) {
+    ..=5 => 1,
+    6.. => 2,
+};
+
+private i32 SplitOr(i32 x) => match (x) {
+    ..=5 | 6.. => 1,
+};
+
+private i32 OrPartialOverlap(i32 x) => match (x) {
+    0..=1 | 1..=2 => 10,
+    _ => 0,
+};
 
 public i32 Main() {
     if (Classify(-7) != 1 || Classify(-11) != 0) { return 1; }
@@ -153,6 +177,17 @@ public i32 Main() {
         OpenWide(99) != 2 || OpenWide(100) != 3) { return 22; }
     if (OpenLocal(6) != 1 || OpenLocal(7) != 2 || OpenLocal(-100) != 1) { return 23; }
     if (OpenExhaustive(0) != 1 || OpenExhaustive(4294967295) != 1) { return 24; }
+    if (PartialOverlap(2) != 1 || PartialOverlap(1) != 2 || PartialOverlap(3) != 2 ||
+        PartialOverlap(0) != 0 || PartialOverlap(4) != 0) { return 25; }
+    if (OpenPartialOverlap(2) != 1 || OpenPartialOverlap(5) != 1 ||
+        OpenPartialOverlap(6) != 2 || OpenPartialOverlap(7) != 2 ||
+        OpenPartialOverlap(8) != 0) { return 26; }
+    if (SplitFull(-100) != 1 || SplitFull(5) != 1 || SplitFull(6) != 2 ||
+        SplitFull(100) != 2) { return 27; }
+    if (SplitOr(-100) != 1 || SplitOr(5) != 1 || SplitOr(6) != 1 ||
+        SplitOr(100) != 1) { return 28; }
+    if (OrPartialOverlap(0) != 10 || OrPartialOverlap(1) != 10 ||
+        OrPartialOverlap(2) != 10 || OrPartialOverlap(3) != 0) { return 29; }
 
     return 42;
 }

@@ -10931,12 +10931,6 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     std::unordered_set<std::string> seenStrings;
     struct NumericRange { std::uint64_t lo; std::uint64_t hi; };
     std::vector<NumericRange> seenRanges;
-    const auto literalOrderKey = [&](std::uint64_t bits) -> std::uint64_t {
-        const bool wide = is64Bit(type);
-        if (!isSigned(type)) return bits & (wide ? ~std::uint64_t{0} : 0xFFFFFFFFULL);
-        if (wide) return bits ^ 0x8000000000000000ULL;
-        return (bits & 0xFFFFFFFFULL) ^ 0x80000000ULL;
-    };
     bool seenTrue = false;
     bool seenFalse = false;
     bool seenElse = false;
@@ -11063,6 +11057,24 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if (interval.first > next) return false;
             if (interval.second == domainMax) return true;
             next = interval.second + 1;
+        }
+        return false;
+    };
+    const auto rangeUnionCovers =
+        [](const std::vector<NumericRange>& ranges, std::uint64_t lo,
+           std::uint64_t hi) -> bool {
+        if (lo > hi) return false;
+        std::vector<NumericRange> sorted = ranges;
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const NumericRange& a, const NumericRange& b) {
+                      return a.lo < b.lo || (a.lo == b.lo && a.hi < b.hi);
+                  });
+        std::uint64_t next = lo;
+        for (const auto& range : sorted) {
+            if (range.hi < next) continue;
+            if (range.lo > next) return false;
+            if (range.hi >= hi) return true;
+            next = range.hi + 1;
         }
         return false;
     };
@@ -11505,37 +11517,17 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     } else if (isInteger(type)) {
                         const std::uint64_t domainMax =
                             is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
-                        std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
-                        std::uint64_t hi = lo;
-                        bool rangeEmpty = false;
-                        if (pattern.literalIsRange) {
-                            if (pattern.rangeOpenStart) lo = 0;
-                            if (pattern.rangeOpenEnd) {
-                                hi = domainMax;
-                            } else {
-                                const std::uint64_t endKey =
-                                    literalOrderKey(pattern.rangeEndBits & literalMask);
-                                if (!pattern.rangeInclusive && endKey == 0) {
-                                    rangeEmpty = true;
-                                } else {
-                                    hi = pattern.rangeInclusive ? endKey : endKey - 1;
-                                    rangeEmpty = lo > hi;
-                                }
-                            }
-                        }
-                        if (!rangeEmpty) {
-                            bool overlap = false;
-                            for (const auto& seen : armRanges) {
-                                if (lo <= seen.hi && seen.lo <= hi) {
-                                    overlap = true;
-                                    break;
-                                }
-                            }
-                            if (overlap) {
-                                reportError(pattern.loc, "E0422", "unreachable match pattern");
+                        std::uint64_t lo = 0;
+                        std::uint64_t hi = 0;
+                        const ScalarIntervalKind kind =
+                            scalarIntervalFor(&pattern, type, lo, hi);
+                        if (kind == ScalarIntervalKind::Valid) {
+                            if (rangeUnionCovers(armRanges, lo, hi)) {
+                                reportError(pattern.loc, "E0422",
+                                            "unreachable match pattern");
                             } else {
                                 armRanges.push_back({lo, hi});
-                                if (lo == 0 && hi == domainMax) {
+                                if (rangeUnionCovers(armRanges, 0, domainMax)) {
                                     armCatchAll = true;
                                     std::fill(armCovered.begin(), armCovered.end(), 1);
                                 }

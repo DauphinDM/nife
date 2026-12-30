@@ -365,6 +365,40 @@ extracted by `packaging/release_notes.py`.
   `windows_runtime=yes`. Full default CTest was not run; native Windows
   execution remains unverified beyond Wine.
 
+### Fixed
+
+- Top-level integer range-pattern reachability now uses interval-union
+  coverage instead of treating any overlap as unreachable or only a single
+  full-domain span as catch-all. A reachable range/literal fully covered by
+  the union of earlier reachable ranges/literals (including multiple intervals
+  and top-level `Or` alternatives) still reports `E0422`; a partially
+  overlapping range is accepted and contributes its uncovered values
+  (`..=5` followed by `3..`, `2` followed by `1..=3`, `0..=1 | 1..=2`).
+  Signed/unsigned 32/64-bit ordering keys and open-ended/empty open-start
+  exclusive-minimum range semantics (`u32 ..0`, `i32 ..MIN` match no values and
+  contribute no coverage) match the scalar partition rules; guarded arms do
+  not commit coverage; and a range union covering the full ordered domain
+  (`..=5` plus `6..`, or `..=5 | 6..`) now acts as catch-all so later
+  wildcard/binding patterns, `_`/`else` arms, and fully covered literals/ranges
+  report `E0422` with existing messages/locations/order. Nested range
+  reachability, bool/string scalar handling, codegen, ownership, layout, and
+  ABI are unchanged. Repurposes `range_pattern_overlap_literal.nife` and
+  `range_pattern_open_end_overlap.nife` to fully covered pairs, extends
+  `tests/cases/range_patterns.nife` (partial-overlap precedence and
+  full-split runtime paths) and `pattern_match_unit` (partial acceptance,
+  full-coverage `E0422`, full-split catch-all, signed/unsigned min/max,
+  empty/open rows, guards, Or/shared-arm state, exact messages/count/order,
+  nested conservatism), and keeps inventory at 183 positive cases and 977
+  compile-fail fixtures. Docs updated in `lib/README.md`, `README.md`,
+  `tests/README.md`, `plans/range-pattern-reachability.md`, and
+  `plans/README.md`. Verified: Release configure/build succeeded; focused
+  units `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
+  `match_guard_unit` passed 4/4; `run_tests.py --nifec build/nifec` filters
+  `range_pattern --require-windows` passed 59/0 (`windows_runtime=yes`),
+  `pattern --require-windows` passed 149/0, `payload --no-windows` passed
+  110/0 (3 Windows skipped), and `match_guard --no-windows` passed 53/0
+  (2 Windows skipped). Full suite/default CTest left to the conductor.
+
 ### Changed
 
 - Windows release and nightly workflows no longer build, test, upload, or
@@ -375,6 +409,12 @@ extracted by `packaging/release_notes.py`.
   installs and component management. `packaging/windows/build_installer.py`,
   `packaging/windows/installer.cpp`, and `tests/windows_installer.py` remain as
   local legacy tooling for reproducing and migrating old release catalogs.
+- Integer range-pattern reachability now follows interval-union semantics:
+  overlapping reachable ranges/literals are accepted with source-order
+  precedence instead of being rejected on any overlap, while exhaustive splits
+  such as `..=5` plus `6..` are catch-all and make later `_`/binding/`else`
+  arms unreachable. Language docs and fixtures reflect the new rule; nested
+  range reachability remains conservative.
 
 ## [0.9.0] - 2026-12-30
 

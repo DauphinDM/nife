@@ -179,8 +179,14 @@ public i32 Main() {
   bindings do not escape the arm. `in`/`ref` bindings, `mut _`, and `mut` before non-binding
   paths/structs stay rejected (`E0431`); or-pattern alternatives must agree on binding names,
   types, and mutability (`E0441`).
-- Float patterns, bool/string/open-ended ranges, empty ranges, and overlapping literals/ranges are
-  rejected. `true` plus `false` covers `bool`.
+- Top-level integer literal/range coverage uses the union of earlier reachable intervals: a literal
+  or range fully covered by earlier reachable values reports `E0422`, while a partially overlapping
+  range stays reachable and adds its uncovered values. An integer range union covering the full
+  ordered domain (`0..` for unsigned, `..=MAX` or `MIN..` for signed, or a split such as `..=5`
+  followed by `6..` / `..=5 | 6..`) is exhaustive and makes later wildcard/binding/`else` arms
+  unreachable; empty open-start exclusive-minimum ranges (`..0` for unsigned, `..MIN` for signed)
+  match no values. Float patterns, bool/string ranges, and closed empty ranges are rejected
+  (`E0440`); non-exhaustive matches report `E0423`. `true` plus `false` covers `bool`.
 - `match` is exhaustive and evaluates the scrutinee once. Payload enums are tagged aggregates with
   arm-local scopes; `Some(v)` copies payload fields into arm-local bindings, mutable only when
   declared `mut`.
