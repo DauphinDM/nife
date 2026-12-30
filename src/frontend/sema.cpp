@@ -11194,7 +11194,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
             }
             if (!q.empty() && q.front() && !isWild(q.front()) && overrides.empty() &&
-                patternTotal(q.front(), head, 0)) {
+                !isInteger(head) && patternTotal(q.front(), head, 0)) {
                 q.front() = nullptr;
             }
             if (!q.empty() && q.front() && q.front()->kind == Pattern::Kind::Or) {
@@ -11204,6 +11204,21 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     if (useful(columns, rows, altQuery, overrides, depth + 1)) return true;
                 }
                 return false;
+            }
+            bool hasIntegerQuery = false;
+            std::uint64_t integerQueryLo = 0;
+            std::uint64_t integerQueryHi = 0;
+            if (isInteger(head) && !q.empty() && q.front() && !isWild(q.front())) {
+                const Pattern* queryHead = q.front();
+                if (queryHead->kind != Pattern::Kind::Literal || queryHead->malformed ||
+                    (queryHead->literalIsRange && queryHead->rangeOpenStart &&
+                     queryHead->rangeOpenEnd)) {
+                    return true;
+                }
+                const ScalarIntervalKind kind =
+                    scalarIntervalFor(queryHead, head, integerQueryLo, integerQueryHi);
+                if (kind != ScalarIntervalKind::Valid) return true;
+                hasIntegerQuery = true;
             }
             std::vector<std::vector<const Pattern*>> expanded = rows;
             for (int pass = 0; pass < 64; ++pass) {
@@ -11258,6 +11273,77 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 return out;
             };
             const Pattern* qFront = q.empty() ? nullptr : q.front();
+            if (isInteger(head) && hasIntegerQuery) {
+                const std::uint64_t scalarDomainMax =
+                    is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+                const std::uint64_t queryLo = integerQueryLo;
+                const std::uint64_t queryHi = integerQueryHi;
+                struct UsefulScalarRow {
+                    std::size_t rowIndex = 0;
+                    std::uint64_t lo = 0;
+                    std::uint64_t hi = 0;
+                };
+                std::vector<UsefulScalarRow> scalarRows;
+                scalarRows.reserve(expanded.size());
+                for (std::size_t rowIndex = 0; rowIndex < expanded.size(); ++rowIndex) {
+                    const auto& row = expanded[rowIndex];
+                    if (row.size() != columns.size()) return true;
+                    work += 1;
+                    if (work > kUsefulWorkLimit) return true;
+                    const Pattern* p = row.front();
+                    if (isWild(p)) {
+                        scalarRows.push_back({rowIndex, 0, scalarDomainMax});
+                        continue;
+                    }
+                    if (!p || p->kind != Pattern::Kind::Literal || p->malformed ||
+                        (p->literalIsRange && p->rangeOpenStart && p->rangeOpenEnd)) {
+                        return true;
+                    }
+                    std::uint64_t lo = 0;
+                    std::uint64_t hi = 0;
+                    const ScalarIntervalKind kind = scalarIntervalFor(p, head, lo, hi);
+                    if (kind == ScalarIntervalKind::Valid) {
+                        scalarRows.push_back({rowIndex, lo, hi});
+                    } else if (kind == ScalarIntervalKind::Unsupported) {
+                        return true;
+                    }
+                    // Empty open-start ranges match no values and add no coverage.
+                }
+                std::vector<std::uint64_t> boundaries;
+                boundaries.reserve(1 + scalarRows.size() * 2);
+                boundaries.push_back(queryLo);
+                for (const auto& entry : scalarRows) {
+                    if (entry.hi < queryLo || entry.lo > queryHi) continue;
+                    boundaries.push_back(std::max(entry.lo, queryLo));
+                    const std::uint64_t clippedHi = std::min(entry.hi, queryHi);
+                    if (clippedHi < queryHi) boundaries.push_back(clippedHi + 1);
+                }
+                std::sort(boundaries.begin(), boundaries.end());
+                boundaries.erase(std::unique(boundaries.begin(), boundaries.end()),
+                                 boundaries.end());
+                constexpr std::size_t kScalarCellLimit = 256;
+                if (boundaries.size() > kScalarCellLimit) return true;
+                work += boundaries.size() + scalarRows.size() + 1;
+                if (work > kUsefulWorkLimit) return true;
+                for (std::size_t cell = 0; cell < boundaries.size(); ++cell) {
+                    const std::uint64_t cellStart = boundaries[cell];
+                    const std::uint64_t cellEnd =
+                        cell + 1 < boundaries.size() ? boundaries[cell + 1] - 1 : queryHi;
+                    if (cellEnd < cellStart) return true;
+                    std::vector<std::vector<const Pattern*>> spec;
+                    for (const auto& entry : scalarRows) {
+                        if (entry.lo <= cellStart && cellStart <= entry.hi) {
+                            if (entry.hi < cellEnd) return true;
+                            const auto& row = expanded[entry.rowIndex];
+                            spec.emplace_back(row.begin() + 1, row.end());
+                        }
+                    }
+                    work += spec.size() + 2;
+                    if (work > kUsefulWorkLimit) return true;
+                    if (useful(restColumns, spec, qRest, overrides, depth + 1)) return true;
+                }
+                return false;
+            }
             if (isWild(qFront)) {
                 if (head == Type::Bool) {
                     for (bool value : {false, true}) {
@@ -11438,25 +11524,17 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
                 return useful(restColumns, spec, qRest, overrides, depth + 1);
             }
-            if (qFront->kind == Pattern::Kind::Literal &&
-                (isInteger(head) || head == Type::Str)) {
+            if (qFront->kind == Pattern::Kind::Literal && head == Type::Str) {
                 if (qFront->literalIsRange || qFront->literalOverflow) return true;
-                const std::uint64_t nestedLiteralMask =
-                    is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
                 std::vector<std::vector<const Pattern*>> spec;
                 for (const auto& row : expanded) {
                     const Pattern* p = row.front();
                     if (p->kind == Pattern::Kind::Literal && p->literalIsRange) return true;
                     if (!isWild(p) && p->kind != Pattern::Kind::Literal) continue;
-                    bool matches = isWild(p);
-                    if (!matches && head == Type::Str) {
-                        matches = p->literalIsString && qFront->literalIsString &&
-                                  p->literalText == qFront->literalText;
-                    } else if (!matches && isInteger(head)) {
-                        matches = !p->literalIsString && !p->literalIsRange &&
-                                  (p->literalBits & nestedLiteralMask) ==
-                                      (qFront->literalBits & nestedLiteralMask);
-                    }
+                    const bool matches =
+                        isWild(p) ||
+                        (p->literalIsString && qFront->literalIsString &&
+                         p->literalText == qFront->literalText);
                     if (matches) {
                         spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
                     }
