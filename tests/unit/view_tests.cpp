@@ -620,15 +620,27 @@ public void Main() { Bad::<i32>(1); }
               head + "buffer data = Buffer.New(8); in buffer view = data[0]; }", "E0609");
     expectOne("deferred string view",
               "using std; public void Main() { str name = \"hi\"; in str sv = name; }", "E0609");
-    expectOne("deferred generic struct view",
-              "using std; public struct Box<T> { public T Value; } "
-              "public void Main() { Box<i32> bx = Box::<i32>(1); in Box<i32> bv = bx; }",
-              "E0609");
-    expectOne("deferred transitively generic struct view",
-              "using std; public struct Box<T> { public T Value; } "
-              "public struct Wrap { public Box<i32> Inner; } "
-              "public void Main() { Box<i32> bx = Box::<i32>(1); Wrap w = Wrap(bx); in Wrap wv = w; }",
-              "E0609");
+    expectClean("concrete generic struct shared view",
+                "using std; public struct Box<T> { public T Value; } "
+                "public i32 Main() { mut Box<i32> bx = Box::<i32>(1); "
+                "in Box<i32> bv = bx; i32 x = bv.Value; "
+                "ref Box<i32> br = bx; br.Value = 2; return x + bx.Value; }");
+    expectClean("concrete generic struct immutable ref view",
+                "using std; public struct Box<T> { public T Value; } "
+                "public void Main() { Box<i32> bx = Box::<i32>(1); in Box<i32> bv = bx; "
+                "in Box<i32> ba = bv; i32 x = ba.Value; }");
+    expectClean("concrete transitively generic struct view",
+                "using std; public struct Box<T> { public T Value; } "
+                "public struct Wrap { public Box<i32> Inner; } "
+                "public i32 Main() { mut Box<i32> bx = Box::<i32>(1); mut Wrap w = Wrap(bx); "
+                "in Wrap wv = w; i32 a = wv.Inner.Value; "
+                "in Box<i32> wf = w.Inner; i32 b = wf.Value; "
+                "ref Box<i32> wr = w.Inner; wr.Value = 3; return a + b + w.Inner.Value; }");
+    expectClean("concrete transitively generic ref view",
+                "using std; public struct Box<T> { public T Value; } "
+                "public struct Wrap { public Box<i32> Inner; } "
+                "public void Main() { mut Box<i32> bx = Box::<i32>(1); mut Wrap w = Wrap(bx); "
+                "ref Wrap wv = w; ref Box<i32> wf = wv.Inner; wf.Value = 3; }");
     expectOne("ref view immutable local buffer",
               head + "buffer b = Buffer.New(8); ref buffer v = b; }", "E0362");
     expectOne("ref view immutable local struct",
@@ -650,10 +662,12 @@ public void Main() {
 }
 )",
               "E0362");
-    expectOne("ref view generic struct method this",
-              "using std; public struct Box<T> { public T Value; public mut void M() { ref Box<T> p = this; } } "
-              "public void Main() { mut Box<i32> b = Box::<i32>(1); b.M(); }",
-              "E0609");
+    expectClean("in and ref this views in generic struct method clone",
+                "using std; public struct Box<T> { public T Value; "
+                "public i32 ReadThis() { in Box<T> p = this; return p.Value as i32; } "
+                "public mut void AddThis() { ref Box<T> p = this; p.Value = p.Value + 1; } } "
+                "public i32 Main() { mut Box<i32> b = Box::<i32>(1); "
+                "i32 x = b.ReadThis(); b.AddThis(); return x + b.Value; }");
 }
 
 void testMutationAndViewBindingDiagnostics() {
@@ -2134,17 +2148,19 @@ void testFieldViewDiagnostics() {
     expectOne("field view conditional member root",
               head + "bool go = true; Point p = Point(1, 2); Holder a = Holder(p); Holder b = Holder(p); in Point pv = (go ? a : b).Inner; }",
               "E0607");
-    expectOne("field view generic owner root",
-              prelude + R"(
+    expectClean("field view generic owner root", prelude + R"(
 public struct GenericBox<T> { public Point Inner; }
-public void Main() {
-    GenericBox<i32> box = GenericBox::<i32>(Point(1, 2));
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut GenericBox<i32> box = GenericBox::<i32>(p);
     in Point pv = box.Inner;
+    i32 a = pv.X;
+    ref Point pr = box.Inner;
+    pr.Y = 4;
+    return a + box.Inner.Y;
 }
-)",
-              "E0609");
-    expectOne("field view generic field type",
-              prelude + R"(
+)");
+    expectOne("field view generic field type mismatch", prelude + R"(
 public struct GenBox<T> { public T Value; }
 public struct WrapGen { public GenBox<i32> Item; }
 public void Main() {
@@ -2153,7 +2169,20 @@ public void Main() {
     in Point pv = w.Item;
 }
 )",
-              "E0609");
+              "E0310");
+    expectClean("field view generic field type matching", prelude + R"(
+public struct GenBox<T> { public T Value; }
+public struct WrapGen { public GenBox<i32> Item; }
+public i32 Main() {
+    mut GenBox<i32> b = GenBox::<i32>(1);
+    mut WrapGen w = WrapGen(b);
+    in GenBox<i32> gv = w.Item;
+    i32 a = gv.Value;
+    ref GenBox<i32> gr = w.Item;
+    gr.Value = 2;
+    return a + w.Item.Value;
+}
+)");
     expectOne("field view index chain",
               head + "Point p = Point(1, 2); [Holder; 1] rows = [Holder(p)]; in Point pv = rows[0].Inner; }",
               "E0609");
@@ -2363,6 +2392,322 @@ public i32 Main() {
               "E0605");
 }
 
+void testGenericViewAcceptance() {
+    expectClean("whole array views of concrete generic structs", R"(
+using std;
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    mut [Box<i32>; 2] items = [Box::<i32>(1), Box::<i32>(2)];
+    in [Box<i32>; 2] iv = items;
+    i32 a = iv[0].Value;
+    ref [Box<i32>; 2] rv = items;
+    rv[1].Value = 5;
+    return a + items[1].Value;
+}
+)");
+    expectClean("generic struct array fields and field views", R"(
+using std;
+public struct GridBox<T> { public [T; 2] Items; }
+public i32 Main() {
+    mut GridBox<i32> g = GridBox::<i32>([1, 2]);
+    in GridBox<i32> gv = g;
+    in [i32; 2] iv = g.Items;
+    i32 a = gv.Items[1] + iv[0];
+    ref [i32; 2] rv = g.Items;
+    rv[0] = 7;
+    return a + g.Items[0];
+}
+)");
+    expectClean("field view of generic array field with generic elements", R"(
+using std;
+public struct Box<T> { public T Value; }
+public struct GridBox<T> { public [T; 2] Items; }
+public i32 Main() {
+    mut GridBox<Box<i32>> g = GridBox::<Box<i32>>([Box::<i32>(1), Box::<i32>(2)]);
+    in [Box<i32>; 2] iv = g.Items;
+    i32 a = iv[1].Value;
+    ref [Box<i32>; 2] rv = g.Items;
+    rv[0].Value = 5;
+    return a + g.Items[0].Value;
+}
+)");
+    expectClean("const generic struct array fields and this views", R"(
+using std;
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 ReadData() { in [i32; N] dv = this.Data; return dv[1]; }
+    public mut void BumpData() { ref [i32; N] dv = this.Data; dv[0] = dv[0] + 1; }
+    public i32 ReadThis() { in Buf<N> pv = this; return pv.Data[0]; }
+    public mut void BumpThis() { ref Buf<N> pv = this; pv.Data[0] = pv.Data[0] + 1; }
+}
+public i32 Main() {
+    mut Buf<4> b = Buf::<4>([1, 2, 3, 4]);
+    in Buf<4> bv = b;
+    i32 a = bv.Data[0];
+    in [i32; 4] iv = b.Data;
+    i32 c = iv[2];
+    ref [i32; 4] rv = b.Data;
+    rv[1] = 6;
+    i32 d = b.ReadData() + b.ReadThis();
+    b.BumpData();
+    b.BumpThis();
+    return a + c + d + b.Data[1];
+}
+)");
+    expectClean("view aliases of concrete generic structs and arrays", R"(
+using std;
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    mut Box<i32> b = Box::<i32>(1);
+    in Box<i32> v = b;
+    in Box<i32> a1 = v;
+    in Box<i32> a2 = a1;
+    i32 x = a2.Value;
+    ref Box<i32> r = b;
+    ref Box<i32> ra = r;
+    ra.Value = 4;
+    mut [Box<i32>; 2] items = [Box::<i32>(1), Box::<i32>(2)];
+    in [Box<i32>; 2] av = items;
+    in [Box<i32>; 2] aa = av;
+    i32 y = aa[1].Value;
+    ref [Box<i32>; 2] ar = items;
+    ref [Box<i32>; 2] ara = ar;
+    ara[0].Value = 6;
+    return x + y + b.Value + items[0].Value;
+}
+)");
+    expectClean("generic function clone views with concrete generic struct argument", R"(
+using std;
+public struct Box<T> { public T Value; }
+private i32 ReadGeneric<T>(in T value) {
+    in T pv = value;
+    return pv.Value;
+}
+private i32 BumpGeneric<T>(ref T value) {
+    ref T pv = value;
+    pv.Value = pv.Value + 1;
+    return pv.Value;
+}
+public i32 Main() {
+    mut Box<i32> b = Box::<i32>(1);
+    i32 a = ReadGeneric(b);
+    i32 c = BumpGeneric(ref b);
+    return a + c + b.Value;
+}
+)");
+    expectClean("generic buffer field views", R"(
+using std;
+public struct GCell<T> { public i32 Tag; public buffer Data; public T Value; }
+public i32 Main() {
+    mut GCell<i32> c = GCell::<i32>(1, Buffer.New(8), 2);
+    in buffer iv = c.Data;
+    i32 n = Buffer.Length(in iv);
+    ref buffer rv = c.Data;
+    rv[0] = 7;
+    return n + c.Data[0];
+}
+)");
+}
+
+void testGenericViewDiagnostics() {
+    const std::string head = R"(
+using std;
+public struct Box<T> { public T Value; }
+public struct MoveBox<T> { public T Value; public buffer Data; }
+public struct GCell<T> { public i32 Tag; public buffer Data; }
+public struct GridBox<T> { public [T; 2] Items; }
+public struct WrapGen { public Box<i32> Item; }
+private void ConsumeMoveBox(MoveBox<i32> m) {}
+private void ConsumeGCell(GCell<i32> c) {}
+private void ConsumeBox(Box<i32> b) {}
+private void ConsumeBuffer(buffer b) {}
+)";
+    expectCode("generic view owner drop conflict", head + R"(
+public void Main() {
+    MoveBox<i32> m = MoveBox::<i32>(1, Buffer.New(8));
+    in MoveBox<i32> v = m;
+    drop m;
+    i32 x = v.Value;
+}
+)", "E0603");
+    expectCode("generic buffer field view owner drop conflict", head + R"(
+public void Main() {
+    GCell<i32> c = GCell::<i32>(1, Buffer.New(8));
+    in buffer v = c.Data;
+    drop c;
+    i32 n = Buffer.Length(in v);
+}
+)", "E0603");
+    expectCode("generic view owner move conflict", head + R"(
+public void Main() {
+    MoveBox<i32> m = MoveBox::<i32>(1, Buffer.New(8));
+    in MoveBox<i32> v = m;
+    ConsumeMoveBox(m);
+    i32 x = v.Value;
+}
+)", "E0603");
+    expectCode("generic buffer field view owner move conflict", head + R"(
+public void Main() {
+    GCell<i32> c = GCell::<i32>(1, Buffer.New(8));
+    in buffer v = c.Data;
+    ConsumeGCell(c);
+    i32 n = Buffer.Length(in v);
+}
+)", "E0603");
+    expectOne("generic view owner reassignment conflict", head + R"(
+public void Main() {
+    mut Box<i32> b = Box::<i32>(1);
+    in Box<i32> v = b;
+    b = Box::<i32>(2);
+    i32 x = v.Value;
+}
+)", "E0603");
+    expectOne("generic buffer field view owner reassignment conflict", head + R"(
+public void Main() {
+    mut GCell<i32> c = GCell::<i32>(1, Buffer.New(8));
+    in buffer v = c.Data;
+    c = GCell::<i32>(2, Buffer.New(4));
+    i32 n = Buffer.Length(in v);
+}
+)", "E0603");
+    expectOne("generic buffer field reassignment conflict", head + R"(
+public void Main() {
+    mut GCell<i32> c = GCell::<i32>(1, Buffer.New(8));
+    in buffer v = c.Data;
+    c.Data = Buffer.New(4);
+    i32 n = Buffer.Length(in v);
+}
+)", "E0603");
+    expectOne("generic view owner field mutation conflict", head + R"(
+public i32 Main() {
+    mut Box<i32> b = Box::<i32>(1);
+    in Box<i32> v = b;
+    b.Value = 3;
+    return v.Value;
+}
+)", "E0605");
+    expectOne("generic array field view owner mutation conflict", head + R"(
+public i32 Main() {
+    mut GridBox<i32> g = GridBox::<i32>([1, 2]);
+    in [i32; 2] v = g.Items;
+    g.Items[0] = 3;
+    return v[0];
+}
+)", "E0605");
+    expectOne("generic view escape return", head + R"(
+private Box<i32> Escape(Box<i32> b) {
+    in Box<i32> v = b;
+    return v;
+}
+public void Main() {}
+)", "E0604");
+    expectOne("generic field view escape return", head + R"(
+private Box<i32> Escape(WrapGen w) {
+    in Box<i32> v = w.Item;
+    return v;
+}
+public void Main() {}
+)", "E0604");
+    expectOne("generic buffer field view escape return", head + R"(
+private buffer Escape(GCell<i32> c) {
+    in buffer v = c.Data;
+    return v;
+}
+public void Main() {}
+)", "E0604");
+    expectOne("generic view owned struct use", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    in Box<i32> v = b;
+    ConsumeBox(v);
+}
+)", "E0608");
+    expectOne("generic field view owned struct use", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    WrapGen w = WrapGen(b);
+    in Box<i32> v = w.Item;
+    ConsumeBox(v);
+}
+)", "E0608");
+    expectOne("generic buffer field view owned buffer use", head + R"(
+public void Main() {
+    GCell<i32> c = GCell::<i32>(1, Buffer.New(8));
+    in buffer v = c.Data;
+    ConsumeBuffer(v);
+}
+)", "E0608");
+    expectOne("generic view type mismatch", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    in Box<i64> v = b;
+}
+)", "E0310");
+    expectOne("generic field view type mismatch", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    WrapGen w = WrapGen(b);
+    in Box<i64> v = w.Item;
+}
+)", "E0310");
+    expectOne("ref generic view immutable root", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    ref Box<i32> v = b;
+}
+)", "E0362");
+    expectOne("ref generic field view immutable root", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    WrapGen w = WrapGen(b);
+    ref Box<i32> v = w.Item;
+}
+)", "E0362");
+    expectOne("generic array index view deferred", head + R"(
+public void Main() {
+    [Box<i32>; 2] items = [Box::<i32>(1), Box::<i32>(2)];
+    in Box<i32> v = items[0];
+}
+)", "E0609");
+    expectOne("generic array field index view deferred", head + R"(
+public void Main() {
+    GridBox<i32> g = GridBox::<i32>([1, 2]);
+    in i32 v = g.Items[0];
+}
+)", "E0609");
+    expectOne("generic str field view deferred", head + R"(
+public struct NamedG<T> { public T Value; public str Name; }
+public void Main() {
+    NamedG<i32> n = NamedG::<i32>(1, "hi");
+    in str v = n.Name;
+}
+)", "E0609");
+    expectOne("generic enum view unsupported", head + R"(
+public enum Opt<T> { None, Some(T) }
+public void Main() {
+    Opt<i32> o = Opt.Some(1);
+    in Opt<i32> v = o;
+}
+)", "E0606");
+    expectOne("generic scalar field view unsupported", head + R"(
+public void Main() {
+    Box<i32> b = Box::<i32>(1);
+    in i32 v = b.Value;
+}
+)", "E0606");
+    Diagnostics layoutDiags;
+    analyze(head + R"(
+public struct Node<T> { public T Value; public Node<T> Next; }
+private i32 Touch(Node<i32> n) {
+    in Node<i32> v = n;
+    return v.Value;
+}
+public i32 Main() => 0;
+)", layoutDiags);
+    check(hasCode(layoutDiags, "E0506") && !hasCode(layoutDiags, "E0609"),
+          "recursive generic layout with view keeps E0506 and no E0609");
+}
+
 void testMiscClean() {
     const std::string source = R"(
 using std;
@@ -2407,6 +2752,8 @@ int main() {
     testFieldViewSlots();
     testFieldViewAcceptance();
     testFieldViewDiagnostics();
+    testGenericViewAcceptance();
+    testGenericViewDiagnostics();
     testSlotCountAndAst();
     testMiscClean();
     if (failures != 0) {
