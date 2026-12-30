@@ -105,6 +105,11 @@ def exercise(compiler, root):
         "using Top;\n"
         "public i32 Main() => Top.Get() == 7 ? 0 : 1;",
     )
+    prefix_explicit = write(
+        cwd, "prefix_explicit",
+        "namespace Top.Client;\n"
+        "public i32 Main() => Top.Get() == 7 ? 0 : 1;",
+    )
     prefix_multi_ns = write(
         cwd, "prefix_multi_ns",
         "namespace Top.Internal;\n"
@@ -139,11 +144,11 @@ def exercise(compiler, root):
         "public i32 Main() => F() == 5 ? 0 : 1;",
     )
     run_app("prefix_auto", *prefix_args, prefix_single)
-    run_app("prefix_explicit", *prefix_args, prefix_single, "--lib", "Top")
+    run_app("prefix_explicit", *prefix_args, prefix_explicit, "--lib", "Top")
     run_app("prefix_multi", *prefix_args, prefix_multi_ns, prefix_multi_app)
     run_app("prefix_selective", *prefix_args, prefix_selective)
     run_app("prefix_alias", *prefix_args, prefix_alias)
-    run_app("prefix_whole", *prefix_args, prefix_whole_ns, prefix_whole_app)
+    run_app("prefix_whole", *prefix_args, prefix_whole_ns, prefix_whole_app, "--lib", "A")
     run("--target", "windows-x64", "-o", "prefix_windows.exe", *prefix_args, prefix_single)
 
     native = root / "native tools"

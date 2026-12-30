@@ -369,17 +369,18 @@ extracted by `packaging/release_notes.py`.
 
 - Driver library-root loading no longer skips an existing `<Name>.nife` when an input
   declares only a subnamespace under that root (`namespace Foo.Client;` with `using Foo;`,
-  including explicit `--lib Foo` and multi-file inputs). The covered-by-provided-namespace
-  skip now applies only when no matching library file exists in the resolved `--lib-dir` or
-  default library directory, preserving whole-namespace imports without a library file
-  (`namespace A.B;` with `using A.B;`), selective and alias forms, transitive/cyclic
-  loading, exact provided-root precedence, and missing-library diagnostics. Extends
-  `tests/library_driver.py` with temp-library regressions for auto-load, explicit `--lib`,
-  multi-file, selective, alias, whole-namespace fallback, and Windows target compile
-  coverage; updates `tests/README.md`, `README.md`, `lib/README.md`, and
-  `plans/driver-library-prefix.md`. Verified: Release configure/build succeeded;
-  `python3 tests/library_driver.py --nifec build/nifec` passed;
-  `ctest --test-dir build -R imports_unit` passed 1/1;
+  including explicit `--lib Foo` without a `using` directive and multi-file inputs). The
+  covered-by-provided-namespace skip now applies only when no matching library file exists
+  in the resolved `--lib-dir` or default library directory, preserving whole-namespace
+  imports without a library file (`namespace A.B;` with `using A.B;`), explicit covered
+  roots with missing files, selective and alias forms, transitive/cyclic loading, exact
+  provided-root precedence, and missing-library diagnostics. Extends
+  `tests/library_driver.py` with temp-library regressions for auto-load, explicit `--lib`
+  without `using`, explicit covered-namespace missing-file skip, multi-file, selective,
+  alias, whole-namespace fallback, and Windows target compile coverage; updates
+  `tests/README.md`, `README.md`, `lib/README.md`, and `plans/driver-library-prefix.md`.
+  Verified: Release configure/build succeeded; `python3 tests/library_driver.py --nifec
+  build/nifec` passed; `ctest --test-dir build -R imports_unit` passed 1/1;
   `python3 tests/run_tests.py --nifec build/nifec --filter import --no-windows` passed
   51/0 (`windows_skipped=2`); `python3 tests/applications.py --nifec build/nifec
   --no-windows` passed Linux and Windows compile checks. Full suite and native Windows

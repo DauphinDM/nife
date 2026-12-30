@@ -50,11 +50,13 @@ declare the root namespace still win.
 - Focused `tests/run_tests.py --nifec build/nifec --filter import --no-windows`
   and relevant `tests/applications.py` checks (or full `--no-windows` if
   practical).
-- New `tests/library_driver.py` coverage: auto-load and explicit `--lib Top`
-  for `namespace Top.Client; using Top;` compile/run, multi-file
-  `namespace Top.Internal;` + `using Top;`, selective `using Top.Get;`, alias
-  `using Top as T;`, whole-namespace `namespace A.B; using A.B;` regression
-  with no `A.nife`, and Windows target compile coverage.
+- New `tests/library_driver.py` coverage: auto-load for `namespace Top.Client; using Top;`
+  compile/run, explicit `--lib Top` for a `namespace Top.Client;` source without
+  `using Top`, multi-file `namespace Top.Internal;` + `using Top;`, selective
+  `using Top.Get;`, alias `using Top as T;`, whole-namespace
+  `namespace A.B; using A.B;` regression with no `A.nife` plus explicit
+  `--lib A` covered-namespace missing-file skip, and Windows target compile
+  coverage.
 
 ## Assumptions and risks
 
