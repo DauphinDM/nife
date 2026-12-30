@@ -131,7 +131,7 @@ def check_rejections(compiler, cwd, env):
         "E0380": 'extern("libc.so.6", "kernel32.dll") i32 Foreign(); '
                  "public i32 Main() { return Foreign(); }",
         "E0333": "public i32 Main() { return Helpers.Secret(); }",
-        "E0329": "public i32 Main() { Helpers.Pair p = Helpers.Pair(1, 2); return p.Y; }",
+        "E0329": "public i32 Main() { Helpers.Pair p = Helpers.MakePair(1, 2); return p.Y; }",
         "E0318": "public i32 Main() { Helpers.Hidden h = Helpers.Hidden(1); return 0; }",
     }
     header = "namespace Invalid;\nusing std;\n"
@@ -142,6 +142,16 @@ def check_rejections(compiler, cwd, env):
         result = run([*compiler, "-o", "invalid", helpers, source], cwd, env, status=1)
         check(source.name.encode() in result.stderr and f"error[{code}]".encode() in result.stderr,
               f"{code}: expected diagnostic in second input: {result.stderr!r}")
+
+    ctor_source = cwd / "E0329_constructor.nife"
+    ctor_source.write_text(
+        header + "public i32 Main() { Helpers.Pair p = Helpers.Pair(1, 2); return p.X; }\n",
+        encoding="utf-8")
+    result = run([*compiler, "-o", "invalid", helpers, ctor_source], cwd, env, status=1)
+    check(ctor_source.name.encode() in result.stderr
+          and result.stderr.count(b"error[E0329]") == 1
+          and b"cannot initialize private field 'Y'" in result.stderr,
+          f"E0329: foreign constructor was not rejected once with private field message: {result.stderr!r}")
 
     source = cwd / "library.nife"
     original = helpers.read_bytes()

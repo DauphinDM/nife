@@ -53,6 +53,7 @@ Program analyzeFiles(std::initializer_list<std::string_view> sources, Diagnostic
         Program part = parser.parse();
         if (diags.hasErrors()) break;
         for (auto& def : part.structs) program.structs.push_back(std::move(def));
+        for (auto& def : part.structTemplates) program.structTemplates.push_back(std::move(def));
         for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
     }
     if (!diags.hasErrors()) {
@@ -85,6 +86,13 @@ void checkField(const StructDef& def, std::string_view name, std::uint32_t offse
 bool hasCode(const Diagnostics& diags, std::string_view code) {
     for (const auto& d : diags.items()) {
         if (d.code == code) return true;
+    }
+    return false;
+}
+
+bool hasDiagnostic(const Diagnostics& diags, std::string_view code, std::string_view message) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code && d.message == message) return true;
     }
     return false;
 }
@@ -239,6 +247,63 @@ public struct Empty { }
         "namespace B; using A; public i32 Main() { P p = P(1); return p.X; }",
     }, privateOnlyDiags);
     check(hasCode(privateOnlyDiags, "E0318"), "private foreign struct alone should report E0318");
+
+    Diagnostics foreignCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; private i32 Y; }",
+        "namespace B; using A; public i32 Main() { P p = P(1, 2); return p.X; }",
+    }, foreignCtorDiags);
+    check(foreignCtorDiags.errorCount() == 1 &&
+          hasDiagnostic(foreignCtorDiags, "E0329", "cannot initialize private field 'Y'"),
+          "foreign construction with private field should report one E0329");
+
+    Diagnostics nestedNsCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; private i32 Y; }",
+        "namespace A.Sub; using A; public i32 Main() { P p = P(1, 2); return p.X; }",
+    }, nestedNsCtorDiags);
+    check(nestedNsCtorDiags.errorCount() == 1 &&
+          hasDiagnostic(nestedNsCtorDiags, "E0329", "cannot initialize private field 'Y'"),
+          "nested namespace construction should follow exact-namespace field privacy");
+
+    Diagnostics foreignCtorNoCascadeDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; private i32 Y; }",
+        "namespace B; using A; public i32 Main() { P p = P(1); return p.X; }",
+    }, foreignCtorNoCascadeDiags);
+    check(foreignCtorNoCascadeDiags.errorCount() == 1 &&
+          hasDiagnostic(foreignCtorNoCascadeDiags, "E0329", "cannot initialize private field 'Y'"),
+          "foreign private-field construction should not cascade an arity diagnostic");
+
+    Diagnostics sameNsCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; private i32 Y; }",
+        "namespace A; public i32 Main() { P p = P(1, 2); return p.X + p.Y; }",
+    }, sameNsCtorDiags);
+    check(!sameNsCtorDiags.hasErrors(), "same-namespace private-field construction should be accepted");
+
+    Diagnostics publicCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct P { public i32 X; public i32 Y; }",
+        "namespace B; using A; public i32 Main() { P p = P(1, 2); return p.X + p.Y; }",
+    }, publicCtorDiags);
+    check(!publicCtorDiags.hasErrors(), "foreign all-public construction should be accepted");
+
+    Diagnostics genericCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct Box<T> { public T Value; private i32 Secret; }",
+        "namespace B; using A; public i32 Main() { Box<i32> b = Box::<i32>(1, 2); return b.Value; }",
+    }, genericCtorDiags);
+    check(genericCtorDiags.errorCount() == 1 &&
+          hasDiagnostic(genericCtorDiags, "E0329", "cannot initialize private field 'Secret'"),
+          "foreign generic construction should report one E0329");
+
+    Diagnostics sameNsGenericCtorDiags;
+    analyzeFiles({
+        "namespace A; public struct Box<T> { public T Value; private i32 Secret; }",
+        "namespace A; public i32 Main() { Box<i32> b = Box::<i32>(1, 2); return b.Value + b.Secret; }",
+    }, sameNsGenericCtorDiags);
+    check(!sameNsGenericCtorDiags.hasErrors(), "same-namespace generic construction should be accepted");
 
     Diagnostics builtinConflictDiags;
     analyze(R"(

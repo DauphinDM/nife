@@ -367,6 +367,33 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- Non-generic positional struct construction now enforces field privacy:
+  constructing a struct with any private field from another namespace reports
+  `E0329` (`cannot initialize private field '<name>'`) for the first private
+  field in declaration order, matching the existing generic constructor path;
+  same-namespace construction and foreign all-public structs remain valid.
+  Privacy uses the existing exact namespace rule, returns before arity/argument
+  checks without cascading diagnostics, and leaves generic construction,
+  field access, layout, ABI, codegen, and ownership unchanged. Foreign
+  `Helpers.Pair` construction in `tests/apps/structs_multi.nife` now uses the
+  existing public `MakePair`/`Helpers.MakePair` helpers, the E0329 field-access
+  application check obtains a value via `Helpers.MakePair`, and a separate
+  constructor-only E0329 check covers `Helpers.Pair`. Extends
+  `tests/unit/struct_layout_tests.cpp` with multi-file foreign private-field
+  construction (E0329 exact message and single diagnostic), no-cascade arity
+  case, same-namespace and all-public acceptance, and generic constructor
+  parity; updates `plans/arrays-containers.md`, `README.md`, `lib/README.md`,
+  `tests/README.md`, `plans/struct-constructor-privacy.md`, and
+  `plans/README.md`. Inventory remains 184 positive cases and 986 compile-fail
+  fixtures. Verified: Release configure/build succeeded;
+  `ctest --test-dir build --output-on-failure -R '^(struct_layout|method_unit)$'`
+  passed 2/2; `python3 tests/run_tests.py --nifec build/nifec --filter struct
+  --require-windows` passed 253/0 (`windows_runtime=yes`);
+  `python3 tests/run_tests.py --nifec build/nifec --filter private
+  --require-windows` passed 27/0 (`windows_runtime=yes`); and
+  `python3 tests/applications.py --nifec build/nifec --require-windows` passed
+  Linux and Windows/Wine. Full suite and full default CTest remain for the
+  conductor.
 - `Collision` predicates now reject nonfinite inputs: `Circles`, `Boxes`,
   `CircleBox`, `RayBox`, and `SweepBox` guard every scalar argument with an
   exponent-bit `F32` finiteness check before any arithmetic, returning `false`

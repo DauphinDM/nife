@@ -213,6 +213,10 @@ public i32 Main() {
   bitwise and shift forms reject floats.
 - `struct` values hold scalars, `bool`, `str`, enums, structs, and fixed arrays. Methods use hidden
   `this`; mutating methods need a mutable receiver; methods stay internal.
+- Constructors are positional and by-value. Constructing a struct with any private field from
+  another namespace reports `E0329` (`cannot initialize private field '<name>'`); same-namespace
+  construction and foreign all-public structs are accepted. Field reads and writes use the same
+  namespace privacy rule.
 - Copy struct temporaries expose fields directly (`Make().Y`, `MakeLine().B.X`, `Box::<i32>(7).Value`);
   read-only methods run on Copy rvalues (`Make().Get()`, `P(1).Sum()`, `Color.Red.Code()`,
   interface-qualified `Score.Score(MakeP(1))`).

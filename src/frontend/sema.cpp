@@ -7432,6 +7432,14 @@ Type Sema::checkConstruct(Expr& e) {
         return Type::Error;
     }
     const StructDef& def = *program_.structs[static_cast<std::size_t>(e.symbol)];
+    if (currentFunction_ && currentFunction_->namespaceName != def.namespaceName) {
+        for (const auto& field : def.fields) {
+            if (!field.isPublic) {
+                reportError(e.loc, "E0329", "cannot initialize private field '" + field.name + "'");
+                return Type::Error;
+            }
+        }
+    }
     const Type result = concreteStructType(e.symbol);
     if (e.args.size() != def.fields.size()) {
         reportError(e.loc, "E0335", "constructor for struct '" + def.name + "' expects " +
