@@ -176,7 +176,17 @@ inline std::string typeName(const Type& t) {
         case Type::Kind::Array: return "[" + typeName(t.arrayElement()) + "; " +
                                        (t.arrayLengthExpr && t.arrayLength == 0 ? std::string("...")
                                                                                  : std::to_string(t.arrayLength)) + "]";
-        case Type::Kind::Delegate: return t.name.empty() ? "<delegate>" : t.name;
+        case Type::Kind::Delegate: {
+            if (t.name.empty()) return "<delegate>";
+            if (!t.hasTypeArgs()) return t.name;
+            std::string out = t.name + "<";
+            for (std::size_t i = 0; i < t.typeArgs.size(); ++i) {
+                if (i != 0) out += ", ";
+                out += typeName(t.typeArgs[i]);
+            }
+            out += ">";
+            return out;
+        }
         case Type::Kind::TypeParam: return t.name.empty() ? "<type>" : t.name;
         case Type::Kind::ConstInt: return std::to_string(t.constValue);
         case Type::Kind::ConstParam: return t.name.empty() ? "<const>" : t.name;
@@ -606,6 +616,10 @@ struct DelegateDef {
     std::vector<Param> params;
     SourceLoc loc;
     int id = -1;
+    std::vector<TypeParam> typeParams;
+    int templateOrigin = -1;
+    std::vector<Type> typeArgs;
+    bool isGeneric() const { return !typeParams.empty(); }
 };
 
 struct OperatorDef {
@@ -645,6 +659,7 @@ struct Program {
     std::vector<std::unique_ptr<StructDef>> structTemplates;
     std::vector<std::unique_ptr<EnumDef>> enumTemplates;
     std::vector<std::unique_ptr<Function>> functionTemplates;
+    std::vector<std::unique_ptr<DelegateDef>> delegateTemplates;
 
     bool isMove(const Type& type) const {
         if (type.isArray()) return isMove(type.arrayElement());

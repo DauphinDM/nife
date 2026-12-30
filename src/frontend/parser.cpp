@@ -2262,18 +2262,19 @@ std::unique_ptr<DelegateDef> Parser::parseDelegateRest(bool isPublic, SourceLoc 
     }
     decl->name = advance().text;
     if (at(TokenKind::Lt)) {
-        errorHere("E0700", "delegate '" + decl->name + "' cannot be generic");
-        skipConstRecovery();
-        decl->name.clear();
-        return decl;
+        parseTypeParameterList(decl->typeParams);
     }
+    applyTypeParams(decl->returnType, decl->typeParams);
     if (!at(TokenKind::LParen)) {
         errorHere("E0700", "delegate '" + decl->name + "' requires a parameter list");
         skipConstRecovery();
         return decl;
     }
     Function params;
+    const std::size_t scopeSize = activeTypeParams_.size();
+    pushTypeParamScope(decl->typeParams);
     parseParameterList(params);
+    popTypeParamScope(scopeSize);
     decl->params = std::move(params.params);
     if (at(TokenKind::Arrow) || at(TokenKind::LBrace)) {
         errorHere("E0700", "delegate '" + decl->name + "' cannot have a body");
@@ -3528,7 +3529,10 @@ Program Parser::parse() {
             while (pos_ < constProbe) advance();
             advance();
             auto decl = parseDelegateRest(isPublic, delLoc);
-            if (!decl->name.empty()) program.delegates.push_back(std::move(decl));
+            if (!decl->name.empty()) {
+                if (!decl->typeParams.empty()) program.delegateTemplates.push_back(std::move(decl));
+                else program.delegates.push_back(std::move(decl));
+            }
             if (pos_ == before) advance();
             continue;
         }
@@ -3613,6 +3617,10 @@ Program Parser::parse() {
         decl->usings = program.usings;
     }
     for (auto& decl : program.delegates) {
+        decl->namespaceName = program.namespaceName;
+        decl->usings = program.usings;
+    }
+    for (auto& decl : program.delegateTemplates) {
         decl->namespaceName = program.namespaceName;
         decl->usings = program.usings;
     }

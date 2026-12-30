@@ -506,6 +506,7 @@ bool parseFile(const std::string& path, std::size_t fileIndex, Program& program,
             program.enumTemplates.push_back(std::move(def));
         }
         for (auto& fn : file.functionTemplates) program.functionTemplates.push_back(std::move(fn));
+        for (auto& decl : file.delegateTemplates) program.delegateTemplates.push_back(std::move(decl));
     }
     diags.print(std::cerr, path);
     return !diags.hasErrors();
