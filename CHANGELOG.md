@@ -104,9 +104,10 @@ extracted by `packaging/release_notes.py`.
   integration/version_identity/webframe tests via `--expected-version` so
   cache-only nightly builds and conflicting `NIFE_BUILD_VERSION` environment
   values cannot change expected binary versions; tests cover a pure-Python
-  pacman `vercmp` oracle, mocked-run Windows `verify_staging --version`
-  assertions, and nightly Arch `--update-aur-checksum` no-mutation snapshots
-  with skip logging. Adds `packaging/version_identity.py`,
+  pacman `vercmp` oracle with next-day calendar rollover/future-date ordering
+  derived from `--display-date` or nightly `--expected-version`, mocked-run
+  Windows `verify_staging --version` assertions, and nightly Arch
+  `--update-aur-checksum` no-mutation snapshots with skip logging. Adds `packaging/version_identity.py`,
   `tests/version_identity.py` (CTest `version_identity`), and docs. Verified:
   default Release build and `nifec 0.9.0`/`nifeweb-pack 0.9.0`; override
   cache-only build `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230` reports

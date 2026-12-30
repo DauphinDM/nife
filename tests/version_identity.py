@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import gzip
 import hashlib
 import importlib.util
@@ -144,6 +145,61 @@ def arch_vercmp(a: str, b: str) -> int:
     return 0
 
 
+def next_nightly_date(date: str) -> str:
+    parsed = datetime.datetime.strptime(date, "%Y%m%d")
+    following = parsed + datetime.timedelta(days=1)
+    return f"{following.year:04d}{following.month:02d}{following.day:02d}"
+
+
+def resolve_display_date(base: str, explicit: str | None, expected_version: str) -> str:
+    if explicit is not None and explicit.strip():
+        return explicit.strip()
+    prefix = f"{base}-nightly."
+    if expected_version.startswith(prefix):
+        candidate = expected_version[len(prefix):]
+        if re.fullmatch(r"[0-9]{8}", candidate):
+            return candidate
+    return "20261230"
+
+
+def check_nightly_date_rollovers(base: str) -> None:
+    cases = (
+        ("20261230", "20261231"),
+        ("20261231", "20270101"),
+        ("20260228", "20260301"),
+        ("20240228", "20240229"),
+        ("20240229", "20240301"),
+        ("20241231", "20250101"),
+        ("20991231", "21000101"),
+    )
+    for date, expected_later in cases:
+        check(next_nightly_date(date) == expected_later,
+              f"next_nightly_date({date!r}) = {next_nightly_date(date)!r}, "
+              f"expected {expected_later!r}")
+        identity = vi.make_identity(base, vi.nightly_version(base, date))
+        later = vi.make_identity(base, vi.nightly_version(base, expected_later))
+        check(arch_vercmp(later.arch_version, identity.arch_version) > 0,
+              f"arch ordering not increasing across {date} -> {expected_later}")
+        check(arch_vercmp(f"{later.arch_version}-1", f"{identity.arch_version}-1") > 0,
+              f"arch full-version ordering not increasing across {date} -> {expected_later}")
+    future = vi.make_identity(base, vi.nightly_version(base, "20991231"))
+    check(future.nightly_date == "20991231" and future.is_nightly,
+          "future nightly date not accepted by identity derivation")
+    check(arch_vercmp(f"{future.arch_version}-1", f"{base}-1") < 0,
+          "future nightly does not sort as prerelease below stable")
+    check(arch_vercmp(future.arch_version, f"{base}nightly.20991230") > 0,
+          "future nightly ordering does not advance by date")
+    check(resolve_display_date(base, None, f"{base}-nightly.20261231") == "20261231",
+          "expected nightly version did not select its display date")
+    check(resolve_display_date(base, None, f"{base}-nightly.20991231") == "20991231",
+          "future expected nightly version did not select its display date")
+    check(resolve_display_date(base, None, base) == "20261230",
+          "stable expected version did not keep default display date")
+    check(resolve_display_date(base, "20270101", f"{base}-nightly.20991231") == "20270101",
+          "explicit display date did not win over expected version")
+    ok("nightly next-day rollover, future-date ordering, and display-date selection")
+
+
 def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdentity, vi.BuildIdentity]:
     stable = vi.make_identity(base)
     check(stable.stable and not stable.is_nightly, "stable identity marked nightly")
@@ -184,7 +240,7 @@ def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdenti
     check(vi.identity_from_env(ROOT, {"NIFE_BUILD_VERSION": display}) == nightly,
           "NIFE_BUILD_VERSION did not derive nightly identity")
 
-    later = vi.make_identity(base, f"{base}-nightly.20261231")
+    later = vi.make_identity(base, f"{base}-nightly.{next_nightly_date(display_date)}")
     major, minor, patch = (int(part) for part in base.split("."))
     next_stable = f"{major}.{minor}.{patch + 1}"
     ordering_pairs = (
@@ -712,11 +768,13 @@ def check_cmake_date_validation(base: str, cmake: Path | None, display_date: str
     if cmake is None:
         ok("CMake calendar date validation skipped (cmake not found)")
         return
-    valid_versions = (
+    valid_versions = tuple(dict.fromkeys((
         base,
         f"{base}-nightly.{display_date}",
         f"{base}-nightly.20240229",
-    )
+        f"{base}-nightly.20261231",
+        f"{base}-nightly.20991231",
+    )))
     invalid_versions = (
         f"{base}-nightly.20261340",
         f"{base}-nightly.20260231",
@@ -847,24 +905,28 @@ def main(argv: list[str] | None = None) -> int:
                         help="expected binary build version "
                              "(overrides NIFE_BUILD_VERSION for --version checks)")
     parser.add_argument("--cmake", type=Path)
-    parser.add_argument("--display-date", default="20261230")
+    parser.add_argument("--display-date",
+                        help="date used for helper/ordering tests "
+                             "(default: expected nightly date or 20261230)")
     args = parser.parse_args(argv)
     base = vi.read_base_version(ROOT)
     check(bool(vi.BASE_VERSION_PATTERN.fullmatch(base)), f"invalid root VERSION: {base!r}")
-    stable, nightly = check_identity_helpers(base, args.display_date)
-    check_rendered_metadata(base, stable, nightly)
-    check_build_linux_builder(base, nightly)
-    check_build_portable(base, nightly)
-    check_cmake_and_workflow(base, nightly, args.display_date)
-    cmake = args.cmake
-    if cmake is None:
-        found = shutil.which("cmake")
-        cmake = Path(found) if found else None
-    check_cmake_date_validation(base, cmake, args.display_date)
     if args.expected_version is not None and args.expected_version.strip():
         expected_version = args.expected_version.strip()
     else:
         expected_version = vi.identity_from_env(ROOT).display
+    display_date = resolve_display_date(base, args.display_date, expected_version)
+    check_nightly_date_rollovers(base)
+    stable, nightly = check_identity_helpers(base, display_date)
+    check_rendered_metadata(base, stable, nightly)
+    check_build_linux_builder(base, nightly)
+    check_build_portable(base, nightly)
+    check_cmake_and_workflow(base, nightly, display_date)
+    cmake = args.cmake
+    if cmake is None:
+        found = shutil.which("cmake")
+        cmake = Path(found) if found else None
+    check_cmake_date_validation(base, cmake, display_date)
     identity = vi.make_identity(base, expected_version)
     check_binaries(args, identity)
     print("version_identity: PASS")

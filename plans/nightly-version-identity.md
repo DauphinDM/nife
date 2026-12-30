@@ -65,8 +65,11 @@ without changing stable builds, stable tags, root `VERSION`, or
   configure-tested (`20240229`/`20261230` accepted; `20261340`, `20260231`,
   `20260229`, `00000000`, `20260000` rejected).
 - `tests/version_identity.py` checks stable/nightly identity derivation,
-  Arch `vercmp` oracle ordering, ephemeral metadata rendering without source
-  file mutation (including nightly `--update-aur-checksum` skip log and
+  Arch `vercmp` oracle ordering with next-day calendar arithmetic (including
+  month/year rollover and future dates such as `20261231 -> 20270101` and
+  `20991231 -> 21000101`; display date follows `--display-date` or nightly
+  `--expected-version`), ephemeral metadata rendering without source file
+  mutation (including nightly `--update-aur-checksum` skip log and
   PKGBUILD/.SRCINFO snapshots), isolated stable/nightly Linux builder
   naming/metadata (tar/source/deb/arch/rpm with fake staging/packaging
   commands; no podman/network), Windows mocked-run `verify_staging`
