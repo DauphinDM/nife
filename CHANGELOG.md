@@ -8,6 +8,13 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Copy delegate conditional expressions: `cond ? a : b` now selects between
+  matching Copy delegate values (locals, top-level function references, and
+  function literals), evaluating the condition once and only the selected
+  branch. Capturing closure branches preserve frame-environment escape flags
+  (`E0711` still rejects escaping closures). `E0337` is retired
+  (`delegate_ternary.nife`, `closure_ternary_escape.nife` fixture,
+  `delegate_tests.cpp`, docs/plan).
 - Interface required/default methods and impl methods may declare their own
   non-const type parameters with optional interface bounds (`U F<U: Named>`,
   `T Mix<U: A + B>`). Own parameters validate `E0501` duplicates/builtins/
