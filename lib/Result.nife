@@ -3,6 +3,7 @@ using std;
 
 public delegate U Mapper<T, U>(T value);
 public delegate bool Predicate<T>(T value);
+public delegate T Provider<T>();
 
 // Fallible result: either success (Ok) or failure (Err).
 // Methods use match (this).
@@ -21,8 +22,16 @@ public enum Result<T, E> {
         Result.Ok(v) => v,
         Result.Err(e) => fallback,
     };
+    public T UnwrapOrElse(Provider<T> provider) => match (this) {
+        Result.Ok(v) => v,
+        Result.Err(e) => provider(),
+    };
     public E ErrOr(E fallback) => match (this) {
         Result.Ok(v) => fallback,
+        Result.Err(e) => e,
+    };
+    public E ErrOrElse(Provider<E> provider) => match (this) {
+        Result.Ok(v) => provider(),
         Result.Err(e) => e,
     };
     public Result<U, E> Map<U>(Mapper<T, U> f) => match (this) {
@@ -48,5 +57,9 @@ public enum Result<T, E> {
     public Result<T, E> Or(Result<T, E> fallback) => match (this) {
         Result.Ok(v) => Result::<T, E>.Ok(v),
         Result.Err(e) => fallback,
+    };
+    public Result<T, E> OrElse(Provider<Result<T, E>> provider) => match (this) {
+        Result.Ok(v) => Result::<T, E>.Ok(v),
+        Result.Err(e) => provider(),
     };
 }
