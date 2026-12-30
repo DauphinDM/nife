@@ -110,6 +110,8 @@ public i32 Main() {
     if (F64.Bits(F64.FromBits(1) / 2.0) != 0 || F64.Bits(F64.FromBits(3) / 2.0) != 2) { return 83; }
     if (F32.Bits(F32.FromBits(0x80000000) / -2.0) != 0) { return 84; }
     if (F64.Bits(1.0 / 3.0) != 0x3FD5555555555555) { return 85; }
+    if (F64.Bits(Math.Sin(0.0)) != 0x0000000000000000) { return 86; }
+    if (F64.Bits(Math.Sin(-0.0)) != 0x8000000000000000) { return 87; }
 
     mut u64 state = 0;
     if (Random.Next(ref state) != 0xE220A8397B1DCDAF) { return 11; }

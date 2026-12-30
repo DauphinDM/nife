@@ -27,6 +27,8 @@ public i32 Main() {
     if (!IsNaN(Vulkan.Sqrt(notANumber))) { return 9; }
 
     if (Vulkan.Sin(0.0) != 0.0 || Vulkan.Cos(0.0) != 1.0) { return 10; }
+    if (F32.Bits(Vulkan.Sin(0.0)) != 0x00000000) { return 26; }
+    if (F32.Bits(Vulkan.Sin(-0.0)) != 0x80000000) { return 27; }
     f32 sixth = 0.5235987755982988;
     if (!Near(Vulkan.Sin(sixth), 0.5)) { return 11; }
     if (!Near(Vulkan.Cos(sixth), 0.8660254)) { return 12; }

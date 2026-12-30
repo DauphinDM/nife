@@ -86,6 +86,9 @@ private f64 Trig(f64 x, u64 offset) {
     return quadrant >= 2 ? -sum : sum;
 }
 
-public f64 Sin(f64 radians) => radians < 0.0 ? -Trig(-radians, 0) : Trig(radians, 0);
+public f64 Sin(f64 radians) {
+    if (radians == 0.0) { return radians; }
+    return radians < 0.0 ? -Trig(-radians, 0) : Trig(radians, 0);
+}
 
 public f64 Cos(f64 radians) => Trig(Abs(radians), 1);

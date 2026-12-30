@@ -367,6 +367,23 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- `Math.Sin` now preserves signed zero: `Sin(+0.0)` returns `+0.0` and
+  `Sin(-0.0)` returns `-0.0` by returning `radians` unchanged when
+  `radians == 0.0` before the negative-angle branch; `NaN`, infinities, and
+  other finite angles keep their existing paths. `Vulkan.Sin` inherits the
+  fix through its `f64` delegation. Adds bit checks for both signs in
+  `tests/libraries/math.nife` and `tests/cases/vulkan_math.nife`, and updates
+  `lib/README.md`, `tests/README.md`, `plans/math-sin-signed-zero.md`, and
+  `plans/README.md`. Inventory remains 184 positive cases and 986 compile-fail
+  fixtures. Verified: Release configure/build succeeded;
+  `python3 tests/libraries.py --nifec build/nifec --require-windows` passed 48
+  libraries and 10 groups on Linux and Windows/Wine;
+  `python3 tests/run_tests.py --nifec build/nifec --filter vulkan_math
+  --require-windows` passed 25/0 with `windows_runtime=yes`; and `python3
+  tests/run_tests.py --nifec build/nifec --filter math --require-windows`
+  passed 27/0 with `windows_runtime=yes`. Full `run_tests.py`, full default
+  CTest, and native Windows remain for the conductor; Windows checks ran under
+  Wine.
 - `Vulkan` scalar math helpers `Sqrt`, `Sin`, and `Cos` now delegate to
   `Math` (`f64` results cast to `f32`), and `Vulkan` declares its `Math`
   library dependency in `lib/catalog.json`. `Sqrt` now returns near-correct
