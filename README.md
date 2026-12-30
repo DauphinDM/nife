@@ -221,13 +221,18 @@ public i32 Main() {
 - `Option` and `Result` libraries ship in the `core` catalog group.
 - Interfaces declare required/default methods; `impl Interface for Type` covers structs, scalar/payload
   enums, and concrete generic instances. Bounds like `T: Interface` dispatch statically.
-- Interface and impl methods may declare their own non-const type parameters with optional interface
-  bounds (`i32 Score<U: Named>(in U v)`), called with explicit `.Method::<...>` arguments or inferred from
-  value arguments over dot, bound, default-self, and `Interface.Method` UFCS calls. Generic interface
-  defaults monomorphize lazily per receiver and argument tuple; generic impl overrides are checked
-  alpha-normalized against the interface contract; `E0508` now rejects only const own parameters on
-  interface/impl methods (generic interfaces, generic impl headers, and interface type arguments remain
-  `E0234`/`E0502`/`E0503` limits).
+- Interface and impl methods may declare their own type and `const N: i32` parameters, with optional
+  interface bounds on type parameters (`i32 Score<U: Named>(in U v)`,
+  `i32 Sum<const N: i32>(in [i32; N] a)`). They work unused or in signatures (`[i32; N]`, `Buf<N>`,
+  nested arguments, const expressions), bodies, defaults, and returns, and are called with explicit
+  `.Method::<...>` arguments or inferred from value arguments over dot, bound, default-self, and
+  `Interface.Method` UFCS calls; const parameters are `i32`-only with no bounds, defaults, or variadic
+  lists. Generic interface defaults monomorphize lazily per receiver and argument tuple; generic-over-generic
+  contracts compare alpha-renamed parameter names and structural const-expression shape (not algebraic
+  equality; closed values compare by evaluation), and a non-generic override of a const-generic default
+  maps direct const params from const arguments or direct `[T; N]` array lengths (`E0229` for invalid
+  mappings). `E0508` is retired (generic interfaces and generic impl headers remain `E0234`; interface
+  type arguments keep `E0502`/`E0503` limits).
 - Typed `const` declarations work at top level and block scope (inside functions, methods, and blocks).
   Values are evaluated at compile time and substituted as typed literals.
 - Constants support numeric scalars, `bool`, and `str`. Initializers accept literals, constants,
@@ -239,8 +244,12 @@ public i32 Main() {
   + 1]`, `[value; N]`).
 - Local constants are scoped, may reference earlier locals or globals, and work in runtime expressions,
   array lengths/repeat counts, and range endpoints.
-- Const generic parameters (`const N: i32`) work on generic functions, structs, enums, and methods,
-  including in `[T; N]`, `[value; N]`, and `[T; N * 2 + 1]`.
+- Const generic parameters (`const N: i32`) work on generic functions, structs, enums, methods, and
+  interface required/default and impl methods, including in `[T; N]`, `[value; N]`, `[T; N * 2 + 1]`,
+  `Buf<N>`, nested arguments, and const expressions. Symbolic interface/impl signatures resolve at
+  instantiation before layout/codegen; closed expressions resolve eagerly in the declaration namespace
+  and usings. Direct `[T; N]`/`Buf<N>` interfaces infer `N`; non-invertible patterns require explicit
+  arguments (`E0902`), and stored non-generic override bindings reject mismatches with `E0310`.
 - Explicit const args take integer/negative literals, named or local `i32` constants, const parameters,
   and top-level expressions using `+ - * / % & | ^ <<` or unary `+ - ~`. Parenthesized expressions also
   accept boolean/float literals, unary `!`, comparisons/equality (`== != < <= > >=`), short-circuit
@@ -436,9 +445,11 @@ More commands: [tests/README.md](tests/README.md).
   const-parameter, and inline-expression arguments (top-level arithmetic/bitwise/left shift/unary;
   parenthesized comparisons, equality, short-circuit logical, ternary, right shift, numeric casts,
   boolean/float literals, and `!`), plus `[T; N]` inference for array lengths, repeat counts, and
-  patterns. Interface and impl methods accept non-const own type parameters
-  only; const own parameters on them report `E0508`, and generic declarations cannot be `export` or
-  `extern`.
+  patterns. Interface required/default and impl methods accept own non-const type parameters and
+  `const N: i32` parameters, with no const bounds, defaults, or variadic lists; contract/override
+  limits remain as documented in [lib/README.md](lib/README.md). `E0508` is retired; generic interfaces
+  and generic impl headers remain `E0234`, and generic declarations cannot be `export` or `extern`
+  (`E0507`).
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
   `Stack` library provides growable owned storage.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through
