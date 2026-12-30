@@ -1282,7 +1282,7 @@ void testCoverageWitness() {
         "E0423",
         "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
     expectDiagnosticFiles(
-        "cross-namespace witness uses names imported by namespace using",
+        "cross-namespace witness still qualifies names imported by namespace using",
         {crossLib, R"(namespace B;
             using A;
             private i32 F(Paint p) => match (p) {
@@ -1292,9 +1292,9 @@ void testCoverageWitness() {
             };
             public i32 Main() => 0;)"},
         "E0423",
-        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
     expectDiagnosticFiles(
-        "cross-namespace witness uses names imported selectively",
+        "cross-namespace witness still qualifies names imported selectively",
         {crossLib, R"(namespace B;
             using A.Paint;
             using A.Color;
@@ -1305,7 +1305,7 @@ void testCoverageWitness() {
             };
             public i32 Main() => 0;)"},
         "E0423",
-        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
     {
         Diagnostics diags;
         analyzeSources({crossLib, R"(namespace B;
@@ -1323,7 +1323,7 @@ void testCoverageWitness() {
         }
     }
     expectDiagnosticFiles(
-        "local namespace declaration shadows imported enum in witness",
+        "local namespace declaration does not make imported enum unqualified",
         {crossLib, R"(namespace B;
             using A;
             public enum Color { Yellow }
@@ -1334,9 +1334,9 @@ void testCoverageWitness() {
             };
             public i32 Main() => 0;)"},
         "E0423",
-        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))");
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
     expectDiagnosticFiles(
-        "ambiguous namespace imports qualify ambiguous enum in witness",
+        "ambiguous namespace imports still use qualified witness",
         {crossLib, R"(namespace C;
             public enum Color { Red, Green, Blue })",
          R"(namespace B;
@@ -1349,9 +1349,22 @@ void testCoverageWitness() {
             };
             public i32 Main() => 0;)"},
         "E0423",
-        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))");
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
     expectDiagnosticFiles(
-        "generic type parameter shadows imported enum in witness",
+        "namespace alias shadowing imported enum keeps qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            using A as Color;
+            private i32 F(A.Paint p) => match (p) {
+                A.Paint.Solid(A.Color.Red) => 1,
+                A.Paint.Solid(A.Color.Green) => 2,
+                A.Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
+    expectDiagnosticFiles(
+        "generic type parameter does not make imported enum unqualified",
         {crossLib, R"(namespace B;
             using A;
             private i32 F<Color>(A.Paint p) => match (p) {
@@ -1361,7 +1374,93 @@ void testCoverageWitness() {
             };
             public i32 Main() => F::<i32>(A.Paint.Clear);)"},
         "E0423",
-        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue)) (in generic instantiation 'F<i32>')");
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'F<i32>')");
+    expectDiagnosticFiles(
+        "concrete struct generic method type parameter uses qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public struct Host {
+                public i32 X;
+                public i32 F<Color>(A.Paint p) => match (p) {
+                    A.Paint.Solid(A.Color.Red) => 1,
+                    A.Paint.Solid(A.Color.Green) => 2,
+                    A.Paint.Clear => 3,
+                };
+            }
+            public i32 Main() { Host h = Host(0); return h.F::<i32>(A.Paint.Clear); })"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'Host.F<i32>')");
+    expectDiagnosticFiles(
+        "generic struct method type parameter uses qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public struct Host<T> {
+                public T X;
+                public i32 F<Color>(A.Paint p) => match (p) {
+                    A.Paint.Solid(A.Color.Red) => 1,
+                    A.Paint.Solid(A.Color.Green) => 2,
+                    A.Paint.Clear => 3,
+                };
+            }
+            public i32 Main() { Host<i32> h = Host::<i32>(0); return h.F::<i32>(A.Paint.Clear); })"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'Host<i32>.F<i32>')");
+    expectDiagnosticFiles(
+        "enum generic method type parameter uses qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public enum Host {
+                Unit,
+                public i32 F<Color>(A.Paint p) => match (p) {
+                    A.Paint.Solid(A.Color.Red) => 1,
+                    A.Paint.Solid(A.Color.Green) => 2,
+                    A.Paint.Clear => 3,
+                };
+            }
+            public i32 Main() => Host.Unit.F::<i32>(A.Paint.Clear);)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'Host.F<i32>')");
+    expectDiagnosticFiles(
+        "impl generic method type parameter uses qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public interface I {
+                i32 F<Color>(A.Paint p);
+            }
+            public struct Host {
+                public i32 X;
+            }
+            impl I for Host {
+                i32 F<Color>(A.Paint p) => match (p) {
+                    A.Paint.Solid(A.Color.Red) => 1,
+                    A.Paint.Solid(A.Color.Green) => 2,
+                    A.Paint.Clear => 3,
+                };
+            }
+            public i32 Main() { Host h = Host(0); return h.F::<i32>(A.Paint.Clear); })"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'Host.F<i32>')");
+    expectDiagnosticFiles(
+        "interface default generic method type parameter uses qualified witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public interface I {
+                i32 Base();
+                i32 F<Color>(A.Paint p) => match (p) {
+                    A.Paint.Solid(A.Color.Red) => 1,
+                    A.Paint.Solid(A.Color.Green) => 2,
+                    A.Paint.Clear => 3,
+                };
+            }
+            public struct Host {
+                public i32 X;
+            }
+            impl I for Host {
+                i32 Base() => this.X;
+            }
+            public i32 Main() { Host h = Host(0); return h.F::<i32>(A.Paint.Clear); })"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue)) (in generic instantiation 'Host.F<i32>')");
 
     // Composite array type arguments and Or scalar wildcard alternatives format
     // and resolve correctly in witnesses.
