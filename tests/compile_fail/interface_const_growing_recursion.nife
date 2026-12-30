@@ -1,0 +1,9 @@
+// expect-error: E0506
+namespace Bad;
+public interface I { i32 Loop<const N: i32>() => this.Loop::<N + 1>(); }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() {
+    S s = S(0);
+    return s.Loop::<1>();
+}

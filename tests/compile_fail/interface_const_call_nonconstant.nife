@@ -1,0 +1,10 @@
+// expect-error: E0901
+namespace Bad;
+public interface I { i32 F<const N: i32>() => N; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() {
+    S s = S(1);
+    i32 x = 2;
+    return s.F::<x>();
+}

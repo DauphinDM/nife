@@ -1,0 +1,4 @@
+// expect-error: E0900
+namespace Bad;
+public interface I { i32 F<const N: i64>() => 0; }
+public i32 Main() => 0;

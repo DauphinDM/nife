@@ -1,0 +1,12 @@
+// expect-error: E0902
+namespace Bad;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public interface I { i32 Half<const N: i32>(Buf<N * 2> b) => N; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() {
+    S s = S(0);
+    [i32; 4] a = [1, 2, 3, 4];
+    Buf<4> b = Buf::<4>(a);
+    return s.Half(b);
+}

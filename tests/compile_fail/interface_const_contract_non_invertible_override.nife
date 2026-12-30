@@ -1,0 +1,7 @@
+// expect-error: E0229
+namespace Bad;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public interface I { i32 F<const N: i32>(Buf<N * 2> b) => N; }
+public struct S { public i32 x; }
+impl I for S { i32 F(Buf<4> b) => 2; }
+public i32 Main() => 0;

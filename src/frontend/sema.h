@@ -528,6 +528,7 @@ private:
     bool shared_ = false;
     bool allowSyntheticThisValue_ = false;
     const std::unordered_set<std::string>* symbolicTypeParams_ = nullptr;
+    const std::unordered_set<std::string>* symbolicConstParams_ = nullptr;
 };
 
 } // namespace nife

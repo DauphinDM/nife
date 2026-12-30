@@ -16,30 +16,74 @@ extracted by `packaging/release_notes.py`.
   (`delegate_ternary.nife`, `closure_ternary_escape.nife` fixture,
   `delegate_tests.cpp`, docs/plan).
 - Interface required/default methods and impl methods may declare their own
-  non-const type parameters with optional interface bounds (`U F<U: Named>`,
+  type parameters with optional interface bounds (`U F<U: Named>`,
   `T Mix<U: A + B>`). Own parameters validate `E0501` duplicates/builtins/
   owner/receiver/method shadowing and `E0225`/`E0226`/`E0900` bounds/const
-  kinds; const own parameters on interface/impl methods report `E0508` with a
-  const-specific message (generic interfaces/impl headers remain `E0234`,
-  interface type arguments `E0502`). Interface/impl signatures resolve
-  symbolically and contracts compare receiver mutability, arity, modes,
-  alpha-normalized parameter/return types, own parameter count/kind, and
-  bounds compatibility (impl bounds no stricter than interface; `E0229`),
-  with a unifying per-own-param substitution rule for non-generic impl
-  overrides of generic defaults (repeated/nested occurrences must agree,
-  mapped type arguments must be valid and satisfy interface bounds, and
-  explicit/inferred calls must match the stored substitution; `E0229`/`E0310`).
-  Generic interface defaults synthesize lazily per call/argument tuple with
-  interface namespace/usings, synthetic `Self`/default-self rules, concrete
-  receiver metadata, and override suppression; calls work through dot,
-  bound provenance, default-self, and `Interface.Method::<...>` UFCS with
-  explicit or inferred arguments (`E0502`–`E0506`, `E0230`). Specializations
-  use `InterfaceMethod` recursion/cache/pending identity and `$tr...$mg`
-  internal link names, remain reachability-only internal methods, and add no
+  kinds (generic interfaces/impl headers remain `E0234`, interface type
+  arguments `E0502`). Interface/impl signatures resolve symbolically and
+  contracts compare receiver mutability, arity, modes, alpha-normalized
+  parameter/return types, own parameter count/kind, and bounds compatibility
+  (impl bounds no stricter than interface; `E0229`), with a unifying
+  per-own-param substitution rule for non-generic impl overrides of generic
+  defaults (repeated/nested occurrences must agree, mapped type arguments
+  must be valid and satisfy interface bounds, and explicit/inferred calls
+  must match the stored substitution; `E0229`/`E0310`). Generic interface
+  defaults synthesize lazily per call/argument tuple with interface
+  namespace/usings, synthetic `Self`/default-self rules, concrete receiver
+  metadata, and override suppression; calls work through dot, bound
+  provenance, default-self, and `Interface.Method::<...>` UFCS with explicit
+  or inferred arguments (`E0502`–`E0506`, `E0230`). Specializations use
+  `InterfaceMethod` recursion/cache/pending identity and `$tr...$mg` internal
+  link names, remain reachability-only internal methods, and add no
   layout/ABI/codegen changes (`tests/cases/interface_generic_methods.nife`,
   extended `interface_unit`/`generic_method_unit`, 50 new
-  `interface_generic_*`/`impl_generic_*` fixtures replacing the old
-  own-param `E0508` fixtures with const-param fixtures, docs/plan).
+  `interface_generic_*`/`impl_generic_*` fixtures, docs/plan).
+- Interface required/default methods and impl methods accept own `const N: i32`
+  parameters alongside own type parameters, unused or in signatures
+  (`[i32; N]`, `Buf<N>`, nested/generic arguments, const expressions), bodies,
+  defaults, and returns. Interface/impl const signatures defer symbolically at
+  declaration (`ConstParam`/`ConstExpr`/`arrayLengthExpr` plus pending flags)
+  and resolve after concrete substitution/instantiation before layout/codegen;
+  closed expressions still evaluate eagerly in the declaration
+  namespace/usings, and no layout/ABI/codegen paths change. Explicit
+  `.Method::<...>` const arguments follow `E0502` arity and `E0901`
+  kind/nonconstant/expression/range rules; value-argument inference reuses
+  direct `[T; N]`/nested `Buf<N>` binding with `E0902`/`E0903`; const params
+  remain `i32`-only with no bounds/defaults/variadic lists. Generic-over-generic
+  contracts compare alpha-renamed own parameters and structural expression
+  shape (closed arguments by value; no algebraic normalization or
+  commutativity; mismatches `E0229`). Non-generic overrides of const-generic
+  defaults map direct const parameters through const arguments or direct
+  `[T; N]` array lengths in params/return, require repeated occurrences to
+  agree and mapped values to be valid `i32`, and reject non-invertible,
+  unmapped, conflicting, or invalid mappings with `E0229`; stored mappings
+  validate explicit/inferred calls (`E0310`), while non-generic overrides of
+  generic required methods and generic overrides of non-generic defaults
+  remain `E0229`. Parenthesized direct const parameters `(N)` are treated as
+  the direct parameter for inference/pattern binding and alpha-aware contract
+  comparison (`Buf<N>` matches `Buf<(M)>`; non-direct forms still mismatch
+  `E0229`); concrete generic struct fields and enum payloads clear enclosing
+  symbolic method type/const context so same-named global/namespace constants
+  resolve numerically; explicit raw-identifier const arguments resolve the
+  nearest visible lexical local binding (a `const i32` local shadows a global
+  and is used; a non-`i32` local `const` or a nonconstant local
+  variable/parameter/view reports `E0901` rather than falling back to a
+  global), while qualified names use global lookup and declaration-time
+  template expressions keep declaration-only lookup; nested local `const i32`
+  and qualified global names still resolve under a nonconstant shadow; and
+  value bindings (parameters, locals/consts/views, loop initializers, match
+  bindings, closure parameters) lexically shadow an own const parameter in
+  cloned value expressions without leaking out of scope while type positions
+  still substitute it. `E0508` is retired with no emitters or fixtures
+  (`interface_const_methods.nife`, `interface_const_method_exprs.nife`, 28 new
+  `interface_const_*` fixtures including
+  `interface_const_local_shadow_kind.nife` `E0901`,
+  `interface_const_local_nonconstant_shadow.nife` `E0901`, and
+  `interface_const_parenthesized_contract_mismatch.nife` `E0229`, removal of
+  `interface_generic_const_param.nife`/`impl_generic_const_param.nife`,
+  extended `interface_unit`/`generic_method_unit`, docs/plan; review fixes
+  `42b6444` and regression tests `1983a27`; final fixes `2b011d3` and
+  regression tests `719907c`).
 - Expanded inline const generic argument expressions: unary `!`, comparisons/
   equality (`== != < <= > >=`), short-circuit logical `&& ||`, right-associative
   ternary `cond ? a : b`, chained numeric `as` casts (`i32/i64/u32/u64/f32/
