@@ -1,7 +1,10 @@
 namespace Collision;
 using std;
 
+private bool Finite(f32 x) => (F32.Bits(x) & 0x7f800000) != 0x7f800000;
+
 public bool Circles(f32 ax, f32 ay, f32 ar, f32 bx, f32 by, f32 br) {
+    if (!Finite(ax) || !Finite(ay) || !Finite(ar) || !Finite(bx) || !Finite(by) || !Finite(br)) { return false; }
     if (ar < 0.0 || br < 0.0) { return false; }
     f32 dx = ax - bx;
     f32 dy = ay - by;
@@ -10,6 +13,8 @@ public bool Circles(f32 ax, f32 ay, f32 ar, f32 bx, f32 by, f32 br) {
 }
 
 public bool Boxes(f32 ax, f32 ay, f32 aw, f32 ah, f32 bx, f32 by, f32 bw, f32 bh) {
+    if (!Finite(ax) || !Finite(ay) || !Finite(aw) || !Finite(ah) ||
+        !Finite(bx) || !Finite(by) || !Finite(bw) || !Finite(bh)) { return false; }
     if (aw < 0.0 || ah < 0.0 || bw < 0.0 || bh < 0.0) { return false; }
     return ax <= bx + bw && bx <= ax + aw && ay <= by + bh && by <= ay + ah;
 }
@@ -17,6 +22,8 @@ public bool Boxes(f32 ax, f32 ay, f32 aw, f32 ah, f32 bx, f32 by, f32 bw, f32 bh
 private f32 Clamp(f32 x, f32 low, f32 high) => x < low ? low : (x > high ? high : x);
 
 public bool CircleBox(f32 cx, f32 cy, f32 radius, f32 x, f32 y, f32 width, f32 height) {
+    if (!Finite(cx) || !Finite(cy) || !Finite(radius) || !Finite(x) || !Finite(y) ||
+        !Finite(width) || !Finite(height)) { return false; }
     if (width < 0.0 || height < 0.0) { return false; }
     return Circles(cx, cy, radius, Clamp(cx, x, x + width), Clamp(cy, y, y + height), 0.0);
 }
@@ -33,6 +40,8 @@ private bool Slab(f32 origin, f32 delta, f32 low, f32 high, ref f32 enter, ref f
 }
 
 public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 height, ref f32 time) {
+    if (!Finite(ox) || !Finite(oy) || !Finite(dx) || !Finite(dy) ||
+        !Finite(x) || !Finite(y) || !Finite(width) || !Finite(height)) { return false; }
     if (width < 0.0 || height < 0.0 || (dx == 0.0 && dy == 0.0)) { return false; }
     mut f32 enter = 0.0;
     mut f32 leave = F32.FromBits(0x7f7fffff as u32);
@@ -44,6 +53,9 @@ public bool RayBox(f32 ox, f32 oy, f32 dx, f32 dy, f32 x, f32 y, f32 width, f32 
 
 public bool SweepBox(f32 ax, f32 ay, f32 aw, f32 ah, f32 dx, f32 dy,
                      f32 bx, f32 by, f32 bw, f32 bh, ref f32 time) {
+    if (!Finite(ax) || !Finite(ay) || !Finite(aw) || !Finite(ah) ||
+        !Finite(dx) || !Finite(dy) || !Finite(bx) || !Finite(by) ||
+        !Finite(bw) || !Finite(bh)) { return false; }
     if (aw < 0.0 || ah < 0.0 || bw < 0.0 || bh < 0.0) { return false; }
     if (Boxes(ax, ay, aw, ah, bx, by, bw, bh)) {
         time = 0.0;

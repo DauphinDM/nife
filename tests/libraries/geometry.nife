@@ -104,5 +104,128 @@ public i32 Main() {
     mut buffer unitQ = Buffer.New(16);
     if (!Quaternion.AxisAngle(ref unitQ, 0.0, 0.0, 1.0, 1.5707963267948966)) { return 60; }
     if (Quaternion.Rotate(in unitQ, largest, largest, 0.0, ref x, ref y, ref z)) { return 61; }
+    if (Collision.Circles(nan, 2.0, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(infinity, 2.0, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(-infinity, 2.0, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, nan, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, infinity, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, -infinity, 0.5, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, nan, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, infinity, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, -infinity, 1.5, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, nan, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, infinity, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, -infinity, 2.25, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, nan, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, infinity, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, -infinity, 0.75) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, 2.25, nan) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, 2.25, infinity) ||
+        Collision.Circles(1.0, 2.0, 0.5, 1.5, 2.25, -infinity)) { return 62; }
+
+    if (Collision.Boxes(nan, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(infinity, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(-infinity, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, nan, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, infinity, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, -infinity, 2.0, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, nan, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, infinity, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, -infinity, 3.0, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, nan, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, infinity, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, -infinity, 1.0, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, nan, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, infinity, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, -infinity, 1.0, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, nan, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, infinity, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, -infinity, 2.0, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, nan, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, infinity, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, -infinity, 2.0) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, nan) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, infinity) ||
+        Collision.Boxes(0.0, 0.0, 2.0, 3.0, 1.0, 1.0, 2.0, -infinity)) { return 63; }
+
+    if (Collision.CircleBox(nan, 0.5, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(infinity, 0.5, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(-infinity, 0.5, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, nan, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, infinity, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, -infinity, 0.25, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, nan, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, infinity, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, -infinity, 0.0, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, nan, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, infinity, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, -infinity, 0.0, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, nan, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, infinity, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, -infinity, 2.0, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, nan, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, infinity, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, -infinity, 3.0) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, 2.0, nan) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, 2.0, infinity) ||
+        Collision.CircleBox(0.5, 0.5, 0.25, 0.0, 0.0, 2.0, -infinity)) { return 64; }
+
+    time = -3.5;
+    if (Collision.RayBox(nan, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(infinity, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-infinity, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, nan, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, infinity, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, -infinity, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, nan, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, infinity, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, -infinity, 0.0, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, nan, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, infinity, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, -infinity, 0.0, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, nan, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, infinity, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, -infinity, 0.0, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, nan, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, infinity, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, -infinity, 2.0, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, nan, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, infinity, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, -infinity, 2.0, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, nan, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, infinity, ref time) ||
+        Collision.RayBox(-2.0, 0.5, 1.0, 0.0, 0.0, 0.0, 2.0, -infinity, ref time) || time != -3.5) { return 65; }
+
+    time = -4.5;
+    if (Collision.SweepBox(nan, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(infinity, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(-infinity, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, nan, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, infinity, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, -infinity, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, nan, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, infinity, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, -infinity, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, nan, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, infinity, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, -infinity, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, nan, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, infinity, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, -infinity, 0.0, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, nan, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, infinity, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, -infinity, 2.0, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, nan, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, infinity, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, -infinity, 0.0, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, nan, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, infinity, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, -infinity, 1.0, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, nan, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, infinity, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, -infinity, 1.0, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, nan, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, infinity, ref time) ||
+        Collision.SweepBox(0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, -infinity, ref time) || time != -4.5) { return 66; }
     return 0;
 }

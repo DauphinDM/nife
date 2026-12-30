@@ -367,6 +367,23 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- `Collision` predicates now reject nonfinite inputs: `Circles`, `Boxes`,
+  `CircleBox`, `RayBox`, and `SweepBox` guard every scalar argument with an
+  exponent-bit `F32` finiteness check before any arithmetic, returning `false`
+  for NaN and positive/negative infinity and leaving `ref time` unchanged on
+  failure. Finite behavior, including negative sizes/radii and zero-length
+  rays, is unchanged; overflow from finite inputs is not reclassified.
+  Extends `tests/libraries/geometry.nife` with NaN and `±Inf` cases in every
+  scalar position of all five predicates and sentinel checks for unchanged
+  `RayBox`/`SweepBox` time, and updates `lib/README.md`, `tests/README.md`,
+  `plans/collision-nonfinite.md`, and `plans/README.md`. Inventory remains 184
+  positive cases and 986 compile-fail fixtures. Verified: Release configure and
+  build succeeded; direct Linux and Wine runs of
+  `tests/libraries/geometry.nife` exited 0;
+  `python3 tests/libraries.py --nifec build/nifec --require-windows` passed 48
+  libraries and 10 groups on Linux and Windows/Wine. Full `run_tests.py`, full
+  default CTest, and native Windows execution remain for the conductor; Windows
+  checks ran under Wine.
 - `Math.Sin` now preserves signed zero: `Sin(+0.0)` returns `+0.0` and
   `Sin(-0.0)` returns `-0.0` by returning `radians` unchanged when
   `radians == 0.0` before the negative-angle branch; `NaN`, infinities, and
