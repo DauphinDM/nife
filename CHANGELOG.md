@@ -10,11 +10,14 @@ extracted by `packaging/release_notes.py`.
 
 - Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
   matched type and a recursive alternative walk checks `Or` alternatives at
-  the top level and inside nested enum/struct patterns. Duplicate top-level
-  alternatives, duplicate nested payload/field alternatives, and alternatives
-  subsumed by preceding unguarded rows are diagnosed as `E0422` (using
-  `Pattern::resolvedType` for nested alternatives). Alternatives under a
-  guarded prior arm remain reachable; ranges/budget conservatism and error
+  the top level and inside nested enum/struct patterns with enclosing context
+  overrides (`isPatternUsefulWithOverrides`) plus sibling checks. Duplicate
+  top-level alternatives, duplicate nested payload/field alternatives, and
+  alternatives subsumed by preceding unguarded rows or earlier outer
+  alternatives are diagnosed as `E0422` (using `Pattern::resolvedType` for
+  nested alternatives); exact-location dedupe lets independent nested
+  diagnostics survive a shallow-reported sibling. Alternatives under a guarded
+  prior arm remain reachable; ranges/budget conservatism and malformed-pattern
   gates are unchanged; no codegen/ownership/layout/ABI/`E0423` changes. Adds
   three `E0422` fixtures (`pattern_or_duplicate_alternative.nife`,
   `pattern_or_nested_duplicate.nife`, `pattern_or_prior_subsumed.nife`) and
