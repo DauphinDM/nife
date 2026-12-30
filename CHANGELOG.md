@@ -15,9 +15,11 @@ extracted by `packaging/release_notes.py`.
   `Result<T, E>.UnwrapOrElse(Provider<T> provider) -> T`,
   `Result<T, E>.ErrOrElse(Provider<E> provider) -> E`, and
   `Result<T, E>.OrElse(Provider<Result<T, E>> provider) -> Result<T, E>`.
-  Providers run only on the missing/failure branch (`None` for `Option`
-  unwrap/or-else, `Err` for `Result` unwrap/or-else, and `Ok` for
-  `Result.ErrOrElse`) and are skipped for `Some`/`Ok`; existing eager
+  Providers run only on each method's fallback branch: `None` for
+  `Option.UnwrapOrElse`/`Option.OrElse`, `Err` for
+  `Result.UnwrapOrElse`/`Result.OrElse`, and `Ok` for `Result.ErrOrElse`; they
+  are skipped on `Some`, on `Ok` for the `Result` unwrap/or-else methods, and
+  on `Err` for `Result.ErrOrElse`. Existing eager
   `UnwrapOr`/`ErrOr`/`Or` behavior is unchanged. Function references, typed
   `Option.Provider<T>`/`Result.Provider<T>` variables, non-capturing closures,
   and explicit generic helpers work; capturing closures keep the existing

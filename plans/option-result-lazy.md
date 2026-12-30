@@ -1,6 +1,6 @@
 # Option and Result lazy fallbacks
 
-Status: implemented on `feat/option-result-lazy` from `development` (`32d00fa`).
+Status: implemented on `feat/option-result-lazy` from `development` (`262c947`).
 Scope: library-only additions to bundled `lib/Option.nife` and `lib/Result.nife`,
 plus focused tests and docs. No compiler, parser, layout, ABI, codegen, runtime,
 or diagnostic changes.
@@ -58,9 +58,11 @@ unchanged.
 - `Option.Provider<T>` and `Result.Provider<T>` are separate module templates;
   qualified types should be used when both modules are imported, matching
   `Mapper`/`Predicate`.
-- The provider is invoked only on the missing/failure branch (`None` for
-  `Option::UnwrapOrElse`/`OrElse`, `Err` for `Result::UnwrapOrElse`/`OrElse`,
-  and `Ok` for `Result::ErrOrElse`). Existing eager `UnwrapOr`/`ErrOr`/`Or`
+- The provider is invoked only on each method's fallback branch: `None` for
+  `Option.UnwrapOrElse`/`Option.OrElse`, `Err` for
+  `Result.UnwrapOrElse`/`Result.OrElse`, and `Ok` for `Result.ErrOrElse`. It
+  is skipped on `Some`, on `Ok` for `Result.UnwrapOrElse`/`Result.OrElse`, and
+  on `Err` for `Result.ErrOrElse`. Existing eager `UnwrapOr`/`ErrOr`/`Or`
   arguments keep their prior by-value evaluation behavior.
 - No compiler changes, dependencies, layout/ABI changes, or new diagnostics.
 
