@@ -367,6 +367,18 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- `Path.ExtensionStart` no longer treats later leading dots in multi-dot
+  filenames as extensions: a filename is extensionless when no non-dot byte
+  precedes its final dot, so `..a`, `...a`, `dir/..a`, and `C:/dir/..a` return
+  `-1`, matching `.env`. Existing behavior is preserved for `a.b`, `.a.b`
+  (`2`), `..a.b` (`3`), trailing-dot paths, hidden directories, drive/root
+  paths, and mixed `/`/`\` separators; no compiler or runtime changes. Extends
+  `tests/libraries/text.nife` with leading-dot and `.library` regressions and
+  documents the rule in `lib/README.md` and `tests/README.md`. Verified:
+  Release configure/build succeeded; direct Linux and Wine runs of
+  `tests/libraries/text.nife` exited 0; `python3 tests/libraries.py --nifec
+  build/nifec --require-windows` passed 48 libraries/10 groups on both targets.
+  Full test suite remains for the conductor.
 - Compound assignment on non-numeric struct, payload-enum, and scalar-enum
   fields without a matching user operator now reports `E0323` instead of
   silently skipping codegen for aggregates or performing integer arithmetic on

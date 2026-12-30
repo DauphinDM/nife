@@ -371,6 +371,18 @@ public i32 Main() {
         Path.ExtensionStart("C:/dir\\sub/file.") != -1) { return 106; }
     if (Path.FileNameStart("dir\\sub/.env") != 8 || Path.DirectoryLength("dir\\sub/.env") != 7 ||
         Path.ExtensionStart("dir\\sub/.env") != -1) { return 107; }
+    if (Path.ExtensionStart("..a") != -1 || Path.ExtensionStart("...a") != -1 ||
+        Path.ExtensionStart("dir/..a") != -1 || Path.ExtensionStart("C:/dir/..a") != -1) { return 110; }
+    if (Path.ExtensionStart("..a.b") != 3 || Path.ExtensionStart(".a.b") != 2 ||
+        Path.ExtensionStart("a.b") != 1 || Path.ExtensionStart("..a.b.c") != 5 ||
+        Path.ExtensionStart("...a.b") != 4) { return 111; }
+    if (Path.ExtensionStart(".env") != -1 || Path.ExtensionStart("a.b/.env") != -1 ||
+        Path.ExtensionStart("dir/sub/.env") != -1 || Path.ExtensionStart(".library") != -1 ||
+        Path.ExtensionStart("dir/..library") != -1 || Path.ExtensionStart("..library") != -1 ||
+        Path.ExtensionStart("a.b.") != -1 || Path.ExtensionStart("a..") != -1) { return 112; }
+    if (Path.ExtensionStart("file.ext") != 4 || Path.ExtensionStart("a.tar.gz") != 5 ||
+        Path.ExtensionStart("C:/dir/file.ext") != 11 || Path.ExtensionStart("C:\\dir\\file.ext") != 11 ||
+        Path.ExtensionStart("C:/dir/..a.b") != 10) { return 113; }
     str longDotPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.alpha.";
     str longBinPath = "C:/Users/developer/projects/nife/build/assets/regions/northern/highlands/terrain_detail.bin";
     if (Path.FileNameStart(longDotPath) != 73 || Path.DirectoryLength(longDotPath) != 72 ||
