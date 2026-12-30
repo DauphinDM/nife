@@ -787,7 +787,26 @@ struct Sema::OwnershipFlow {
                 if (s.localSlot < 0) break;
                 const auto vit = views.find(s.localSlot);
                 if (vit == views.end() || !vit->second.valid) break;
-                if (s.expr && program.isMove(vit->second.type)) expression(*s.expr);
+                if (s.expr) {
+                    const Expr& init = *s.expr;
+                    const auto src = init.kind == Expr::Kind::Var && init.symbol >= 0
+                                         ? views.find(init.symbol)
+                                         : views.end();
+                    if (src != views.end() && src->second.valid && src->second.ownerSlot >= 0) {
+                        Event use;
+                        use.kind = EventKind::ViewUse;
+                        use.loc = init.loc;
+                        use.expr = &init;
+                        use.slot = src->second.ownerSlot;
+                        use.ownerSlot = src->second.ownerSlot;
+                        use.viewSlot = init.symbol;
+                        use.mode = src->second.mode;
+                        use.name = init.name;
+                        addEvent(std::move(use));
+                    } else if (program.isMove(vit->second.type)) {
+                        expression(init);
+                    }
+                }
                 Event decl;
                 decl.kind = EventKind::ViewDecl;
                 decl.loc = s.loc;
