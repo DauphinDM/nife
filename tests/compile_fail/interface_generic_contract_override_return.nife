@@ -1,0 +1,6 @@
+// expect-error: E0229
+namespace Bad;
+public interface I { U Pick<U>(U x) => x; }
+public struct S { public i32 x; }
+impl I for S { i32 Pick(str x) => 1; }
+public i32 Main() => 0;

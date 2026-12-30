@@ -1,0 +1,6 @@
+// expect-error: E0503
+namespace Bad;
+public interface I { i32 F<U>(U x) => 0; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() { S s = S(1); return s.F::<void>(1); }

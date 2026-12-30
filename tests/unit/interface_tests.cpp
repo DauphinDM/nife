@@ -303,6 +303,13 @@ int functionIndex(const Program& program, const Function* target) {
     return -1;
 }
 
+bool hasLinkName(const Program& program, std::string_view linkName) {
+    for (const auto& up : program.functions) {
+        if (up && up->linkName() == linkName) return true;
+    }
+    return false;
+}
+
 void collectCallsInExpr(const Expr& expr, std::vector<const Expr*>& out) {
     if (expr.kind == Expr::Kind::Call) out.push_back(&expr);
     if (expr.a) collectCallsInExpr(*expr.a, out);
@@ -930,13 +937,24 @@ void testImplContractsDefaultsAndCoherence() {
                "namespace Bad; public interface I { i32 F(); } public struct S { public i32 x; } "
                "impl I for S { i32 F() => 1; i32 field; } public i32 Main() => 0;",
                "E0408");
-    expectCode("interface method own type parameters",
-               "namespace Bad; public interface I { i32 F<U>(U x); } public i32 Main() => 0;",
+    expectClean("interface generic method own type parameters",
+                "namespace Ok; public interface I { i32 F<U>(U x); } public i32 Main() => 0;");
+    expectClean("interface generic default own type parameters",
+                "namespace Ok; public interface I { i32 F<U>(U x) => 0; } public i32 Main() => 0;");
+    expectClean("impl generic method own type parameters",
+                "namespace Ok; public interface I { i32 F<U>(U x); } public struct S { public i32 x; } "
+                "impl I for S { i32 F<U>(U x) => 1; } public i32 Main() => 0;");
+    expectCode("interface const own type parameters report E0508",
+               "namespace Bad; public interface I { i32 F<const N: i32>(); } public i32 Main() => 0;",
                "E0508");
-    expectCode("impl method own type parameters",
+    expectCode("impl const own type parameters report E0508",
+               "namespace Bad; public interface I { i32 F(); } public struct S { public i32 x; } "
+               "impl I for S { i32 F<const N: i32>() => 1; } public i32 Main() => 0;",
+               "E0508");
+    expectCode("impl generic method without interface generic params reports E0229",
                "namespace Bad; public interface I { i32 F(); } public struct S { public i32 x; } "
                "impl I for S { i32 F<U>(U x) => 1; } public i32 Main() => 0;",
-               "E0508");
+               "E0229");
     expectFileCode("private interface cross-namespace",
                    {"namespace Priv; private interface Hidden { i32 Secret(); } "
                     "public struct S { public i32 x; } "
@@ -2163,6 +2181,271 @@ public i32 Main() => 0;
                  false, true, true);
 }
 
+void testGenericInterfaceMethods() {
+    const std::string source = R"(
+namespace GenIface;
+public interface Named { i32 Score(); }
+public interface Calc {
+    i32 Base() => 1;
+    i32 Half<U>(U x) => this.Base() + 1;
+    i32 Pick<U>(U x);
+    i32 Helper<U>(U x) => 7;
+    i32 Rec<U>(U x) => x == 0 ? 0 : this.Rec::<U>(x - 1);
+    i32 Unused<U>(U x) => 9;
+}
+public struct Host { public i32 x; }
+impl Calc for Host {
+    i32 Pick<U>(U x) => this.x;
+    i32 Helper<U>(U x) => this.x + 1;
+}
+public interface Identity { i32 Echo<U>(U x) => 0; }
+public struct Fixed { public i32 x; }
+impl Identity for Fixed { i32 Echo(i32 x) => this.x + x; }
+public interface Bounded { i32 Use<U: Named>(in U v) => v.Score(); }
+impl Bounded for Host {}
+public struct Player { public i32 score; public i32 Score() => 9999; }
+impl Named for Player { i32 Score() => this.score; }
+public i32 Main() {
+    Host h = Host(3);
+    Fixed f = Fixed(2);
+    Player p = Player(40);
+    return h.Half(1) + h.Pick(2) + h.Helper(3) + h.Rec(1) + f.Echo(4) + h.Use(in p);
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic interface methods analyze cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+        return;
+    }
+    const StructDef* host = structNamed(program, "Host");
+    const StructDef* fixed = structNamed(program, "Fixed");
+    check(host && fixed, "generic interface concrete hosts present");
+    if (!(host && fixed)) return;
+    const Type hostType = concreteStructType(*host);
+    const Type fixedType = concreteStructType(*fixed);
+
+    const Function* halfClone = findImplMethod(program, "GenIface.Calc", "Host", "Half",
+                                               MethodKind::SynthesizedDefault);
+    const Function* pickClone = findImplMethod(program, "GenIface.Calc", "Host", "Pick",
+                                               MethodKind::InterfaceImpl);
+    const Function* helperClone = findImplMethod(program, "GenIface.Calc", "Host", "Helper",
+                                                 MethodKind::InterfaceImpl);
+    const Function* recClone = findImplMethod(program, "GenIface.Calc", "Host", "Rec",
+                                              MethodKind::SynthesizedDefault);
+    const Function* baseClone = findImplMethod(program, "GenIface.Calc", "Host", "Base",
+                                               MethodKind::SynthesizedDefault);
+    const Function* echoConcrete = findImplMethod(program, "GenIface.Identity", "Fixed", "Echo",
+                                                  MethodKind::InterfaceImpl);
+    const Function* useClone = findImplMethod(program, "GenIface.Bounded", "Host", "Use",
+                                              MethodKind::SynthesizedDefault);
+    check(halfClone && pickClone && helperClone && recClone && baseClone && echoConcrete && useClone,
+          "generic interface default/override clones and non-generic default override present");
+    if (!(halfClone && pickClone && helperClone && recClone && baseClone && echoConcrete &&
+          useClone)) {
+        return;
+    }
+    const std::string halfLink =
+        interfaceImplLinkName(hostType, "GenIface.Calc", "Half", {Type::I32}, program);
+    check(halfLink == interfaceImplLinkName(hostType, "GenIface.Calc", "Half", program) + "$mg1$I" &&
+              halfLink.ends_with("$mg1$I"),
+          "generic default clone link appends $mg suffix");
+    check(halfClone->linkName() == halfLink && pickClone->linkName() ==
+          interfaceImplLinkName(hostType, "GenIface.Calc", "Pick", {Type::I32}, program) &&
+          helperClone->linkName() ==
+          interfaceImplLinkName(hostType, "GenIface.Calc", "Helper", {Type::I32}, program) &&
+          baseClone->linkName() == interfaceImplLinkName(hostType, "GenIface.Calc", "Base", program),
+          "interface specialization and non-generic default link names");
+    auto checkCloneMeta = [&](const Function* fn, const std::string& ownerName,
+                              MethodKind kind) {
+        check(fn->isMethod && !fn->isExport && fn->isInterfaceMethod() &&
+                  fn->methodKind == kind && fn->ownerName == ownerName &&
+                  fn->ownerId >= 0 && fn->interfaceId >= 0 && fn->implId >= 0 &&
+                  !fn->implKey.empty() && fn->resolvedInterfaceName.find("GenIface.") == 0 &&
+                  fn->params.size() >= 1 && fn->params[0].name == "this" &&
+                  fn->params[0].mode == Mode::In && fn->methodTypeArgs.size() == 1 &&
+                  fn->methodTypeArgs[0] == Type::I32 && fn->typeParams.empty(),
+              ownerName + " generic interface clone metadata");
+    };
+    checkCloneMeta(halfClone, "Host", MethodKind::SynthesizedDefault);
+    checkCloneMeta(pickClone, "Host", MethodKind::InterfaceImpl);
+    checkCloneMeta(helperClone, "Host", MethodKind::InterfaceImpl);
+    checkCloneMeta(recClone, "Host", MethodKind::SynthesizedDefault);
+    check(halfClone->params.size() == 2 && halfClone->params[1].type == Type::I32,
+          "generic default clone substitutes own parameter type");
+    check(halfClone->params[0].type == hostType && recClone->params[0].type == hostType,
+          "generic default clone receiver is concrete owner");
+    check(echoConcrete->linkName() ==
+              interfaceImplLinkName(fixedType, "GenIface.Identity", "Echo", program) &&
+              echoConcrete->methodTypeArgs.empty(),
+          "non-generic override of generic default keeps base link name");
+    check(findImplMethod(program, "GenIface.Identity", "Fixed", "Echo",
+                         MethodKind::SynthesizedDefault) == nullptr,
+          "non-generic override suppresses generic default synthesis");
+    check(findImplMethod(program, "GenIface.Calc", "Host", "Unused",
+                         MethodKind::SynthesizedDefault) == nullptr,
+          "unused generic interface method creates no clone");
+    int halfCloneCount = 0;
+    for (const auto& up : program.functions) {
+        if (up && up->isMethod && up->resolvedInterfaceName == "GenIface.Calc" &&
+            up->name == "Half") {
+            ++halfCloneCount;
+        }
+    }
+    checkEq(halfCloneCount, 1, "generic default clone cached once");
+    const std::vector<int> recCalls = callSymbolsNamed(recClone, "Rec");
+    checkEq(recCalls.size(), 1, "same-key generic default recursion has one call");
+    if (!recCalls.empty()) {
+        check(recCalls[0] == functionIndex(program, recClone),
+              "same-key generic default recursion reuses clone");
+    }
+    const std::vector<int> baseCalls = callSymbolsNamed(halfClone, "Base");
+    checkEq(baseCalls.size(), 1, "generic default self call records one Base call");
+    if (!baseCalls.empty()) {
+        check(baseCalls[0] == functionIndex(program, baseClone),
+              "generic default self call resolves to synthesized default");
+    }
+    const std::vector<int> scoreCalls = callSymbolsNamed(useClone, "Score");
+    checkEq(scoreCalls.size(), 1, "bounded generic default calls own bound method");
+    const Function* namedPlayer = findImplMethod(program, "GenIface.Named", "Player", "Score");
+    check(namedPlayer && !scoreCalls.empty() &&
+              scoreCalls[0] == functionIndex(program, namedPlayer),
+          "bounded own generic default dispatches to interface impl not inherent Score");
+
+    check(!hasLinkName(program,
+                       interfaceImplLinkName(hostType, "GenIface.Calc", "Half", {Type::Str},
+                                             program)) &&
+              hasLinkName(program, halfLink),
+          "only used generic interface specialization exists");
+
+    expectClean("alpha-normalized generic impl contract",
+                "namespace Alpha; public interface I { i32 F<A>(A x); } public struct S { public i32 x; } "
+                "impl I for S { i32 F<B>(B x) => 1; } public i32 Main() => 0;");
+    expectCode("generic contract parameter type mismatch reports E0229",
+               "namespace Alpha; public interface I { i32 F<A>(A x); } public struct S { public i32 x; } "
+               "impl I for S { i64 F<B>(B x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("generic contract own count mismatch reports E0229",
+               "namespace Alpha; public interface I { i32 F<A>(A x); } public struct S { public i32 x; } "
+               "impl I for S { i32 F(i32 x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("generic contract stricter bounds report E0229",
+               "namespace Alpha; public interface Base { i32 B(); } public interface Sub : Base { i32 S(); } "
+               "public interface I { i32 F<U: Base>(U x) => 0; } public struct T { public i32 x; } "
+               "impl Base for T { i32 B() => 1; } impl Sub for T { i32 S() => 2; } "
+               "impl I for T { i32 F<U: Sub>(U x) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectClean("generic contract weaker bounds allowed",
+                "namespace Alpha; public interface Base { i32 B(); } public interface Sub : Base { i32 S(); } "
+                "public interface I { i32 F<U: Sub>(U x) => 0; } public struct T { public i32 x; } "
+                "impl Base for T { i32 B() => 1; } impl Sub for T { i32 S() => 2; } "
+                "impl I for T { i32 F<B: Base>(B x) => 1; } public i32 Main() => 0;");
+    expectCode("generic override of non-generic default reports E0229",
+               "namespace Alpha; public interface I { i32 F() => 0; } public struct S { public i32 x; } "
+               "impl I for S { i32 F<U>() => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override mapped type fails interface bounds",
+               "namespace Alpha; public interface I { i32 F<U: Base>(in U x) => 0; } "
+               "public interface Base { i32 B(); } public struct T { public i32 x; } "
+               "impl Base for T { i32 B() => 1; } impl I for T { i32 F(in i32 x) => x; } "
+               "public i32 Main() { T t = T(1); mut i32 v = 2; return t.F(in v); }",
+               "E0229");
+    expectClean("non-generic override maps own param to valid bounded type",
+                "namespace Alpha; public interface I { i32 F<U: Base>(in U x) => 0; } "
+                "public interface Base { i32 B(); } public struct T { public i32 x; } "
+                "impl Base for T { i32 B() => this.x; } impl I for T { i32 F(in T t) => t.B(); } "
+                "public i32 Main() { T t = T(1); T arg = T(2); return t.F(in arg) + t.F::<T>(in arg); }");
+    expectCode("non-generic override repeated own param mismatch reports E0229",
+               "namespace Alpha; public interface I { i32 F<U>(U a, U b) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(i32 a, str b) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override nested own param mismatch reports E0229",
+               "namespace Alpha; public struct Pair<A, B> { public A a; public B b; } "
+               "public interface I { i32 F<U>(Pair<U, U> p) => 0; } "
+               "public struct T { public i32 x; } "
+               "impl I for T { i32 F(Pair<i32, str> p) => 1; } public i32 Main() => 0;",
+               "E0229");
+    expectClean("non-generic override nested own param consistent",
+                "namespace Alpha; public struct Pair<A, B> { public A a; public B b; } "
+                "public interface I { i32 F<U>(Pair<U, U> p) => 0; } "
+                "public struct T { public i32 x; } "
+                "impl I for T { i32 F(Pair<i32, i32> p) => p.a; } "
+                "public i32 Main() { T t = T(1); Pair<i32, i32> p = Pair::<i32, i32>(2, 3); "
+                "return t.F(p) + t.F::<i32>(p); }");
+    expectCode("non-generic override unused own param rejected",
+               "namespace Alpha; public interface I { i32 F<U>() => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F() => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override invalid mapped void rejected",
+               "namespace Alpha; public interface I { i32 F<U>(in U x) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(in void x) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override return own param mismatch rejected",
+               "namespace Alpha; public interface I { U Pick<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 1; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-generic override explicit type arg mismatch",
+               "namespace Alpha; public interface I { i32 Pick<U>(U x) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 7; } "
+               "public i32 Main() { T t = T(1); return t.Pick::<i32>(1); }",
+               "E0310");
+    expectCode("non-generic override Id explicit type arg mismatch",
+               "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+               "public i32 Main() { T t = T(1); return t.Id::<str>(2); }",
+               "E0310");
+    expectCode("non-generic override Id implicit arg mismatch",
+               "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+               "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+               "public i32 Main() { T t = T(1); return t.Id(\"x\"); }",
+               "E0310");
+    expectClean("non-generic override Id matching explicit and inferred",
+                "namespace Alpha; public interface I { U Id<U>(U x) => x; } "
+                "public struct T { public i32 x; } impl I for T { i32 Id(i32 x) => this.x; } "
+                "public i32 Main() { T t = T(1); return t.Id(2) + t.Id::<i32>(3); }");
+    expectClean("non-generic override Pick matching explicit and inferred",
+                "namespace Alpha; public interface I { i32 Pick<U>(U x) => 0; } "
+                "public struct T { public i32 x; } impl I for T { i32 Pick(str x) => 7; } "
+                "public i32 Main() { T t = T(1); return t.Pick(\"a\") + t.Pick::<str>(\"b\"); }");
+    expectCode("non-generic override nested Box call mismatch",
+               "namespace Alpha; public struct Box<T> { public T V; } "
+               "public interface I { i32 F<U>(Box<U> b) => 0; } "
+               "public struct T { public i32 x; } impl I for T { i32 F(Box<i32> b) => b.V; } "
+               "public i32 Main() { T t = T(1); Box<str> b = Box::<str>(\"x\"); return t.F(b); }",
+               "E0310");
+    expectCode("non-generic override bounded implicit arg mismatch",
+               "namespace Alpha; public interface Base { i32 B(); } "
+               "public struct P { public i32 v; } public struct Q { public i32 v; } "
+               "impl Base for P { i32 B() => this.v; } impl Base for Q { i32 B() => this.v; } "
+               "public interface I { i32 F<U: Base>(in U x) => 0; } public struct T { public i32 x; } "
+               "impl I for T { i32 F(in P p) => p.B(); } "
+               "public i32 Main() { T t = T(1); Q q = Q(2); return t.F(in q); }",
+               "E0310");
+
+    expectFileCode("generic interface method out of scope",
+                   {"namespace Lib; public interface I { i32 F<U>(U x); } public struct S { public i32 x; } "
+                    "impl I for S { i32 F<U>(U x) => this.x; }",
+                    "namespace App; public i32 Main() { Lib.S s = Lib.S(1); return s.F(2); }"},
+                   "E0232");
+    expectFileClean("generic interface method cross-namespace using",
+                    {"namespace LibGen; public interface Named { i32 Score(); } "
+                     "public interface Calc { i32 Use<U: Named>(in U v) => v.Score() + 1; } "
+                     "public struct S { public i32 x; } "
+                     "impl Named for S { i32 Score() => this.x; } impl Calc for S {}",
+                     "namespace AppGen; using LibGen; public i32 Main() { "
+                     "S s = S(1); return s.Use(in s) + Calc.Use::<S>(in s, in s); }"});
+    expectFileCode("private generic interface method cross-namespace",
+                   {"namespace Priv; private interface Hidden { i32 F<U>(U x); } public struct S { public i32 x; } "
+                    "impl Hidden for S { i32 F<U>(U x) => this.x; }",
+                    "namespace App; using Priv; public i32 Main() { S s = S(1); return s.F(2); }"},
+                   "E0404");
+}
+
 } // namespace
 
 int main() {
@@ -2174,6 +2457,7 @@ int main() {
     testBoundedGenericsAndProvenance();
     testDiagnosticsAndRetirement();
     testLinkNamesReachabilityAndAbi();
+    testGenericInterfaceMethods();
     if (failures != 0) {
         std::cerr << failures << " interface unit check(s) failed\n";
         return 1;

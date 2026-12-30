@@ -84,11 +84,14 @@ private:
     enum class InstanceState { InProgress, Complete, Failed };
 
     struct GenericIdentity {
-        enum class Kind { Function, Method, EnumMethod };
+        enum class Kind { Function, Method, EnumMethod, InterfaceMethod };
         Kind kind = Kind::Function;
         int templateIndex = -1;
         int methodTemplateIndex = -1;
         int ownerId = -1;
+        int interfaceId = -1;
+        int implId = -1;
+        bool interfaceDefault = false;
         std::string methodName;
         std::string argsKey;
         std::string display;
@@ -97,6 +100,13 @@ private:
         bool sameTemplate(const GenericIdentity& other) const {
             if (kind != other.kind) return false;
             if (kind == Kind::Function) return templateIndex == other.templateIndex;
+            if (kind == Kind::InterfaceMethod) {
+                return interfaceId == other.interfaceId &&
+                       interfaceDefault == other.interfaceDefault &&
+                       implId == other.implId &&
+                       methodTemplateIndex == other.methodTemplateIndex &&
+                       methodName == other.methodName;
+            }
             if (templateIndex >= 0 || other.templateIndex >= 0) {
                 return templateIndex == other.templateIndex &&
                        methodTemplateIndex == other.methodTemplateIndex &&
@@ -134,6 +144,7 @@ private:
         std::string display;
         bool isMethod = false;
         bool isEnumMethod = false;
+        bool isInterfaceMethod = false;
         std::string instanceKey;
     };
 
@@ -152,6 +163,7 @@ private:
     struct ImplInfo {
         bool registered = false;
         bool valid = false;
+        int implId = -1;
         int interfaceId = -1;
         Type self = Type::Error;
         std::string selfMangle;
@@ -161,6 +173,10 @@ private:
         std::string ownerName;
         std::string ownerNamespace;
         std::unordered_map<std::string, int> methods;
+        std::unordered_map<std::string, int> genericMethods;
+        std::unordered_map<std::string, std::unordered_map<std::string, Type>>
+            genericOverrideBindings;
+        std::unordered_set<std::string> invalidMethods;
     };
 
     struct InterfaceLookup {
@@ -280,6 +296,20 @@ private:
     void checkImplContracts();
     void appendImplFunctions(ImplDef& def, ImplInfo& info, const InterfaceDef& iface,
                              const InterfaceInfo& interfaceInfo);
+    bool interfaceImplProvidesMethod(const InterfaceDef& iface, const InterfaceInfo& info,
+                                     const ImplInfo& impl, const std::string& methodName) const;
+    Type dispatchSelectedInterfaceMethod(Expr& e, const InterfaceDef& iface,
+                                         const InterfaceInfo& info, const ImplInfo& impl);
+    Type resolveInterfaceGenericMethodCall(Expr& e, const Function& ifaceMethod,
+                                           const InterfaceDef& iface, const InterfaceInfo& info,
+                                           const ImplInfo& impl);
+    Type resolveInterfaceNonGenericOverrideCall(
+        Expr& e, const Function& ifaceMethod, const InterfaceDef& iface, const ImplInfo& impl,
+        int overrideIndex, const std::unordered_map<std::string, Type>& binding);
+    int instantiateInterfaceMethod(const InterfaceDef& iface, const InterfaceInfo& info,
+                                   const ImplInfo& impl, const Function& ifaceMethod,
+                                   const std::vector<Type>& methodArgs, SourceLoc loc,
+                                   bool& usedDefault);
     Type failMethodCall(Expr& e);
     Type resolveMethodTarget(Expr& e, int methodIndex, const std::string& ownerKind,
                              const std::string& ownerName, const std::string& ownerNamespace);
@@ -463,6 +493,7 @@ private:
     std::unordered_map<std::string, FunctionInstance> functionInstances_;
     std::unordered_map<std::string, MethodInstance> methodInstances_;
     std::unordered_map<std::string, MethodInstance> enumMethodInstances_;
+    std::unordered_map<std::string, MethodInstance> interfaceMethodInstances_;
     std::unordered_map<int, std::string> activeStructTemplates_;
     std::unordered_map<int, std::string> activeEnumTemplates_;
     std::vector<GenericIdentity> currentChain_;
@@ -495,6 +526,7 @@ private:
     int mainIndex_ = -1;
     bool shared_ = false;
     bool allowSyntheticThisValue_ = false;
+    const std::unordered_set<std::string>* symbolicTypeParams_ = nullptr;
 };
 
 } // namespace nife

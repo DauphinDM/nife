@@ -1,0 +1,203 @@
+// expect-exit: 42
+namespace InterfaceGenericMethods;
+using std;
+
+public interface Named {
+    i32 Score();
+}
+
+public interface Ranked : Named {
+    i32 Rank();
+    i32 Weighted() => this.Rank() * 10 + this.Score();
+}
+
+public interface Both {
+    i32 Left();
+    i32 Right();
+}
+
+public struct Player {
+    public i32 score;
+    public i32 Score() => 9999;
+}
+
+impl Named for Player {
+    i32 Score() => this.score;
+}
+
+impl Ranked for Player {
+    i32 Rank() => this.score / 10;
+}
+
+impl Both for Player {
+    i32 Left() => this.score + 1;
+    i32 Right() => this.score + 2;
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+public struct Pair<T, const N: i32> {
+    public T First;
+    public [i32; N] Data;
+}
+
+public interface Calc {
+    i32 Base();
+    i32 Pick<U>(U x);
+    i32 Twice<U>(U x) => 2;
+    i32 AddBase<U>(U x) => this.Base() + 1;
+    i32 Combine<U: Named>(in U v) => this.Base() + v.Score();
+    i32 Bounded<U: Named>(in U v) => v.Score() + 1;
+    i32 Multi<U: Named + Both>(in U v) => v.Score() + v.Left() + v.Right();
+    i32 RankedUse<U: Ranked>(in U v) => v.Weighted();
+    i32 Rec<U>(U x) => x == 0 ? 0 : this.Rec::<U>(x - 1);
+    i32 MutualA<U>(U x) => x == 0 ? 10 : this.MutualB::<U>(x - 1);
+    i32 MutualB<U>(U x) => x == 0 ? 20 : this.MutualA::<U>(x - 1);
+    i32 Helper<U>(U x) => 7;
+    i32 CallOther<U>(U x) => this.Helper::<U>(x) + this.Twice(x);
+    i32 Ufcs<U>(U x) => Calc.Twice::<U>(this, x) + Calc.Base(this);
+    i32 Any<U>(in U x) => 4;
+    i32 Arr<U>(in U x) => 6;
+    i32 ConstBox<U>(in U x) => 8;
+    mut i32 Inc<U>(U x);
+    mut i32 Bump<U>(U x) => this.Inc(x) + 1;
+}
+
+public struct Host {
+    public i32 x;
+    public i32 Base() => 9999;
+}
+
+impl Calc for Host {
+    i32 Base() => this.x;
+    i32 Pick<U>(U x) => this.x + 10;
+    i32 Helper<U>(U x) => this.x + 2;
+    mut i32 Inc<U>(U x) {
+        this.x += 1;
+        return this.x;
+    }
+}
+
+public enum Color {
+    Red, Green,
+}
+
+impl Calc for Color {
+    i32 Base() => 2;
+    i32 Pick<U>(U x) => 1;
+    mut i32 Inc<U>(U x) => 3;
+}
+
+public interface BoxRead {
+    i32 Unbox<U>(Box<U> b) => 11;
+}
+
+impl BoxRead for Host {
+}
+
+public interface Defaults {
+    i32 Twice<U>(U x) => 2;
+    i32 Fixed<U>(in U v) => 3;
+    i32 BoundPick<U: Named>(in U v) => 0;
+    i32 Unbox<U>(Box<U> b) => 0;
+}
+
+public struct FixedHost {
+    public i32 x;
+}
+
+impl Defaults for FixedHost {
+    i32 Twice(i32 x) => this.x + x;
+    i32 Fixed(in i32 x) => x * 2;
+    i32 BoundPick(in Player p) => Named.Score(p);
+    i32 Unbox(Box<i32> b) => this.x + b.Value;
+}
+
+public enum Maybe<T> {
+    None, Some(T),
+}
+
+public interface MaybeRead {
+    i32 BaseVal() => 0;
+    i32 Read<U>(in U extra) => this.BaseVal() + 1;
+    i32 Map<U>(U x) => 5;
+}
+
+impl MaybeRead for Maybe<i32> {
+    i32 BaseVal() => match (this) {
+        Maybe.Some(v) => v,
+        Maybe.None => 0,
+    };
+    i32 Map<U>(U x) => match (this) {
+        Maybe.Some(v) => v + x as i32,
+        Maybe.None => 0,
+    };
+}
+
+public i32 Main() {
+    mut Host h = Host(20);
+    Player pl = Player(40);
+    Box<i32> b = Box::<i32>(9);
+    Box<Box<i32>> bb = Box::<Box<i32>>(b);
+    Pair<i32, 2> pair = Pair::<i32, 2>(7, [1, 2]);
+    [i32; 3] arr = [1, 2, 3];
+
+    if (h.Base() != 9999) { return 1; }
+    if (Calc.Base(h) != 20) { return 2; }
+    if (h.AddBase(0) != 21) { return 3; }
+    if (h.Combine(in pl) != 60) { return 4; }
+    if (h.Bounded(in pl) != 41) { return 5; }
+    if (h.Multi(in pl) != 123) { return 6; }
+    if (h.RankedUse(in pl) != 80) { return 7; }
+    if (pl.Score() != 9999) { return 8; }
+    if (Named.Score(pl) != 40) { return 9; }
+
+    if (h.Pick(5) != 30) { return 10; }
+    if (h.Pick::<str>("x") != 30) { return 11; }
+    if (h.Twice(5) != 2) { return 12; }
+    if (h.Twice::<i64>(5) != 2) { return 13; }
+    if (h.CallOther(0) != 24) { return 14; }
+    if (h.Ufcs(0) != 22) { return 15; }
+
+    if (h.Rec(3) != 0 || h.Rec::<i32>(3) != 0) { return 16; }
+    if (h.MutualA(1) != 20 || h.MutualB(2) != 20) { return 17; }
+
+    if (h.Any(b) != 4 || h.Any(bb) != 4) { return 18; }
+    if (h.Arr(in arr) != 6) { return 19; }
+    if (h.ConstBox(pair) != 8) { return 20; }
+    if (h.Unbox(b) != 11 || h.Unbox(bb) != 11) { return 21; }
+
+    if (Calc.Pick::<str>(h, "x") != 30) { return 22; }
+    if (Calc.Pick(h, 5) != 30) { return 23; }
+    if (Calc.Twice::<i32>(h, 1) != 2 || Calc.Twice(h, 1) != 2) { return 24; }
+
+    FixedHost fh = FixedHost(13);
+    mut i32 fixArg = 10;
+    if (fh.Twice(5) != 18) { return 25; }
+    if (fh.Twice::<i32>(5) != 18) { return 26; }
+    if (fh.Fixed(in fixArg) != 20) { return 27; }
+    if (fh.Fixed::<i32>(in fixArg) != 20) { return 28; }
+    if (fh.BoundPick(in pl) != 40) { return 37; }
+    if (fh.BoundPick::<Player>(in pl) != 40) { return 38; }
+    if (fh.Unbox(b) != 22) { return 39; }
+    if (fh.Unbox::<i32>(b) != 22) { return 40; }
+
+    Maybe<i32> some = Maybe::<i32>.Some(11);
+    Maybe<i32> none = Maybe::<i32>.None;
+    mut i32 zero = 0;
+    if (some.Read(in zero) != 12 || none.Read(in zero) != 1) { return 29; }
+    if (some.Map(4) != 15 || none.Map(4) != 0) { return 30; }
+
+    Color c = Color.Red;
+    mut Color mc = Color.Green;
+    if (c.Pick(5) != 1) { return 31; }
+    if (mc.Inc(0) != 3) { return 32; }
+    if (mc.Bump::<i32>(0) != 4) { return 33; }
+
+    if (h.Inc::<i32>(0) != 21) { return 34; }
+    if (h.Bump::<i32>(0) != 23) { return 35; }
+    if (Calc.Base(h) != 22) { return 36; }
+    return 42;
+}

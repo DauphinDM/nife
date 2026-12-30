@@ -305,13 +305,13 @@ std::string encodeAggregateMangle(char prefix, const std::string& ns, const std:
     return out;
 }
 
+} // namespace
+
 std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Program& program) {
     if (methodArgs.empty()) return {};
     return "$mg" + std::to_string(methodArgs.size()) + "$" +
            encodeTypeArgsMangle(methodArgs, program);
 }
-
-} // namespace
 
 bool typeContainsTypeParam(const Type& type) {
     if (type.isTypeParam() || type.isConstParam()) return true;
@@ -453,6 +453,13 @@ std::string interfaceImplLinkName(const Type& self, const std::string& qualified
     return encodeConcreteTypeMangle(self, program) + "$tr" +
            std::to_string(qualifiedInterface.size()) + ":" + qualifiedInterface + "$" +
            methodName;
+}
+
+std::string interfaceImplLinkName(const Type& self, const std::string& qualifiedInterface,
+                                  const std::string& methodName,
+                                  const std::vector<Type>& methodArgs, const Program& program) {
+    return interfaceImplLinkName(self, qualifiedInterface, methodName, program) +
+           methodTypeArgsMangle(methodArgs, program);
 }
 
 std::string genericTemplateDisplayName(const std::string& name,

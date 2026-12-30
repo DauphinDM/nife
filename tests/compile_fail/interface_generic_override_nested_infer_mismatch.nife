@@ -1,0 +1,7 @@
+// expect-error: E0310
+namespace Bad;
+public struct Box<T> { public T V; }
+public interface I { i32 F<U>(Box<U> b) => 0; }
+public struct S { public i32 x; }
+impl I for S { i32 F(Box<i32> b) => b.V; }
+public i32 Main() { S s = S(1); Box<str> b = Box::<str>("x"); return s.F(b); }

@@ -1,4 +1,4 @@
 // expect-error: E0508
 namespace Bad;
-public interface I { i32 F<U>(U x); }
+public interface I { i32 F<const N: i32>(); }
 public i32 Main() => 0;

@@ -1,0 +1,8 @@
+// expect-error: E0230
+namespace Bad;
+public interface Named { i32 Score(); }
+public interface I { i32 F<U: Named>(U x); }
+public struct S { public i32 x; }
+public struct BadArg { public i32 x; }
+impl I for S { i32 F<U: Named>(U x) => 1; }
+public i32 Main() { S s = S(1); BadArg b = BadArg(2); return s.F(b); }
