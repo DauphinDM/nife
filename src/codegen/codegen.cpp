@@ -1022,6 +1022,9 @@ private:
     void emitPlaceCompound(Expr& e) {
         using enum x64::Reg;
         const Type t = e.a->type;
+        if (!isNumeric(t)) {
+            throw std::logic_error("compound assignment requires a numeric place");
+        }
         emitLvalueAddress(*e.a, RAX);
         const int dest = spill();
         loadSlot(R10, dest, Type::U64);
@@ -5006,7 +5009,9 @@ private:
                     break;
                 }
                 if (e.a && e.a->type.isAggregate()) {
-                    if (e.op != TokenKind::Eq || !e.b) break;
+                    if (e.op != TokenKind::Eq || !e.b) {
+                        throw std::logic_error("aggregate compound assignment was not rejected by sema");
+                    }
                     if (program_.isMove(e.a->type)) {
                         const Type type = e.a->type;
                         emitLvalueAddress(*e.a, x64::Reg::RAX);

@@ -3827,7 +3827,6 @@ bool Sema::tryUserCompoundAssign(Expr& e, const Type& lhsType, bool fieldTarget,
         case TokenKind::GtGtEq: kind = "Shr"; spelling = ">>"; break;
         default: return false;
     }
-    if (!hasOperatorKind(kind)) return false;
     if (program_.isMove(lhsType)) {
         reportError(e.loc, "E0481", "compound assignment requires a Copy value");
         if (e.b) checkExpr(*e.b, Type::Error);
@@ -10311,6 +10310,8 @@ Type Sema::checkExpr(Expr& e, Type expected) {
                             actual = compoundActual;
                             break;
                         }
+                        reportError(e.loc, "E0323",
+                                    "compound assignment is not supported on fields");
                     } else if (indexed) {
                         reportError(e.loc, "E0323",
                                     integerOnly
