@@ -11111,6 +11111,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     // structs, bool). The shallow coverage pass above is kept as the fast path and
     // still owns duplicate/unreachable diagnostics; this only proves additional
     // exhaustive nested matches without weakening any existing diagnostic.
+    std::size_t nestedWork = 0;
+    constexpr std::size_t kNestedWorkLimit = 200000;
     const auto nestedPatternsExhaustive = [&]() -> bool {
         if (type == Type::Error) return false;
         std::vector<std::vector<const Pattern*>> initialRows;
@@ -11125,6 +11127,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                        const std::vector<std::vector<const Pattern*>>& rows, int depth) -> bool {
             if (columns.empty()) return !rows.empty();
             if (depth > 128 || rows.empty() || rows.size() > 4096) return false;
+            nestedWork += rows.size() + 1;
+            if (nestedWork > kNestedWorkLimit) return false;
             std::vector<std::vector<const Pattern*>> expanded = rows;
             for (int pass = 0; pass < 64; ++pass) {
                 bool any = false;
@@ -11132,6 +11136,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 next.reserve(expanded.size());
                 for (const auto& row : expanded) {
                     if (row.empty()) continue;
+                    nestedWork += 1;
+                    if (nestedWork > kNestedWorkLimit) return false;
                     const Pattern* pattern = row.front();
                     if (pattern && pattern->kind == Pattern::Kind::Or) {
                         any = true;
@@ -11150,6 +11156,16 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 if (pass == 63) return false;
             }
             if (expanded.empty()) return false;
+            for (const auto& row : expanded) {
+                bool allIrrefutable = true;
+                for (const Pattern* pattern : row) {
+                    if (pattern && !irrefutablePattern(*pattern)) {
+                        allIrrefutable = false;
+                        break;
+                    }
+                }
+                if (allIrrefutable) return true;
+            }
             const auto isWildcard = [](const Pattern* pattern) {
                 return pattern == nullptr || pattern->kind == Pattern::Kind::Binding ||
                        pattern->kind == Pattern::Kind::Wildcard;
