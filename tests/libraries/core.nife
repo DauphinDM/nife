@@ -20,6 +20,25 @@ private i32 Reduce(Option<Result<i32, str>> value, i32 fallback) => match (value
     Option.None => fallback,
 };
 
+private bool Positive(i32 x) => x > 0;
+private bool Negative(i32 x) => x < 0;
+private bool OptionHas<T>(Option<T> value, Option.Predicate<T> predicate) =>
+    value.IsSomeAnd(predicate);
+private Option<T> FilterOption<T>(Option<T> value, Option.Predicate<T> predicate) =>
+    value.Filter(predicate);
+private bool OkHas<T, E>(Result<T, E> value, Result.Predicate<T> predicate) =>
+    value.IsOkAnd(predicate);
+private bool ErrHas<T, E>(Result<T, E> value, Result.Predicate<E> predicate) =>
+    value.IsErrAnd(predicate);
+private Option<i32> FallbackOption(ref i32 calls, i32 value) {
+    calls = calls + 1;
+    return Option.Some(value);
+}
+private Result<i32, str> FallbackResult(ref i32 calls, i32 value) {
+    calls = calls + 1;
+    return Result::<i32, str>.Ok(value);
+}
+
 public i32 Main() {
     Option<i32> some = Option.Some(7);
     Option<i32> explicitSome = Option::<i32>.Some(8);
@@ -118,5 +137,50 @@ public i32 Main() {
     Result<str, str> skippedResult = err.AndThen::<str>(
         (i32 v) => Result::<str, str>.Ok("called"));
     if (!skippedResult.IsErr() || skippedResult.ErrOr("none") != "oops") { return 24; }
+
+    Option.Predicate<i32> positiveOptionPredicate = Positive;
+    Option<i32> filteredSome = some.Filter(Positive);
+    Option<i32> filteredOut = some.Filter(Negative);
+    Option<i32> filteredTyped = FilterOption(some, positiveOptionPredicate);
+    if (!some.IsSomeAnd(Positive) || some.IsSomeAnd(Negative) || none.IsSomeAnd(Positive) ||
+        !filteredSome.IsSome() || filteredSome.UnwrapOr(0) != 7 ||
+        filteredOut.IsSome() || none.Filter(Positive).IsSome() ||
+        !filteredTyped.IsSome() || filteredTyped.UnwrapOr(0) != 7) { return 25; }
+    Option.Predicate<i32> negativeOptionPredicate = (i32 x) => x < 0;
+    if (!some.IsSomeAnd(positiveOptionPredicate) || !OptionHas(some, positiveOptionPredicate) ||
+        OptionHas(some, negativeOptionPredicate) ||
+        !OptionHas::<i32>(some, (i32 x) => x == 7) ||
+        some.Filter((i32 x) => x == 7).UnwrapOr(0) != 7) { return 26; }
+    Option<i32> orSome = some.Or(Option.Some(70));
+    Option<i32> orNone = none.Or(Option.Some(70));
+    if (orSome.UnwrapOr(0) != 7 || orNone.UnwrapOr(0) != 70 ||
+        none.Or(Option::<i32>.None).IsSome()) { return 27; }
+    mut i32 optionFallbackCalls = 0;
+    Option<i32> eagerSome = some.Or(FallbackOption(ref optionFallbackCalls, 80));
+    Option<i32> eagerNone = none.Or(FallbackOption(ref optionFallbackCalls, 80));
+    if (eagerSome.UnwrapOr(0) != 7 || eagerNone.UnwrapOr(0) != 80 ||
+        optionFallbackCalls != 2) { return 28; }
+
+    Result.Predicate<i32> positiveResultPredicate = Positive;
+    Result.Predicate<str> oopsPredicate = (str s) => s == "oops";
+    if (!ok.IsOkAnd(Positive) || ok.IsOkAnd(Negative) || err.IsOkAnd(Positive) ||
+        !err.IsErrAnd(oopsPredicate) || err.IsErrAnd((str s) => s == "no") ||
+        ok.IsErrAnd(oopsPredicate)) { return 29; }
+    if (!ok.IsOkAnd(positiveResultPredicate) || !ok.IsOkAnd((i32 x) => x == 11) ||
+        !OkHas(ok, positiveResultPredicate) || OkHas(err, positiveResultPredicate) ||
+        !ErrHas(err, oopsPredicate)) { return 30; }
+    Result<i32, str> fallbackErr = Result::<i32, str>.Err("alt");
+    Result<i32, str> orOk = ok.Or(Result::<i32, str>.Ok(200));
+    Result<i32, str> orErr = err.Or(Result::<i32, str>.Ok(200));
+    Result<i32, str> orErrAlt = err.Or(fallbackErr);
+    if (orOk.UnwrapOr(0) != 11 || orErr.UnwrapOr(0) != 200 ||
+        orErrAlt.IsOk() || orErrAlt.ErrOr("none") != "alt") { return 31; }
+    mut i32 resultFallbackCalls = 0;
+    Result<i32, str> eagerOk = ok.Or(FallbackResult(ref resultFallbackCalls, 300));
+    Result<i32, str> eagerErr = err.Or(FallbackResult(ref resultFallbackCalls, 300));
+    if (eagerOk.UnwrapOr(0) != 11 || eagerErr.UnwrapOr(0) != 300 ||
+        resultFallbackCalls != 2) { return 32; }
+    Result<i32, str> chained = err.Or(Result::<i32, str>.Ok(5)).Map::<i32>((i32 x) => x * 2);
+    if (!chained.IsOkAnd((i32 x) => x == 10)) { return 33; }
     return 0;
 }

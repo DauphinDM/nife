@@ -32,6 +32,31 @@ private Option.Option<str> OptionText(i32 x) => Option.Option.Some("txt");
 private Option.Option<i32> OptionNone(i32 x) => Option.Option::<i32>.None;
 private Result.Result<str, str> ResultOkText(i32 x) => Result.Result::<str, str>.Ok("yes");
 private Result.Result<str, str> ResultErrText(i32 x) => Result.Result::<str, str>.Err("bad");
+private bool IsPositive(i32 x) => x > 0;
+private bool ExceedsTen(i32 x) => x > 10;
+private bool IsNife(str s) => s == "nife";
+private bool IsNotFound(i32 code) => code == 404;
+private bool IsNegative64(i64 x) => x < 0;
+private bool PredicateForSome<T>(Option.Option<T> value, Option.Predicate<T> predicate) =>
+    value.IsSomeAnd(predicate);
+private Option.Option<T> FilterWith<T>(Option.Option<T> value, Option.Predicate<T> predicate) =>
+    value.Filter(predicate);
+private Option.Option<T> OrWith<T>(Option.Option<T> value, Option.Option<T> fallback) =>
+    value.Or(fallback);
+private bool OkMatches<T, E>(Result.Result<T, E> value, Result.Predicate<T> predicate) =>
+    value.IsOkAnd(predicate);
+private bool ErrMatches<T, E>(Result.Result<T, E> value, Result.Predicate<E> predicate) =>
+    value.IsErrAnd(predicate);
+private Result.Result<T, E> OrResultWith<T, E>(Result.Result<T, E> value,
+    Result.Result<T, E> fallback) => value.Or(fallback);
+private Option.Option<i32> FallbackOption(ref i32 calls, i32 value) {
+    calls = calls + 1;
+    return Option.Option.Some(value);
+}
+private Result.Result<i32, str> FallbackResult(ref i32 calls, i32 value) {
+    calls = calls + 1;
+    return Result.Result::<i32, str>.Ok(value);
+}
 
 public i32 Main() {
     Option localOption = Option.LocalOn;
@@ -359,6 +384,130 @@ public i32 Main() {
                 ? Result.Result::<i32, bool>.Ok(inner.UnwrapOr(0))
                 : Result.Result::<i32, bool>.Err(true));
     if (!flatNestedErr.IsErr() || !flatNestedErr.ErrOr(false)) { return 88; }
+
+    // Option.Predicate: IsSomeAnd, Filter and Or with function references,
+    // typed delegate variables, closures and generic helpers.
+    if (!some.IsSomeAnd(IsPositive) || some.IsSomeAnd(ExceedsTen) ||
+        none.IsSomeAnd(IsPositive) || !Option.Option.Some(-3).IsSomeAnd((i32 x) => x < 0)) { return 90; }
+    Option.Predicate<i32> positivePredicate = IsPositive;
+    Option.Predicate<i32> bigPredicate = (i32 x) => x > 10;
+    if (!some.IsSomeAnd(positivePredicate) || some.IsSomeAnd(bigPredicate) ||
+        none.IsSomeAnd(positivePredicate)) { return 91; }
+    if (!PredicateForSome(some, positivePredicate) ||
+        PredicateForSome(some, bigPredicate) || PredicateForSome(none, positivePredicate) ||
+        !PredicateForSome::<i32>(some, (i32 x) => x == 7)) { return 92; }
+    Option.Option<i32> filteredSome = some.Filter(IsPositive);
+    Option.Option<i32> filteredOut = some.Filter(ExceedsTen);
+    Option.Option<i32> filteredNone = none.Filter(IsPositive);
+    if (!filteredSome.IsSome() || filteredSome.UnwrapOr(0) != 7 ||
+        filteredOut.IsSome() || filteredNone.IsSome()) { return 93; }
+    Option.Option<i32> filteredClosure = some.Filter((i32 x) => x == 7);
+    Option.Option<i32> filteredClosureFalse = some.Filter((i32 x) => x == 8);
+    Option.Option<i32> filteredTyped = some.Filter(bigPredicate);
+    if (!filteredClosure.IsSome() || filteredClosure.UnwrapOr(0) != 7 ||
+        filteredClosureFalse.IsSome() || filteredTyped.IsSome()) { return 94; }
+    Option.Option<i32> filteredGeneric = FilterWith(some, positivePredicate);
+    Option.Option<i32> filteredGenericOut = FilterWith(some, bigPredicate);
+    if (!filteredGeneric.IsSome() || filteredGeneric.UnwrapOr(0) != 7 ||
+        filteredGenericOut.IsSome() || FilterWith(none, positivePredicate).IsSome()) { return 95; }
+    Option.Option<str> filteredText = text.Filter(IsNife);
+    Option.Option<str> filteredNoText = text.Filter((str s) => Str.Length(s) == 3);
+    if (!filteredText.IsSome() || filteredText.UnwrapOr("none") != "nife" ||
+        filteredNoText.IsSome() || noText.Filter(IsNife).IsSome()) { return 96; }
+    Option.Option<i64> filteredWide =
+        Option.Option::<i64>.Some(-5).Filter(IsNegative64);
+    if (!filteredWide.IsSome() || filteredWide.UnwrapOr(0) != -5 ||
+        wideSome.Filter(IsNegative64).IsSome()) { return 97; }
+
+    Option.Option<i32> fallbackSome = Option.Option.Some(70);
+    Option.Option<i32> orSome = some.Or(fallbackSome);
+    Option.Option<i32> orSomeNone = some.Or(Option.Option::<i32>.None);
+    Option.Option<i32> orNone = none.Or(fallbackSome);
+    Option.Option<i32> orNoneNone = none.Or(Option.Option::<i32>.None);
+    if (!orSome.IsSome() || orSome.UnwrapOr(0) != 7 ||
+        !orSomeNone.IsSome() || orSomeNone.UnwrapOr(0) != 7 ||
+        !orNone.IsSome() || orNone.UnwrapOr(0) != 70 || orNoneNone.IsSome()) { return 98; }
+    Option.Option<str> orText = noText.Or(Option.Option.Some("alt"));
+    if (!orText.IsSome() || orText.UnwrapOr("none") != "alt" ||
+        text.Or(Option.Option.Some("alt")).UnwrapOr("none") != "nife") { return 99; }
+    Option.Option<i32> orGenericSome = OrWith(some, fallbackSome);
+    Option.Option<i32> orGenericNone = OrWith(none, fallbackSome);
+    if (orGenericSome.UnwrapOr(0) != 7 || orGenericNone.UnwrapOr(0) != 70 ||
+        OrWith(none, Option.Option::<i32>.None).IsSome()) { return 100; }
+    mut i32 optionFallbackCalls = 0;
+    Option.Option<i32> orEagerSome = some.Or(FallbackOption(ref optionFallbackCalls, 100));
+    if (!orEagerSome.IsSome() || orEagerSome.UnwrapOr(0) != 7 ||
+        optionFallbackCalls != 1) { return 101; }
+    Option.Option<i32> orEagerNone = none.Or(FallbackOption(ref optionFallbackCalls, 100));
+    if (!orEagerNone.IsSome() || orEagerNone.UnwrapOr(0) != 100 ||
+        optionFallbackCalls != 2) { return 102; }
+
+    // Result.Predicate: IsOkAnd, IsErrAnd and Or.
+    if (!ok.IsOkAnd(IsPositive) || ok.IsOkAnd((i32 x) => x < 0) ||
+        err.IsOkAnd(IsPositive) || !ok.IsOkAnd((i32 x) => x == 11)) { return 103; }
+    if (!err.IsErrAnd((str s) => s == "oops") ||
+        err.IsErrAnd((str s) => s == "no") || ok.IsErrAnd((str s) => s == "oops")) { return 104; }
+    Result.Predicate<i32> positiveResultPredicate = IsPositive;
+    Result.Predicate<str> oopsPredicate = (str s) => s == "oops";
+    Result.Predicate<str> yesPredicate = (str s) => s == "yes";
+    Result.Predicate<i32> notFoundPredicate = IsNotFound;
+    if (!ok.IsOkAnd(positiveResultPredicate) || err.IsOkAnd(positiveResultPredicate) ||
+        !err.IsErrAnd(oopsPredicate) || ok.IsErrAnd(oopsPredicate)) { return 105; }
+    if (!codeErr.IsErrAnd(notFoundPredicate) || codeErr.IsErrAnd((i32 code) => code < 0) ||
+        textOk.IsErrAnd(notFoundPredicate) || !textOk.IsOkAnd((str s) => s == "yes")) { return 106; }
+    if (!OkMatches(ok, positiveResultPredicate) || OkMatches(err, positiveResultPredicate) ||
+        !ErrMatches(err, oopsPredicate) || ErrMatches(ok, oopsPredicate) ||
+        !OkMatches::<i32, str>(ok, (i32 x) => x == 11) ||
+        !ErrMatches::<i32, str>(err, (str s) => s == "oops")) { return 107; }
+    if (!ErrMatches(codeErr, notFoundPredicate) || !OkMatches(textOk, yesPredicate)) { return 108; }
+
+    Result.Result<i32, str> fallbackOk = Result.Result::<i32, str>.Ok(200);
+    Result.Result<i32, str> fallbackErr = Result.Result::<i32, str>.Err("alt");
+    Result.Result<i32, str> orOk = ok.Or(fallbackOk);
+    Result.Result<i32, str> orOkErr = ok.Or(fallbackErr);
+    Result.Result<i32, str> orErr = err.Or(fallbackOk);
+    Result.Result<i32, str> orErrErr = err.Or(fallbackErr);
+    if (!orOk.IsOk() || orOk.UnwrapOr(0) != 11 ||
+        !orOkErr.IsOk() || orOkErr.UnwrapOr(0) != 11 ||
+        !orErr.IsOk() || orErr.UnwrapOr(0) != 200 ||
+        orErrErr.IsOk() || orErrErr.ErrOr("none") != "alt") { return 109; }
+    Result.Result<i32, str> orResultGenericOk = OrResultWith(ok, fallbackOk);
+    Result.Result<i32, str> orResultGenericErr = OrResultWith(err, fallbackOk);
+    Result.Result<i32, str> orResultGenericErrErr = OrResultWith(err, fallbackErr);
+    if (orResultGenericOk.UnwrapOr(0) != 11 ||
+        orResultGenericErr.UnwrapOr(0) != 200 ||
+        orResultGenericErrErr.IsOk() || orResultGenericErrErr.ErrOr("none") != "alt") { return 110; }
+    mut i32 resultFallbackCalls = 0;
+    Result.Result<i32, str> orEagerOk = ok.Or(FallbackResult(ref resultFallbackCalls, 300));
+    if (!orEagerOk.IsOk() || orEagerOk.UnwrapOr(0) != 11 ||
+        resultFallbackCalls != 1) { return 111; }
+    Result.Result<i32, str> orEagerErr = err.Or(FallbackResult(ref resultFallbackCalls, 300));
+    if (!orEagerErr.IsOk() || orEagerErr.UnwrapOr(0) != 300 ||
+        resultFallbackCalls != 2) { return 112; }
+
+    // Chained predicate/filter/or usage.
+    Option.Option<i32> chainedPredicates = Option.Option.Some(4)
+        .Filter(IsPositive)
+        .Filter((i32 x) => x > 5)
+        .Or(Option.Option.Some(9))
+        .Filter(ExceedsTen)
+        .Or(Option.Option.Some(12));
+    if (!chainedPredicates.IsSomeAnd(ExceedsTen) || chainedPredicates.UnwrapOr(0) != 12) { return 113; }
+    Option.Option<i32> chainedPredicateMap = Option.Option.Some(12)
+        .Filter(ExceedsTen)
+        .Map::<i32>(Double)
+        .Or(Option.Option.Some(0));
+    if (!chainedPredicateMap.IsSomeAnd((i32 x) => x == 24)) { return 114; }
+    Result.Result<i32, str> chainedResultPredicates = err
+        .Or(Result.Result::<i32, str>.Ok(21))
+        .Map::<i32>(Double);
+    if (!chainedResultPredicates.IsOkAnd((i32 x) => x == 42) ||
+        chainedResultPredicates.UnwrapOr(0) != 42) { return 115; }
+    Result.Result<i32, str> chainedResultErr = err
+        .Map::<i32>(Inc)
+        .Or(fallbackErr);
+    if (chainedResultErr.IsOk() || !chainedResultErr.IsErrAnd((str s) => s == "alt") ||
+        chainedResultErr.ErrOr("none") != "alt") { return 116; }
 
     // Local shadow enums remain independent of the library modules.
     if (localOption != Option.LocalOn || localResult != Result.LocalGood) { return 89; }
