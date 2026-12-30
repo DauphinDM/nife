@@ -13,9 +13,11 @@ Build from a checkout when testing changes not yet tagged.
   ZIP plus `.sha256`.
 - **Nightly** (`development`, rolling lightweight `nightly` tag): built by
   `.github/workflows/nightly.yml` on a daily schedule or manual dispatch. The
-  prerelease is never marked latest, reuses the base `VERSION` in artifact and
-  installed metadata without a nightly suffix, replaces its previous assets on
-  each run, and never publishes AUR or updates package indexes. See the
+  prerelease is never marked latest, derives `<base>-nightly.<YYYYMMDD>` from
+  root `VERSION` and the UTC date for `nifec`/`nifeweb-pack` versions, artifact
+  names, and ordering-safe package metadata without changing tracked `VERSION`
+  or stable packaging metadata files, replaces its previous assets on each run,
+  and never publishes AUR or updates package indexes. See the
   [release guide](../RELEASE_GUIDE.md) for channel rules and verification.
 
 ## Local builds
@@ -28,11 +30,19 @@ Build from a checkout when testing changes not yet tagged.
 | Portable Windows ZIP (direct from worktree) | `python3 packaging/windows/build_portable.py` |
 | Legacy offline Windows installer (local-only, not published) | `python3 packaging/windows/build_installer.py` |
 
-The Python builders write distribution files under `dist/`. The checksum
-option also updates the local Arch recipe and `.SRCINFO`; it does not publish
-to AUR. See the [Linux guide](linux/README.md) for prerequisites, paths and
-package checks, or the [Windows guide](windows/README.md) for the portable ZIP
-and local legacy installer. Legacy `build_installer.py` remains local-only for
+The Python builders write distribution files under `dist/`. Set
+`NIFE_BUILD_VERSION=<base>-nightly.<YYYYMMDD>` (for example
+`NIFE_BUILD_VERSION=0.9.0-nightly.20261230`) when running
+`packaging/build_linux.py` or `packaging/windows/build_portable.py` to exercise
+nightly versions without editing root `VERSION`; CMake accepts the same name as
+a cache variable (`-DNIFE_BUILD_VERSION=...`) or environment fallback. Default
+builds keep stable `<base>` versions and artifact names. Nightly builds render
+Debian, RPM, and Arch metadata ephemerally instead of changing tracked source
+files, and never update AUR metadata or checksums. The checksum option on a
+stable build also updates the local Arch recipe and `.SRCINFO`; it does not
+publish to AUR. See the [Linux guide](linux/README.md) for prerequisites, paths
+and package checks, or the [Windows guide](windows/README.md) for the portable
+ZIP and local legacy installer. Legacy `build_installer.py` remains local-only for
 reproducing and migrating old release catalogs; release and nightly workflows
 do not build or publish `NifeInstaller.exe`. The Nife Installation Manager
 lives in its own repository ([DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager))

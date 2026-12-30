@@ -90,6 +90,34 @@ local checkout. This development branch intentionally keeps the committed
 `packaging/aur/nife` checksum matching the published v0.9.0 tag; the release
 conductor refreshes it with `--update-aur-checksum` once source changes settle.
 
+### Nightly identity
+
+Set `NIFE_BUILD_VERSION` to derive the nightly identity without changing root
+`VERSION` (the stable base stays `0.9.0`):
+
+```sh
+NIFE_BUILD_VERSION=0.9.0-nightly.20261230 \
+  python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers
+```
+
+Nightly artifacts use `0.9.0-nightly.20261230` in their top-level directories
+and filenames (`nife-0.9.0-nightly.20261230-linux-x64.tar.gz`,
+`nife-0.9.0-nightly.20261230.tar.gz`,
+`Nife-0.9.0-nightly.20261230-x86_64.AppImage`), and staged
+`nifec --version`/`nifeweb-pack --version` report that same display version
+through CMake's `NIFE_BUILD_VERSION` cache override. Package metadata uses
+ordering-safe prerelease forms: Debian `nife_0.9.0~nightly.20261230-1_amd64.deb`
+with `Version: 0.9.0~nightly.20261230-1`, RPM
+`nife-0.9.0~nightly.20261230-1.x86_64.rpm` with
+`Version: 0.9.0~nightly.20261230`, and Arch
+`nife-0.9.0nightly.20261230-1-x86_64.pkg.tar.zst` with
+`pkgver=0.9.0nightly.20261230` (all sort below `0.9.0`). The builders generate
+ephemeral Debian changelog, RPM spec, and Arch PKGBUILD files in temporary or
+package build directories; tracked `packaging/debian/`, `packaging/rpm/`, and
+`packaging/aur/` sources stay unchanged, `--update-aur-checksum` is skipped
+for nightly identities, and no AUR package is updated or published. Without
+`NIFE_BUILD_VERSION`, builds keep the stable `0.9.0` metadata and names above.
+
 ## Check the packages
 
 During CMake staging the builder compares installed modules with `lib/*.nife`,

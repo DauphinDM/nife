@@ -2,6 +2,8 @@
 
 The [library catalog plan](library-catalog.md) covers local 0.6.0 development: 42 modules, automatic loading with `using`, selective installation, and planned verification.
 
+The [nightly version identity plan](nightly-version-identity.md) records issue #13: the `NIFE_BUILD_VERSION` build override, `<base>-nightly.<YYYYMMDD>` display identity, ordering-safe Debian/RPM/Arch metadata with ephemeral templates, workflow propagation, and `.default` marker compatibility while stable builds and `VERSION` remain unchanged.
+
 The following historical milestone labels are not package versions:
 
 - [v0.2 core compiler](v0.2-core-compiler.md) covers the first vertical slice: scalar types and expressions, functions, control flow, ELF64 and PE32+ output, and the original test harness.

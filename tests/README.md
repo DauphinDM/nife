@@ -212,7 +212,16 @@ python3 packaging/build_linux.py --format nix --nix-build
 python3 packaging/windows/build_portable.py
 ```
 
-`packaging/build_linux.py` produces `dist/linux`, `dist/src`, `dist/arch`, `dist/deb`, `dist/rpm`, and `dist/appimage` artifacts. The source tarball checksum is synced into `packaging/aur/nife/{PKGBUILD,.SRCINFO}` with `--update-aur-checksum`; rebuild it after any source change outside `packaging/aur`. See [`packaging/README.md`](../packaging/README.md) and [`packaging/linux/README.md`](../packaging/linux/README.md).
+`packaging/build_linux.py` produces `dist/linux`, `dist/src`, `dist/arch`, `dist/deb`, `dist/rpm`, and `dist/appimage` artifacts. The source tarball checksum is synced into `packaging/aur/nife/{PKGBUILD,.SRCINFO}` with `--update-aur-checksum` on stable builds; rebuild it after any source change outside `packaging/aur`. Nightly builds (`NIFE_BUILD_VERSION=<base>-nightly.<YYYYMMDD>`) use ephemeral Debian/RPM/Arch metadata and skip tracked AUR updates. See [`packaging/README.md`](../packaging/README.md) and [`packaging/linux/README.md`](../packaging/linux/README.md).
+
+`tests/version_identity.py` (CTest `version_identity`) verifies stable/nightly identity derivation, ordering-safe distro package versions, ephemeral Debian/RPM/Arch metadata rendering without mutating tracked files, isolated stable/nightly Linux builder naming and metadata (fake staging/packaging commands; no podman or network), Windows portable output names, workflow wiring, compiled `--version` output, and `.default` base/display/nightly marker library and native-helper lookup. Run it directly against a default or override build:
+
+```sh
+python3 tests/version_identity.py --nifec build/nifec --nifeweb-pack build/nifeweb-pack
+NIFE_BUILD_VERSION=0.9.0-nightly.20261230 \
+  python3 tests/version_identity.py \
+  --nifec build-nightly/nifec --nifeweb-pack build-nightly/nifeweb-pack
+```
 
 `packaging/windows/build_portable.py` stages compiler, WebFrame/Neat helpers, libraries, examples, engine, and docs directly from the worktree and writes the deterministic Windows ZIP plus `.sha256`. It verifies the staged payload with its own Wine checks: library contents and `nifec --list-libs`, `nifeweb-pack.exe` pack/inspect output, and the `nifeweb.dll` export/ABI surface. Release and nightly workflows call this builder directly; they no longer build `NifeInstaller.exe` or invoke `tests/windows_installer.py`.
 

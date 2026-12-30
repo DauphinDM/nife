@@ -8,7 +8,7 @@ Release and nightly Windows assets are built directly from the current worktree:
 python3 packaging/windows/build_portable.py
 ```
 
-The builder stages the compiler (`bin/nifec.exe`), WebFrame/Neat helpers and DLLs, libraries, examples, engine, and docs directly, verifies the staged payload under Wine, and writes `dist/windows/nife-<VERSION>-windows-x64.zip` plus its `.sha256`. The ZIP uses sorted paths, fixed timestamps, and fixed permissions for deterministic output. Release and nightly workflows call this builder; they do not build or publish `NifeInstaller.exe`.
+The builder stages the compiler (`bin/nifec.exe`), WebFrame/Neat helpers and DLLs, libraries, examples, engine, and docs directly, verifies the staged payload under Wine (including `nifec --version` and `nifeweb-pack.exe --version`), and writes `dist/windows/nife-<VERSION>-windows-x64.zip` plus its `.sha256`. Default builds use stable root `VERSION` (`nife-0.9.0-windows-x64.zip`); set `NIFE_BUILD_VERSION=0.9.0-nightly.20261230` to build the distinct nightly assets `nife-0.9.0-nightly.20261230-windows-x64.zip` and `.sha256` while root `VERSION` and stable builds remain unchanged. The ZIP uses sorted paths, fixed timestamps, and fixed permissions for deterministic output. Release and nightly workflows call this builder; they do not build or publish `NifeInstaller.exe`.
 
 For a managed install, use [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest). For a manual install, extract the entire ZIP so the compiler can find its libraries and `share\nife\native\windows-x64\nifeweb.dll`.
 
@@ -118,7 +118,7 @@ The portable ZIP and the local legacy installer need Python 3, CMake, Git, `tar`
 python3 packaging/windows/build_portable.py
 ```
 
-It builds the current compiler and WebFrame/Neat helpers, stages compiler, helpers, libraries, examples, engine, and docs directly without building or invoking `NifeInstaller.exe`, validates library contents and `nifec --list-libs` under Wine, checks `nifeweb-pack.exe` create/pack/inspect and the `nifeweb.dll` export/ABI surface, then writes the deterministic `dist/windows/nife-0.9.0-windows-x64.zip` and `.sha256`. The release and nightly workflows run this command directly; they do not run `build_installer.py` or `tests/windows_installer.py`.
+It builds the current compiler and WebFrame/Neat helpers, stages compiler, helpers, libraries, examples, engine, and docs directly without building or invoking `NifeInstaller.exe`, validates library contents, `nifec --list-libs`, `nifec --version`, and `nifeweb-pack.exe --version` against the derived build identity under Wine, checks `nifeweb-pack.exe` create/pack/inspect and the `nifeweb.dll` export/ABI surface, then writes the deterministic `dist/windows/nife-<build version>-windows-x64.zip` and `.sha256` (stable `nife-0.9.0-windows-x64.zip`; nightly `nife-0.9.0-nightly.<YYYYMMDD>-windows-x64.zip` when `NIFE_BUILD_VERSION` is set). The release and nightly workflows run this command directly; they do not run `build_installer.py` or `tests/windows_installer.py`.
 
 ### Legacy installer (local-only)
 

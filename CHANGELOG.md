@@ -84,6 +84,33 @@ extracted by `packaging/release_notes.py`.
   CTest, and Windows runtime checks were not run here (conductor verifies).
   Inventory: 183 positive cases and 977 compile-fail fixtures. Native Windows
   execution remains unverified beyond Wine.
+- Distinct nightly build/version identity (issue #13): `NIFE_BUILD_VERSION`
+  (CMake cache or environment) accepts `<base>` or
+  `<base>-nightly.<YYYYMMDD>`, defaulting to root `VERSION`/`0.9.0` so
+  stable builds, artifact names, stable tags, `release.yml`, and tracked
+  stable package metadata remain unchanged. It threads the display version to
+  `nifec --version` and `nifeweb-pack --version`, derives nightly Linux
+  tarball/source/AppImage names and top-level directories, Debian
+  `0.9.0~nightly.YYYYMMDD-1`, RPM `0.9.0~nightly.YYYYMMDD-1`, Arch
+  `0.9.0nightly.YYYYMMDD-1` package names/metadata, and Windows portable
+  ZIP/SHA256 names and Wine version assertions. Nightly builders render
+  ephemeral Debian changelog/RPM spec/Arch PKGBUILD files instead of mutating
+  tracked metadata and skip AUR checksum updates/publication. `driver.cpp`
+  keeps `.default` markers with the base version resolving libraries/natives
+  for nightly toolchains, and `.github/workflows/nightly.yml` sets the derived
+  identity for all build/test/publish jobs, finds renamed assets, prunes stale
+  assets, and reports both base and nightly versions. Adds
+  `packaging/version_identity.py`, `tests/version_identity.py` (CTest
+  `version_identity`), and docs. Verified: default Release build and
+  `nifec 0.9.0`/`nifeweb-pack 0.9.0`; override build
+  `-DNIFE_BUILD_VERSION=0.9.0-nightly.20261230` reports
+  `nifec 0.9.0-nightly.20261230` and
+  `nifeweb-pack 0.9.0-nightly.20261230`; invalid override rejected;
+  `tests/version_identity.py` passes against both builds; targeted
+  `tests/webframe.py --mode pack`, `run_tests.py --filter option_result`, and
+  Python `py_compile` pass; workflow YAML parses with PyYAML. Limits:
+  containerized RPM/Arch/Nix and Windows cross-builds were not executed
+  locally; builder tests use isolated fake packaging/staging commands.
 - Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
   matched type and a recursive alternative walk checks `Or` alternatives at
   the top level and inside nested enum/struct patterns with enclosing context
