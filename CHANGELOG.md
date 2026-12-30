@@ -8,6 +8,36 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- `Option`/`Result` predicate and fallback methods: `lib/Option.nife` exports
+  `public delegate bool Predicate<T>(T value);` and adds
+  `IsSomeAnd(Predicate<T> predicate) -> bool`,
+  `Filter(Predicate<T> predicate) -> Option<T>`, and
+  `Or(Option<T> fallback) -> Option<T>`; `lib/Result.nife` exports the matching
+  `Predicate<T>` template and adds `IsOkAnd(Predicate<T> predicate) -> bool`,
+  `IsErrAnd(Predicate<E> predicate) -> bool`, and
+  `Or(Result<T, E> fallback) -> Result<T, E>`. `IsSomeAnd`/`IsOkAnd`/`IsErrAnd`
+  test only the matching `Some`/`Ok`/`Err` payload and are false for other
+  variants; `Filter` keeps matching `Some` payloads and turns failed or `None`
+  values into `None`; `Or` returns an existing `Some`/`Ok` value unchanged and
+  otherwise returns the by-value fallback. Predicates are by-value and invoke
+  once for the matching payload (skipped for `None`/nonmatching variants), while
+  `Or` fallback arguments evaluate once before the call even when the receiver
+  is already `Some`/`Ok`. Function references, typed `Option.Predicate<T>`/
+  `Result.Predicate<T>` variables, non-capturing closures, and generic helpers
+  work; capturing closures retain the existing `E0713` by-value rule. These are
+  ordinary owner-parameter methods using `match (this)` with no compiler source,
+  layout, ABI, codegen, or diagnostic changes; `Or` resolves as a method without
+  conflicting with `Or` patterns or existing lookup. Extends
+  `tests/cases/option_result_lib.nife` (exit 42) and `tests/libraries/core.nife`,
+  and updates `lib/README.md`, `tests/README.md`, and
+  `plans/option-result-extras.md`. Verified on Linux:
+  `tests/cases/option_result_lib.nife` exited 42; `tests/libraries/core.nife`
+  exited 0; `python3 tests/run_tests.py --nifec build/nifec --filter
+  option_result --no-windows` passed 25/0; `python3 tests/libraries.py --nifec
+  build/nifec --no-windows` passed 48 libraries/10 groups; and
+  `ctest --test-dir build --output-on-failure -R 'delegate_unit|generics_unit'`
+  passed 2/2. Windows/Wine and full default CTest remain for the conductor;
+  inventory remains 183 positive cases and 977 compile-fail fixtures.
 - Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
   matched type and a recursive alternative walk checks `Or` alternatives at
   the top level and inside nested enum/struct patterns with enclosing context
