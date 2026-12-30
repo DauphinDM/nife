@@ -63,6 +63,9 @@ Program analyzeFiles(std::initializer_list<std::string_view> sources, Diagnostic
         for (auto& def : part.structs) program.structs.push_back(std::move(def));
         for (auto& def : part.enums) program.enums.push_back(std::move(def));
         for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
+        for (auto& decl : part.constants) program.constants.push_back(std::move(decl));
+        for (auto& def : part.delegates) program.delegates.push_back(std::move(def));
+        for (auto& def : part.operators) program.operators.push_back(std::move(def));
         for (auto& def : part.interfaces) program.interfaces.push_back(std::move(def));
         for (auto& def : part.impls) program.impls.push_back(std::move(def));
         const int structTemplateBase = static_cast<int>(program.structTemplates.size());
