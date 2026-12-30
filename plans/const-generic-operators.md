@@ -85,7 +85,7 @@ preserved.
 - Extended `tests/unit/generics_tests.cpp`: clean sema forms, E0901/E0902/
   E0903/E0310 errors, AST shapes for Ternary/Cast/BoolLit/Unary/Binary,
   pending-param flags, and substitution inside ternary/cast nodes.
-- 27 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
+- 35 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
   float logical/shift, divide-by-zero, overflow, invalid cast target/source,
   comparison result, unparenthesized compare/`>`/`>>`/cast/ternary,
   unparenthesized identifier/`<`/dotted/local declaration forms, invalid
@@ -109,6 +109,12 @@ preserved.
   diagnosed as `E0901` across turbofish and local-declaration lookahead paths;
   parenthesized right-associativity tests now discriminate a `true ? 1 : false
   ? 2 : 3` chain.
+- Follow-up parser hardening skips contiguous enclosing `Gt`/`GtGt` closers in
+  malformed `>` recovery (preserving separated/triple nested closers in local
+  and for-init declarations) and stops identifier-`<` recovery before field,
+  parameter, return, and local declaration names; unparenthesized `>`/`>>` in
+  field/parameter/return/local declaration types report `E0901` once, using the
+  shared declaration-name follower set (`= ; , ) ( { } <`).
 
 ## Limits and decisions
 

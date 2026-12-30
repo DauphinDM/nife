@@ -3805,6 +3805,73 @@ namespace CG;
 public struct Buf<const N: i32> { public [i32; N] Data; }
 public i32 Main() { Buf<1 as i32> b = Buf::<1>([1]); return b.Data[0]; }
 )", "E0901");
+    expectClean("const generic separated and nested closing declarations", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; public i32 Len() => N; }
+public struct Wrap<T> { public T Value; }
+public struct NestedHolder { public Wrap< Buf<3> > Value; }
+public struct TripleHolder { public Wrap< Wrap< Buf<3> > > Value; }
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    Wrap< Buf<3> > w = Wrap::<Buf<3>>(Buf::<3>(a));
+    Wrap< Wrap< Buf<3> > > w2 = Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(a)));
+    NestedHolder nh = NestedHolder(Wrap::<Buf<3>>(Buf::<3>(a)));
+    TripleHolder th = TripleHolder(Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(a))));
+    mut i32 loops = 0;
+    for (Wrap< Buf<3> > lw = Wrap::<Buf<3>>(Buf::<3>(a)); loops == 0; loops += 1) {
+        if (lw.Value.Len() != 3) { return 1; }
+    }
+    return w.Value.Len() + w2.Value.Value.Len() + nh.Value.Value.Len() +
+           th.Value.Value.Value.Len() + loops;
+}
+)");
+    expectCode("inline const unparenthesized field comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<X < 2> b; }
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized parameter comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private i32 F(Buf<X < 2> b) => 0;
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized return comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private Buf<X < 2> F() => Buf::<1>([1]);
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized local comparison no init", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Main() { Buf<X < 2> b; return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized field greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<1 > 2> b; }
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized parameter greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private i32 F(Buf<1 > 2> b) => 0;
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized return greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private Buf<1 > 2> F() => Buf::<1>([1]);
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized field right shift", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<1 >> 2> b; }
+public i32 Main() => 0;
+)", "E0901");
 
     Program program;
     const Type four = Type::constInt(4);

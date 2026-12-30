@@ -26,6 +26,14 @@ public struct Buf<const N: i32> {
 
 public struct Wrap<T> { public T Value; }
 
+public struct NestedHolder {
+    public Wrap< Buf<3> > Value;
+}
+
+public struct TripleHolder {
+    public Wrap< Wrap< Buf<3> > > Value;
+}
+
 public enum Vec<const N: i32> {
     Empty,
     Data([i32; N]),
@@ -114,6 +122,19 @@ public i32 Main() {
 
     Wrap<Buf<((1 < 2) ? 3 : 4)>> w = Wrap::<Buf<3>>(Buf::<3>(arr));
     if (w.Value.Len() != 3) { return 33; }
+    Wrap< Buf<3> > ws = Wrap::<Buf<3>>(Buf::<3>(arr));
+    if (ws.Value.Len() != 3) { return 39; }
+    Wrap< Wrap< Buf<3> > > wn = Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(arr)));
+    if (wn.Value.Value.Len() != 3) { return 39; }
+    NestedHolder nh = NestedHolder(Wrap::<Buf<3>>(Buf::<3>(arr)));
+    if (nh.Value.Value.Len() != 3) { return 39; }
+    TripleHolder th = TripleHolder(Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(arr))));
+    if (th.Value.Value.Value.Len() != 3) { return 39; }
+    mut i32 loops = 0;
+    for (Wrap< Buf<3> > lw = Wrap::<Buf<3>>(Buf::<3>(arr)); loops == 0; loops += 1) {
+        if (lw.Value.Len() != 3) { return 39; }
+    }
+    if (loops != 1) { return 39; }
 
     if (TakePattern(Buf::<3>(arr)) != 3) { return 34; }
     if (TernPattern::<3>(Buf::<3>(arr)) != 3) { return 35; }

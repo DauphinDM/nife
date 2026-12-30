@@ -187,6 +187,22 @@ bool startsConstArgExpressionToken(TokenKind kind) {
     }
 }
 
+bool isDeclarationNameFollower(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::Eq:
+        case TokenKind::Semicolon:
+        case TokenKind::Comma:
+        case TokenKind::RParen:
+        case TokenKind::LParen:
+        case TokenKind::LBrace:
+        case TokenKind::RBrace:
+        case TokenKind::Lt:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool isUnparenthesizedConstArgOperator(TokenKind kind) {
     switch (kind) {
         case TokenKind::EqEq:
@@ -321,7 +337,7 @@ bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::siz
         if (parens == 0 && brackets == 0 &&
             (kind == TokenKind::Gt || kind == TokenKind::GtGt) &&
             i + 2 < tokens.size() && tokens[i + 1].kind == TokenKind::Identifier &&
-            tokens[i + 2].kind == TokenKind::Eq) {
+            isDeclarationNameFollower(tokens[i + 2].kind)) {
             return true;
         }
     }
@@ -338,9 +354,11 @@ bool looksLikeGenericVarDecl(const std::vector<Token>& tokens, std::size_t start
     if (pathEnd >= tokens.size()) return false;
     if (tokens[pathEnd].kind == TokenKind::Lt) {
         TypeLookaheadState scan{tokens, pathEnd, false};
-        if (scanTypeArgumentListLookahead(scan) && scan.at(TokenKind::Identifier)) {
+        const bool scanned = scanTypeArgumentListLookahead(scan);
+        if (scanned && scan.at(TokenKind::Identifier)) {
             scan.advance();
             if (scan.at(TokenKind::Eq)) return true;
+            return false;
         }
         return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
     }
@@ -827,10 +845,18 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
         recoverConstArg();
         return true;
     };
+    const auto atDeclarationName = [&]() {
+        return at(TokenKind::Identifier) && isDeclarationNameFollower(peek(1).kind);
+    };
     const auto findMalformedGtClose = [&](std::size_t start) -> std::size_t {
+        std::size_t p = start;
+        while (p < tokens_.size() &&
+               (tokens_[p].kind == TokenKind::Gt || tokens_[p].kind == TokenKind::GtGt)) {
+            ++p;
+        }
         int parens = 0;
         int brackets = 0;
-        for (std::size_t p = start; p < tokens_.size(); ++p) {
+        for (; p < tokens_.size(); ++p) {
             const TokenKind kind = tokens_[p].kind;
             if (kind == TokenKind::End || kind == TokenKind::Semicolon ||
                 kind == TokenKind::LBrace || kind == TokenKind::RBrace ||
@@ -854,10 +880,17 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                 if (brackets > 0) --brackets;
                 continue;
             }
-            if (parens == 0 && brackets == 0 && kind == TokenKind::Gt &&
-                p + 2 < tokens_.size() && tokens_[p + 1].kind == TokenKind::Identifier &&
-                tokens_[p + 2].kind == TokenKind::Eq) {
-                return p + 1;
+            if (parens == 0 && brackets == 0) {
+                if (kind == TokenKind::Comma) return 0;
+                if (kind == TokenKind::Identifier && p + 1 < tokens_.size() &&
+                    isDeclarationNameFollower(tokens_[p + 1].kind)) {
+                    return 0;
+                }
+                if (kind == TokenKind::Gt && p + 2 < tokens_.size() &&
+                    tokens_[p + 1].kind == TokenKind::Identifier &&
+                    isDeclarationNameFollower(tokens_[p + 2].kind)) {
+                    return p + 1;
+                }
             }
         }
         return 0;
@@ -906,14 +939,11 @@ void Parser::parseTypeArgumentList(std::vector<Type>& typeArgs) {
                         if (!at(TokenKind::LParen) && !at(TokenKind::RParen) &&
                             !at(TokenKind::Comma) && !atTypeClosingGt() &&
                             !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
-                            !at(TokenKind::LBrace) &&
-                            !(at(TokenKind::Identifier) && peek(1).kind == TokenKind::Eq)) {
+                            !at(TokenKind::LBrace) && !atDeclarationName()) {
                             while (!atEnd() && !at(TokenKind::LParen) &&
                                    !at(TokenKind::RParen) && !at(TokenKind::Comma) &&
                                    !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
-                                   !at(TokenKind::LBrace) &&
-                                   !(at(TokenKind::Identifier) &&
-                                     peek(1).kind == TokenKind::Eq)) {
+                                   !at(TokenKind::LBrace) && !atDeclarationName()) {
                                 advance();
                             }
                         }
@@ -2378,7 +2408,16 @@ std::unique_ptr<Stmt> Parser::parseVarDecl(bool isMut) {
     s->declaredType = parseType();
     const Token n = expect(TokenKind::Identifier, "variable name");
     s->name = n.kind == TokenKind::Identifier ? n.text : "<error>";
-    expect(TokenKind::Eq, "'=' in variable declaration");
+    if (!match(TokenKind::Eq)) {
+        expect(TokenKind::Eq, "'=' in variable declaration");
+        if (at(TokenKind::Semicolon)) {
+            advance();
+            return s;
+        }
+        s->expr = parseExpr();
+        expect(TokenKind::Semicolon, "';' after variable declaration");
+        return s;
+    }
     s->expr = parseExpr();
     expect(TokenKind::Semicolon, "';' after variable declaration");
     return s;
