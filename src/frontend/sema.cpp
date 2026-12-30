@@ -172,6 +172,29 @@ bool contractExprEqual(const Expr* a, const Expr* b,
 bool contractTypeEqual(const Type& a, const Type& b,
                        const std::unordered_map<std::string, std::string>& aAlpha,
                        const std::unordered_map<std::string, std::string>& bAlpha) {
+    const auto directParamName = [](const Type& type,
+                                    const std::unordered_map<std::string, std::string>& alpha,
+                                    std::string& name) {
+        if (type.isConstParam()) {
+            name = type.name;
+            return true;
+        }
+        if (type.isConstExpr() && type.constArgExpr &&
+            type.constArgExpr->kind == Expr::Kind::Var &&
+            alpha.contains(type.constArgExpr->name)) {
+            name = type.constArgExpr->name;
+            return true;
+        }
+        return false;
+    };
+    std::string aDirect;
+    std::string bDirect;
+    const bool aIsDirect = directParamName(a, aAlpha, aDirect);
+    const bool bIsDirect = directParamName(b, bAlpha, bDirect);
+    if (aIsDirect && bIsDirect) {
+        return canonicalContractName(aDirect, aAlpha) ==
+               canonicalContractName(bDirect, bAlpha);
+    }
     if (a.kind != b.kind) return false;
     switch (a.kind) {
         case Type::Kind::TypeParam:
@@ -693,6 +716,12 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                                               "' cannot be resolved in this context");
                 valid = false;
             } else if (raw.isConstExpr()) {
+                if (raw.constArgExpr && raw.constArgExpr->kind == Expr::Kind::Var &&
+                    symbolicConstParams_ &&
+                    symbolicConstParams_->contains(raw.constArgExpr->name)) {
+                    resolved.push_back(Type::constParam(raw.constArgExpr->name));
+                    continue;
+                }
                 if (raw.constArgExpr &&
                     exprReferencesSymbolicConstParam(*raw.constArgExpr, symbolicConstParams_)) {
                     Type preserved = raw;
@@ -722,23 +751,45 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                     resolved.push_back(Type::constParam(raw.name));
                     continue;
                 }
-                const ConstLookup found =
-                    constEval_ ? constEval_->lookup(raw.name, namespaceName, usings) : ConstLookup{};
-                if (found.status == ConstLookup::Status::Found && found.index >= 0) {
-                    const ConstValue& cv = constEval_->value(found.index);
-                    if (cv.type == Type::I32) {
-                        value = static_cast<std::int32_t>(static_cast<std::uint32_t>(cv.bits));
+                bool localHandled = false;
+                if (allowLocalConstants && raw.name.find('.') == std::string::npos) {
+                    const auto localConstants = visibleLocalConstants();
+                    const auto localIt = localConstants.find(raw.name);
+                    if (localIt != localConstants.end()) {
+                        localHandled = true;
+                        if (localIt->second.type == Type::I32) {
+                            value = static_cast<std::int32_t>(
+                                static_cast<std::uint32_t>(localIt->second.bits));
+                        } else {
+                            reportError(loc, "E0901", "const generic argument '" + raw.name +
+                                                          "' for " + targetKind + " '" + targetName +
+                                                          "' must have type 'i32'");
+                            valid = false;
+                        }
+                    }
+                }
+                if (localHandled) {
+                    // Local constants shadow global constants of the same simple name.
+                } else {
+                    const ConstLookup found =
+                        constEval_ ? constEval_->lookup(raw.name, namespaceName, usings)
+                                   : ConstLookup{};
+                    if (found.status == ConstLookup::Status::Found && found.index >= 0) {
+                        const ConstValue& cv = constEval_->value(found.index);
+                        if (cv.type == Type::I32) {
+                            value = static_cast<std::int32_t>(static_cast<std::uint32_t>(cv.bits));
+                        } else {
+                            reportError(loc, "E0901", "const generic argument '" + raw.name +
+                                                          "' for " + targetKind + " '" + targetName +
+                                                          "' must have type 'i32'");
+                            valid = false;
+                        }
                     } else {
                         reportError(loc, "E0901", "const generic argument '" + raw.name +
                                                       "' for " + targetKind + " '" + targetName +
-                                                      "' must have type 'i32'");
+                                                      "' must be an accessible i32 constant");
                         valid = false;
                     }
-                } else {
-                    reportError(loc, "E0901", "const generic argument '" + raw.name +
-                                                  "' for " + targetKind + " '" + targetName +
-                                                  "' must be an accessible i32 constant");
-                    valid = false;
                 }
             } else {
                 reportError(loc, "E0901", "const parameter '" + param.name + "' of " +
@@ -4628,6 +4679,10 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
 
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
+    const auto* savedSymbolicTypes = symbolicTypeParams_;
+    const auto* savedSymbolicConsts = symbolicConstParams_;
+    symbolicTypeParams_ = nullptr;
+    symbolicConstParams_ = nullptr;
     bool fieldsOk = true;
     for (auto& field : clonePtr->fields) {
         field.type = resolveType(field.type, clonePtr->namespaceName, clonePtr->usings, field.loc,
@@ -4649,6 +4704,8 @@ int Sema::instantiateStructTemplate(int templateIndex, const std::vector<Type>& 
         }
     }
     instantiationContext_ = savedContext;
+    symbolicTypeParams_ = savedSymbolicTypes;
+    symbolicConstParams_ = savedSymbolicConsts;
     if (!fieldsOk) {
         const auto it = structInstances_.find(cacheKey);
         if (it != structInstances_.end()) it->second.state = InstanceState::Failed;
@@ -4740,6 +4797,10 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
 
     const std::string savedContext = instantiationContext_;
     instantiationContext_ = savedContext.empty() ? display : savedContext + " -> " + display;
+    const auto* savedSymbolicTypes = symbolicTypeParams_;
+    const auto* savedSymbolicConsts = symbolicConstParams_;
+    symbolicTypeParams_ = nullptr;
+    symbolicConstParams_ = nullptr;
     bool payloadOk = true;
     clonePtr->hasPayload = false;
     for (const auto& variant : clonePtr->variants) {
@@ -4783,6 +4844,8 @@ int Sema::instantiateEnumTemplate(int templateIndex, const std::vector<Type>& ar
         }
     }
     instantiationContext_ = savedContext;
+    symbolicTypeParams_ = savedSymbolicTypes;
+    symbolicConstParams_ = savedSymbolicConsts;
     if (!payloadOk) {
         const auto it = enumInstances_.find(cacheKey);
         if (it != enumInstances_.end()) it->second.state = InstanceState::Failed;
@@ -5289,10 +5352,16 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         const Type substituted = substituteTypeParams(wrapped, bindings);
         return substituted.constArgExpr;
     };
-    if (pattern.isConstParam()) {
+    const bool directConstVar =
+        pattern.isConstExpr() && pattern.constArgExpr &&
+        pattern.constArgExpr->kind == Expr::Kind::Var &&
+        isConstParamName(pattern.constArgExpr->name);
+    if (pattern.isConstParam() || directConstVar) {
+        const std::string name =
+            pattern.isConstParam() ? pattern.name : pattern.constArgExpr->name;
         if (!actual.isConstInt()) {
             if (!conflict) {
-                reportError(loc, "E0903", "const parameter '" + pattern.name +
+                reportError(loc, "E0903", "const parameter '" + name +
                                               "' requires an i32 const argument");
             }
             conflict = true;
@@ -5300,15 +5369,15 @@ bool Sema::unifyGenericPattern(const Type& pattern, const Type& actual,
         }
         const std::int64_t value = actual.constValue;
         const Type arg = Type::constInt(value);
-        const auto it = bindings.find(pattern.name);
+        const auto it = bindings.find(name);
         if (it == bindings.end()) {
-            bindings[pattern.name] = arg;
+            bindings[name] = arg;
             return true;
         }
         if (!(it->second == arg)) {
             if (!conflict) {
                 reportError(loc, "E0903",
-                            "cannot infer const parameter '" + pattern.name +
+                            "cannot infer const parameter '" + name +
                                 "': conflicting values '" + typeName(it->second) + "' and '" +
                                 typeName(arg) + "'");
             }
