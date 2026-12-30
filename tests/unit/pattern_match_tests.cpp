@@ -68,6 +68,23 @@ const Function* freeFunction(const Program& program, std::string_view name) {
     return nullptr;
 }
 
+Program analyzeSource(const std::string& source, Diagnostics& diags) {
+    Program program = parse(source, diags);
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+    return program;
+}
+
+bool hasExactDiagnostic(const Diagnostics& diags, std::string_view code,
+                        std::string_view message) {
+    for (const auto& d : diags.items()) {
+        if (d.code == code && d.message == message) return true;
+    }
+    return false;
+}
+
 void testClone() {
     Diagnostics diags;
     auto program = parse(R"(
@@ -599,6 +616,91 @@ void testMutable() {
     analyzeFiles({bad + "private i32 F(Result r) { match (r) { Result.Ok(x, s) => { x = 1; return x; } "
                         "Result.Err(e) => { return e; } Result.None => { return 0; } } return 0; }"},
                  "E0320");
+
+    const std::string viewHeader =
+        "namespace ViewMut; using std; "
+        "public struct Point { public i32 X; public i32 Y; } "
+        "public enum Maybe { Some(Point), None } "
+        "public i32 Main() => 0; ";
+    analyzeFiles({viewHeader + R"(
+        private i32 ReadIn(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => { in Point pv = p; return pv.X; }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 WriteRef(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => { ref Point pv = p; pv.X += 1; return pv.X; }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 ReleaseIn(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => {
+                    in Point pv = p;
+                    i32 x = pv.X;
+                    p = Point(3, 4);
+                    return x + p.X;
+                }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+        private i32 ReleaseRef(Maybe m) {
+            match (m) {
+                Maybe.Some(mut p) => {
+                    ref Point pv = p;
+                    pv.X += 1;
+                    i32 x = pv.X;
+                    p = Point(3, 4);
+                    return x + p.X;
+                }
+                Maybe.None => { return 0; }
+            }
+            return 0;
+        }
+    )"});
+    auto expectViewDiagnostic = [&](const std::string& label, const std::string& functions,
+                                    std::string_view code, std::string_view message) {
+        Diagnostics diags;
+        analyzeSource(viewHeader + functions, diags);
+        check(hasExactDiagnostic(diags, code, message), label);
+    };
+    expectViewDiagnostic(
+        "mut binding in view field mutation exact E0605",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0605", "cannot mutate owner while a local view is live");
+    expectViewDiagnostic(
+        "mut binding in view reassignment exact E0603",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; p = Point(3, 4); return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0603", "owner 'p' cannot be reassigned while borrowed by a live view");
+    expectViewDiagnostic(
+        "mut binding ref view field mutation exact E0605",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "ref Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0605", "cannot mutate owner while a local view is live");
+    expectViewDiagnostic(
+        "mut binding in view call borrow exact E0605",
+        "private i32 Touch(ref Point p) { p.X += 1; return p.X; } "
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(mut p) => { "
+        "in Point pv = p; i32 x = Touch(ref p); return x + pv.X; } "
+        "Maybe.None => { return 0; } } return 0; }",
+        "E0605", "call borrow of 'p' conflicts with a live local view");
+    expectViewDiagnostic(
+        "immutable binding ref view exact E0362",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(p) => { "
+        "ref Point pv = p; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0362", "cannot create a 'ref' view from immutable owner 'p'");
+    expectViewDiagnostic(
+        "immutable binding in view field mutation exact E0320",
+        "private i32 F(Maybe m) { match (m) { Maybe.Some(p) => { "
+        "in Point pv = p; p.X = 3; return pv.X; } Maybe.None => { return 0; } } return 0; }",
+        "E0320", "cannot assign to immutable variable 'p'; declare it 'mut'");
 }
 
 void testCoverage() {

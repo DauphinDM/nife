@@ -10,6 +10,7 @@ public struct Point {
     public i32 Y;
 }
 public enum BoxPoint { P(Point), Empty }
+public enum Maybe { Some(Point), None }
 
 private i32 Bump(ref i32 x) {
     x += 1;
@@ -190,5 +191,33 @@ public i32 Main() {
 
     if (PickMut::<i32>(7, 9) != 9) { return 25; }
     if (Shadow(100, Result.Ok(5, "ab")) != 115) { return 26; }
+
+    Maybe directEnum = Maybe.Some(Point(11, 12));
+    match (directEnum) {
+        Maybe.Some(mut q) => {
+            q.X += 5;
+            q.Y += 6;
+        }
+        Maybe.None => { return 27; }
+    }
+    mut i32 enumX = -1;
+    mut i32 enumY = -1;
+    match (directEnum) {
+        Maybe.Some(v) => {
+            enumX = v.X;
+            enumY = v.Y;
+        }
+        Maybe.None => { return 28; }
+    }
+    if (enumX != 11 || enumY != 12) { return 29; }
+
+    Point directPoint = Point(21, 22);
+    match (directPoint) {
+        Point { mut X, mut Y } => {
+            X += 5;
+            Y += 6;
+        }
+    }
+    if (directPoint.X != 21 || directPoint.Y != 22) { return 30; }
     return 42;
 }
