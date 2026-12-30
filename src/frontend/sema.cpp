@@ -11728,124 +11728,21 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         };
         std::unordered_set<std::string> forbiddenTypeParams;
         std::unordered_set<std::string> forbiddenAliases;
-        const auto addTypeParams = [&](const std::vector<TypeParam>& params) {
-            for (const auto& param : params) {
-                if (!param.name.empty()) forbiddenTypeParams.insert(param.name);
-            }
-        };
         if (symbolicTypeParams_) {
             for (const auto& name : *symbolicTypeParams_) forbiddenTypeParams.insert(name);
         }
         if (symbolicConstParams_) {
             for (const auto& name : *symbolicConstParams_) forbiddenTypeParams.insert(name);
         }
+        for (const auto& scope : witnessTypeParamScopes_) {
+            forbiddenTypeParams.insert(scope.begin(), scope.end());
+        }
         if (currentFunction_) {
-            addTypeParams(currentFunction_->typeParams);
+            if (witnessTypeParamScopes_.empty()) {
+                collectWitnessTypeParams(*currentFunction_, forbiddenTypeParams);
+            }
             for (const auto& usingDecl : currentFunction_->usings) {
                 if (!usingDecl.alias.empty()) forbiddenAliases.insert(usingDecl.alias);
-            }
-            const auto addMatchingMethods =
-                [&](const std::vector<std::unique_ptr<Function>>& methods) {
-                    for (const auto& method : methods) {
-                        if (method && method->name == currentFunction_->name) {
-                            addTypeParams(method->typeParams);
-                        }
-                    }
-                };
-            if (currentFunction_->ownerIsEnum) {
-                if (currentFunction_->ownerId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerId) < program_.enums.size()) {
-                    const EnumDef& owner =
-                        *program_.enums[static_cast<std::size_t>(currentFunction_->ownerId)];
-                    addTypeParams(owner.typeParams);
-                    addMatchingMethods(owner.methods);
-                }
-                if (currentFunction_->ownerTemplateIndex >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                        program_.enumTemplates.size()) {
-                    const EnumDef& owner = *program_.enumTemplates[static_cast<std::size_t>(
-                        currentFunction_->ownerTemplateIndex)];
-                    addTypeParams(owner.typeParams);
-                    addMatchingMethods(owner.methods);
-                }
-            } else {
-                if (currentFunction_->ownerId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerId) <
-                        program_.structs.size()) {
-                    const StructDef& owner =
-                        *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
-                    addTypeParams(owner.typeParams);
-                    addMatchingMethods(owner.methods);
-                }
-                if (currentFunction_->ownerTemplateIndex >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
-                        program_.structTemplates.size()) {
-                    const StructDef& owner = *program_.structTemplates[static_cast<std::size_t>(
-                        currentFunction_->ownerTemplateIndex)];
-                    addTypeParams(owner.typeParams);
-                    addMatchingMethods(owner.methods);
-                }
-            }
-            if (!currentFunction_->isMethod && currentFunction_->templateOrigin >= 0 &&
-                static_cast<std::size_t>(currentFunction_->templateOrigin) <
-                    program_.functionTemplates.size()) {
-                addTypeParams(program_.functionTemplates[static_cast<std::size_t>(
-                                  currentFunction_->templateOrigin)]
-                                  ->typeParams);
-            }
-            if (currentFunction_->isMethod) {
-                const std::string key =
-                    methodKey(currentFunction_->ownerId, currentFunction_->name);
-                const auto& templates = currentFunction_->ownerIsEnum
-                                            ? concreteEnumMethodTemplates_
-                                            : concreteStructMethodTemplates_;
-                const auto templateIt = templates.find(key);
-                if (templateIt != templates.end() && templateIt->second >= 0 &&
-                    static_cast<std::size_t>(templateIt->second) < program_.functions.size()) {
-                    addTypeParams(program_.functions[static_cast<std::size_t>(
-                                      templateIt->second)]
-                                      ->typeParams);
-                }
-                if (currentFunction_->interfaceId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->interfaceId) <
-                        program_.interfaces.size()) {
-                    addMatchingMethods(program_.interfaces[static_cast<std::size_t>(
-                                           currentFunction_->interfaceId)]
-                                           ->methods);
-                }
-                if (currentFunction_->implId >= 0 &&
-                    static_cast<std::size_t>(currentFunction_->implId) <
-                        program_.impls.size()) {
-                    addMatchingMethods(program_.impls[static_cast<std::size_t>(
-                                           currentFunction_->implId)]
-                                           ->methods);
-                }
-                for (const auto& fn : program_.functions) {
-                    if (!fn || !fn->isMethod || fn->name != currentFunction_->name ||
-                        fn->namespaceName != currentFunction_->namespaceName) {
-                        continue;
-                    }
-                    if (!fn->ownerName.empty() && !currentFunction_->ownerName.empty() &&
-                        fn->ownerName != currentFunction_->ownerName) {
-                        continue;
-                    }
-                    addTypeParams(fn->typeParams);
-                }
-            }
-            for (const auto& fn : program_.functionTemplates) {
-                if (!fn || fn->name != currentFunction_->name ||
-                    fn->namespaceName != currentFunction_->namespaceName) {
-                    continue;
-                }
-                addTypeParams(fn->typeParams);
-            }
-            for (const auto& iface : program_.interfaces) {
-                if (!iface) continue;
-                addMatchingMethods(iface->methods);
-            }
-            for (const auto& impl : program_.impls) {
-                if (!impl) continue;
-                addMatchingMethods(impl->methods);
             }
         }
         const auto witnessNominalName = [&](const std::string& namespaceName,
@@ -12733,8 +12630,89 @@ int Sema::allocateLocalSlots(int slots, SourceLoc loc) {
     return slot;
 }
 
+void Sema::collectWitnessTypeParams(const Function& fn,
+                                    std::unordered_set<std::string>& out) const {
+    const auto add = [&](const std::vector<TypeParam>& params) {
+        for (const auto& param : params) {
+            if (!param.name.empty()) out.insert(param.name);
+        }
+    };
+    add(fn.typeParams);
+    if (!fn.isMethod) {
+        if (fn.templateOrigin >= 0 &&
+            static_cast<std::size_t>(fn.templateOrigin) < program_.functionTemplates.size()) {
+            add(program_.functionTemplates[static_cast<std::size_t>(fn.templateOrigin)]->typeParams);
+        }
+        return;
+    }
+    if (fn.ownerIsEnum) {
+        if (fn.ownerId >= 0 &&
+            static_cast<std::size_t>(fn.ownerId) < program_.enums.size()) {
+            const EnumDef& owner = *program_.enums[static_cast<std::size_t>(fn.ownerId)];
+            add(owner.typeParams);
+            for (const auto& method : owner.methods) {
+                if (method && method->name == fn.name) add(method->typeParams);
+            }
+        }
+        if (fn.ownerTemplateIndex >= 0 &&
+            static_cast<std::size_t>(fn.ownerTemplateIndex) < program_.enumTemplates.size()) {
+            const EnumDef& owner = *program_.enumTemplates[static_cast<std::size_t>(
+                fn.ownerTemplateIndex)];
+            add(owner.typeParams);
+            for (const auto& method : owner.methods) {
+                if (method && method->name == fn.name) add(method->typeParams);
+            }
+        }
+    } else {
+        if (fn.ownerId >= 0 &&
+            static_cast<std::size_t>(fn.ownerId) < program_.structs.size()) {
+            const StructDef& owner = *program_.structs[static_cast<std::size_t>(fn.ownerId)];
+            add(owner.typeParams);
+            for (const auto& method : owner.methods) {
+                if (method && method->name == fn.name) add(method->typeParams);
+            }
+        }
+        if (fn.ownerTemplateIndex >= 0 &&
+            static_cast<std::size_t>(fn.ownerTemplateIndex) < program_.structTemplates.size()) {
+            const StructDef& owner = *program_.structTemplates[static_cast<std::size_t>(
+                fn.ownerTemplateIndex)];
+            add(owner.typeParams);
+            for (const auto& method : owner.methods) {
+                if (method && method->name == fn.name) add(method->typeParams);
+            }
+        }
+    }
+    if (fn.ownerId >= 0) {
+        const std::string key = methodKey(fn.ownerId, fn.name);
+        const auto& templates = fn.ownerIsEnum ? concreteEnumMethodTemplates_
+                                               : concreteStructMethodTemplates_;
+        const auto templateIt = templates.find(key);
+        if (templateIt != templates.end() && templateIt->second >= 0 &&
+            static_cast<std::size_t>(templateIt->second) < program_.functions.size()) {
+            add(program_.functions[static_cast<std::size_t>(templateIt->second)]->typeParams);
+        }
+    }
+    if (fn.interfaceId >= 0 &&
+        static_cast<std::size_t>(fn.interfaceId) < program_.interfaces.size()) {
+        const InterfaceDef& iface =
+            *program_.interfaces[static_cast<std::size_t>(fn.interfaceId)];
+        for (const auto& method : iface.methods) {
+            if (method && method->name == fn.name) add(method->typeParams);
+        }
+    }
+    if (fn.implId >= 0 &&
+        static_cast<std::size_t>(fn.implId) < program_.impls.size()) {
+        const ImplDef& impl = *program_.impls[static_cast<std::size_t>(fn.implId)];
+        for (const auto& method : impl.methods) {
+            if (method && method->name == fn.name) add(method->typeParams);
+        }
+    }
+}
+
 void Sema::checkFunction(Function& fn) {
     currentFunction_ = &fn;
+    witnessTypeParamScopes_.emplace_back();
+    collectWitnessTypeParams(fn, witnessTypeParamScopes_.back());
     allowSyntheticThisValue_ = false;
     if (pendingCaptureScopes_) {
         scopes_ = *pendingCaptureScopes_;
@@ -12901,6 +12879,7 @@ void Sema::checkFunction(Function& fn) {
             reportError(fn.loc, "E0340", "not all control paths return a value in '" + fn.name + "'");
         }
     }
+    if (!witnessTypeParamScopes_.empty()) witnessTypeParamScopes_.pop_back();
 }
 
 bool Sema::analyze() {
@@ -12973,6 +12952,7 @@ bool Sema::analyze() {
     layoutActive_.clear();
     scopes_.clear();
     currentFunction_ = nullptr;
+    witnessTypeParamScopes_.clear();
     mainIndex_ = -1;
     constEval_.reset();
 

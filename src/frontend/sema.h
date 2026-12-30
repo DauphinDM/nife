@@ -461,11 +461,14 @@ private:
     bool checkIntLiteralRange(const Expr& expr, Type target, bool negated);
     bool hasLocalNonConstantSymbol(const std::string& name) const;
     bool alwaysReturns(const Stmt& stmt) const;
+    void collectWitnessTypeParams(const Function& fn,
+                                  std::unordered_set<std::string>& out) const;
 
     Program& program_;
     Diagnostics& diags_;
     std::unique_ptr<ConstEvaluator> constEval_;
     const Function* currentFunction_ = nullptr;
+    std::vector<std::unordered_set<std::string>> witnessTypeParamScopes_;
     bool inMatchGuard_ = false;
     std::unordered_map<std::string, int> structs_;
     std::unordered_map<std::string, int> enums_;
