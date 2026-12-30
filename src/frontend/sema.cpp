@@ -11004,18 +11004,22 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         if (wide) return bits ^ 0x8000000000000000ULL;
         return (bits & 0xFFFFFFFFULL) ^ 0x80000000ULL;
     };
+    enum class ScalarIntervalKind { Valid, Empty, Unsupported };
     const auto scalarIntervalFor = [&](const Pattern* pattern, const Type& scalarType,
-                                       std::uint64_t& lo, std::uint64_t& hi) -> bool {
+                                       std::uint64_t& lo, std::uint64_t& hi)
+        -> ScalarIntervalKind {
         if (!pattern || !isInteger(scalarType) || pattern->kind != Pattern::Kind::Literal ||
             pattern->literalIsString || pattern->literalIsBool || pattern->literalOverflow) {
-            return false;
+            return ScalarIntervalKind::Unsupported;
         }
         if (!isSigned(scalarType) &&
             (pattern->literalNegated ||
              (pattern->literalIsRange && pattern->rangeEndNegated))) {
-            return false;
+            return ScalarIntervalKind::Unsupported;
         }
-        if (pattern->literalIsRange && pattern->rangeEndOverflow) return false;
+        if (pattern->literalIsRange && pattern->rangeEndOverflow) {
+            return ScalarIntervalKind::Unsupported;
+        }
         const std::uint64_t mask = is64Bit(scalarType) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
         const std::uint64_t domainMax = mask;
         lo = pattern->literalIsRange && pattern->rangeOpenStart
@@ -11023,7 +11027,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                  : scalarOrderKey(scalarType, pattern->literalBits & mask);
         if (!pattern->literalIsRange) {
             hi = lo;
-            return true;
+            return ScalarIntervalKind::Valid;
         }
         if (pattern->rangeOpenEnd) {
             hi = domainMax;
@@ -11031,13 +11035,20 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             const std::uint64_t endKey =
                 scalarOrderKey(scalarType, pattern->rangeEndBits & mask);
             if (!pattern->rangeInclusive) {
-                if (endKey == 0) return false;
+                if (endKey == 0) {
+                    // An open-start exclusive range ending at the domain minimum
+                    // (`..0` for unsigned, `..MIN` for signed) is valid but
+                    // matches no values. Closed empty ranges already report E0440.
+                    if (pattern->rangeOpenStart) return ScalarIntervalKind::Empty;
+                    return ScalarIntervalKind::Unsupported;
+                }
                 hi = endKey - 1;
             } else {
                 hi = endKey;
             }
         }
-        return lo <= hi;
+        if (lo > hi) return ScalarIntervalKind::Unsupported;
+        return ScalarIntervalKind::Valid;
     };
     const auto scalarIntervalsCoverDomain =
         [](const Type& scalarType,
@@ -11079,8 +11090,9 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         }
         std::uint64_t lo = 0;
         std::uint64_t hi = 0;
-        if (!scalarIntervalFor(pattern, scalarType, lo, hi)) return false;
-        intervals.emplace_back(lo, hi);
+        const ScalarIntervalKind kind = scalarIntervalFor(pattern, scalarType, lo, hi);
+        if (kind == ScalarIntervalKind::Unsupported) return false;
+        if (kind == ScalarIntervalKind::Valid) intervals.emplace_back(lo, hi);
         return true;
     };
     patternTotal = [&](const Pattern* pattern, const Type& expected, int depth) -> bool {
@@ -11495,6 +11507,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             is64Bit(type) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
                         std::uint64_t lo = literalOrderKey(pattern.literalBits & literalMask);
                         std::uint64_t hi = lo;
+                        bool rangeEmpty = false;
                         if (pattern.literalIsRange) {
                             if (pattern.rangeOpenStart) lo = 0;
                             if (pattern.rangeOpenEnd) {
@@ -11502,23 +11515,30 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             } else {
                                 const std::uint64_t endKey =
                                     literalOrderKey(pattern.rangeEndBits & literalMask);
-                                hi = pattern.rangeInclusive ? endKey : endKey - 1;
+                                if (!pattern.rangeInclusive && endKey == 0) {
+                                    rangeEmpty = true;
+                                } else {
+                                    hi = pattern.rangeInclusive ? endKey : endKey - 1;
+                                    rangeEmpty = lo > hi;
+                                }
                             }
                         }
-                        bool overlap = false;
-                        for (const auto& seen : armRanges) {
-                            if (lo <= seen.hi && seen.lo <= hi) {
-                                overlap = true;
-                                break;
+                        if (!rangeEmpty) {
+                            bool overlap = false;
+                            for (const auto& seen : armRanges) {
+                                if (lo <= seen.hi && seen.lo <= hi) {
+                                    overlap = true;
+                                    break;
+                                }
                             }
-                        }
-                        if (overlap) {
-                            reportError(pattern.loc, "E0422", "unreachable match pattern");
-                        } else {
-                            armRanges.push_back({lo, hi});
-                            if (lo == 0 && hi == domainMax) {
-                                armCatchAll = true;
-                                std::fill(armCovered.begin(), armCovered.end(), 1);
+                            if (overlap) {
+                                reportError(pattern.loc, "E0422", "unreachable match pattern");
+                            } else {
+                                armRanges.push_back({lo, hi});
+                                if (lo == 0 && hi == domainMax) {
+                                    armCatchAll = true;
+                                    std::fill(armCovered.begin(), armCovered.end(), 1);
+                                }
                             }
                         }
                     } else if (scalarMatch && !armLiterals.insert(pattern.literalBits & literalMask).second) {
@@ -12216,10 +12236,11 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 if (isInteger(head)) {
                     std::uint64_t lo = 0;
                     std::uint64_t hi = 0;
-                    if (scalarIntervalFor(pattern, head, lo, hi)) {
+                    const ScalarIntervalKind kind = scalarIntervalFor(pattern, head, lo, hi);
+                    if (kind == ScalarIntervalKind::Valid) {
                         intervals.emplace_back(lo, hi);
                         partitionRows.push_back({rowIndex, lo, hi});
-                    } else {
+                    } else if (kind == ScalarIntervalKind::Unsupported) {
                         intervalUnknown = true;
                     }
                 } else {
@@ -12227,6 +12248,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
             }
             const auto solveIntegerPartition = [&](bool allowMissingWitness) -> SolveResult {
+                if (partitionRows.empty()) return makeUnknown();
                 std::vector<std::uint64_t> boundaries;
                 boundaries.reserve(1 + partitionRows.size() * 2);
                 boundaries.push_back(0);
