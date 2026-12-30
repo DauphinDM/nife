@@ -11726,10 +11726,151 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         const auto scalarPlaceholder = [](const Type& scalarType) {
             return "<" + typeName(scalarType) + ">";
         };
-        const auto witnessNominalName = [](const std::string& namespaceName,
-                                           const std::string& simpleName) {
-            if (namespaceName.empty()) return simpleName;
-            return qualifyName(namespaceName, simpleName);
+        std::unordered_set<std::string> forbiddenTypeParams;
+        std::unordered_set<std::string> forbiddenAliases;
+        const auto addTypeParams = [&](const std::vector<TypeParam>& params) {
+            for (const auto& param : params) {
+                if (!param.name.empty()) forbiddenTypeParams.insert(param.name);
+            }
+        };
+        if (symbolicTypeParams_) {
+            for (const auto& name : *symbolicTypeParams_) forbiddenTypeParams.insert(name);
+        }
+        if (symbolicConstParams_) {
+            for (const auto& name : *symbolicConstParams_) forbiddenTypeParams.insert(name);
+        }
+        if (currentFunction_) {
+            addTypeParams(currentFunction_->typeParams);
+            for (const auto& usingDecl : currentFunction_->usings) {
+                if (!usingDecl.alias.empty()) forbiddenAliases.insert(usingDecl.alias);
+            }
+            const auto addMatchingMethods =
+                [&](const std::vector<std::unique_ptr<Function>>& methods) {
+                    for (const auto& method : methods) {
+                        if (method && method->name == currentFunction_->name) {
+                            addTypeParams(method->typeParams);
+                        }
+                    }
+                };
+            if (currentFunction_->ownerIsEnum) {
+                if (currentFunction_->ownerId >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->ownerId) < program_.enums.size()) {
+                    const EnumDef& owner =
+                        *program_.enums[static_cast<std::size_t>(currentFunction_->ownerId)];
+                    addTypeParams(owner.typeParams);
+                    addMatchingMethods(owner.methods);
+                }
+                if (currentFunction_->ownerTemplateIndex >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
+                        program_.enumTemplates.size()) {
+                    const EnumDef& owner = *program_.enumTemplates[static_cast<std::size_t>(
+                        currentFunction_->ownerTemplateIndex)];
+                    addTypeParams(owner.typeParams);
+                    addMatchingMethods(owner.methods);
+                }
+            } else {
+                if (currentFunction_->ownerId >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->ownerId) <
+                        program_.structs.size()) {
+                    const StructDef& owner =
+                        *program_.structs[static_cast<std::size_t>(currentFunction_->ownerId)];
+                    addTypeParams(owner.typeParams);
+                    addMatchingMethods(owner.methods);
+                }
+                if (currentFunction_->ownerTemplateIndex >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->ownerTemplateIndex) <
+                        program_.structTemplates.size()) {
+                    const StructDef& owner = *program_.structTemplates[static_cast<std::size_t>(
+                        currentFunction_->ownerTemplateIndex)];
+                    addTypeParams(owner.typeParams);
+                    addMatchingMethods(owner.methods);
+                }
+            }
+            if (!currentFunction_->isMethod && currentFunction_->templateOrigin >= 0 &&
+                static_cast<std::size_t>(currentFunction_->templateOrigin) <
+                    program_.functionTemplates.size()) {
+                addTypeParams(program_.functionTemplates[static_cast<std::size_t>(
+                                  currentFunction_->templateOrigin)]
+                                  ->typeParams);
+            }
+            if (currentFunction_->isMethod) {
+                const std::string key =
+                    methodKey(currentFunction_->ownerId, currentFunction_->name);
+                const auto& templates = currentFunction_->ownerIsEnum
+                                            ? concreteEnumMethodTemplates_
+                                            : concreteStructMethodTemplates_;
+                const auto templateIt = templates.find(key);
+                if (templateIt != templates.end() && templateIt->second >= 0 &&
+                    static_cast<std::size_t>(templateIt->second) < program_.functions.size()) {
+                    addTypeParams(program_.functions[static_cast<std::size_t>(
+                                      templateIt->second)]
+                                      ->typeParams);
+                }
+                if (currentFunction_->interfaceId >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->interfaceId) <
+                        program_.interfaces.size()) {
+                    addMatchingMethods(program_.interfaces[static_cast<std::size_t>(
+                                           currentFunction_->interfaceId)]
+                                           ->methods);
+                }
+                if (currentFunction_->implId >= 0 &&
+                    static_cast<std::size_t>(currentFunction_->implId) <
+                        program_.impls.size()) {
+                    addMatchingMethods(program_.impls[static_cast<std::size_t>(
+                                           currentFunction_->implId)]
+                                           ->methods);
+                }
+                for (const auto& fn : program_.functions) {
+                    if (!fn || !fn->isMethod || fn->name != currentFunction_->name ||
+                        fn->namespaceName != currentFunction_->namespaceName) {
+                        continue;
+                    }
+                    if (!fn->ownerName.empty() && !currentFunction_->ownerName.empty() &&
+                        fn->ownerName != currentFunction_->ownerName) {
+                        continue;
+                    }
+                    addTypeParams(fn->typeParams);
+                }
+            }
+            for (const auto& fn : program_.functionTemplates) {
+                if (!fn || fn->name != currentFunction_->name ||
+                    fn->namespaceName != currentFunction_->namespaceName) {
+                    continue;
+                }
+                addTypeParams(fn->typeParams);
+            }
+            for (const auto& iface : program_.interfaces) {
+                if (!iface) continue;
+                addMatchingMethods(iface->methods);
+            }
+            for (const auto& impl : program_.impls) {
+                if (!impl) continue;
+                addMatchingMethods(impl->methods);
+            }
+        }
+        const auto witnessNominalName = [&](const std::string& namespaceName,
+                                            const std::string& simpleName,
+                                            std::string& out) -> bool {
+            std::string base;
+            if (namespaceName.empty()) {
+                if (forbiddenTypeParams.contains(simpleName) ||
+                    forbiddenAliases.contains(simpleName)) {
+                    return false;
+                }
+                if (currentFunction_ && !currentFunction_->namespaceName.empty()) {
+                    return false;
+                }
+                base = simpleName;
+            } else {
+                const std::size_t dot = namespaceName.find('.');
+                const std::string first =
+                    dot == std::string::npos ? namespaceName : namespaceName.substr(0, dot);
+                if (forbiddenAliases.contains(first)) return false;
+                base = qualifyName(namespaceName, simpleName);
+            }
+            if (base.size() > kWitnessLimit) return false;
+            out = std::move(base);
+            return true;
         };
         std::function<bool(const Type&, int, std::string&)> witnessTypeDisplay;
         witnessTypeDisplay = [&](const Type& namedType, int depth, std::string& out) -> bool {
@@ -11769,7 +11910,9 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 static_cast<std::size_t>(namedType.structId) < program_.structs.size()) {
                 const StructDef& def =
                     *program_.structs[static_cast<std::size_t>(namedType.structId)];
-                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
+                std::string base;
+                if (!witnessNominalName(def.namespaceName, def.name, base)) return false;
+                return appendTypeArgs(std::move(base), out);
             }
             if ((namedType.kind == Type::Kind::Enum ||
                  namedType.kind == Type::Kind::PayloadEnum) &&
@@ -11777,14 +11920,18 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 static_cast<std::size_t>(namedType.enumId) < program_.enums.size()) {
                 const EnumDef& def =
                     *program_.enums[static_cast<std::size_t>(namedType.enumId)];
-                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
+                std::string base;
+                if (!witnessNominalName(def.namespaceName, def.name, base)) return false;
+                return appendTypeArgs(std::move(base), out);
             }
             if (namedType.kind == Type::Kind::Delegate) {
                 if (namedType.delegateId >= 0 &&
                     static_cast<std::size_t>(namedType.delegateId) < program_.delegates.size()) {
                     const DelegateDef& def =
                         *program_.delegates[static_cast<std::size_t>(namedType.delegateId)];
-                    return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
+                    std::string base;
+                    if (!witnessNominalName(def.namespaceName, def.name, base)) return false;
+                    return appendTypeArgs(std::move(base), out);
                 }
                 return appendTypeArgs(typeName(namedType), out);
             }
