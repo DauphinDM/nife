@@ -1516,6 +1516,36 @@ void testCoverageWitness() {
         "E0423",
         "non-exhaustive match on enum 'Paint'; missing Solid");
 
+    expectDiagnostic(
+        "closure inside root generic function inherits type parameter shadow",
+        R"(public delegate i32 Check(i32 x);
+           public enum Color { Red, Green }
+           public enum Box<T> { Value(T), Empty }
+           public struct Holder { public Box<Color> B; }
+           public enum Outer { Some(Holder), None }
+           private i32 F<Color>() {
+               Check c = (i32 x) => {
+                   Outer o = Outer.None;
+                   match (o) {
+                       Outer.Some(Holder { B: Box.Value(_) }) => { return 1; }
+                       Outer.None => { return 0; }
+                   }
+                   return x;
+               };
+               return c(0);
+           }
+           public i32 Main() => F::<i32>();)",
+        "E0423",
+        "non-exhaustive match on enum 'Outer'; missing Some (in generic instantiation 'F<i32>')");
+    expectDiagnostic(
+        "unrelated same-name generic interface method does not suppress witness",
+        R"(public enum Color { Red, Green }
+           public interface I { i32 F<Color>(Color x); }
+           private i32 F(Color c) => match (c) { Color.Red => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Color'; missing Green (for example Color.Green)");
+
     // Composite array type arguments and Or scalar wildcard alternatives format
     // and resolve correctly in witnesses.
     expectDiagnosticFiles(
