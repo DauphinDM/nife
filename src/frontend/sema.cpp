@@ -753,23 +753,29 @@ bool Sema::resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                 }
                 bool localHandled = false;
                 if (allowLocalConstants && raw.name.find('.') == std::string::npos) {
-                    const auto localConstants = visibleLocalConstants();
-                    const auto localIt = localConstants.find(raw.name);
-                    if (localIt != localConstants.end()) {
+                    if (const LocalInfo* local = findLocal(raw.name)) {
                         localHandled = true;
-                        if (localIt->second.type == Type::I32) {
-                            value = static_cast<std::int32_t>(
-                                static_cast<std::uint32_t>(localIt->second.bits));
+                        if (local->kind == LocalKind::Const) {
+                            if (local->type == Type::I32) {
+                                value = static_cast<std::int32_t>(
+                                    static_cast<std::uint32_t>(local->constantValue.bits));
+                            } else {
+                                reportError(loc, "E0901", "const generic argument '" + raw.name +
+                                                              "' for " + targetKind + " '" +
+                                                              targetName + "' must have type 'i32'");
+                                valid = false;
+                            }
                         } else {
                             reportError(loc, "E0901", "const generic argument '" + raw.name +
                                                           "' for " + targetKind + " '" + targetName +
-                                                          "' must have type 'i32'");
+                                                          "' cannot use nonconstant local binding '" +
+                                                          raw.name + "'");
                             valid = false;
                         }
                     }
                 }
                 if (localHandled) {
-                    // Local constants shadow global constants of the same simple name.
+                    // Local bindings shadow global constants of the same simple name.
                 } else {
                     const ConstLookup found =
                         constEval_ ? constEval_->lookup(raw.name, namespaceName, usings)
