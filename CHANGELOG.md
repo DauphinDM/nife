@@ -6,6 +6,58 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+### Added
+
+- Generic delegate declarations: `delegate` templates accept ordinary unbounded
+  type parameters (`public delegate R Transform<T, R>(T value);`, void-returning
+  `Visit<T>` forms) and concrete type positions instantiate them with explicit
+  concrete arguments (`Transform<i32, str>`). Each used `(template, argument
+  tuple)` clones lazily and caches into an ordinary 16-byte Copy concrete delegate
+  (same instance reused; distinct tuples/templates distinct; unused templates and
+  instances emit no clones or symbols), with no runtime, ABI, ownership, or codegen
+  changes. Concrete instances work in locals/mutable slots/reassignment,
+  by-value/`in` parameters, returns, struct fields (including generic structs),
+  functions/methods (including generic owner+own and const-generic contexts),
+  interface/impl signatures/clones/contracts, expected-type function
+  references/literals/closures, nested concrete generic-delegate parameter/return
+  types, calls, ternaries, and assignments. Symbolic delegate placeholders
+  participate in generic/interface signatures with alpha-aware contract
+  equality/unification, generic method own-parameter inference from concrete
+  generic delegate arguments, concrete expected-type substitution for non-generic
+  override inferred calls (bare function references/literals work; mismatched
+  callback signatures `E0701`, other value mismatches `E0310`), same-tuple
+  recursive instantiation reuse, and growing recursion `E0506`. Thunks are cached
+  per `(target, concrete delegate id)` and internal link names include a
+  collision-free delegate mangle (stable `Gg...` template+arguments, legacy
+  `G<id>:` for non-generic delegates, defensive `Gp...` placeholders); literals
+  remain unique and reachability-only, and shared exports expose only the plain
+  wrapper. Limits: explicit arguments only and all-or-nothing (`E0502`), ordinary
+  unbounded parameters only (const/bounds `E0700`), const arguments `E0901`,
+  invalid arguments `E0503`/`E0704`, unknown arguments `E0205`; delegate values
+  remain rejected as generic type arguments (`E0704`, including nested generic
+  delegates), array elements, enum payloads, views, constants, `ref` parameters,
+  and C ABI/export/extern signatures (`E0704`); instantiated signatures that
+  substitute to an unsupported delegate value type (for example an array) report
+  `E0700`. Delegate types have no methods, variadics, defaults, or overloads, no
+  default type-argument inference in type positions, and delegate declarations
+  cannot be exported or extern. `Option`/`Result` `Map`/`AndThen` callback methods
+  remain a follow-up. Adds four exit-42 positive cases `generic_delegates.nife`,
+  `generic_delegates_generics.nife`, `generic_delegates_interfaces.nife`, and
+  `generic_delegates_closures.nife`; 42 `generic_delegate_*` compile-fail fixtures;
+  removes now-valid `delegate_generic.nife` (keeping `delegate_generic_arg.nife` for
+  `E0704`); and extends `delegate_unit`, `generics_unit`, `generic_method_unit`,
+  and `interface_unit` coverage (parser/AST/cache/recursion, placeholders/contracts/
+  inference, 16-byte Copy ABI and generic struct fields, Linux+Windows thunk/literal
+  symbol uniqueness, shared-export isolation, and multi-file privacy/import/
+  ambiguity). Verified so far: build succeeded, focused unit tests `delegate_unit`/
+  `generics_unit`/`generic_method_unit`/`interface_unit`/`closure_unit` passed 5/5,
+  filters `generic_delegate` 115/0, `delegate` 183/0, `generic` 645/0, `closure`
+  105/0, and `interface` 329/0 all with `windows_runtime=yes`, and all four positive
+  cases exited 42 on Linux and Wine. Full `run_tests.py --require-windows`, full
+  default CTest, and integrated review remain pending; native Windows execution
+  remains unverified. Current inventory: 181 positive cases and 969 compile-fail
+  fixtures (42 `generic_delegate_*`).
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

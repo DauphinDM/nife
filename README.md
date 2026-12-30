@@ -340,10 +340,34 @@ public i32 Main() {
   dependencies, and transitive imports load their roots through `--lib`/`--lib-dir`. Explicit source files
   skip auto-loading.
 - `delegate` declares a nominal first-class function type (`public delegate i32 Transform(i32 value);`).
+  Generic delegate declarations take ordinary unbounded type parameters and may return `void`
+  (`public delegate R Transform<T, R>(T value);`, `public delegate void Visit<T>(T item);`). Concrete
+  type positions instantiate them with explicit concrete type arguments only (`Transform<i32, str>`);
+  used instances monomorphize lazily and cache into ordinary 16-byte Copy concrete delegates, while
+  unused templates and instances produce no clones or symbols. Same-template/same-argument uses share
+  one instance. Concrete generic delegate values work in locals and mutable slots/reassignment, by-value
+  and `in` parameters, returns, struct fields (including generic structs), functions and methods
+  (including generic owner/own and const-generic contexts), interface/impl signatures, calls, ternaries,
+  assignments, expected-type function references/literals/closures, and nested concrete generic-delegate
+  parameter/return types.
 - Top-level functions and function literals (expression or block body) convert to a delegate when the
   expected type is known.
 - Delegates live in struct fields, pass, return, and call directly or through fields. Non-capturing
-  literals carry a zero environment; delegates cannot cross the C ABI.
+  literals carry a zero environment; delegates cannot cross the C ABI. Internal thunks are cached per
+  target function and concrete delegate instance, and their link names include a collision-free
+  delegate mangle (`Gg...` stable template+arguments; legacy `G<id>:`; defensive `Gp...` placeholders)
+  so distinct instances get distinct reachability-only symbols; shared exports remain plain wrappers.
+- Generic delegate limits: type arguments are explicit and all-or-nothing (`E0502`); declaration type
+  parameters are ordinary and unbounded only (const parameters or bounds report `E0700`); const
+  arguments report `E0901`; invalid arguments report `E0503`/`E0704`; delegate values remain rejected as
+  generic type arguments (`E0704`, including nested generic delegates), array elements, enum payloads,
+  views, constants, `ref` parameters, and C ABI/export/extern signatures (`E0704`). Instantiated
+  signatures that substitute to an unsupported delegate value type (such as an array) report `E0700`.
+  Delegate types have no methods, variadics, defaults, or overloads, and there is no default
+  type-argument inference in type positions. Delegate declarations cannot be exported or extern.
+  Symbolic delegate placeholders in generic/interface signatures use alpha-aware contracts, and generic
+  method own parameters are inferred from concrete generic delegate arguments. `Option`/`Result`
+  `Map`/`AndThen` callback methods remain a follow-up.
 - Capturing closures reuse delegate syntax and expected types: `(i32 x) => x + base` copies enclosing
   numeric/bool/enum/struct values into a stack environment and stays non-escaping.
 - Captured snapshots are read-only; `in delegate` parameters are callable without copying out; local
@@ -482,6 +506,11 @@ More commands: [tests/README.md](tests/README.md).
   limits remain as documented in [lib/README.md](lib/README.md). `E0508` is retired; generic interfaces
   and generic impl headers remain `E0234`, and generic declarations cannot be `export` or `extern`
   (`E0507`).
+- Generic delegates accept explicit concrete type arguments in type positions only, with ordinary
+  unbounded type parameters. Delegate values remain invalid as generic type arguments, array elements,
+  enum payloads, views, constants, `ref` parameters, and C ABI values; delegate methods, variadics,
+  defaults, overloads, default type-argument inference, and C callbacks are unsupported, and
+  `Option`/`Result` `Map`/`AndThen` remain follow-up work.
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
   `Stack` library provides growable owned storage.
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through
