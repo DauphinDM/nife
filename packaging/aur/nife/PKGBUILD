@@ -9,7 +9,7 @@ license=('LicenseRef-Nife')
 depends=('gcc-libs' 'gtk3' 'webkit2gtk-4.1')
 makedepends=('cmake' 'pkgconf')
 source=("nife-${pkgver}.tar.gz::https://github.com/DauphinDM/nife/releases/download/v${pkgver}/nife-${pkgver}.tar.gz")
-sha256sums=('d5317fb4ae8107715cf9f0b77f9e98a96cc45e4eea652dcc35a28f4bbafbe66f')
+sha256sums=('42ba11bb698c5884902767755b8773482522edb3d73885e66c6e2383856a7aa0')
 
 build() {
   cd "${srcdir}/nife-${pkgver}"
