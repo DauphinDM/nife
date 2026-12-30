@@ -11043,10 +11043,13 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         return false;
     };
 
+    using PatternOverride = std::pair<const Pattern*, const Pattern*>;
+    const std::vector<PatternOverride> noPatternOverrides;
     std::vector<const Pattern*> priorRows;
-    const auto isPatternUseful = [&](const std::vector<const Pattern*>& prior,
-                                     const Pattern& queryPattern,
-                                     const Type& matchedType) -> bool {
+    const auto isPatternUsefulWithOverrides =
+        [&](const std::vector<const Pattern*>& prior, const Pattern& queryPattern,
+            const Type& matchedType,
+            const std::vector<PatternOverride>& overrides) -> bool {
         if (matchedType == Type::Error) return true;
         if (prior.size() > 4096) return true;
         std::size_t work = 0;
@@ -11056,16 +11059,26 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                    pattern->kind == Pattern::Kind::Wildcard;
         };
         std::function<bool(const std::vector<Type>&, const std::vector<std::vector<const Pattern*>>&,
-                           const std::vector<const Pattern*>&, int)> useful;
+                           const std::vector<const Pattern*>&, const std::vector<PatternOverride>&,
+                           int)> useful;
         useful = [&](const std::vector<Type>& columns,
                      const std::vector<std::vector<const Pattern*>>& rows,
-                     const std::vector<const Pattern*>& query, int depth) -> bool {
+                     const std::vector<const Pattern*>& query,
+                     const std::vector<PatternOverride>& overrides, int depth) -> bool {
             if (columns.empty()) return rows.empty();
             if (depth > 128 || rows.size() > 4096) return true;
             work += rows.size() + query.size() + 1;
             if (work > kUsefulWorkLimit) return true;
             const Type head = columns.front();
             std::vector<const Pattern*> q = query;
+            if (!q.empty() && q.front()) {
+                for (const auto& overrideEntry : overrides) {
+                    if (overrideEntry.first == q.front()) {
+                        q.front() = overrideEntry.second;
+                        break;
+                    }
+                }
+            }
             if (!q.empty() && q.front() && !isWild(q.front()) &&
                 patternTotal(q.front(), head, 0)) {
                 q.front() = nullptr;
@@ -11074,7 +11087,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 for (const auto& alt : q.front()->alternatives) {
                     auto altQuery = q;
                     altQuery.front() = alt.get();
-                    if (useful(columns, rows, altQuery, depth + 1)) return true;
+                    if (useful(columns, rows, altQuery, overrides, depth + 1)) return true;
                 }
                 return false;
             }
@@ -11144,7 +11157,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                                 spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
                             }
                         }
-                        if (useful(restColumns, spec, qRest, depth + 1)) return true;
+                        if (useful(restColumns, spec, qRest, overrides, depth + 1)) return true;
                     }
                     return false;
                 }
@@ -11178,7 +11191,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
                         std::vector<const Pattern*> nextQuery(payloadTypes.size(), nullptr);
                         nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
-                        if (useful(nextColumns, spec, nextQuery, depth + 1)) return true;
+                        if (useful(nextColumns, spec, nextQuery, overrides, depth + 1)) return true;
                     }
                     return false;
                 }
@@ -11210,7 +11223,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
                     std::vector<const Pattern*> nextQuery(fieldTypes.size(), nullptr);
                     nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
-                    return useful(nextColumns, spec, nextQuery, depth + 1);
+                    return useful(nextColumns, spec, nextQuery, overrides, depth + 1);
                 }
                 std::vector<std::vector<const Pattern*>> defaultRows;
                 for (const auto& row : expanded) {
@@ -11219,7 +11232,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                 }
                 if (defaultRows.empty()) return true;
-                return useful(restColumns, defaultRows, qRest, depth + 1);
+                return useful(restColumns, defaultRows, qRest, overrides, depth + 1);
             }
             if (qFront->kind == Pattern::Kind::Path &&
                 (head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) &&
@@ -11258,7 +11271,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 nextQuery.reserve(payloadTypes.size() + qRest.size());
                 for (const auto& child : qFront->subpatterns) nextQuery.push_back(child.get());
                 nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
-                return useful(nextColumns, spec, nextQuery, depth + 1);
+                return useful(nextColumns, spec, nextQuery, overrides, depth + 1);
             }
             if (qFront->kind == Pattern::Kind::Struct && head.kind == Type::Kind::Struct &&
                 head.structId >= 0 &&
@@ -11297,7 +11310,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
                 std::vector<const Pattern*> nextQuery = nextFields;
                 nextQuery.insert(nextQuery.end(), qRest.begin(), qRest.end());
-                return useful(nextColumns, spec, nextQuery, depth + 1);
+                return useful(nextColumns, spec, nextQuery, overrides, depth + 1);
             }
             if (qFront->kind == Pattern::Kind::Literal && head == Type::Bool) {
                 std::vector<std::vector<const Pattern*>> spec;
@@ -11309,7 +11322,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
                     }
                 }
-                return useful(restColumns, spec, qRest, depth + 1);
+                return useful(restColumns, spec, qRest, overrides, depth + 1);
             }
             if (qFront->kind == Pattern::Kind::Literal &&
                 (isInteger(head) || head == Type::Str)) {
@@ -11334,14 +11347,19 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         spec.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
                     }
                 }
-                return useful(restColumns, spec, qRest, depth + 1);
+                return useful(restColumns, spec, qRest, overrides, depth + 1);
             }
             return true;
         };
         std::vector<std::vector<const Pattern*>> rows;
         rows.reserve(prior.size());
         for (const Pattern* pattern : prior) rows.push_back({pattern});
-        return useful({matchedType}, rows, {&queryPattern}, 0);
+        return useful({matchedType}, rows, {&queryPattern}, overrides, 0);
+    };
+    const auto isPatternUseful = [&](const std::vector<const Pattern*>& prior,
+                                     const Pattern& queryPattern,
+                                     const Type& matchedType) -> bool {
+        return isPatternUsefulWithOverrides(prior, queryPattern, matchedType, noPatternOverrides);
     };
 
     const FrameEnvState preMatch = snapshotFrameEnv();
@@ -11432,6 +11450,13 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
             };
             const auto reportUnreachable = [&](const Pattern& pattern) {
+                for (const auto& diagnostic : diags_.items()) {
+                    if (diagnostic.code == "E0422" &&
+                        diagnostic.loc.fileIndex == pattern.loc.fileIndex &&
+                        diagnostic.loc.offset == pattern.loc.offset) {
+                        return;
+                    }
+                }
                 if (pattern.kind == Pattern::Kind::Path && !pattern.path.empty()) {
                     reportError(pattern.loc, "E0422",
                                 "unreachable match pattern '" + pattern.path + "'");
@@ -11465,30 +11490,52 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     if (field.pattern) self(self, *field.pattern, true);
                 }
             };
-            const std::vector<const Pattern*> emptyEarlier;
-            const auto checkOrAlternativeReachability = [&](auto&& self, const Pattern& node,
-                                                            const std::vector<const Pattern*>& earlier)
-                -> void {
+            const auto checkOrAlternativeReachability =
+                [&](auto&& self, const Pattern& node, const Pattern* queryRoot,
+                    const Type& rootType, const std::vector<const Pattern*>& contextRows,
+                    const std::vector<PatternOverride>& overrides) -> void {
                 if (node.kind == Pattern::Kind::Or) {
                     if (node.resolvedType == Type::Error) return;
-                    std::vector<const Pattern*> localEarlier = earlier;
+                    if (queryRoot == &node) {
+                        std::vector<const Pattern*> altContext = contextRows;
+                        for (const auto& alt : node.alternatives) {
+                            if (!alt) continue;
+                            if (!isPatternUseful(altContext, *alt, rootType)) {
+                                reportUnreachable(*alt);
+                                altContext.push_back(alt.get());
+                                continue;
+                            }
+                            self(self, *alt, alt.get(), rootType, altContext, overrides);
+                            altContext.push_back(alt.get());
+                        }
+                        return;
+                    }
+                    std::vector<const Pattern*> localEarlier;
                     for (const auto& alt : node.alternatives) {
                         if (!alt) continue;
-                        if (!isPatternUseful(localEarlier, *alt, node.resolvedType)) {
+                        std::vector<PatternOverride> altOverrides = overrides;
+                        altOverrides.emplace_back(&node, alt.get());
+                        const bool usefulInContext = isPatternUsefulWithOverrides(
+                            contextRows, *queryRoot, rootType, altOverrides);
+                        const bool usefulAmongSiblings =
+                            isPatternUseful(localEarlier, *alt, node.resolvedType);
+                        if (!usefulInContext || !usefulAmongSiblings) {
                             reportUnreachable(*alt);
                             localEarlier.push_back(alt.get());
                             continue;
                         }
                         localEarlier.push_back(alt.get());
-                        self(self, *alt, emptyEarlier);
+                        self(self, *alt, queryRoot, rootType, contextRows, altOverrides);
                     }
                     return;
                 }
                 for (const auto& child : node.subpatterns) {
-                    if (child) self(self, *child, emptyEarlier);
+                    if (child) self(self, *child, queryRoot, rootType, contextRows, overrides);
                 }
                 for (const auto& field : node.fields) {
-                    if (field.pattern) self(self, *field.pattern, emptyEarlier);
+                    if (field.pattern) {
+                        self(self, *field.pattern, queryRoot, rootType, contextRows, overrides);
+                    }
                 }
             };
             PatternNames first;
@@ -11512,15 +11559,14 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     cover(pattern);
                 }
                 const int errorsAfterCover = diags_.errorCount();
-                if (!seenElse && errorsAfterCover == errorsBefore) {
-                    if (!isPatternUseful(armPriorRows, pattern, type)) {
+                if (!seenElse && errorsAfterCheck == errorsBefore) {
+                    const bool shallowClean = errorsAfterCover == errorsBefore;
+                    if (shallowClean && !isPatternUseful(armPriorRows, pattern, type)) {
                         reportUnreachable(pattern);
-                    } else if (pattern.kind == Pattern::Kind::Or) {
-                        checkOrAlternativeReachability(checkOrAlternativeReachability, pattern,
-                                                       armPriorRows);
                     } else {
                         checkOrAlternativeReachability(checkOrAlternativeReachability, pattern,
-                                                       emptyEarlier);
+                                                       &pattern, type, armPriorRows,
+                                                       noPatternOverrides);
                     }
                 }
                 if (errorsAfterCheck == errorsBefore) armPriorRows.push_back(&pattern);
