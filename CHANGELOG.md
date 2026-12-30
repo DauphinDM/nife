@@ -40,6 +40,33 @@ extracted by `packaging/release_notes.py`.
   `ctest --test-dir build --output-on-failure -R '^(delegate_unit|generics_unit)$'`
   passed 2/2. Full `run_tests.py` and full default CTest remain for the
   conductor; inventory remains 183 positive cases and 977 compile-fail fixtures.
+- Bounded integer scalar partition in nested match exhaustiveness: the
+  `checkMatchArms` pattern-matrix fallback now proves nested matches over an
+  integer column with remaining columns by splitting the column's full ordered
+  key domain (`i32`/`i64`/`u32`/`u64`, including signed/unsigned min/max,
+  literal/range/open/inclusive/exclusive/adjacent bounds, and pre-expanded `Or`
+  alternatives) at every interval boundary into at most 256 representative
+  cells and requiring every matching row combination to be exhaustive. It is
+  conservative: unsupported/malformed/overflowing scalar patterns,
+  non-integer scalar columns (`str`/floating), row/depth/work overflow, or the
+  cell cap return `Unknown` and preserve the old `E0423` diagnostic; missing
+  partition cells produce concrete scalar witnesses while existing
+  wildcard-placeholder/cap witness text and `E0422`/Or reachability diagnostics
+  are unchanged. Guarded/`else` arms stay excluded and no
+  parser/AST/codegen/ownership/layout/ABI changes are made. A signed `i32`
+  partition of `0..=5`/`6..` remains non-exhaustive because negative values are
+  uncovered (matching existing top-level scalar coverage); exhaustive signed
+  partitions such as `..=5`/`6..` are accepted. Extends `pattern_match_unit`
+  and `tests/cases/nested_match_exhaustiveness.nife` (exit 42) with no new
+  cases/fixtures (183 positive cases, 977 compile-fail fixtures). Verified:
+  Release configure/build succeeded; focused units
+  `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/`match_guard_unit`
+  passed 4/4; `tests/run_tests.py --nifec build/nifec --filter pattern
+  --require-windows` passed 149/0 (`windows_runtime=yes`),
+  `--filter nested_match_exhaustiveness --require-windows` passed 25/0,
+  `--filter payload --no-windows` passed 110/0, and `--filter match_guard
+  --no-windows` passed 53/0. Full suite and native Windows execution remain for
+  the conductor.
 - `Option`/`Result` predicate and fallback methods: `lib/Option.nife` exports
   `public delegate bool Predicate<T>(T value);` and adds
   `IsSomeAnd(Predicate<T> predicate) -> bool`,
