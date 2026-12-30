@@ -1486,6 +1486,36 @@ void testCoverageWitness() {
         "E0423",
         "non-exhaustive match on enum 'Box'; missing Empty");
 
+    expectDiagnostic(
+        "root-namespace generic type parameter shadow omits witness",
+        R"(public enum Color { Red, Green }
+           public enum Box<T> { Value(T), Empty }
+           public struct Holder { public Box<Color> B; }
+           public enum Outer { Some(Holder), None }
+           private i32 F<Color>(Outer o) => match (o) {
+               Outer.Some(Holder { B: Box.Value(_) }) => 1,
+               Outer.None => 0,
+           };
+           public i32 Main() => F::<i32>(Outer.None);)",
+        "E0423",
+        "non-exhaustive match on enum 'Outer'; missing Some (in generic instantiation 'F<i32>')");
+    expectDiagnosticFiles(
+        "namespace alias shadowing qualified prefix omits witness",
+        {R"(namespace X;
+            public enum Dummy { D })",
+         R"(namespace B;
+            using X as B;
+            public enum Color { Red, Green, Blue }
+            public enum Paint { Solid(Color), Clear }
+            private i32 F(Paint p) => match (p) {
+                Paint.Solid(Color.Red) => 1,
+                Paint.Solid(Color.Green) => 2,
+                Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid");
+
     // Composite array type arguments and Or scalar wildcard alternatives format
     // and resolve correctly in witnesses.
     expectDiagnosticFiles(
