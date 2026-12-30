@@ -10998,6 +10998,85 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         }
         covered[static_cast<std::size_t>(pattern->variant)] = 1;
     };
+    const auto scalarOrderKey = [](const Type& scalarType, std::uint64_t bits) -> std::uint64_t {
+        const bool wide = is64Bit(scalarType);
+        if (!isSigned(scalarType)) return bits & (wide ? ~std::uint64_t{0} : 0xFFFFFFFFULL);
+        if (wide) return bits ^ 0x8000000000000000ULL;
+        return (bits & 0xFFFFFFFFULL) ^ 0x80000000ULL;
+    };
+    const auto scalarIntervalFor = [&](const Pattern* pattern, const Type& scalarType,
+                                       std::uint64_t& lo, std::uint64_t& hi) -> bool {
+        if (!pattern || !isInteger(scalarType) || pattern->kind != Pattern::Kind::Literal ||
+            pattern->literalIsString || pattern->literalIsBool || pattern->literalOverflow) {
+            return false;
+        }
+        if (!isSigned(scalarType) &&
+            (pattern->literalNegated ||
+             (pattern->literalIsRange && pattern->rangeEndNegated))) {
+            return false;
+        }
+        if (pattern->literalIsRange && pattern->rangeEndOverflow) return false;
+        const std::uint64_t mask = is64Bit(scalarType) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+        const std::uint64_t domainMax = mask;
+        lo = pattern->literalIsRange && pattern->rangeOpenStart
+                 ? 0
+                 : scalarOrderKey(scalarType, pattern->literalBits & mask);
+        if (!pattern->literalIsRange) {
+            hi = lo;
+            return true;
+        }
+        if (pattern->rangeOpenEnd) {
+            hi = domainMax;
+        } else {
+            const std::uint64_t endKey =
+                scalarOrderKey(scalarType, pattern->rangeEndBits & mask);
+            if (!pattern->rangeInclusive) {
+                if (endKey == 0) return false;
+                hi = endKey - 1;
+            } else {
+                hi = endKey;
+            }
+        }
+        return lo <= hi;
+    };
+    const auto scalarIntervalsCoverDomain =
+        [](const Type& scalarType,
+           const std::vector<std::pair<std::uint64_t, std::uint64_t>>& intervals) -> bool {
+        if (!isInteger(scalarType) || intervals.empty()) return false;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> sorted = intervals;
+        std::sort(sorted.begin(), sorted.end());
+        const std::uint64_t domainMax = is64Bit(scalarType) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+        std::uint64_t next = 0;
+        for (const auto& interval : sorted) {
+            if (interval.second < next) continue;
+            if (interval.first > next) return false;
+            if (interval.second == domainMax) return true;
+            next = interval.second + 1;
+        }
+        return false;
+    };
+    std::function<bool(const Pattern*, const Type&,
+                       std::vector<std::pair<std::uint64_t, std::uint64_t>>&, int)>
+        collectScalarIntervals;
+    collectScalarIntervals = [&](const Pattern* pattern, const Type& scalarType,
+                                 std::vector<std::pair<std::uint64_t, std::uint64_t>>& intervals,
+                                 int depth) -> bool {
+        if (!pattern || depth > 256 || !isInteger(scalarType)) return false;
+        if (pattern->kind == Pattern::Kind::Or) {
+            if (pattern->alternatives.empty()) return false;
+            for (const auto& alt : pattern->alternatives) {
+                if (!collectScalarIntervals(alt.get(), scalarType, intervals, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        std::uint64_t lo = 0;
+        std::uint64_t hi = 0;
+        if (!scalarIntervalFor(pattern, scalarType, lo, hi)) return false;
+        intervals.emplace_back(lo, hi);
+        return true;
+    };
     patternTotal = [&](const Pattern* pattern, const Type& expected, int depth) -> bool {
         if (!pattern) return depth <= 256;
         if (depth > 256) return false;
@@ -11034,6 +11113,11 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 if (!patternTotal(fieldPattern, def.fields[i].type, depth + 1)) return false;
             }
             return true;
+        }
+        if (isInteger(expected)) {
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> intervals;
+            if (!collectScalarIntervals(pattern, expected, intervals, depth + 1)) return false;
+            return scalarIntervalsCoverDomain(expected, intervals);
         }
         if (pattern->kind == Pattern::Kind::Or) {
             for (const auto& alt : pattern->alternatives) {
@@ -11636,6 +11720,63 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         const auto scalarPlaceholder = [](const Type& scalarType) {
             return "<" + typeName(scalarType) + ">";
         };
+        const auto witnessTypeVisible = [&](const std::string& namespaceName,
+                                            const std::string& simpleName) {
+            if (namespaceName.empty() || !currentFunction_ ||
+                currentFunction_->namespaceName == namespaceName) {
+                return true;
+            }
+            const std::string qualified = qualifyName(namespaceName, simpleName);
+            for (const auto& usingDecl : currentFunction_->usings) {
+                if (usingDecl.kind == UsingKind::Namespace &&
+                    usingDecl.target == namespaceName) {
+                    return true;
+                }
+                if (usingDecl.kind == UsingKind::Selective &&
+                    usingDecl.target == qualified) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::function<std::string(const Type&, int)> witnessTypeDisplay;
+        witnessTypeDisplay = [&](const Type& namedType, int depth) -> std::string {
+            if (depth > 64) return typeName(namedType);
+            const auto formatNominal = [&](const std::string& namespaceName,
+                                           const std::string& simpleName) {
+                const std::string base = witnessTypeVisible(namespaceName, simpleName)
+                                             ? simpleName
+                                             : qualifyName(namespaceName, simpleName);
+                if (namedType.typeArgs.empty()) return base;
+                std::string out = base + "<";
+                for (std::size_t i = 0; i < namedType.typeArgs.size(); ++i) {
+                    if (i != 0) out += ", ";
+                    out += witnessTypeDisplay(namedType.typeArgs[i], depth + 1);
+                }
+                out += ">";
+                return out;
+            };
+            if (namedType.kind == Type::Kind::Struct && namedType.structId >= 0 &&
+                static_cast<std::size_t>(namedType.structId) < program_.structs.size()) {
+                const StructDef& def =
+                    *program_.structs[static_cast<std::size_t>(namedType.structId)];
+                return formatNominal(def.namespaceName, def.name);
+            }
+            if ((namedType.kind == Type::Kind::Enum ||
+                 namedType.kind == Type::Kind::PayloadEnum) &&
+                namedType.enumId >= 0 &&
+                static_cast<std::size_t>(namedType.enumId) < program_.enums.size()) {
+                const EnumDef& def =
+                    *program_.enums[static_cast<std::size_t>(namedType.enumId)];
+                return formatNominal(def.namespaceName, def.name);
+            }
+            return typeName(namedType);
+        };
+        const auto structFieldVisible = [&](const StructDef& def,
+                                            const StructField& field) -> bool {
+            return field.isPublic || !currentFunction_ ||
+                   currentFunction_->namespaceName == def.namespaceName;
+        };
         std::function<bool(const Type&, int, std::string&)> defaultWitness;
         defaultWitness = [&](const Type& expected, int depth, std::string& out) -> bool {
             if (depth > 128) return false;
@@ -11649,7 +11790,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 const EnumDef& enumDef = *program_.enums[static_cast<std::size_t>(expected.enumId)];
                 if (enumDef.variants.empty()) return false;
                 const EnumVariant& variant = enumDef.variants.front();
-                std::string value = typeName(expected) + "." + variant.name;
+                std::string value = witnessTypeDisplay(expected, depth) + "." + variant.name;
                 if (!variant.payloadTypes.empty()) {
                     value += "(";
                     for (std::size_t i = 0; i < variant.payloadTypes.size(); ++i) {
@@ -11668,13 +11809,22 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if (expected.kind == Type::Kind::Struct && expected.structId >= 0 &&
                 static_cast<std::size_t>(expected.structId) < program_.structs.size()) {
                 const StructDef& structDef = *program_.structs[static_cast<std::size_t>(expected.structId)];
-                std::string value = typeName(expected);
+                std::string value = witnessTypeDisplay(expected, depth);
+                std::size_t visibleCount = 0;
+                for (const auto& field : structDef.fields) {
+                    if (structFieldVisible(structDef, field)) ++visibleCount;
+                }
                 if (structDef.fields.empty()) {
                     value += " {}";
+                } else if (visibleCount == 0) {
+                    return false;
                 } else {
                     value += " { ";
+                    bool first = true;
                     for (std::size_t i = 0; i < structDef.fields.size(); ++i) {
-                        if (i != 0) value += ", ";
+                        if (!structFieldVisible(structDef, structDef.fields[i])) continue;
+                        if (!first) value += ", ";
+                        first = false;
                         value += structDef.fields[i].name;
                         value += ": ";
                         std::string child;
@@ -11688,7 +11838,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 out = std::move(value);
                 return true;
             }
-            if (expected == Type::Error || expected == Type::Void) return false;
+            if (!isInteger(expected) && expected != Type::Str) return false;
             out = scalarPlaceholder(expected);
             return out.size() <= kWitnessLimit;
         };
@@ -11795,7 +11945,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if ((head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) && head.enumId >= 0 &&
                 static_cast<std::size_t>(head.enumId) < program_.enums.size()) {
                 const EnumDef& def = *program_.enums[static_cast<std::size_t>(head.enumId)];
-                const std::string enumName = typeName(head);
+                const std::string enumName = witnessTypeDisplay(head, 0);
                 for (std::size_t variant = 0; variant < def.variants.size(); ++variant) {
                     const auto& payloadTypes = def.variants[variant].payloadTypes;
                     std::vector<std::vector<const Pattern*>> fieldRows;
@@ -11887,13 +12037,24 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 if (child.kind == SolveKind::Unknown) return makeUnknown();
                 if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
                 if (child.values.size() != fieldTypes.size() + restColumns.size()) return makeUnknown();
-                std::string structValue = typeName(head);
+                std::string structValue = witnessTypeDisplay(head, 0);
                 if (fieldTypes.empty()) {
                     structValue += " {}";
                 } else {
-                    structValue += " { ";
+                    bool anyVisible = false;
                     for (std::size_t i = 0; i < fieldTypes.size(); ++i) {
-                        if (i != 0) structValue += ", ";
+                        if (structFieldVisible(def, def.fields[i])) {
+                            anyVisible = true;
+                            break;
+                        }
+                    }
+                    if (!anyVisible) return makeUnknown();
+                    structValue += " { ";
+                    bool first = true;
+                    for (std::size_t i = 0; i < fieldTypes.size(); ++i) {
+                        if (!structFieldVisible(def, def.fields[i])) continue;
+                        if (!first) structValue += ", ";
+                        first = false;
                         structValue += def.fields[i].name;
                         structValue += ": ";
                         if (structValue.size() + child.values[i].size() + 3 > kWitnessLimit) return makeUnknown();
@@ -11942,29 +12103,50 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
                 return makeExhaustive();
             }
-            // Scalar columns (integers and str) need a wildcard/binding row to
-            // prove completeness; literal/range coverage stays with the shallow
-            // top-level coverage pass. The witness uses a <type> placeholder.
+            // Scalar columns: integer ranges can cover the full ordered domain
+            // (a full open/closed range or a union of ranges). Other
+            // non-wildcard scalar rows are handled conservatively without
+            // fabricating a placeholder witness that might name a covered value.
             std::vector<std::vector<const Pattern*>> wildcardRows;
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> intervals;
+            bool hasNonWildcard = false;
+            bool intervalUnknown = false;
             for (const auto& row : expanded) {
-                if (isWildcard(row.front())) {
+                const Pattern* pattern = row.front();
+                if (isWildcard(pattern)) {
                     wildcardRows.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
+                    continue;
+                }
+                hasNonWildcard = true;
+                if (isInteger(head)) {
+                    std::uint64_t lo = 0;
+                    std::uint64_t hi = 0;
+                    if (scalarIntervalFor(pattern, head, lo, hi)) {
+                        intervals.emplace_back(lo, hi);
+                    } else {
+                        intervalUnknown = true;
+                    }
+                } else {
+                    intervalUnknown = true;
                 }
             }
-            std::vector<std::string> values;
-            values.push_back(scalarPlaceholder(head));
-            if (wildcardRows.empty()) {
-                std::vector<std::string> restValues;
-                if (!defaultValues(restColumns, depth + 1, restValues)) return makeUnknown();
-                for (auto& rest : restValues) values.push_back(std::move(rest));
+            if (!wildcardRows.empty()) {
+                SolveResult child = solve(restColumns, wildcardRows, depth + 1);
+                if (child.kind == SolveKind::Unknown) return makeUnknown();
+                if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
+                if (child.values.size() != restColumns.size()) return makeUnknown();
+                if (hasNonWildcard || (!isInteger(head) && head != Type::Str)) return makeUnknown();
+                std::vector<std::string> values;
+                values.reserve(1 + child.values.size());
+                values.push_back(scalarPlaceholder(head));
+                for (auto& rest : child.values) values.push_back(std::move(rest));
                 return makeMissing(std::move(values));
             }
-            SolveResult child = solve(restColumns, wildcardRows, depth + 1);
-            if (child.kind == SolveKind::Unknown) return makeUnknown();
-            if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
-            if (child.values.size() != restColumns.size()) return makeUnknown();
-            for (auto& rest : child.values) values.push_back(std::move(rest));
-            return makeMissing(std::move(values));
+            if (isInteger(head) && !intervalUnknown && restColumns.empty() &&
+                scalarIntervalsCoverDomain(head, intervals)) {
+                return makeExhaustive();
+            }
+            return makeUnknown();
         };
         SolveResult result = solve({type}, initialRows, 0);
         if (result.kind == SolveKind::Exhaustive) return true;
@@ -11975,8 +12157,12 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     };
     if (nestedPatternsExhaustive()) return true;
     const auto witnessSuffix = [&]() {
-        return nestedMissingWitness.empty() ? std::string()
-                                            : " (for example " + nestedMissingWitness + ")";
+        if (nestedMissingWitness.empty()) return std::string();
+        if (!def && type.kind != Type::Kind::Struct &&
+            nestedMissingWitness.front() == '<') {
+            return std::string();
+        }
+        return " (for example " + nestedMissingWitness + ")";
     };
 
     if (def) {
