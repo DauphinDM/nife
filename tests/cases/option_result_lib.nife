@@ -57,6 +57,49 @@ private Result.Result<i32, str> FallbackResult(ref i32 calls, i32 value) {
     calls = calls + 1;
     return Result.Result::<i32, str>.Ok(value);
 }
+private i32 ProviderFallback() => 44;
+private str ProviderText() => "alt";
+private bool ProviderFlag() => true;
+private i64 ProviderWide() => 88;
+private Option.Option<i32> ProviderSomeI32() => Option.Option.Some(70);
+private Option.Option<str> ProviderSomeText() => Option.Option.Some("alt");
+private Option.Option<i64> ProviderSomeWide() => Option.Option::<i64>.Some(91);
+private Option.Option<bool> ProviderSomeFlag() => Option.Option.Some(true);
+private Result.Result<i32, str> ProviderOkI32() => Result.Result::<i32, str>.Ok(200);
+private Result.Result<i32, str> ProviderErrI32() => Result.Result::<i32, str>.Err("altErr");
+private Result.Result<str, str> ProviderOkText() => Result.Result::<str, str>.Ok("altOk");
+private Result.Result<bool, i64> ProviderOkBool() => Result.Result::<bool, i64>.Ok(true);
+private Result.Result<i64, bool> ProviderOkWide() => Result.Result::<i64, bool>.Ok(77);
+private str ProviderErrText() => "altErr";
+private i32 ProviderErrCodeValue() => 500;
+private T UnwrapOptionWith<T>(Option.Option<T> value, Option.Provider<T> provider) =>
+    value.UnwrapOrElse(provider);
+private Option.Option<T> OrElseOptionWith<T>(Option.Option<T> value,
+    Option.Provider<Option.Option<T>> provider) => value.OrElse(provider);
+private T UnwrapResultWith<T, E>(Result.Result<T, E> value, Result.Provider<T> provider) =>
+    value.UnwrapOrElse(provider);
+private E ErrOrResultWith<T, E>(Result.Result<T, E> value, Result.Provider<E> provider) =>
+    value.ErrOrElse(provider);
+private Result.Result<T, E> OrElseResultWith<T, E>(Result.Result<T, E> value,
+    Result.Provider<Result.Result<T, E>> provider) => value.OrElse(provider);
+private i32 TrapI32() {
+    [i32; 1] trapValues = [0];
+    mut i32 trapIndex = 1;
+    return trapValues[trapIndex];
+}
+private i64 TrapI64() => TrapI32() as i64;
+private str TrapStr() => TrapI32() > 0 ? "trap" : "never";
+private bool TrapBool() => TrapI32() > 0;
+private Option.Option<i32> TrapOptionI32() => Option.Option.Some(TrapI32());
+private Option.Option<str> TrapOptionText() => Option.Option.Some(TrapStr());
+private Option.Option<i64> TrapOptionWide() => Option.Option::<i64>.Some(TrapI64());
+private Option.Option<bool> TrapOptionFlag() => Option.Option.Some(TrapBool());
+private str TrapErrText() => TrapStr();
+private i32 TrapErrCode() => TrapI32();
+private Result.Result<i32, str> TrapResultI32() => Result.Result::<i32, str>.Ok(TrapI32());
+private Result.Result<str, str> TrapResultText() => Result.Result::<str, str>.Ok(TrapStr());
+private Result.Result<bool, i64> TrapResultBool() => Result.Result::<bool, i64>.Ok(TrapBool());
+private Result.Result<i64, bool> TrapResultWide() => Result.Result::<i64, bool>.Ok(TrapI64());
 
 public i32 Main() {
     Option localOption = Option.LocalOn;
@@ -508,6 +551,136 @@ public i32 Main() {
         .Or(fallbackErr);
     if (chainedResultErr.IsOk() || !chainedResultErr.IsErrAnd((str s) => s == "alt") ||
         chainedResultErr.ErrOr("none") != "alt") { return 116; }
+
+    // Option.Provider: UnwrapOrElse and OrElse lazy fallbacks; skipped
+    // providers trap (exit 101) if evaluated.
+    Option.Provider<i32> lazyOptionProvider = ProviderFallback;
+    Option.Provider<str> lazyOptionTextProvider = ProviderText;
+    Option.Provider<i64> lazyOptionWideProvider = ProviderWide;
+    Option.Provider<bool> lazyOptionFlagProvider = ProviderFlag;
+    Option.Provider<Option.Option<i32>> lazyOptionSomeProvider = ProviderSomeI32;
+    Option.Provider<Option.Option<str>> lazyOptionSomeTextProvider = ProviderSomeText;
+    Option.Provider<Option.Option<i64>> lazyOptionSomeWideProvider = ProviderSomeWide;
+    Option.Provider<i32> trapOptionProvider = TrapI32;
+    Option.Provider<Option.Option<i32>> trapOptionSomeProvider = TrapOptionI32;
+    if (some.UnwrapOrElse(TrapI32) != 7 ||
+        some.UnwrapOrElse(trapOptionProvider) != 7 ||
+        some.UnwrapOrElse(() => TrapI32()) != 7 ||
+        none.UnwrapOrElse(ProviderFallback) != 44 ||
+        none.UnwrapOrElse(lazyOptionProvider) != 44 ||
+        none.UnwrapOrElse(() => 45) != 45 ||
+        UnwrapOptionWith::<i32>(none, () => 46) != 46 ||
+        UnwrapOptionWith(none, lazyOptionProvider) != 44) { return 117; }
+    if (text.UnwrapOrElse(TrapStr) != "nife" ||
+        noText.UnwrapOrElse(ProviderText) != "alt" ||
+        noText.UnwrapOrElse(lazyOptionTextProvider) != "alt" ||
+        noText.UnwrapOrElse(() => "lit") != "lit" ||
+        UnwrapOptionWith::<str>(noText, () => "helper") != "helper") { return 118; }
+    if (!flag.UnwrapOrElse(() => TrapBool()) ||
+        !noFlag.UnwrapOrElse(ProviderFlag) ||
+        !noFlag.UnwrapOrElse(lazyOptionFlagProvider)) { return 119; }
+    if (wideSome.UnwrapOrElse(() => TrapI64()) != 40 ||
+        wideNone.UnwrapOrElse(ProviderWide) != 88 ||
+        wideNone.UnwrapOrElse(lazyOptionWideProvider) != 88) { return 120; }
+    if (some.OrElse(trapOptionSomeProvider).UnwrapOr(0) != 7 ||
+        some.OrElse(TrapOptionI32).UnwrapOr(0) != 7 ||
+        some.OrElse(() => TrapOptionI32()).UnwrapOr(0) != 7 ||
+        none.OrElse(ProviderSomeI32).UnwrapOr(0) != 70 ||
+        none.OrElse(lazyOptionSomeProvider).UnwrapOr(0) != 70 ||
+        none.OrElse(() => Option.Option.Some(71)).UnwrapOr(0) != 71 ||
+        none.OrElse(() => Option.Option::<i32>.None).IsSome() ||
+        OrElseOptionWith::<i32>(none, () => Option.Option.Some(72)).UnwrapOr(0) != 72 ||
+        OrElseOptionWith(none, lazyOptionSomeProvider).UnwrapOr(0) != 70) { return 121; }
+    if (text.OrElse(TrapOptionText).UnwrapOr("none") != "nife" ||
+        text.OrElse(() => TrapOptionText()).UnwrapOr("none") != "nife" ||
+        noText.OrElse(ProviderSomeText).UnwrapOr("none") != "alt" ||
+        noText.OrElse(lazyOptionSomeTextProvider).UnwrapOr("none") != "alt" ||
+        noText.OrElse(() => Option.Option.Some("lit")).UnwrapOr("none") != "lit" ||
+        OrElseOptionWith::<str>(noText, () => Option.Option.Some("helper")).UnwrapOr("none") != "helper") { return 122; }
+    if (!flag.OrElse(TrapOptionFlag).UnwrapOr(false) ||
+        flag.OrElse(() => TrapOptionFlag()).UnwrapOr(false) != true ||
+        !noFlag.OrElse(ProviderSomeFlag).UnwrapOr(false)) { return 123; }
+    if (wideSome.OrElse(TrapOptionWide).UnwrapOr(0) != 40 ||
+        wideSome.OrElse(() => TrapOptionWide()).UnwrapOr(0) != 40 ||
+        wideNone.OrElse(ProviderSomeWide).UnwrapOr(0) != 91 ||
+        wideNone.OrElse(lazyOptionSomeWideProvider).UnwrapOr(0) != 91) { return 124; }
+    if (Option.Option::<i32>.None.OrElse(ProviderSomeI32).UnwrapOrElse(TrapI32) != 70 ||
+        none.OrElse(ProviderSomeI32).Map::<i32>(Inc).UnwrapOr(0) != 71 ||
+        some.OrElse(TrapOptionI32).UnwrapOrElse(TrapI32) != 7 ||
+        Option.Option.Some(none.UnwrapOrElse(ProviderFallback)).Filter(ExceedsTen).UnwrapOr(0) != 44 ||
+        noText.OrElse(ProviderSomeText).Map::<i32>(Length).UnwrapOrElse(() => TrapI32()) != 3) { return 125; }
+
+    // Result.Provider: UnwrapOrElse, ErrOrElse and OrElse lazy fallbacks;
+    // skipped providers trap (exit 101) if evaluated.
+    Result.Provider<i32> lazyResultProvider = ProviderFallback;
+    Result.Provider<str> lazyResultErrTextProvider = ProviderErrText;
+    Result.Provider<Result.Result<i32, str>> lazyResultOrProvider = ProviderOkI32;
+    Result.Provider<Result.Result<i32, str>> lazyResultErrOrProvider = ProviderErrI32;
+    Result.Provider<Result.Result<str, str>> lazyTextOrProvider = ProviderOkText;
+    Result.Provider<i32> trapResultProvider = TrapI32;
+    Result.Provider<str> trapResultErrProvider = TrapErrText;
+    Result.Provider<Result.Result<i32, str>> trapResultOrProvider = TrapResultI32;
+    if (ok.UnwrapOrElse(TrapI32) != 11 ||
+        ok.UnwrapOrElse(trapResultProvider) != 11 ||
+        ok.UnwrapOrElse(() => TrapI32()) != 11 ||
+        err.UnwrapOrElse(ProviderFallback) != 44 ||
+        err.UnwrapOrElse(lazyResultProvider) != 44 ||
+        err.UnwrapOrElse(() => 45) != 45 ||
+        UnwrapResultWith::<i32, str>(err, () => 46) != 46 ||
+        UnwrapResultWith(err, lazyResultProvider) != 44) { return 126; }
+    if (textOk.UnwrapOrElse(TrapStr) != "yes" ||
+        textOk.UnwrapOrElse(() => TrapStr()) != "yes" ||
+        codeErr.UnwrapOrElse(ProviderText) != "alt" ||
+        codeErr.UnwrapOrElse(() => "missing") != "missing" ||
+        UnwrapResultWith::<str, i32>(codeErr, () => "helper") != "helper") { return 127; }
+    if (!boolResult.UnwrapOrElse(() => TrapBool()) ||
+        !negResult.UnwrapOrElse(ProviderFlag) ||
+        wideOk.UnwrapOrElse(() => TrapI64()) != 40 ||
+        wideBoolErr.UnwrapOrElse(ProviderWide) != 88) { return 128; }
+    if (err.ErrOrElse(TrapErrText) != "oops" ||
+        err.ErrOrElse(trapResultErrProvider) != "oops" ||
+        err.ErrOrElse(() => TrapErrText()) != "oops" ||
+        ok.ErrOrElse(ProviderErrText) != "altErr" ||
+        ok.ErrOrElse(lazyResultErrTextProvider) != "altErr" ||
+        ok.ErrOrElse(() => "closureErr") != "closureErr" ||
+        ErrOrResultWith::<i32, str>(ok, () => "helperErr") != "helperErr") { return 129; }
+    if (codeErr.ErrOrElse(TrapErrCode) != 404 ||
+        codeErr.ErrOrElse(() => TrapErrCode()) != 404 ||
+        textOk.ErrOrElse(ProviderErrCodeValue) != 500 ||
+        textOk.ErrOrElse(() => 501) != 501 ||
+        ErrOrResultWith::<str, i32>(textOk, () => 502) != 502) { return 130; }
+    if (!wideBoolErr.ErrOrElse(() => TrapBool()) ||
+        !wideBoolErr.ErrOrElse(TrapBool) ||
+        !wideOk.ErrOrElse(ProviderFlag) ||
+        negResult.ErrOrElse(TrapI64) != -7 ||
+        negResult.ErrOrElse(() => TrapI64()) != -7 ||
+        boolResult.ErrOrElse(ProviderWide) != 88) { return 131; }
+    if (ok.OrElse(trapResultOrProvider).UnwrapOr(0) != 11 ||
+        ok.OrElse(TrapResultI32).UnwrapOr(0) != 11 ||
+        ok.OrElse(() => TrapResultI32()).UnwrapOr(0) != 11 ||
+        err.OrElse(ProviderOkI32).UnwrapOr(0) != 200 ||
+        err.OrElse(lazyResultOrProvider).UnwrapOr(0) != 200 ||
+        err.OrElse(ProviderErrI32).ErrOr("none") != "altErr" ||
+        err.OrElse(lazyResultErrOrProvider).ErrOr("none") != "altErr" ||
+        err.OrElse(() => Result.Result::<i32, str>.Ok(201)).UnwrapOr(0) != 201 ||
+        OrElseResultWith::<i32, str>(err, () => Result.Result::<i32, str>.Ok(202)).UnwrapOr(0) != 202 ||
+        OrElseResultWith(err, lazyResultOrProvider).UnwrapOr(0) != 200) { return 132; }
+    Result.Result<str, str> textOkStr = Result.Result::<str, str>.Ok("yes");
+    Result.Result<str, str> textErrStr = Result.Result::<str, str>.Err("bad");
+    if (textOkStr.OrElse(TrapResultText).UnwrapOr("no") != "yes" ||
+        textOkStr.OrElse(() => TrapResultText()).UnwrapOr("no") != "yes" ||
+        textErrStr.OrElse(ProviderOkText).UnwrapOr("no") != "altOk" ||
+        textErrStr.OrElse(lazyTextOrProvider).UnwrapOr("no") != "altOk" ||
+        textErrStr.OrElse(() => Result.Result::<str, str>.Ok("lit")).UnwrapOr("no") != "lit") { return 133; }
+    if (!boolResult.OrElse(TrapResultBool).UnwrapOr(false) ||
+        boolResult.OrElse(() => TrapResultBool()).UnwrapOr(false) != true ||
+        !negResult.OrElse(ProviderOkBool).UnwrapOr(false)) { return 134; }
+    if (wideOk.OrElse(TrapResultWide).UnwrapOr(0) != 40 ||
+        wideBoolErr.OrElse(ProviderOkWide).UnwrapOr(0) != 77) { return 135; }
+    if (err.OrElse(ProviderOkI32).UnwrapOrElse(TrapI32) != 200 ||
+        err.OrElse(ProviderOkI32).Map::<i32>(Double).OrElse(TrapResultI32).UnwrapOrElse(TrapI32) != 400 ||
+        Result.Result::<i32, str>.Ok(err.UnwrapOrElse(ProviderFallback)).Map::<str>(Render).UnwrapOr("no") != "pos" ||
+        err.OrElse(ProviderOkI32).ErrOrElse(ProviderErrText) != "altErr") { return 136; }
 
     // Local shadow enums remain independent of the library modules.
     if (localOption != Option.LocalOn || localResult != Result.LocalGood) { return 89; }
