@@ -101,6 +101,26 @@ extracted by `packaging/release_notes.py`.
   identifier/dotted/local/field/parameter/return forms report `E0901` while
   separated/nested generic closers stay valid (`const_generic_operators.nife`,
   39 `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
+- Local view declarations may alias another local view of the same type: `in`
+  aliases from `in`/`ref` views, and `ref` aliases only from `ref` views (`ref`
+  from `in` reports `E0362`). Alias bindings remain immutable
+  (`E0602`/`E0601`), type mismatches report `E0310`, unsupported declared types
+  remain `E0606`, and an invalid source view silently invalidates the alias
+  with `ownerSlot = -1` without cascades. Alias chains collapse to the
+  canonical root non-view owner, so buffer/struct/array aliases share that
+  owner's loan and conflict checks while each view slot keeps its own NLL
+  liveness. Alias declarations emit source `ViewUse` before alias `ViewDecl`;
+  a source that dies after alias creation permits `in`/`ref` reborrow, a live
+  incompatible source or owner mutation/call conflict reports `E0605`, owner
+  move/drop/reassign while either view is live reports `E0603`, same-call
+  aliases report `E0363`, escape/owned use remains `E0604`/`E0608`, and moved
+  priority remains `E0373`/`E0600`. Source use at alias creation extends the
+  source loan to the declaration; pointer-copy codegen is unchanged and no new
+  diagnostic codes are added (`tests/cases/view_aliases.nife` exit 42, new
+  alias fixtures with 58 `memory_view_*` and 7 `array_view_*` current, updated
+  `view_unit`/`array_unit`, and removal of old `E0606` view-source fixtures
+  `memory_view_e0606_view_of_view.nife` and `array_view_chain.nife`;
+  docs/plan).
 
 ## [0.8.4] - 2026-12-30
 
