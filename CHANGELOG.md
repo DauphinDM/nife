@@ -381,29 +381,38 @@ extracted by `packaging/release_notes.py`.
   bool cells of a mixed integer/bool product). Partial overlaps remain
   reachable, prior wildcard/binding/`Or` rows and nested `Or` query
   alternatives participate, guarded arms do not commit coverage, and existing
-  messages/locations/order/dedupe are preserved. Valid empty open-start
-  exclusive-min ranges stay conservative/non-diagnosed (prior empty rows add
-  no coverage; empty query ranges return useful, preserving positive empty-row
-  semantics); malformed, both-open, overflow, unsupported, cell-cap, and
-  work-cap cases fall back to useful without false `E0422`. Query
-  wildcard/binding fields keep the prior conservative default-row behavior.
-  The nested exhaustiveness solver/witness, parser/AST, codegen, ownership,
-  layout, and ABI are unchanged. Extends `pattern_match_unit` and
+  messages/locations/order/dedupe are preserved. Query wildcard/binding
+  integer fields also use full-domain interval coverage, so total nested
+  full-domain range/grid queries after full partitions and total nested bool
+  `Or` queries collapsed to wildcards by total-query pruning report one root
+  `E0422` instead of staying conservative or emitting per-alternative bool `Or`
+  errors. Each partition cell charges the full `scalarRows` scan to the
+  usefulness work budget, so the work-cap fallback stays conservative on large
+  row/cell products. Valid empty open-start exclusive-min ranges stay
+  conservative/non-diagnosed (prior empty rows add no coverage; empty query
+  ranges return useful, preserving positive empty-row semantics); malformed,
+  both-open, overflow, unsupported, cell-cap, and work-cap cases fall back to
+  useful without false `E0422`. The nested exhaustiveness solver/witness,
+  parser/AST, codegen, ownership, layout, and ABI are unchanged. Extends
+  `pattern_match_unit` (including total nested range/grid and bool-`Or` root
+  regressions plus a work-cap fallback regression) and
   `tests/cases/nested_match_exhaustiveness.nife` (exit 42 runtime partial
   overlap/guard/product/`Or` precedence), adds
   `pattern_nested_range_unreachable.nife` and
   `pattern_nested_range_literal_unreachable.nife` (`E0422`), and updates
-  inventory to 183 positive cases and 979 compile-fail fixtures. Docs updated
-  in `lib/README.md`, `README.md`, `tests/README.md`,
-  `plans/range-pattern-reachability.md`, `plans/nested-pattern-reachability.md`,
-  and `plans/README.md`. Verified: Release configure/build succeeded; focused
-  units `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
+  inventory to 183 positive cases and 979 compile-fail fixtures (21
+  `pattern_*`). Docs updated in `lib/README.md`, `README.md`,
+  `tests/README.md`, `plans/range-pattern-reachability.md`,
+  `plans/nested-pattern-reachability.md`, and `plans/README.md`. Verified:
+  Release configure/build succeeded; focused units
+  `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
   `match_guard_unit` passed 4/4; `run_tests.py --nifec build/nifec` filters
   `range_pattern --require-windows` passed 59/0 (`windows_runtime=yes`),
   `pattern --require-windows` passed 153/0 (`windows_runtime=yes`),
-  `payload --no-windows` passed 110/0 (3 Windows skipped), and `match_guard
-  --no-windows` passed 53/0 (2 Windows skipped). Full suite/default CTest left
-  to the conductor.
+  `payload --no-windows` passed 110/0 (3 Windows skipped), `match_guard
+  --no-windows` passed 53/0 (2 Windows skipped), and
+  `nested_match_exhaustiveness --require-windows` passed 25/0
+  (`windows_runtime=yes`). Full suite/default CTest left to the conductor.
 - Top-level integer range-pattern reachability now uses interval-union
   coverage instead of treating any overlap as unreachable or only a single
   full-domain span as catch-all. A reachable range/literal fully covered by

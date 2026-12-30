@@ -11208,16 +11208,20 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             bool hasIntegerQuery = false;
             std::uint64_t integerQueryLo = 0;
             std::uint64_t integerQueryHi = 0;
-            if (isInteger(head) && !q.empty() && q.front() && !isWild(q.front())) {
-                const Pattern* queryHead = q.front();
-                if (queryHead->kind != Pattern::Kind::Literal || queryHead->malformed ||
-                    (queryHead->literalIsRange && queryHead->rangeOpenStart &&
-                     queryHead->rangeOpenEnd)) {
+            if (isInteger(head)) {
+                const Pattern* queryHead = q.empty() ? nullptr : q.front();
+                if (isWild(queryHead)) {
+                    integerQueryHi = is64Bit(head) ? ~std::uint64_t{0} : 0xFFFFFFFFULL;
+                } else if (queryHead && queryHead->kind == Pattern::Kind::Literal &&
+                           !queryHead->malformed &&
+                           !(queryHead->literalIsRange && queryHead->rangeOpenStart &&
+                             queryHead->rangeOpenEnd)) {
+                    const ScalarIntervalKind kind =
+                        scalarIntervalFor(queryHead, head, integerQueryLo, integerQueryHi);
+                    if (kind != ScalarIntervalKind::Valid) return true;
+                } else {
                     return true;
                 }
-                const ScalarIntervalKind kind =
-                    scalarIntervalFor(queryHead, head, integerQueryLo, integerQueryHi);
-                if (kind != ScalarIntervalKind::Valid) return true;
                 hasIntegerQuery = true;
             }
             std::vector<std::vector<const Pattern*>> expanded = rows;
@@ -11330,6 +11334,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     const std::uint64_t cellEnd =
                         cell + 1 < boundaries.size() ? boundaries[cell + 1] - 1 : queryHi;
                     if (cellEnd < cellStart) return true;
+                    work += scalarRows.size();
+                    if (work > kUsefulWorkLimit) return true;
                     std::vector<std::vector<const Pattern*>> spec;
                     for (const auto& entry : scalarRows) {
                         if (entry.lo <= cellStart && cellStart <= entry.hi) {

@@ -99,24 +99,29 @@ exhaustiveness solver, witness formatting, parser/AST, codegen, ownership,
 layout, or ABI.
 
 - `isPatternUsefulWithOverrides` now handles integer query columns directly
-  (literal/range and nested `Or` alternatives after the existing query-Or
-  split) by reusing `scalarIntervalFor` ordering keys for `i32`/`i64`/`u32`/`u64`.
-  It collects all earlier expanded rows' scalar intervals (wildcards/bindings
-  cover the full domain, prior `Or` alternatives are already expanded, total
-  patterns normalize to wildcards, empty open-start rows contribute nothing),
-  partitions the query interval at clipped row boundaries into at most 256
-  cells, charges the existing 200000 usefulness work budget, and for every cell
-  recurses on all remaining columns with the rows that cover that cell. The
-  query is useful if any cell's remaining query is useful, so multi-column
-  products require coverage of every cell (for example `i32`+`bool` needs both
-  `true` and `false` rows; `Pair` needs both `X` and `Y` products).
+  (literal/range/wildcard/binding and nested `Or` alternatives after the
+  existing query-Or split) by reusing `scalarIntervalFor` ordering keys for
+  `i32`/`i64`/`u32`/`u64`. It collects all earlier expanded rows' scalar
+  intervals (wildcards/bindings cover the full domain, prior `Or` alternatives
+  are already expanded, total patterns normalize to wildcards, empty
+  open-start rows contribute nothing), partitions the query interval (full
+  domain for wildcard/binding queries) at clipped row boundaries into at most
+  256 cells, charges the existing 200000 usefulness work budget including
+  `scalarRows.size()` per cell scan, and for every cell recurses on all
+  remaining columns with the rows that cover that cell. The query is useful if
+  any cell's remaining query is useful, so multi-column products require
+  coverage of every cell (for example `i32`+`bool` needs both `true` and
+  `false` rows; `Pair` needs both `X` and `Y` products).
 - Full coverage reports the existing `E0422` at the existing root/alternative
   location with existing message/order/dedupe rules; partial overlaps remain
   reachable and extend coverage, guards never commit prior rows, and nested
   `Or` alternatives still use context overrides plus sibling checks. Unsupported,
   malformed, overflow, both-open, cell-cap, and work-cap states return useful
-  (never a false `E0422`). Query wildcard/binding integer fields keep the prior
-  conservative default-row behavior.
+  (never a false `E0422`). Wildcard/binding integer fields now use full-domain
+  interval coverage, so total nested full-domain range/grid queries after full
+  partitions and total nested bool `Or` queries collapsed to wildcards by
+  total-query pruning report one root `E0422` rather than staying conservative
+  or reporting per-alternative bool `Or` errors.
 - Empty open-start ranges stay conservative/non-diagnosed: prior empty rows add
   no coverage, and empty query ranges return useful (preserving the existing
   `nested_match_exhaustiveness.nife` rows after full nested coverage and positive
@@ -125,8 +130,10 @@ layout, or ABI.
 - Extends `pattern_match_unit` with covered nested literal/range, union of
   earlier rows, partial overlaps, wildcard/binding prior rows, mixed bool and
   two-integer product coverage, nested/prior `Or`, signed/unsigned min/max,
-  exclusive/open/empty ranges, guarded rows, malformed/overflow/cap fallbacks,
-  and exact count/message/order/no-duplicate checks. Extends
+  exclusive/open/empty ranges, guarded rows, total nested full-domain range/grid
+  queries after full partitions, total nested bool `Or` root diagnostics,
+  malformed/overflow/cell-cap/work-cap fallbacks, and exact
+  count/message/order/no-duplicate checks. Extends
   `tests/cases/nested_match_exhaustiveness.nife` (exit 42) with runtime partial
   overlap, guard, multi-column product, nested `Or`, and payload-enum range
   precedence checks. Adds `pattern_nested_range_unreachable.nife` and

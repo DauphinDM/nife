@@ -76,12 +76,14 @@ usefulness matrix in `isPatternUsefulWithOverrides` rather than changing the
 top-level `cover`/`armRanges` path or the nested exhaustiveness/witness solver.
 
 - When the usefulness query head is an integer column and the query is a
-  literal/range (or a nested `Or` is split by the existing query-Or handling),
-  reuse `scalarIntervalFor` for signed/unsigned 32/64-bit ordering keys and
-  partition the query interval at every clipped prior-row interval boundary.
-  At most 256 cells and the existing 200000 usefulness work budget are used;
-  cell-cap, work-cap, unsupported, malformed, overflow, and empty query cases
-  return useful (no false `E0422`).
+  literal/range/wildcard/binding (or a nested `Or` is split by the existing
+  query-Or handling), reuse `scalarIntervalFor` for signed/unsigned 32/64-bit
+  ordering keys and partition the query interval (full domain for wildcards)
+  at every clipped prior-row interval boundary. At most 256 cells and the
+  existing 200000 usefulness work budget are used, charging `scalarRows.size()`
+  for every cell scan plus the resulting spec rows; cell-cap, work-cap,
+  unsupported, malformed, overflow, and empty query cases return useful (no
+  false `E0422`).
 - Prior rows (wildcards/bindings, literals, ranges, expanded prior `Or`
   alternatives, and total-pattern-normalized rows) contribute clipped interval
   coverage; for each query cell, the prior rows covering that scalar cell
@@ -93,8 +95,11 @@ top-level `cover`/`armRanges` path or the nested exhaustiveness/witness solver.
 - Empty open-start ranges stay conservative/non-diagnosed: prior empty rows
   (`u32 ..0`, `i32 ..MIN`) contribute no coverage, and an empty query remains
   useful to preserve the existing positive empty-range rows after full nested
-  coverage. Nested wildcard/binding query fields keep the prior conservative
-  default-row behavior; nested scalar literal/range/`Or` queries are exact.
+  coverage. Wildcard/binding integer query fields route through full-domain
+  interval coverage too, so total nested full-domain range/grid queries after a
+  full partition and total nested bool `Or` queries collapsed by total-query
+  pruning report one root `E0422` instead of being conservative or reporting
+  per-alternative bool `Or` errors.
 - Existing `E0422`/`E0423` messages, locations, ordering, Or-alternative
   context/sibling checks, anti-cascade gates, and the nested exhaustiveness
   solver/witness are unchanged. No parser/AST/codegen/ownership/layout/ABI
@@ -102,8 +107,10 @@ top-level `cover`/`armRanges` path or the nested exhaustiveness/witness solver.
 - Unit `pattern_match_unit` adds covered literal/range, earlier-row union,
   partial overlaps, multi-column bool/integer products, wildcard/binding prior
   rows, nested `Or` and prior `Or`, signed/unsigned min/max and exclusive/open
-  bounds, guarded rows, empty conservative behavior, malformed/overflow/cell-cap
-  fallbacks, and exact count/message/order/no-duplicate checks.
+  bounds, guarded rows, empty conservative behavior, total nested full-domain
+  range/grid queries after full partitions, total nested bool `Or` root
+  diagnostics, malformed/overflow/cell-cap/work-cap fallbacks, and exact
+  count/message/order/no-duplicate checks.
   `tests/cases/nested_match_exhaustiveness.nife` (exit 42) adds runtime
   precedence for partial nested range overlaps, guards, mixed bool products,
   nested `Or`, and payload-enum range unions. New compile-fail fixtures

@@ -1184,6 +1184,32 @@ void testCoverage() {
         "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
         "S { N: 6.., B: true } => 2, S { N: ..=5, B: false } => 3, "
         "S { N: 6.., B: false } => 4, S { N: ..-2147483648, B: false } => 5 };");
+    expectNestedRangeUnreachable(
+        "nested total full-domain range query after full partition",
+        "private i32 F(S s) => match (s) { S { N: ..=5 } => 1, S { N: 6.. } => 2, "
+        "S { N: -2147483648.. } => 3 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested total full-domain grid query after full partition",
+        "private i32 F(Pair p) => match (p) { Pair { X: ..=5, Y: ..=5 } => 1, "
+        "Pair { X: 6.., Y: ..=5 } => 2, Pair { X: ..=5, Y: 6.. } => 3, "
+        "Pair { X: 6.., Y: 6.. } => 4, "
+        "Pair { X: -2147483648.., Y: -2147483648.. } => 5 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "total nested bool Or query reports root once",
+        "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
+        "S { N: 6.., B: true } => 2, S { N: ..=5, B: false } => 3, "
+        "S { N: 6.., B: false } => 4, "
+        "S { N: -2147483648.., B: true | false } => 5 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "total nested wildcard/bool Or query reports root once",
+        "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
+        "S { N: 6.., B: true } => 2, S { N: ..=5, B: false } => 3, "
+        "S { N: 6.., B: false } => 4, "
+        "S { N: _, B: true | false } => 5 };",
+        1, "unreachable match pattern");
     expectNestedRangeClean(
         "nested guarded prior range does not cover",
         "private bool Flag() => false; "
@@ -1237,6 +1263,25 @@ void testCoverage() {
         }
         check(!diags.hasErrors() && !sawE0422,
               "nested range cell cap falls back to useful");
+    }
+    {
+        std::string workBody = "private i32 F(Pair p) => match (p) {";
+        for (int x = 0; x < 150; ++x) {
+            for (int y = 0; y < 10; ++y) {
+                workBody += "Pair { X: " + std::to_string(x) + ", Y: " +
+                            std::to_string(y) + " } => " +
+                            std::to_string(x * 10 + y) + ",";
+            }
+        }
+        workBody += "Pair { X: 0..=149, Y: 0..=9 } => 9999, _ => 0 };";
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix + workBody, diags);
+        bool sawE0422 = false;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code == "E0422") sawE0422 = true;
+        }
+        check(!diags.hasErrors() && !sawE0422,
+              "nested range work cap falls back to useful");
     }
     {
         Diagnostics diags;

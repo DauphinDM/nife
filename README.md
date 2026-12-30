@@ -185,11 +185,12 @@ public i32 Main() {
   ordered domain (`0..` for unsigned, `..=MAX` or `MIN..` for signed, or a split such as `..=5`
   followed by `6..` / `..=5 | 6..`) is exhaustive and makes later wildcard/binding/`else` arms
   unreachable; empty open-start exclusive-minimum ranges (`..0` for unsigned, `..MIN` for signed)
-  match no values. Nested integer literal/range/`Or` patterns in payload enum fields, struct fields,
-  and multi-column products follow the same interval-union coverage across earlier unguarded rows
-  and all remaining columns: fully covered nested patterns report `E0422` (including mixed
-  integer/bool products where every bool cell is covered), while partial overlaps and conservative
-  empty/malformed/cap fallbacks remain reachable. Float patterns, bool/string ranges, and closed
+  match no values. Nested integer literal/range/`Or`/wildcard/binding patterns in payload enum
+  fields, struct fields, and multi-column products follow the same interval-union coverage across
+  earlier unguarded rows and all remaining columns: fully covered nested patterns report `E0422`
+  (including mixed integer/bool products where every bool cell is covered, total full-domain range
+  queries after a full partition, and total bool `Or` queries reported once at the root), while
+  partial overlaps and conservative empty/malformed/cap fallbacks remain reachable. Float patterns, bool/string ranges, and closed
   empty ranges are rejected (`E0440`); non-exhaustive matches report `E0423`. `true` plus `false`
   covers `bool`.
 - `match` is exhaustive and evaluates the scrutinee once. Payload enums are tagged aggregates with
