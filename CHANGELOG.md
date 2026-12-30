@@ -46,7 +46,11 @@ extracted by `packaging/release_notes.py`.
   key domain (`i32`/`i64`/`u32`/`u64`, including signed/unsigned min/max,
   literal/range/open/inclusive/exclusive/adjacent bounds, and pre-expanded `Or`
   alternatives) at every interval boundary into at most 256 representative
-  cells and requiring every matching row combination to be exhaustive. It is
+  cells and requiring every matching row combination to be exhaustive. Valid
+  empty open-start exclusive-min ranges (`u32 ..0`, `i32 ..-2147483648`) are
+  treated as non-matching rows: ignored for coverage/partition/shallow overlap
+  with no partition cell or witness contribution, so matches with other
+  exhaustive rows are accepted and empty-only coverage remains `E0423`. It is
   conservative: unsupported/malformed/overflowing scalar patterns,
   non-integer scalar columns (`str`/floating), row/depth/work overflow, or the
   cell cap return `Unknown` and preserve the old `E0423` diagnostic; missing
@@ -65,8 +69,11 @@ extracted by `packaging/release_notes.py`.
   --require-windows` passed 149/0 (`windows_runtime=yes`),
   `--filter nested_match_exhaustiveness --require-windows` passed 25/0,
   `--filter payload --no-windows` passed 110/0, and `--filter match_guard
-  --no-windows` passed 53/0. Full suite and native Windows execution remain for
-  the conductor.
+  --no-windows` passed 53/0. Follow-up review fix treats `u32 ..0` and
+  `i32 ..-2147483648` as valid empty non-matching rows (ignored for coverage
+  and witness contribution, safe shallow overlap) with added unit/positive
+  regressions. Full suite and native Windows execution remain for the
+  conductor.
 - `Option`/`Result` predicate and fallback methods: `lib/Option.nife` exports
   `public delegate bool Predicate<T>(T value);` and adds
   `IsSomeAnd(Predicate<T> predicate) -> bool`,
