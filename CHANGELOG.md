@@ -45,10 +45,14 @@ extracted by `packaging/release_notes.py`.
   existing enum `missing ...` variant list and all message prefixes/substrings.
   Witnesses use resolved enum/struct names with nested payload/field patterns
   (`Paint.Solid(Color.Blue)`, `Spec { C: Color.Green, B: true }`), qualifying
-  nominal names with their namespace when not local/imported, omitting
-  cross-namespace private struct fields, rendering bool literals and unit
-  variants without parentheses, and using `<type>` placeholders only for
-  integer/`str` scalar leaves. Full-domain and union integer range columns are
+  nominal names with their namespace unless the simple name actually resolves
+  to that definition at the match site (shadowing by local declarations,
+  ambiguous imports, interfaces, or type parameters forces qualification),
+  recursively formatting generic/array/delegate type arguments (including
+  nominal array elements), omitting cross-namespace private struct fields,
+  rendering bool literals and unit variants without parentheses, and using
+  `<type>` placeholders only for integer/`str` scalar leaves. Full-domain and
+  union integer range columns (including binding/wildcard `Or` alternatives) are
   proven total; non-wildcard scalar columns not proven total and unsupported
   Error/Void/array/delegate/type-parameter columns return `Unknown` and omit
   the witness, and top-level scalar placeholders are suppressed from `E0423`.
@@ -58,9 +62,10 @@ extracted by `packaging/release_notes.py`.
   parser/AST/codegen/ownership/layout/ABI changes are made. Adds exact-message
   witness coverage to `pattern_match_unit` (nested enum/Or/struct/bool/scalar/
   generic/unit cases, scalar range full/union/partial cases, unsupported
-  columns, cross-namespace qualification/private-field omission, top-level
-  scalar suppression, guarded exclusion, depth/row/work/Or-pass cap fallbacks,
-  malformed safety) with no new cases/fixtures. Verified: build succeeded;
+  columns, cross-namespace qualification/private-field omission, local/import/
+  type-parameter shadowing, array type-argument names, scalar `Or` wildcard
+  alternatives, top-level scalar suppression, guarded exclusion, depth/row/
+  work/Or-pass cap fallbacks, malformed safety) with no new cases/fixtures. Verified: build succeeded;
   `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
   `match_guard_unit` passed 4/4; focused Linux `--no-windows` filters `pattern`
   139/0, `payload` 110/0, and `match_guard` 53/0. Full `run_tests.py`, default

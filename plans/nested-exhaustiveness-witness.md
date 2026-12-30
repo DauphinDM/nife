@@ -1,6 +1,6 @@
 # Nested exhaustiveness witness diagnostics
 
-Status: implemented on `feat/nested-exhaustiveness-witness` (based on `development` `ee9c3dd`). Scope: augment `E0423` non-exhaustive match diagnostics with a concrete nested missing-pattern witness when the existing finite-constructor pattern matrix proves fields missing. Diagnostics only; parser, AST, codegen, ownership, layout, and ABI are unchanged.
+Status: implemented on `feat/nested-exhaustiveness-witness` (rebased onto `development` `1144798`). Scope: augment `E0423` non-exhaustive match diagnostics with a concrete nested missing-pattern witness when the existing finite-constructor pattern matrix proves fields missing. Diagnostics only; parser, AST, codegen, ownership, layout, and ABI are unchanged.
 
 ## Goal
 
@@ -29,9 +29,9 @@ Existing test substrings and top-level missing-variant lists must remain intact.
   - struct: `Type { Field: value, ... }` in declaration order for fields visible at the match site; private fields from another namespace are omitted (omitted fields are wildcards), and a witness is skipped when no field is visible or a required value cannot be formatted;
   - bool: `true` or `false`;
   - scalar leaves: `<type>` placeholder only for integer and `str` leaves (for example `<i32>`, `<str>`);
-  - nominal names are qualified with their namespace when not in the current function namespace and not imported by a namespace or selective `using`; generic type arguments are formatted recursively;
+  - nominal names are qualified with their namespace unless the simple name actually resolves unambiguously to that definition at the match site (checking current-namespace declarations, namespace/selective imports, templates, interfaces, and active/original type parameters so local declarations, type parameters, and ambiguous imports force qualification); generic, array, and delegate type arguments are formatted recursively (including nominal array elements);
   - untouched nested payload/rest branches use deterministic defaults (first enum variant, `false` bool, integer/str placeholder) within the witness length cap.
-- Integer scalar columns detect full-domain and union range coverage through ordered interval keys (`0..`, `..=max`, contiguous/overlapping ranges, parenthesized `Or` ranges), making those columns `Exhaustive` in both `patternTotal` and the matrix. A non-wildcard scalar column that is not proven fully covered returns `Unknown` instead of fabricating `<type>`, so witnesses never name covered values or malformed/unsupported columns.
+- Integer scalar columns detect full-domain and union range coverage through ordered interval keys (`0..`, `..=max`, contiguous/overlapping ranges, parenthesized `Or` ranges, and binding/wildcard `Or` alternatives treated as the full domain), making those columns `Exhaustive` in both `patternTotal` and the matrix. A non-wildcard scalar column that is not proven fully covered returns `Unknown` instead of fabricating `<type>`, so witnesses never name covered values or malformed/unsupported columns.
 - Unsupported columns (`Error`, `Void`, arrays, delegates, type parameters, floats, etc.) are never rendered as `<type>`; formatting fails to `Unknown` and the suffix is omitted.
 - Top-level scalar placeholders are suppressed from `E0423` suffixes (a bare `<i32>`/`<str>` is not a value/pattern), while top-level bool literal witnesses remain. Nominal enum/struct witnesses keep their suffix.
 - Or-patterns expand as separate rows, so the witness picks an uncovered constructor/value. Guarded and `else` arms remain excluded from initial rows. Malformed patterns are handled with the same existing conservative arity/wildcard rules and are never rendered into the witness text; the existing error gate is untouched.
@@ -49,11 +49,11 @@ Existing test substrings and top-level missing-variant lists must remain intact.
   - bool payload missing `false` and missing `true`;
   - nested struct field missing (`Spec { C: ..., B: ... }`);
   - struct field missing inside an enum payload;
-  - integer/`str` missing-variant scalar placeholders, and scalar literal/range partial cases omitting the witness;
+  - integer/`str` missing-variant scalar placeholders, scalar `Or` wildcard alternatives preserving a witness (`E.A(1 | _, true)` → `E.A(<i32>, false)`), and scalar literal/range partial cases omitting the witness;
   - full-domain and union integer range coverage (`0..`, `0..=100` + `101..`, `Or` union, top-level signed/unsigned unions, partial top-level/nested messages);
   - unsupported/malformed Error, Void, array, and delegate columns omitting the witness;
   - generic concrete enum and struct witnesses (`Box<bool>.Value(true)`, `Box<Color> { Value: Color.Green }`);
-  - cross-namespace witness qualification (direct, namespace `using`, selective `using`) and public struct/private field omission without leaking the private name;
+  - cross-namespace witness qualification (direct, namespace `using`, selective `using`), shadowing by local declarations/ambiguous imports/generic type parameters, array type-argument element qualification (`A.Box<[A.Color; 2]>.Empty`), and public struct/private field omission without leaking the private name;
   - top-level scalar suffix suppression (including guarded scalar placeholder fallback) and retained top-level bool witness;
   - depth, row, global-work, and Or-pass cap exhaustion keeping the old message with no witness;
   - malformed/unknown variant and arity-error safety (existing gates unchanged).
@@ -67,6 +67,8 @@ Existing test substrings and top-level missing-variant lists must remain intact.
 - Focused Linux filters with `--no-windows`: `pattern` 139/0, `payload` 110/0, `match_guard` 53/0.
 - Sample diagnostics:
   - `non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))`
+  - `non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))` (shadowed/ambiguous imported `Color`)
+  - `non-exhaustive match on enum 'Box'; missing Empty (for example A.Box<[A.Color; 2]>.Empty)`
   - `non-exhaustive match on struct 'Spec' (for example Spec { C: Color.Green, B: true })`
   - `non-exhaustive match on struct 'Spec' (for example A.Spec { C: A.Color.Green })` (private `Secret` omitted)
   - `non-exhaustive match on 'i32'; add a wildcard, binding, or else arm` (top-level scalar placeholder suppressed)
