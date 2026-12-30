@@ -68,3 +68,11 @@ Existing message text/locations for shallow `E0422` diagnostics are unchanged. T
 
 - Earlier alternatives of nested ancestor `Or` nodes are not materialized as virtual prior rows; coverage from siblings at each node and from preceding top-level rows/earlier top-level alternatives is checked, while deeper cross-ancestor sibling subsumption remains conservative.
 - As before, scalar ranges and budget/depth/row caps return useful conservatively.
+
+## Verification results
+
+- Build succeeded; `pattern_match_unit` passed including final total-enclosing override and anti-cascade exact-count cases.
+- Focused Linux (`--no-windows`): `pattern` 139/0, `payload` 110/0, `enum_pattern` 33/0, `match_guard` 53/0; updated positives compile/run.
+- Integrated review fixes: `820678c` context-aware nested overrides and per-location dedupe; `07504e4` exact-count/context/bool/scalar/string/comma/guarded/malformed tests; `dec970a` skip query total collapse under overrides and suppress cascades; `b601f30` total-enclosing/anti-cascade regressions. Final re-review clean.
+- Full `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2343/0 with `windows_runtime=yes`. Full default CTest was not run; native Windows execution remains unverified beyond Wine.
+- Inventory: 183 positive cases and 977 compile-fail fixtures.

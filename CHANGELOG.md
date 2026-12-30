@@ -24,8 +24,13 @@ extracted by `packaging/release_notes.py`.
   gates are unchanged; no codegen/ownership/layout/ABI/`E0423` changes. Adds
   three `E0422` fixtures (`pattern_or_duplicate_alternative.nife`,
   `pattern_or_nested_duplicate.nife`, `pattern_or_prior_subsumed.nife`) and
-  extends `pattern_match_unit`. Inventory: 183 positive cases and 977
-  compile-fail fixtures.
+  extends `pattern_match_unit`. Verified: build succeeded; `pattern_match_unit`
+  passed; focused Linux filters `pattern` 139/0, `payload` 110/0,
+  `enum_pattern` 33/0, `match_guard` 53/0; full `run_tests.py --require-windows`
+  passed 2343/0 with `windows_runtime=yes`; integrated re-review clean.
+  Inventory: 183 positive cases and 977 compile-fail fixtures. Full default
+  CTest was not run and native Windows execution remains unverified beyond
+  Wine.
 - Nested match pattern reachability: `checkMatchArms` now runs a conservative
   usefulness-matrix fallback for `E0422` in addition to the shallow coverage
   pass, using the same type-aware totality rules as nested exhaustiveness.
