@@ -231,8 +231,11 @@ public i32 Main() {
   contracts compare alpha-renamed parameter names and structural const-expression shape (not algebraic
   equality; closed values compare by evaluation), and a non-generic override of a const-generic default
   maps direct const params from const arguments or direct `[T; N]` array lengths (`E0229` for invalid
-  mappings). `E0508` is retired (generic interfaces and generic impl headers remain `E0234`; interface
-  type arguments keep `E0502`/`E0503` limits).
+  mappings). Parenthesized direct const params `(N)` count as `N` for inference and contract matching
+  (`Buf<N>` matches `Buf<(M)>`; non-direct forms such as `Buf<(M + 1)>` still mismatch `E0229`), and
+  concrete generic struct fields/enum payloads resolve global constants without inheriting an enclosing
+  symbolic method const name. `E0508` is retired (generic interfaces and generic impl headers remain
+  `E0234`; interface type arguments keep `E0502`/`E0503` limits).
 - Typed `const` declarations work at top level and block scope (inside functions, methods, and blocks).
   Values are evaluated at compile time and substituted as typed literals.
 - Constants support numeric scalars, `bool`, and `str`. Initializers accept literals, constants,
@@ -250,6 +253,11 @@ public i32 Main() {
   instantiation before layout/codegen; closed expressions resolve eagerly in the declaration namespace
   and usings. Direct `[T; N]`/`Buf<N>` interfaces infer `N`; non-invertible patterns require explicit
   arguments (`E0902`), and stored non-generic override bindings reject mismatches with `E0310`.
+  Explicit raw-identifier const args honor visible local constants (a local shadows a same-named
+  global; a non-`i32` local shadow reports `E0901`), while declaration-time template expressions still
+  use declaration globals only. Value bindings (parameters, locals/consts/views, loop initializers,
+  match bindings, and closure parameters) lexically shadow an own const parameter in cloned value
+  expressions without leaking out of scope; type positions still substitute the const parameter.
 - Explicit const args take integer/negative literals, named or local `i32` constants, const parameters,
   and top-level expressions using `+ - * / % & | ^ <<` or unary `+ - ~`. Parenthesized expressions also
   accept boolean/float literals, unary `!`, comparisons/equality (`== != < <= > >=`), short-circuit

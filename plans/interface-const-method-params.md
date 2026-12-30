@@ -1,6 +1,6 @@
 # Interface and impl const generic method parameters
 
-Status: implemented on `feat/interface-const-method-params` from `development` `73bb978` (v0.8.4 plus interface generic methods, delegate ternaries, and expanded const generic expressions): frontend `a0b4a69`, tests `1cd685f`, multi-file unit helper fix `8cba117`, and documentation sync on the branch. Targeted verification is recorded below; the full suite and CTest were not yet run for this change.
+Status: implemented on `feat/interface-const-method-params` from `development` `73bb978` (v0.8.4 plus interface generic methods, delegate ternaries, and expanded const generic expressions): frontend `a0b4a69`, tests `1cd685f`, multi-file unit helper fix `8cba117`, review fixes `42b6444`, regression tests `1983a27`, and documentation sync on the branch. Targeted verification is recorded below; the full suite and CTest were not yet run for this change.
 
 ## Goal
 
@@ -9,12 +9,12 @@ Support own `const N: i32` parameters on required and default interface methods 
 ## Current findings
 
 - Parser and AST already accept const own parameters. `Type` carries `ConstInt`, `ConstParam`, `ConstExpr` (expression plus pending-param flag), and parser-only deferred `arrayLengthExpr`/`arrayLengthHasConstParam` (`src/frontend/ast.h:24-30`). `Type::operator==` compares expression shared pointers (`src/frontend/ast.h:125-133`), so it is not usable for symbolic const expression equivalence.
-- Interface and impl resolution explicitly reject const own parameters with `E0508` before signature resolution (`src/frontend/sema.cpp:849-864`, `:1418-1444`). Non-const own parameters are resolved symbolically through `symbolicTypeParams_` (`src/frontend/sema.cpp:885-898`, `:1461-1478`); only non-const names are placed in that set today.
+- At the pre-implementation base, interface and impl resolution explicitly rejected const own parameters with `E0508` before signature resolution (`src/frontend/sema.cpp:849-864`, `:1418-1444`). Non-const own parameters are resolved symbolically through `symbolicTypeParams_` (`src/frontend/sema.cpp:885-898`, `:1461-1478`); only non-const names were placed in that set then.
 - `resolveType` eagerly evaluates every array length (`src/frontend/sema.cpp:1727-1752`), rejects standalone `ConstParam`/`ConstExpr` as types (`:1789-1801`), and creates qualified generic placeholders only when type arguments contain symbolic type parameters (`:1910-1941`, `:1955-1986`). `resolveConcreteTypeArgs` rejects raw `ConstParam` as `E0901` (`:452-460`), eagerly evaluates `ConstExpr` (`:461-477`), and uses `containsSymbolicTypeParam` to keep unresolved type arguments (`:527-530`; helper `:115-124` does not inspect expressions).
 - Contract matching alpha-renames only `TypeParam`/`ConstParam` names, not const expression variables (`src/frontend/sema.cpp:126-134`), then relies on `Type::operator==`. Generic-over-generic comparison is at `:1662-1690`. Non-generic default override unification `unifyContractType` (`:136-203`) binds only type parameters and compares array lengths numerically; mapping validation requires `isValidTypeArgument`, which rejects all const kinds (`:421-425`, mapping loop `:1597-1668`).
 - Calls and specializations are already const-aware: `resolveInterfaceNonGenericOverrideCall` (`:7075-7200`) compares explicit/inferred arguments against stored bindings; `resolveInterfaceGenericMethodCall` (`:7201-7302`) and `instantiateInterfaceMethod` (`:7303-7402`) accept concrete `ConstInt` method arguments. `unifyGenericPattern` (`:4934-5199`) infers direct const params and array lengths, evaluates bound expressions, and reports `E0902` for non-invertible expressions; `finalizeInferredGenericArgs` (`:5200-5244`) enforces missing/range rules. `substituteTypeParams`, `cloneExpr`, `encodeConcreteTypeMangle` (`K<u32>:`), `methodTypeArgsMangle`, and `interfaceImplLinkName` handle constants (`src/frontend/generics.cpp:310-347`, `:349-386`, `:451-463`). `resolveInstanceSignature` concretizes clones (`src/frontend/sema.cpp:3848-3856`).
 - Recursion and lazy emission already use the method argument tuple: `GenericIdentity::argsKey` contains `K`-encoded values, `checkGenericChain` (`src/frontend/sema.cpp:4213-4244`) reuses equal tuples and reports `E0506` for different active tuples, and generic defaults are never synthesized eagerly because `appendImplFunctions` skips every method with nonempty `typeParams`.
-- Existing rejection coverage must change: `tests/compile_fail/interface_generic_const_param.nife`, `impl_generic_const_param.nife`, `tests/unit/interface_tests.cpp:947-953`, and `tests/unit/generic_method_tests.cpp:694-703`. `E0508` has no remaining emitters after this feature.
+- Existing rejection coverage changed: `tests/compile_fail/interface_generic_const_param.nife`, `impl_generic_const_param.nife`, `tests/unit/interface_tests.cpp:947-953`, and `tests/unit/generic_method_tests.cpp:694-703`. `E0508` has no remaining emitters after this feature.
 
 ## Design
 
@@ -123,20 +123,26 @@ rg -n "E0508|const own.*(reject|unsupported|not supported)|const generic methods
 
 Run the full default CTest suite (`ctest --test-dir build --output-on-failure`) before merge if the conductor's time budget allows; report native Windows as unverified beyond Wine.
 
+## Review follow-up
+
+Review fixes `42b6444` and regression tests `1983a27` refine the implemented slice without changing its scope:
+
+- Concrete generic struct field and enum payload resolution clears saved `symbolicTypeParams_`/`symbolicConstParams_` while resolving template fields/payloads, then restores them; global/namespace constants sharing an interface/impl own const parameter name resolve numerically (for example `Holder<T>`/`Payload<T>` fields and payloads using global `K`/`M`).
+- Parenthesized direct const parameters `(N)` are normalized/treated as `ConstParam`: `resolveConcreteTypeArgs` canonicalizes a direct parenthesized own const parameter for signatures, `unifyGenericPattern` binds direct-var patterns for inference/pattern matching (`Buf<(N)>`, `[i32; (N)]`), and the alpha-aware contract comparator matches `Buf<N>` with `Buf<(M)>` while non-direct forms such as `Buf<(M + 1)>` remain `E0229`. This supersedes the original design note that all symbolic `ConstExpr` arguments are preserved.
+- Explicit raw-identifier const arguments honor `allowLocalConstants`: a visible simple local constant shadows a same-named global/imported constant (a non-`i32` local shadow reports `E0901` instead of falling back to the global), while declaration-time template field/signature expressions still resolve only in the declaration namespace/usings with declaration globals and no caller locals.
+- Template substitution/cloning lexically shadows own const parameters in value positions: function/method/impl/closure value parameters shadow their body, block locals/views/const declarations shadow following statements in that block, `for` initializer declarations shadow the loop condition/step/body, and match bindings shadow guards and arm bodies; inner scopes/loop/arm bindings do not leak and sibling match arms are independent. Type positions still substitute the const parameter, so `[i32; N]`/`Buf<N>` signatures remain parameter-driven while a shadowing value `N` stays a value reference. This supersedes the original "concrete instantiation is unchanged" note for the struct/enum field/payload context clearing above.
+- Tests add `interface_const_local_shadow_kind.nife` (`E0901`) and `interface_const_parenthesized_contract_mismatch.nife` (`E0229`) for 27 new `interface_const_*` fixtures total (142 `interface_*` + 21 `impl_*` current); both positive cases and `interface_unit`/`generic_method_unit` extend coverage for local shadow kind/value shadowing, parenthesized direct params, and concrete field/payload global-constant resolution.
+
 ## Actual results
 
-Observed on `feat/interface-const-method-params`:
+Observed on `feat/interface-const-method-params` after review fixes `42b6444` and regression tests `1983a27`:
 
 - `cmake --build build --parallel 8` succeeded.
-- `ctest --test-dir build -R 'interface_unit|generic_method_unit|generics_unit|const_eval_unit|struct_layout|struct_abi_unit' --output-on-failure` passed after the multi-file helper fix merged constants, delegates, and operators in `tests/unit/interface_tests.cpp`.
-- `python3 tests/run_tests.py --nifec build/nifec --filter interface_const --require-windows`: 77 passed, 0 failed, `windows_runtime=yes`.
-- `--filter interface --require-windows`: 319 passed, 0 failed, `windows_runtime=yes`.
-- `--filter impl --require-windows`: 85 passed, 0 failed, `windows_runtime=yes`.
-- `--filter generic_method --require-windows`: 97 passed, 0 failed, `windows_runtime=yes`.
-- `--filter const_generic --require-windows`: 149 passed, 0 failed, `windows_runtime=yes`.
-- `--filter generic --require-windows`: 557 passed, 0 failed, `windows_runtime=yes`.
-- Positive cases `tests/cases/interface_const_methods.nife` and `interface_const_method_exprs.nife` plus 25 new `interface_const_*` compile-fail fixtures were added; old `interface_generic_const_param.nife` and `impl_generic_const_param.nife` were removed.
-- Full default CTest and the full test suite were not run for this change; native Windows execution remains unverified beyond Wine.
+- `interface_unit` and `generic_method_unit` passed.
+- `python3 tests/run_tests.py --nifec build/nifec --filter interface_const --require-windows`: 81 passed, 0 failed, `windows_runtime=yes`.
+- Direct runs of `tests/cases/interface_const_methods.nife` and `tests/cases/interface_const_method_exprs.nife` exited 42 on Linux and Wine.
+- Positive cases were extended, and 27 new `interface_const_*` compile-fail fixtures were added in total (including `interface_const_local_shadow_kind.nife` and `interface_const_parenthesized_contract_mismatch.nife`); old `interface_generic_const_param.nife` and `impl_generic_const_param.nife` were removed; current fixtures total 142 `interface_*` and 21 `impl_*`.
+- Full default CTest and the full test suite were not run after these fixes; native Windows execution remains unverified beyond Wine.
 
 ## Acceptance criteria
 
