@@ -38,6 +38,27 @@ extracted by `packaging/release_notes.py`.
   `ctest --test-dir build --output-on-failure -R 'delegate_unit|generics_unit'`
   passed 2/2. Windows/Wine and full default CTest remain for the conductor;
   inventory remains 183 positive cases and 977 compile-fail fixtures.
+- Nested exhaustiveness witnesses: `checkMatchArms` now turns its bounded
+  finite-constructor matrix fallback into a three-state solver
+  (`Exhaustive`/`Missing`/`Unknown`) and, on `Missing`, appends
+  ` (for example <witness>)` to `E0423` diagnostics while preserving the
+  existing enum `missing ...` variant list and all message prefixes/substrings.
+  Witnesses use resolved enum/struct names with nested payload/field patterns
+  (`Paint.Solid(Color.Blue)`, `Spec { C: Color.Green, B: true }`), bool
+  literals, unit variants without parentheses, generic concrete instances, and
+  `<type>` placeholders for scalar leaves. The existing depth/row/pass/global
+  work caps and malformed/arity rules are unchanged; cap exhaustion returns
+  `Unknown` and keeps the old message without a witness. Guarded and `else`
+  arms remain excluded, and no parser/AST/codegen/ownership/layout/ABI changes
+  are made. Adds exact-message witness coverage to `pattern_match_unit`
+  (nested enum/Or/struct/bool/scalar/generic/unit cases, guarded exclusion,
+  depth-cap fallback, malformed safety) with no new cases/fixtures. Verified:
+  build succeeded; `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
+  `match_guard_unit` passed 4/4; focused Linux `--no-windows` filters `pattern`
+  139/0, `payload` 110/0, and `match_guard` 53/0. Full `run_tests.py`, default
+  CTest, and Windows runtime checks were not run here (conductor verifies).
+  Inventory: 183 positive cases and 977 compile-fail fixtures. Native Windows
+  execution remains unverified beyond Wine.
 - Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
   matched type and a recursive alternative walk checks `Or` alternatives at
   the top level and inside nested enum/struct patterns with enclosing context
