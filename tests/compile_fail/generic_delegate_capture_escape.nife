@@ -1,0 +1,5 @@
+// expect-error: E0711
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+private Transform<i32, i32> Make(i32 n) => (i32 x) => x + n;
+public i32 Main() => 0;

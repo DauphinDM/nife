@@ -1,0 +1,5 @@
+// expect-error: E0704
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+extern("libc.so.6", "ucrtbase.dll") void Use(Transform<i32, i32> f);
+public i32 Main() => 0;

@@ -128,6 +128,11 @@ private:
         int enumId = -1;
     };
 
+    struct DelegateInstance {
+        InstanceState state = InstanceState::InProgress;
+        int delegateId = -1;
+    };
+
     struct FunctionInstance {
         InstanceState state = InstanceState::InProgress;
         int functionIndex = -1;
@@ -257,6 +262,7 @@ private:
     bool isConversionEndpointType(const Type& type) const;
     Type delegateTypeFor(int id) const;
     bool validDelegateValueType(const Type& type, bool allowVoid) const;
+    bool resolveDelegateSignature(DelegateDef& def);
     int functionIndexForDelegateReference(const std::string& path, const DelegateDef& delegate,
                                           SourceLoc loc, bool& foundSymbol);
     int ensureDelegateThunk(int targetIndex, const DelegateDef& delegate, SourceLoc loc);
@@ -346,10 +352,13 @@ private:
     void validateStructTemplate(int index);
     void validateFunctionTemplate(int index);
     void validateEnumTemplate(int index);
+    void validateDelegateTemplate(int index);
     int findStructTemplateIndex(const std::string& name, const std::string& namespaceName,
                                 const std::vector<UsingDecl>& usings) const;
     int findEnumTemplateIndex(const std::string& name, const std::string& namespaceName,
                               const std::vector<UsingDecl>& usings) const;
+    int findDelegateTemplateIndex(const std::string& name, const std::string& namespaceName,
+                                  const std::vector<UsingDecl>& usings) const;
     bool resolveConcreteTypeArgs(const std::vector<Type>& rawArgs,
                                  const std::vector<TypeParam>& params,
                                  const std::string& targetName, const std::string& targetKind,
@@ -358,6 +367,7 @@ private:
                                  std::vector<Type>& resolved, bool allowLocalConstants = true);
     int instantiateStructTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
+    int instantiateDelegateTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateEnumFromExprArgs(int templateIndex, const std::vector<Type>& rawArgs, SourceLoc loc);
     int instantiateFunctionTemplate(int templateIndex, const std::vector<Type>& args, SourceLoc loc);
     int instantiateMethodTemplate(int ownerStructId, const std::string& methodName,
@@ -465,7 +475,7 @@ private:
     std::vector<ImplInfo> implInfos_;
     std::unordered_map<std::string, int> functions_;
     std::unordered_map<std::string, int> delegates_;
-    std::unordered_map<int, int> delegateThunks_;
+    std::unordered_map<std::string, int> delegateThunks_;
     int nextDelegateLiteral_ = 0;
     std::vector<OperatorInfo> operators_;
     std::unordered_map<std::string, std::vector<int>> operatorsBySig_;
@@ -478,6 +488,7 @@ private:
     std::unordered_map<std::string, int> structTemplateIndices_;
     std::unordered_map<std::string, int> enumTemplateIndices_;
     std::unordered_map<std::string, int> functionTemplateIndices_;
+    std::unordered_map<std::string, int> delegateTemplateIndices_;
     std::unordered_map<std::string, int> structTemplateMethods_;
     std::unordered_map<std::string, int> enumTemplateMethods_;
     std::unordered_map<std::string, int> concreteStructMethodTemplates_;
@@ -489,14 +500,17 @@ private:
     std::unordered_set<int> invalidStructTemplates_;
     std::unordered_set<int> invalidEnumTemplates_;
     std::unordered_set<int> invalidFunctionTemplates_;
+    std::unordered_set<int> invalidDelegateTemplates_;
     std::unordered_map<std::string, StructInstance> structInstances_;
     std::unordered_map<std::string, EnumInstance> enumInstances_;
+    std::unordered_map<std::string, DelegateInstance> delegateInstances_;
     std::unordered_map<std::string, FunctionInstance> functionInstances_;
     std::unordered_map<std::string, MethodInstance> methodInstances_;
     std::unordered_map<std::string, MethodInstance> enumMethodInstances_;
     std::unordered_map<std::string, MethodInstance> interfaceMethodInstances_;
     std::unordered_map<int, std::string> activeStructTemplates_;
     std::unordered_map<int, std::string> activeEnumTemplates_;
+    std::unordered_map<int, std::string> activeDelegateTemplates_;
     std::vector<GenericIdentity> currentChain_;
     std::vector<PendingFunctionCheck> pendingChecks_;
     std::vector<PendingBoundObligation> pendingBoundObligations_;

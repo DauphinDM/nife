@@ -1,0 +1,6 @@
+// expect-error: E0704
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+public struct Box<T> { public T Value; }
+private i32 Use(Box<Transform<i32, i32>> b) => 0;
+public i32 Main() => 0;

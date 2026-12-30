@@ -1,0 +1,4 @@
+// expect-error: E0700
+namespace std.Console;
+public delegate R Write<T, R>(T value);
+public i32 Main() => 0;

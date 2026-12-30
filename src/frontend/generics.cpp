@@ -396,6 +396,21 @@ std::string encodeAggregateMangle(char prefix, const std::string& ns, const std:
     return out;
 }
 
+// Delegate instance encodings start with "Gg" (concrete generic) or "Gp" (placeholder)
+// so they cannot be confused with legacy "G<id>:" encodings or with each other.
+std::string encodeDelegateInstanceMangle(char marker, const std::string& qualified,
+                                         const std::vector<Type>& args, const Program& program) {
+    std::string out = "G";
+    out += marker;
+    out += std::to_string(qualified.size());
+    out += ':';
+    out += qualified;
+    out += std::to_string(args.size());
+    out += ':';
+    for (const auto& arg : args) out += encodeConcreteTypeMangle(arg, program);
+    return out;
+}
+
 } // namespace
 
 std::string methodTypeArgsMangle(const std::vector<Type>& methodArgs, const Program& program) {
@@ -437,6 +452,49 @@ Type substituteTypeParams(const Type& type, const std::unordered_map<std::string
     return out;
 }
 
+std::string genericDelegateTemplateName(const Type& type, const Program& program) {
+    if (type.kind != Type::Kind::Delegate) return {};
+    if (type.delegateId >= 0 &&
+        static_cast<std::size_t>(type.delegateId) < program.delegates.size()) {
+        const DelegateDef& def =
+            *program.delegates[static_cast<std::size_t>(type.delegateId)];
+        if (def.templateOrigin >= 0) {
+            if (static_cast<std::size_t>(def.templateOrigin) <
+                program.delegateTemplates.size()) {
+                const DelegateDef& tmpl =
+                    *program.delegateTemplates[static_cast<std::size_t>(def.templateOrigin)];
+                return qualifyName(tmpl.namespaceName, tmpl.name);
+            }
+            return qualifyName(def.namespaceName, def.name);
+        }
+        if (!def.typeParams.empty() || !def.typeArgs.empty() || !type.typeArgs.empty()) {
+            return qualifyName(def.namespaceName, def.name);
+        }
+        return {};
+    }
+    return type.name;
+}
+
+std::string encodeDelegateTypeMangle(const Type& type, const Program& program) {
+    if (type.kind != Type::Kind::Delegate) return "?";
+    if (type.delegateId >= 0 &&
+        static_cast<std::size_t>(type.delegateId) < program.delegates.size()) {
+        const DelegateDef& def =
+            *program.delegates[static_cast<std::size_t>(type.delegateId)];
+        const bool genericInstance = def.templateOrigin >= 0 || !def.typeParams.empty() ||
+                                     !def.typeArgs.empty() || !type.typeArgs.empty();
+        if (!genericInstance) {
+            return "G" + std::to_string(type.delegateId) + ":";
+        }
+        const std::vector<Type>& args =
+            !type.typeArgs.empty() ? type.typeArgs : def.typeArgs;
+        return encodeDelegateInstanceMangle('g', genericDelegateTemplateName(type, program),
+                                            args, program);
+    }
+    const std::string identity = genericDelegateTemplateName(type, program);
+    return encodeDelegateInstanceMangle('p', identity, type.typeArgs, program);
+}
+
 std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
     switch (type.kind) {
         case Type::Kind::Bool: return "B";
@@ -447,7 +505,7 @@ std::string encodeConcreteTypeMangle(const Type& type, const Program& program) {
         case Type::Kind::F32: return "F";
         case Type::Kind::F64: return "D";
         case Type::Kind::Str: return "S";
-        case Type::Kind::Delegate: return "G" + std::to_string(type.delegateId) + ":";
+        case Type::Kind::Delegate: return encodeDelegateTypeMangle(type, program);
         case Type::Kind::Array:
             return "A" + std::to_string(type.arrayLength) + ":" + encodeConcreteTypeMangle(type.arrayElement(), program);
         case Type::Kind::ConstInt:
@@ -680,6 +738,37 @@ std::unique_ptr<EnumDef> cloneEnumTemplateForInstance(
     out->payloadSize = 0;
     out->typeParams.clear();
     out->methods.clear();
+    out->templateOrigin = templateOrigin;
+    out->typeArgs = concreteArgs;
+    return out;
+}
+
+std::unique_ptr<DelegateDef> cloneDelegateTemplateForInstance(
+    const DelegateDef& tmpl, const std::unordered_map<std::string, Type>& bindings,
+    int templateOrigin, const std::vector<Type>& concreteArgs) {
+    auto out = std::make_unique<DelegateDef>();
+    out->name = tmpl.name;
+    out->namespaceName = tmpl.namespaceName;
+    out->usings = tmpl.usings;
+    out->isPublic = tmpl.isPublic;
+    out->loc = tmpl.loc;
+    const ProvenanceContext boundMap = collectBoundContext(tmpl.typeParams);
+    out->returnType = substituteTypeParams(tmpl.returnType, bindings);
+    out->params.reserve(tmpl.params.size());
+    for (const auto& param : tmpl.params) {
+        Param copy;
+        copy.type = substituteTypeParams(param.type, bindings);
+        copy.mode = param.mode;
+        copy.name = param.name;
+        copy.loc = param.loc;
+        copy.slot = -1;
+        copy.isMut = param.isMut;
+        copy.provenance = provenanceForTemplateType(param.type, boundMap);
+        mergeProvenance(copy.provenance, param.provenance);
+        out->params.push_back(std::move(copy));
+    }
+    out->id = -1;
+    out->typeParams.clear();
     out->templateOrigin = templateOrigin;
     out->typeArgs = concreteArgs;
     return out;

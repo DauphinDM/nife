@@ -1,0 +1,8 @@
+// expect-error: E0704
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+private i32 Use(Transform<i32, i32> f) {
+    ref Transform<i32, i32> v = f;
+    return 0;
+}
+public i32 Main() => 0;

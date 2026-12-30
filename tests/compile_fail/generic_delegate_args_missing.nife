@@ -1,0 +1,5 @@
+// expect-error: E0502
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+private i32 Use(Transform f) => 0;
+public i32 Main() => 0;

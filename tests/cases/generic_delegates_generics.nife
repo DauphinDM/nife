@@ -1,0 +1,98 @@
+// expect-exit: 42
+namespace GenericDelegateGenerics;
+using std;
+
+public delegate R Transform<T, R>(T value);
+public delegate R Step<T, R>(Transform<T, R> f, T value);
+public delegate R Compose22<T, U, R>(Transform<T, U> first, Transform<U, R> second, T value);
+
+public struct Pipeline<T, R> {
+    public Transform<T, R> Fn;
+    public R Run(T value) => Fn(value);
+    public U RunWith<U>(Transform<R, U> next, T value) => next(Fn(value));
+    public Transform<T, R> GetFn() => Fn;
+}
+
+public struct Wrapped<T, R> {
+    public Step<T, R> Fn;
+    public R Run(Transform<T, R> f, T value) => Fn(f, value);
+}
+
+public struct Scaled<const N: i32> {
+    public i32 Base;
+    public i32 Apply<const M: i32>(Transform<i32, i32> f, i32 value) => f(value) + Base + N + M;
+}
+
+public enum Maybe<T> {
+    None,
+    Some(T),
+    public Maybe<U> Map<U>(Transform<T, U> f) => match (this) {
+        Maybe.None => Maybe::<U>.None,
+        Maybe.Some(v) => Maybe::<U>.Some(f(v)),
+    };
+}
+
+private i32 Inc(i32 x) => x + 1;
+private i32 Double(i32 x) => x * 2;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+private str StepTarget(Transform<i32, str> f, i32 value) => f(value + 1);
+private str ComposeTarget(Transform<i32, i32> first, Transform<i32, str> second, i32 value) =>
+    second(first(value));
+private R Run2<T, R>(Transform<T, R> f, T value) => f(value);
+private R RunStep<T, R>(Step<T, R> step, Transform<T, R> f, T value) => step(f, value);
+private R ComposeFn<T, U, R>(Transform<T, U> first, Transform<U, R> second, T value) =>
+    second(first(value));
+private i32 Weighted<T, const N: i32>(Transform<T, i32> f, T value) => f(value) + N;
+
+public i32 Main() {
+    Transform<i32, i32> inc = Inc;
+    Transform<i32, str> render = Render;
+
+    Pipeline<i32, i32> pipe = Pipeline::<i32, i32>(Inc);
+    if (pipe.Run(41) != 42) { return 1; }
+    if (pipe.RunWith::<str>(render, 41) != "pos") { return 2; }
+    Transform<i32, i32> held = pipe.GetFn();
+    if (held(41) != 42) { return 3; }
+
+    Step<i32, str> step = StepTarget;
+    if (step(render, 41) != "pos") { return 4; }
+    Wrapped<i32, str> wrapped = Wrapped::<i32, str>(step);
+    if (wrapped.Run(render, 41) != "pos") { return 5; }
+    if (RunStep::<i32, str>(step, render, 41) != "pos") { return 6; }
+
+    Compose22<i32, i32, str> compose = ComposeTarget;
+    if (compose(Inc, render, 41) != "pos") { return 7; }
+    if (ComposeFn::<i32, i32, str>(Inc, render, 41) != "pos") { return 8; }
+    if (Run2::<i32, str>(render, 42) != "pos") { return 9; }
+    if (Run2::<i32, i32>(Double, 21) != 42) { return 10; }
+
+    if (Weighted::<i32, 2>(Inc, 39) != 42) { return 11; }
+    Scaled<3> scaled = Scaled::<3>(0);
+    if (scaled.Apply::<2>(inc, 36) != 42) { return 12; }
+
+    Maybe<i32> some = Maybe::<i32>.Some(41);
+    Maybe<str> mapped = some.Map::<str>(render);
+    str mappedText = match (mapped) {
+        Maybe.Some(v) => v,
+        Maybe.None => "none",
+    };
+    if (mappedText != "pos") { return 13; }
+    Maybe<i32> none = Maybe::<i32>.None;
+    Maybe<str> mappedNone = none.Map::<str>(render);
+    i32 noneValue = match (mappedNone) {
+        Maybe.Some(v) => 1,
+        Maybe.None => 0,
+    };
+    if (noneValue != 0) { return 14; }
+
+    Maybe<i32> someLiteral = Maybe::<i32>.Some(41);
+    Transform<i32, str> sign = (i32 x) => x > 0 ? "pos" : "neg";
+    Maybe<str> mappedLiteral = someLiteral.Map::<str>(sign);
+    str literalText = match (mappedLiteral) {
+        Maybe.Some(v) => v,
+        Maybe.None => "none",
+    };
+    if (literalText != "pos") { return 15; }
+
+    return 42;
+}

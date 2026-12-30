@@ -1,0 +1,5 @@
+// expect-error: E0700
+namespace Bad;
+public enum Color { Red, Green }
+public delegate R Color<T, R>(T value);
+public i32 Main() => 0;

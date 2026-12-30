@@ -1,0 +1,6 @@
+// expect-error: E0503
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+public struct Owned { public buffer Data; }
+private i32 Use(Transform<Owned, i32> f) => 0;
+public i32 Main() => 0;

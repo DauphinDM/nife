@@ -1,0 +1,7 @@
+// expect-error: E0702
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+public i32 Main() {
+    i32 x = (i32 y) => y;
+    return x;
+}

@@ -1,0 +1,4 @@
+// expect-error: E0501
+namespace Bad;
+public delegate i32 Pick<i32>(i32 value);
+public i32 Main() => 0;

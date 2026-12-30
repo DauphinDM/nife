@@ -1,0 +1,8 @@
+// expect-error: E0701
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() {
+    Transform<i32, i64> f = Inc;
+    return 0;
+}

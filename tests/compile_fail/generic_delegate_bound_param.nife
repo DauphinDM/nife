@@ -1,0 +1,5 @@
+// expect-error: E0700
+namespace Bad;
+public interface Named { i32 Score(); }
+public delegate T Transform<T: Named>(T value);
+public i32 Main() => 0;

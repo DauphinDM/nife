@@ -3210,6 +3210,145 @@ public i32 Main() {
 
 } // namespace
 
+void testGenericDelegateMethodInference() {
+    const std::string source = R"(
+namespace GDM;
+public delegate R Transform<T, R>(T value);
+public delegate R Other<T, R>(T value);
+public struct Box<T> {
+    public T Value;
+    public R Apply<U, R>(Transform<U, R> f, U value) => f(value);
+    public U Run<U>(Transform<T, U> f) => f(Value);
+    public i32 Weighted<const N: i32>(Transform<i32, i32> f, i32 value) => f(value) + N;
+}
+public enum Maybe<T> {
+    None, Some(T),
+    public Maybe<U> Map<U>(Transform<T, U> f) => match (this) {
+        Maybe.None => Maybe::<U>.None,
+        Maybe.Some(v) => Maybe::<U>.Some(f(v)),
+    };
+}
+private i32 Inc(i32 x) => x + 1;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+private B FreeApply<A, B>(Transform<A, B> f, A value) => f(value);
+public i32 Main() {
+    Box<i32> box = Box::<i32>(40);
+    Transform<i32, i32> inc = Inc;
+    Transform<i32, str> render = Render;
+    i32 a = box.Run(inc);
+    i32 b = box.Apply(inc, 41);
+    i32 c = box.Weighted::<2>(inc, 40);
+    i32 explicitRun = box.Run::<i32>(inc);
+    Maybe<i32> maybe = Maybe::<i32>.Some(41);
+    Maybe<str> mapped = maybe.Map(render);
+    Maybe<str> mappedExplicit = maybe.Map::<str>(render);
+    i32 d = FreeApply(inc, 41);
+    return a + b + c + explicitRun + d;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic delegate method inference source should analyze cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+        return;
+    }
+    const StructDef* box = concreteStruct(program, "Box", {"i32"});
+    const EnumDef* maybeI = concreteEnum(program, "Maybe", {"i32"});
+    const EnumDef* maybeS = concreteEnum(program, "Maybe", {"str"});
+    const DelegateDef* transformII = nullptr;
+    const DelegateDef* transformIS = nullptr;
+    for (const auto& up : program.delegates) {
+        if (!up || up->name != "Transform" || up->templateOrigin < 0) continue;
+        if (up->typeArgs.size() == 2 && up->typeArgs[0] == Type::I32 &&
+            up->typeArgs[1] == Type::I32) {
+            transformII = up.get();
+        } else if (up->typeArgs.size() == 2 && up->typeArgs[0] == Type::I32 &&
+                   up->typeArgs[1] == Type::Str) {
+            transformIS = up.get();
+        }
+    }
+    check(box != nullptr && maybeI != nullptr && maybeS != nullptr &&
+              transformII != nullptr && transformIS != nullptr,
+          "generic delegate method clones and delegate instances present");
+    if (!box || !maybeI || !maybeS || !transformII || !transformIS) return;
+    const Function* runClone = methodClone(program, box->id, "Run", {"i32"});
+    const Function* applyClone = methodClone(program, box->id, "Apply", {"i32", "i32"});
+    const Function* weightedClone = methodClone(program, box->id, "Weighted", {"2"});
+    const Function* mapClone = methodClone(program, maybeI->id, "Map", {"str"});
+    check(runClone && applyClone && weightedClone && mapClone,
+          "inferred generic delegate method clones present");
+    if (runClone) {
+        check(runClone->returnType == Type::I32 && runClone->params.size() == 2 &&
+                  runClone->params[1].type.kind == Type::Kind::Delegate &&
+                  runClone->params[1].type.delegateId == transformII->id &&
+                  runClone->params[1].type.typeArgs.size() == 2 &&
+                  runClone->params[1].type.typeArgs[0] == Type::I32 &&
+                  runClone->params[1].type.typeArgs[1] == Type::I32,
+              "Run inference from concrete generic delegate argument signature");
+    }
+    if (applyClone) {
+        check(applyClone->returnType == Type::I32 && applyClone->params.size() == 3 &&
+                  applyClone->params[1].type.kind == Type::Kind::Delegate &&
+                  applyClone->params[1].type.delegateId == transformII->id &&
+                  applyClone->params[2].type == Type::I32,
+              "Apply inference binds both own parameters from concrete delegate");
+    }
+    if (weightedClone) {
+        check(weightedClone->params.size() == 3 &&
+                  weightedClone->params[1].type.kind == Type::Kind::Delegate &&
+                  weightedClone->params[1].type.delegateId == transformII->id &&
+                  weightedClone->params[2].type == Type::I32,
+              "const generic method alongside concrete generic delegate parameter");
+    }
+    if (mapClone) {
+        check(mapClone->returnType.kind == Type::Kind::PayloadEnum ||
+                  mapClone->returnType.isEnum(),
+              "generic enum method Map return type present");
+        check(mapClone->returnType.enumId == maybeS->id &&
+                  mapClone->params.size() == 2 &&
+                  mapClone->params[1].type.kind == Type::Kind::Delegate &&
+                  mapClone->params[1].type.delegateId == transformIS->id,
+              "generic enum method inference from concrete generic delegate argument");
+    }
+    const Function* freeClone = nullptr;
+    for (const auto& up : program.functions) {
+        if (up && !up->isMethod && up->name == "FreeApply" && up->templateOrigin >= 0) {
+            freeClone = up.get();
+        }
+    }
+    check(freeClone != nullptr && freeClone->params.size() == 2 &&
+              freeClone->params[0].type.kind == Type::Kind::Delegate &&
+              freeClone->params[0].type.delegateId == transformII->id &&
+              freeClone->params[1].type == Type::I32,
+          "free generic function inference from concrete generic delegate argument");
+    checkEq(countMethodClones(program, box->id, "Run", {"i32"}), 1,
+            "inferred Run<i32> method clone cached once");
+    checkEq(countMethodClones(program, box->id, "Apply", {"i32", "i32"}), 1,
+            "inferred Apply<i32, i32> method clone cached once");
+    checkEq(countMethodClones(program, box->id, "Weighted", {"2"}), 1,
+            "const generic Weighted method clone cached once");
+
+    const std::string mismatch = R"(
+namespace GDM;
+public delegate R Transform<T, R>(T value);
+public delegate R Other<T, R>(T value);
+public struct S {
+    public i32 X;
+    public R Apply<U, R>(Transform<U, R> f, U value) => f(value);
+}
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() {
+    S s = S(1);
+    Other<i32, i32> wrong = Inc;
+    s.Apply(wrong, 41);
+    return 0;
+}
+)";
+    expectCode("generic method delegate inference template mismatch reports E0505", mismatch,
+               "E0505");
+}
+
 int main() {
     testParserRetainsOwnParametersAndBounds();
     testValidationAndScopeDiagnostics();
@@ -3222,6 +3361,7 @@ int main() {
     testInterfaceGenericMethodEngine();
     testInterfaceConstGenericMethodEngine();
     testInterfaceConstShadowingRegressions();
+    testGenericDelegateMethodInference();
     if (failures != 0) {
         std::cerr << failures << " generic method unit check(s) failed\n";
     }

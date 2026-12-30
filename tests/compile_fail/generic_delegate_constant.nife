@@ -1,0 +1,5 @@
+// expect-error: E0704
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+const Transform<i32, i32> f = (i32 x) => x;
+public i32 Main() => 0;
