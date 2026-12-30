@@ -2,6 +2,8 @@
 namespace InterfaceConstMethods;
 using std;
 
+public delegate i32 ShadowUnary(i32 x);
+
 public struct Buf<const N: i32> {
     public [i32; N] Data;
     public i32 Len() => N;
@@ -68,9 +70,51 @@ public enum Kind {
     Red, Green,
 }
 
+public enum ShadowBox {
+    Empty,
+    Some(i32),
+}
+
 impl Tag for Kind {
     i32 TagBase() => 5;
 }
+
+public interface Shadows {
+    i32 ImplParam<const N: i32>(in [i32; N] a, i32 N);
+    i32 ImplBuf<const N: i32>(Buf<N> b, i32 N);
+    i32 ParamShadow<const N: i32>(in [i32; N] a, i32 N) => N + a[0];
+    i32 BufShadow<const N: i32>(Buf<N> b, i32 N) => N + b.Len();
+    i32 LocalShadow<const N: i32>() {
+        mut i32 inner = 0;
+        {
+            i32 N = 2;
+            inner = N;
+        }
+        return inner * 10 + N;
+    }
+    i32 ForShadow<const N: i32>() {
+        mut i32 total = 0;
+        for (mut i32 N = 1; N <= 2; N += 1) { total += N; }
+        return total * 10 + N;
+    }
+    i32 MatchShadow<const N: i32>(ShadowBox b) => match (b) {
+        ShadowBox.Some(N) => N + 1,
+        ShadowBox.Empty => N,
+    };
+    i32 ClosureShadow<const N: i32>(i32 seed) {
+        ShadowUnary f = (i32 N) => N + 1;
+        return f(seed) * 10 + N;
+    }
+}
+
+impl Shadows for Host {
+    i32 ImplParam<const M: i32>(in [i32; M] a, i32 M) => M + a[0];
+    i32 ImplBuf<const M: i32>(Buf<M> b, i32 M) => M + b.Len();
+}
+
+public i32 ValueShadow<const N: i32>(i32 N) => N;
+public i32 ArrayShadow<const N: i32>(in [i32; N] a, i32 N) => N + a[0];
+public i32 BufShadowFree<const N: i32>(Buf<N> b, i32 N) => N + b.Len();
 
 public i32 UseBound<T: Ops>(in T t) {
     [i32; 3] a = [1, 2, 3];
@@ -117,5 +161,17 @@ public i32 Main() {
     if (h.BumpN::<3>() != 25) { return 24; }
     if (h.x != 25) { return 25; }
     if (h.Value() != 1025) { return 26; }
+    if (h.ImplParam(two, 30) != 33 || h.ImplParam::<2>(two, 30) != 33) { return 27; }
+    if (h.ImplBuf(b3, 40) != 43 || h.ImplBuf::<3>(b3, 40) != 43) { return 28; }
+    if (h.ParamShadow(two, 30) != 33 || h.ParamShadow::<2>(two, 30) != 33) { return 29; }
+    if (h.BufShadow(b3, 40) != 43 || h.BufShadow::<3>(b3, 40) != 43) { return 30; }
+    if (h.LocalShadow::<3>() != 23) { return 31; }
+    if (h.ForShadow::<3>() != 33) { return 32; }
+    if (h.MatchShadow::<5>(ShadowBox.Some(7)) != 8 ||
+        h.MatchShadow::<5>(ShadowBox.Empty) != 5) { return 33; }
+    if (h.ClosureShadow::<3>(5) != 63) { return 34; }
+    if (ValueShadow::<7>(3) != 3) { return 35; }
+    if (ArrayShadow(two, 30) != 33 || ArrayShadow::<2>(two, 30) != 33) { return 36; }
+    if (BufShadowFree(b3, 40) != 43 || BufShadowFree::<3>(b3, 40) != 43) { return 37; }
     return 42;
 }

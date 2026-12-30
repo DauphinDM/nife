@@ -2967,6 +2967,247 @@ public i32 Main() {
                "E0900");
 }
 
+void testInterfaceConstShadowingRegressions() {
+    const std::string source = R"(
+namespace ConstShadow;
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+}
+public delegate i32 Unary(i32 x);
+public enum ShadowBox {
+    Empty,
+    Some(i32),
+}
+public interface I {
+    i32 ImplParam<const N: i32>(in [i32; N] a, i32 N);
+    i32 ImplBuf<const N: i32>(Buf<N> b, i32 N);
+    i32 ParamShadow<const N: i32>(in [i32; N] a, i32 N) => N + a[0];
+    i32 BufShadow<const N: i32>(Buf<N> b, i32 N) => N + b.Len();
+    i32 LocalShadow<const N: i32>() {
+        mut i32 inner = 0;
+        {
+            i32 N = 2;
+            inner = N;
+        }
+        return inner * 10 + N;
+    }
+    i32 ForShadow<const N: i32>() {
+        mut i32 total = 0;
+        for (mut i32 N = 1; N <= 2; N += 1) { total += N; }
+        return total * 10 + N;
+    }
+    i32 MatchShadow<const N: i32>(ShadowBox b) => match (b) {
+        ShadowBox.Some(N) => N + 1,
+        ShadowBox.Empty => N,
+    };
+    i32 ClosureShadow<const N: i32>(i32 seed) {
+        Unary f = (i32 N) => N + 1;
+        return f(seed) * 10 + N;
+    }
+}
+public struct Host { public i32 x; }
+impl I for Host {
+    i32 ImplParam<const M: i32>(in [i32; M] a, i32 M) => M + a[0];
+    i32 ImplBuf<const M: i32>(Buf<M> b, i32 M) => M + b.Len();
+}
+public i32 ValueShadow<const N: i32>(i32 N) => N;
+public i32 ArrayShadow<const N: i32>(in [i32; N] a, i32 N) => N + a[0];
+public i32 BufShadowFree<const N: i32>(Buf<N> b, i32 N) => N + b.Len();
+public i32 Main() {
+    Host h = Host(0);
+    [i32; 2] two = [5, 6];
+    [i32; 3] three = [7, 8, 9];
+    Buf<3> b3 = Buf::<3>(three);
+    i32 a = h.ImplParam(two, 30);
+    i32 b = h.ImplBuf(b3, 40);
+    i32 c = h.ParamShadow(two, 30);
+    i32 d = h.BufShadow(b3, 40);
+    i32 e = h.LocalShadow::<3>();
+    i32 f = h.ForShadow::<3>();
+    i32 g = h.MatchShadow::<5>(ShadowBox.Some(7));
+    i32 i = h.ClosureShadow::<3>(5);
+    i32 j = ValueShadow::<7>(3);
+    i32 k = ArrayShadow(two, 30);
+    i32 l = BufShadowFree(b3, 40);
+    return a + b + c + d + e + f + g + i + j + k + l;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "const parameter value-shadowing regressions analyze cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+    } else {
+        const StructDef* host = nullptr;
+        for (const auto& up : program.structs) {
+            if (up && up->name == "Host" && up->templateOrigin < 0) host = up.get();
+        }
+        const StructDef* buf3 = concreteStruct(program, "Buf", {"3"});
+        check(host && buf3, "shadowing host and Buf<3> present");
+        if (host && buf3) {
+            const Function* implParam = methodClone(program, host->id, "ImplParam", {"2"});
+            const Function* implBuf = methodClone(program, host->id, "ImplBuf", {"3"});
+            const Function* paramShadow = methodClone(program, host->id, "ParamShadow", {"2"});
+            const Function* bufShadow = methodClone(program, host->id, "BufShadow", {"3"});
+            const Function* localShadow = methodClone(program, host->id, "LocalShadow", {"3"});
+            const Function* forShadow = methodClone(program, host->id, "ForShadow", {"3"});
+            const Function* matchShadow = methodClone(program, host->id, "MatchShadow", {"5"});
+            const Function* closureShadow = methodClone(program, host->id, "ClosureShadow", {"3"});
+            check(implParam && implBuf && paramShadow && bufShadow && localShadow &&
+                      forShadow && matchShadow && closureShadow,
+                  "const value-shadowing interface specializations present");
+            if (implParam) {
+                check(implParam->params.size() == 3 && implParam->params[1].type.isArray() &&
+                          implParam->params[1].type.arrayLength == 2 &&
+                          !implParam->params[1].type.arrayLengthExpr &&
+                          implParam->params[2].name == "M" &&
+                          implParam->params[2].type == Type::I32,
+                      "impl parameter shadow keeps concrete array signature");
+                const Expr* ret = returnedExpr(implParam);
+                check(ret && ret->kind == Expr::Kind::Binary &&
+                          ret->op == TokenKind::Plus && ret->a &&
+                          ret->a->kind == Expr::Kind::Var && ret->a->name == "M",
+                      "impl parameter shadow body keeps value parameter M");
+            }
+            if (implBuf) {
+                check(implBuf->params.size() == 3 &&
+                          implBuf->params[1].type.structId == buf3->id &&
+                          implBuf->params[2].name == "M",
+                      "impl Buf parameter shadow keeps concrete Buf<3> signature");
+                const Expr* ret = returnedExpr(implBuf);
+                check(ret && ret->kind == Expr::Kind::Binary &&
+                          ret->a && ret->a->kind == Expr::Kind::Var &&
+                          ret->a->name == "M",
+                      "impl Buf parameter shadow body keeps value parameter M");
+            }
+            if (paramShadow) {
+                check(paramShadow->params.size() == 3 &&
+                          paramShadow->params[1].type.arrayLength == 2 &&
+                          paramShadow->params[2].name == "N",
+                      "default parameter shadow keeps array signature with value N");
+                const Expr* ret = returnedExpr(paramShadow);
+                check(ret && ret->kind == Expr::Kind::Binary &&
+                          ret->a && ret->a->kind == Expr::Kind::Var &&
+                          ret->a->name == "N",
+                      "default parameter shadow body keeps value parameter N");
+            }
+            if (bufShadow) {
+                check(bufShadow->params.size() == 3 &&
+                          bufShadow->params[1].type.structId == buf3->id &&
+                          bufShadow->params[2].name == "N",
+                      "default Buf parameter shadow keeps Buf<3> signature");
+                const Expr* ret = returnedExpr(bufShadow);
+                check(ret && ret->kind == Expr::Kind::Binary &&
+                          ret->a && ret->a->kind == Expr::Kind::Var &&
+                          ret->a->name == "N",
+                      "default Buf parameter shadow body keeps value parameter N");
+            }
+            if (localShadow && localShadow->body) {
+                const Stmt* localN = findDeclStmt(*localShadow->body, "N");
+                const Expr* ret = returnedExpr(localShadow);
+                check(localN && localN->declaredType == Type::I32 &&
+                          ret && ret->kind == Expr::Kind::Binary &&
+                          ret->op == TokenKind::Plus && ret->b &&
+                          ret->b->kind == Expr::Kind::IntLit &&
+                          ret->b->intValue == 3,
+                      "inner local N shadow returns to outer const N literal");
+            }
+            if (forShadow && forShadow->body) {
+                const Stmt* forStmt = nullptr;
+                for (const auto& stmt : forShadow->body->stmts) {
+                    if (stmt && stmt->kind == Stmt::Kind::For) forStmt = stmt.get();
+                }
+                const Expr* ret = returnedExpr(forShadow);
+                check(forStmt && forStmt->forInit && forStmt->forInit->name == "N" &&
+                          ret && ret->kind == Expr::Kind::Binary && ret->b &&
+                          ret->b->kind == Expr::Kind::IntLit && ret->b->intValue == 3,
+                      "for-init N shadow does not leak into outer const N");
+            }
+            if (matchShadow) {
+                const Expr* ret = returnedExpr(matchShadow);
+                check(ret && ret->kind == Expr::Kind::Match && ret->matchArms.size() == 2 &&
+                          ret->matchArms[0].body &&
+                          ret->matchArms[0].body->kind == Expr::Kind::Binary &&
+                          ret->matchArms[0].body->a &&
+                          ret->matchArms[0].body->a->kind == Expr::Kind::Var &&
+                          ret->matchArms[0].body->a->name == "N" &&
+                          ret->matchArms[1].body &&
+                          ret->matchArms[1].body->kind == Expr::Kind::IntLit &&
+                          ret->matchArms[1].body->intValue == 5,
+                      "match binding N shadows while empty arm keeps const N literal");
+            }
+            if (closureShadow && closureShadow->body) {
+                const Stmt* closureDecl = findDeclStmt(*closureShadow->body, "f");
+                const Expr* ret = returnedExpr(closureShadow);
+                check(closureDecl && closureDecl->expr &&
+                          closureDecl->expr->kind == Expr::Kind::DelegateValue,
+                      "ClosureShadow clone stores closure delegate value");
+                const Function* closureFn = nullptr;
+                for (const auto& up : program.functions) {
+                    if (up && up->isClosure) {
+                        closureFn = up.get();
+                        break;
+                    }
+                }
+                const Expr* closureRet = returnedExpr(closureFn);
+                check(closureFn && closureFn->params.size() == 2 &&
+                          closureFn->params[1].name == "N" &&
+                          closureRet && closureRet->kind == Expr::Kind::Binary &&
+                          closureRet->a && closureRet->a->kind == Expr::Kind::Var &&
+                          closureRet->a->name == "N",
+                      "closure parameter N shadows const N in closure body");
+                check(ret && ret->kind == Expr::Kind::Binary && ret->b &&
+                          ret->b->kind == Expr::Kind::IntLit && ret->b->intValue == 3,
+                      "outer return after closure keeps const N literal");
+            }
+            const Function* valueShadow = nullptr;
+            const Function* arrayShadow = nullptr;
+            const Function* bufShadowFree = nullptr;
+            for (const auto& up : program.functions) {
+                if (!up || up->isMethod) continue;
+                if (up->name == "ValueShadow" && argsMatch(up->typeArgs, {"7"})) {
+                    valueShadow = up.get();
+                }
+                if (up->name == "ArrayShadow" && argsMatch(up->typeArgs, {"2"})) {
+                    arrayShadow = up.get();
+                }
+                if (up->name == "BufShadowFree" && argsMatch(up->typeArgs, {"3"})) {
+                    bufShadowFree = up.get();
+                }
+            }
+            check(valueShadow && arrayShadow && bufShadowFree,
+                  "generic function value-shadow specializations present");
+            if (valueShadow) {
+                const Expr* ret = returnedExpr(valueShadow);
+                check(valueShadow->params.size() == 1 &&
+                          valueShadow->params[0].name == "N" &&
+                          valueShadow->params[0].type == Type::I32 &&
+                          ret && ret->kind == Expr::Kind::Var && ret->name == "N",
+                      "generic function parameter N shadows const N in body");
+            }
+            if (arrayShadow) {
+                const Expr* ret = returnedExpr(arrayShadow);
+                check(arrayShadow->params.size() == 2 &&
+                          arrayShadow->params[0].type.isArray() &&
+                          arrayShadow->params[0].type.arrayLength == 2 &&
+                          !arrayShadow->params[0].type.arrayLengthExpr &&
+                          ret && ret->kind == Expr::Kind::Binary && ret->a &&
+                          ret->a->kind == Expr::Kind::Var && ret->a->name == "N",
+                      "generic function array signature uses const N and body uses value N");
+            }
+            if (bufShadowFree) {
+                const Expr* ret = returnedExpr(bufShadowFree);
+                check(bufShadowFree->params.size() == 2 &&
+                          bufShadowFree->params[0].type.structId == buf3->id &&
+                          ret && ret->kind == Expr::Kind::Binary && ret->a &&
+                          ret->a->kind == Expr::Kind::Var && ret->a->name == "N",
+                      "generic function Buf signature uses const N and body uses value N");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2980,6 +3221,7 @@ int main() {
     testCodegenReachabilityAndAbi();
     testInterfaceGenericMethodEngine();
     testInterfaceConstGenericMethodEngine();
+    testInterfaceConstShadowingRegressions();
     if (failures != 0) {
         std::cerr << failures << " generic method unit check(s) failed\n";
     }

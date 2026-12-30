@@ -4,6 +4,8 @@ using std;
 
 public const i32 Base = 3;
 public const i32 Offset = 2;
+public const i32 K = 5;
+public const i32 M = 3;
 
 public struct Buf<const N: i32> {
     public [i32; N] Data;
@@ -13,6 +15,20 @@ public struct Buf<const N: i32> {
 
 public struct Box<T> {
     public T Value;
+}
+
+public struct Holder<T> {
+    public T Value;
+    public [i32; K] A;
+}
+
+public enum Payload<T> {
+    Empty,
+    Data(T, [i32; M]),
+}
+
+public struct GlobalField {
+    public [i32; K] Data;
 }
 
 public interface Shapes {
@@ -30,7 +46,21 @@ public interface Shapes {
     i32 MapNested<const N: i32>(Box<Buf<N>> b) => N + b.Value.Len();
     i32 MapMixed<T, const N: i32>(Box<T> b, in [i32; N] a) => N + a[0];
     Buf<N> MapReturn<const N: i32>() => Buf::<N>([0; N]);
+    i32 ConstValue<const N: i32>() => N;
+    i32 ParenBuf<const N: i32>(Buf<(N)> b) => N + b.Len();
+    i32 ParenArray<const N: i32>(in [i32; (N)] a) => N + a[0];
+    i32 ParenAlpha<const N: i32>(Buf<N> b);
+    i32 ParenAlphaRev<const N: i32>(Buf<(N)> b);
+    i32 GlobalExpr<const N: i32>(in [i32; N + K] a) => N + a[0] + K;
     mut i32 Bump<const N: i32>();
+}
+
+public interface GlobalNames {
+    i32 ReadHolder<const K: i32>(Holder<i32> holder) => K + holder.Value + holder.A[4];
+    i32 ReadPayload<const M: i32>(Payload<i32> p) => M + match (p) {
+        Payload.Empty => 0,
+        Payload.Data(v, a) => v + a[2],
+    };
 }
 
 public struct Host {
@@ -45,27 +75,36 @@ impl Shapes for Host {
     i32 MapNested(Box<Buf<3>> b) => b.Value.First() + this.x;
     i32 MapMixed(Box<i32> b, in [i32; 2] a) => b.Value + a[0] + this.x;
     Buf<2> MapReturn() => Buf::<2>([4, 5]);
+    i32 ParenAlpha<const M: i32>(Buf<(M)> b) => M + b.Len();
+    i32 ParenAlphaRev<const M: i32>(Buf<M> b) => M + b.Len();
     mut i32 Bump<const M: i32>() {
         this.x += M;
         return this.x;
     }
 }
 
+impl GlobalNames for Host {}
+
 public i32 Main() {
     const i32 Base = 100;
     const i32 Offset = 50;
+    const i32 K = 3;
     mut Host h = Host(10);
     [i32; 2] two = [3, 4];
     [i32; 3] three = [1, 2, 3];
     [i32; 4] four = [1, 2, 3, 4];
     [i32; 5] five = [1, 2, 3, 4, 5];
     [i32; 6] six = [1, 2, 3, 4, 5, 6];
+    [i32; 7] seven = [1, 2, 3, 4, 5, 6, 7];
     Buf<3> b3 = Buf::<3>(three);
     Buf<5> b5 = Buf::<5>(five);
     Box<Buf<3>> box3 = Box::<Buf<3>>(b3);
     Box<i32> bi = Box::<i32>(7);
+    Holder<i32> holder = Holder::<i32>(7, five);
+    Payload<i32> payload = Payload::<i32>.Data(9, three);
+    GlobalField field = GlobalField(five);
 
-    if (Base != 100 || Offset != 50) { return 30; }
+    if (Base != 100 || Offset != 50 || K != 3) { return 30; }
     if (h.ArrayDouble::<2>(four) != 7) { return 1; }
     if (h.BufOdd::<2>(b5) != 8) { return 2; }
     if (h.Ternary::<2>(b3) != 5) { return 3; }
@@ -84,5 +123,14 @@ public i32 Main() {
     Buf<2> rm = h.MapReturn::<2>();
     if (rm.Len() != 2 || rm.Data[0] != 4 || rm.Data[1] != 5) { return 14; }
     if (h.Bump::<2>() != 12 || h.x != 12) { return 15; }
+    if (h.ReadHolder::<2>(holder) != 14) { return 16; }
+    if (h.ReadPayload::<2>(payload) != 14) { return 17; }
+    if (h.GlobalExpr::<2>(seven) != 8) { return 18; }
+    if (field.Data[4] != 5) { return 19; }
+    if (h.ConstValue::<K>() != 3) { return 20; }
+    if (h.ParenBuf(b3) != 6 || h.ParenBuf::<3>(b3) != 6) { return 24; }
+    if (h.ParenArray(three) != 4 || h.ParenArray::<3>(three) != 4) { return 25; }
+    if (h.ParenAlpha(b3) != 6 || h.ParenAlpha::<3>(b3) != 6) { return 26; }
+    if (h.ParenAlphaRev(b3) != 6 || h.ParenAlphaRev::<3>(b3) != 6) { return 27; }
     return 42;
 }

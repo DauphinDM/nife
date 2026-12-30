@@ -3052,6 +3052,219 @@ public i32 Main() {
     }
 }
 
+void testInterfaceConstRegressions() {
+    auto methodNamed = [](const InterfaceDef* def, std::string_view name) -> const Function* {
+        if (!def) return nullptr;
+        for (const auto& method : def->methods) {
+            if (method && method->name == name) return method.get();
+        }
+        return nullptr;
+    };
+    const std::string source = R"(
+namespace ConstRegress;
+public const i32 K = 5;
+public const i32 M = 3;
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+}
+public struct Holder<T> {
+    public T Value;
+    public [i32; K] A;
+}
+public enum Payload<T> {
+    Empty,
+    Data(T, [i32; M]),
+}
+public struct GlobalField {
+    public [i32; K] Data;
+}
+public interface I {
+    i32 ReadHolder<const K: i32>(Holder<i32> holder) => K + holder.Value + holder.A[4];
+    i32 ReadPayload<const M: i32>(Payload<i32> p) => M + match (p) {
+        Payload.Empty => 0,
+        Payload.Data(v, a) => v + a[2],
+    };
+    i32 GlobalExpr<const N: i32>(in [i32; N + K] a) => N + a[0] + K;
+    i32 ConstValue<const N: i32>() => N;
+    i32 ParenBuf<const N: i32>(Buf<(N)> b) => N + b.Len();
+    i32 ParenArray<const N: i32>(in [i32; (N)] a) => N + a[0];
+    i32 ParenAlpha<const N: i32>(Buf<N> b);
+    i32 ParenAlphaRev<const N: i32>(Buf<(N)> b);
+}
+public struct S { public i32 x; }
+impl I for S {
+    i32 ParenAlpha<const M: i32>(Buf<(M)> b) => M + b.Len();
+    i32 ParenAlphaRev<const M: i32>(Buf<M> b) => M + b.Len();
+}
+public i32 Main() {
+    const i32 K = 3;
+    S s = S(0);
+    [i32; 5] five = [1, 2, 3, 4, 5];
+    [i32; 3] three = [1, 2, 3];
+    [i32; 7] seven = [1, 2, 3, 4, 5, 6, 7];
+    Holder<i32> holder = Holder::<i32>(7, five);
+    Payload<i32> payload = Payload::<i32>.Data(9, three);
+    GlobalField field = GlobalField(five);
+    Buf<3> b3 = Buf::<3>(three);
+    i32 a = s.ReadHolder::<2>(holder);
+    i32 b = s.ReadPayload::<2>(payload);
+    i32 c = s.GlobalExpr::<2>(seven);
+    i32 d = s.ConstValue::<K>();
+    i32 e = s.ParenBuf(b3) + s.ParenBuf::<3>(b3);
+    i32 f = s.ParenArray(three) + s.ParenArray::<3>(three);
+    i32 g = s.ParenAlpha(b3) + s.ParenAlpha::<3>(b3);
+    i32 h = s.ParenAlphaRev(b3) + s.ParenAlphaRev::<3>(b3);
+    return a + b + c + d + e + f + g + h + field.Data[4];
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "const interface shadowing/parenthesized regressions analyze cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+    } else {
+        const StructDef* host = structNamed(program, "S");
+        const StructDef* holder = concreteStruct(program, "Holder", {"i32"});
+        const StructDef* globalField = structNamed(program, "GlobalField");
+        const StructDef* buf3 = concreteStruct(program, "Buf", {"3"});
+        const EnumDef* payload = nullptr;
+        for (const auto& up : program.enums) {
+            if (up && up->name == "Payload" && up->templateOrigin >= 0 &&
+                up->typeArgs.size() == 1 && up->typeArgs[0] == Type::I32) {
+                payload = up.get();
+                break;
+            }
+        }
+        check(host && holder && globalField && buf3 && payload,
+              "const regression concrete instances present");
+        check(holder && holder->fields.size() >= 2 &&
+                  holder->fields[1].type.isArray() &&
+                  holder->fields[1].type.arrayLength == 5 &&
+                  !holder->fields[1].type.arrayLengthExpr &&
+                  !holder->fields[1].type.arrayLengthHasConstParam,
+              "Holder<i32> field resolves global K array length numerically");
+        check(globalField && !globalField->fields.empty() &&
+                  globalField->fields[0].type.isArray() &&
+                  globalField->fields[0].type.arrayLength == 5 &&
+                  !globalField->fields[0].type.arrayLengthExpr,
+              "GlobalField resolves global K array length numerically");
+        check(payload && payload->variants.size() >= 2 &&
+                  payload->variants[1].payloadTypes.size() >= 2 &&
+                  payload->variants[1].payloadTypes[1].isArray() &&
+                  payload->variants[1].payloadTypes[1].arrayLength == 3 &&
+                  !payload->variants[1].payloadTypes[1].arrayLengthExpr &&
+                  !payload->variants[1].payloadTypes[1].arrayLengthHasConstParam,
+              "Payload<i32> payload resolves global M array length numerically");
+        const InterfaceDef* iface = interfaceNamed(program, "I");
+        const Function* readHolderTmpl = methodNamed(iface, "ReadHolder");
+        const Function* readPayloadTmpl = methodNamed(iface, "ReadPayload");
+        const Function* globalExprTmpl = methodNamed(iface, "GlobalExpr");
+        const Function* parenBufTmpl = methodNamed(iface, "ParenBuf");
+        const Function* parenArrayTmpl = methodNamed(iface, "ParenArray");
+        check(readHolderTmpl && readHolderTmpl->params.size() >= 2 && holder &&
+                  readHolderTmpl->params[1].type.structId == holder->id,
+              "ReadHolder<i32> signature instantiates concrete Holder<i32>");
+        check(readPayloadTmpl && readPayloadTmpl->params.size() >= 2 && payload &&
+                  readPayloadTmpl->params[1].type.enumId == payload->id,
+              "ReadPayload<i32> signature instantiates concrete Payload<i32>");
+        check(globalExprTmpl && globalExprTmpl->params.size() >= 2 &&
+                  globalExprTmpl->params[1].type.isArray() &&
+                  globalExprTmpl->params[1].type.arrayLengthHasConstParam &&
+                  globalExprTmpl->params[1].type.arrayLengthExpr,
+              "GlobalExpr symbolic signature preserves N + K expression");
+        check(parenBufTmpl && parenBufTmpl->params.size() >= 2 &&
+                  parenBufTmpl->params[1].type.typeArgs.size() == 1 &&
+                  parenBufTmpl->params[1].type.typeArgs[0].isConstParam() &&
+                  parenBufTmpl->params[1].type.typeArgs[0].name == "N",
+              "parenthesized direct const argument normalizes to ConstParam");
+        check(parenArrayTmpl && parenArrayTmpl->params.size() >= 2 &&
+                  parenArrayTmpl->params[1].type.isArray() &&
+                  parenArrayTmpl->params[1].type.arrayLengthHasConstParam &&
+                  parenArrayTmpl->params[1].type.arrayLengthExpr,
+              "parenthesized array length stays deferred symbolic");
+        if (host) {
+            const Type hostType = concreteStructType(*host);
+            const Function* readHolderClone =
+                findImplMethod(program, "ConstRegress.I", "S", "ReadHolder",
+                               MethodKind::SynthesizedDefault);
+            const Function* globalExprClone =
+                findImplMethod(program, "ConstRegress.I", "S", "GlobalExpr",
+                               MethodKind::SynthesizedDefault);
+            const Function* parenBufClone =
+                findImplMethod(program, "ConstRegress.I", "S", "ParenBuf",
+                               MethodKind::SynthesizedDefault);
+            const Function* parenArrayClone =
+                findImplMethod(program, "ConstRegress.I", "S", "ParenArray",
+                               MethodKind::SynthesizedDefault);
+            const Function* parenAlphaClone =
+                findImplMethod(program, "ConstRegress.I", "S", "ParenAlpha",
+                               MethodKind::InterfaceImpl);
+            const Function* parenAlphaRevClone =
+                findImplMethod(program, "ConstRegress.I", "S", "ParenAlphaRev",
+                               MethodKind::InterfaceImpl);
+            check(readHolderClone && holder && readHolderClone->params.size() >= 2 &&
+                      readHolderClone->params[1].type.structId == holder->id,
+                  "ReadHolder default clone keeps concrete Holder<i32> signature");
+            check(globalExprClone && globalExprClone->params.size() >= 2 &&
+                      globalExprClone->params[1].type.isArray() &&
+                      globalExprClone->params[1].type.arrayLength == 7 &&
+                      !globalExprClone->params[1].type.arrayLengthExpr &&
+                      !globalExprClone->params[1].type.arrayLengthHasConstParam,
+                  "GlobalExpr clone resolves N + global K to numeric length 7");
+            check(parenBufClone && buf3 && parenBufClone->params.size() >= 2 &&
+                      parenBufClone->params[1].type.structId == buf3->id &&
+                      parenBufClone->linkName() ==
+                          interfaceImplLinkName(hostType, "ConstRegress.I", "ParenBuf",
+                                                {Type::constInt(3)}, program),
+                  "ParenBuf inferred/explicit clone uses concrete Buf<3> and K link");
+            check(parenArrayClone && parenArrayClone->params.size() >= 2 &&
+                      parenArrayClone->params[1].type.isArray() &&
+                      parenArrayClone->params[1].type.arrayLength == 3 &&
+                      !parenArrayClone->params[1].type.arrayLengthExpr,
+                  "ParenArray clone resolves parenthesized N to numeric length 3");
+            check(parenAlphaClone && parenAlphaRevClone && buf3 &&
+                      parenAlphaClone->params.size() >= 2 &&
+                      parenAlphaRevClone->params.size() >= 2 &&
+                      parenAlphaClone->params[1].type.structId == buf3->id &&
+                      parenAlphaRevClone->params[1].type.structId == buf3->id &&
+                      parenAlphaClone->linkName() ==
+                          interfaceImplLinkName(hostType, "ConstRegress.I", "ParenAlpha",
+                                                {Type::constInt(3)}, program) &&
+                      parenAlphaRevClone->linkName() ==
+                          interfaceImplLinkName(hostType, "ConstRegress.I", "ParenAlphaRev",
+                                                {Type::constInt(3)}, program),
+                  "parenthesized direct const override contracts match and link K3");
+            const std::string constLink3 = interfaceImplLinkName(
+                hostType, "ConstRegress.I", "ConstValue", {Type::constInt(3)}, program);
+            const std::string constLink5 = interfaceImplLinkName(
+                hostType, "ConstRegress.I", "ConstValue", {Type::constInt(5)}, program);
+            check(hasLinkName(program, constLink3) && !hasLinkName(program, constLink5),
+                  "local i32 constant K call binds local 3 not global 5");
+        }
+    }
+
+    expectClean("parenthesized direct const params match alpha renaming",
+                "namespace Ok; public struct Buf<const N: i32> { public [i32; N] D; } "
+                "public interface I { i32 F<const N: i32>(Buf<(N)> b) => N; } "
+                "public struct S { public i32 x; } impl I for S {} "
+                "public i32 Main() { S s = S(0); [i32; 3] a = [1, 2, 3]; "
+                "Buf<3> b = Buf::<3>(a); return s.F(b) + s.F::<3>(b); }");
+    expectCode("parenthesized direct const contract mismatch remains E0229",
+               "namespace Bad; public struct Buf<const N: i32> { public [i32; N] D; } "
+               "public interface I { i32 F<const N: i32>(Buf<N> b); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<const M: i32>(Buf<(M + 1)> b) => M; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("local non-i32 constant shadows global i32 raw argument",
+               "namespace Bad; public const i32 K = 5; "
+               "public interface I { i32 F<const N: i32>() => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); const str K = \"x\"; return s.F::<K>(); }",
+               "E0901");
+}
+
 } // namespace
 
 int main() {
@@ -3065,6 +3278,7 @@ int main() {
     testLinkNamesReachabilityAndAbi();
     testGenericInterfaceMethods();
     testInterfaceConstMethods();
+    testInterfaceConstRegressions();
     if (failures != 0) {
         std::cerr << failures << " interface unit check(s) failed\n";
         return 1;
