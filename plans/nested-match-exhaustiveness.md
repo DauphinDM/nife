@@ -74,3 +74,13 @@ No parser, AST, type-checking, ownership, or codegen changes are needed; codegen
 - Generic pattern clones must already carry resolved variant/struct ids; if an unresolved pattern is encountered, the matrix skips it conservatively (cannot create false exhaustiveness).
 - Nested scalar literal/range coverage remains conservative and requires a wildcard/binding; top-level scalar coverage is unchanged.
 - No change to reachability diagnostics (`E0422`) beyond existing behavior.
+
+## Verification results
+
+- Build: `cmake --build build --parallel 8` succeeded.
+- Unit: `./build/nife_pattern_match_tests` and CTest `pattern_match_unit` passed (including the new nested enum/struct/bool matrix cases).
+- Pre-merge focused Linux filters: `pattern` 124/0, `enum_pattern` 33/0, `match_guard` 53/0, `payload` 110/0, `generic_enum` 109/0.
+- Pre-merge `--require-windows` filter `nested_match_exhaustiveness` passed 25/0 with `windows_runtime=yes`.
+- Direct Linux and Wine runs of `tests/cases/nested_match_exhaustiveness.nife` exited 42; the repurposed `pattern_nested_nonexhaustive.nife` reported `E0423`.
+- After merging `feat/mutable-pattern-bindings` (PR #66), full `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2331/0 with `windows_runtime=yes`.
+- Final inventory: 183 positive cases, 971 compile-fail fixtures. Full default CTest was not run, and native Windows execution remains unverified beyond Wine.
