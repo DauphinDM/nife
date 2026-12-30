@@ -46,7 +46,7 @@ Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/release
 | Platform | Downloads |
 |---|---|
 | Linux x64 | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-linux-x64.tar.gz), [AppImage](https://github.com/DauphinDM/nife/releases/download/v0.9.0/Nife-0.9.0-x86_64.AppImage), [`.deb`](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife_0.9.0-1_amd64.deb), [`.rpm`](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-1.x86_64.rpm), [Arch package](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-1-x86_64.pkg.tar.zst) |
-| Windows x64 | [ZIP](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-windows-x64.zip), [installer](https://github.com/DauphinDM/nife/releases/download/v0.9.0/NifeInstaller.exe) |
+| Windows x64 | [ZIP](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-windows-x64.zip) |
 | Source | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0.tar.gz) |
 
 Signed APT, DNF, and pacman repositories: [nife-packages](https://dauphindm.github.io/nife-packages/) (public key `nife-packages.asc`, fingerprint `6956B753A5C1751DA32C42AB6CB270459AF64E01`).
@@ -68,7 +68,7 @@ cmake --build build --target examples
 cmake --install build --prefix /usr/local
 ```
 
-Install selected parts with CMake `--component` flags or Windows installer `--list` and `--install`. Reusing a version or root replaces the selection and removes omitted components.
+Install selected parts with CMake `--component` flags. On Windows, extract the portable ZIP or use [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest) to install, update, repair, and remove components.
 
 ## Quick start
 
@@ -525,7 +525,7 @@ More commands: [tests/README.md](tests/README.md).
   cases.
 - [examples/README.md](examples/README.md): commands, controls, outputs.
 - [engine/README.md](engine/README.md): host, exports, build notes.
-- [packaging/README.md](packaging/README.md): packages, repositories, Windows installer.
+- [packaging/README.md](packaging/README.md): packages, repositories, Windows packaging.
 - [tests/README.md](tests/README.md): tests, optional checks, benchmarks.
 - [src/README.md](src/README.md): source map; [shaders/README.md](shaders/README.md): Vulkan GLSL.
 - [plans/performance.md](plans/performance.md): performance log.

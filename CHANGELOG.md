@@ -84,6 +84,17 @@ extracted by `packaging/release_notes.py`.
   (`libraries.py --require-windows`) and full `run_tests.py --require-windows`
   remain pending; native Windows execution remains unverified.
 
+### Changed
+
+- Windows release and nightly workflows no longer build, test, upload, or
+  publish the legacy `NifeInstaller.exe`; they build the portable
+  `nife-<VERSION>-windows-x64.zip` and `.sha256` directly from current worktree
+  outputs with `packaging/windows/build_portable.py`. `NifeInstallationManager`
+  in the separate `nife-installation-manager` repository handles interactive
+  installs and component management. `packaging/windows/build_installer.py`,
+  `packaging/windows/installer.cpp`, and `tests/windows_installer.py` remain as
+  local legacy tooling for reproducing and migrating old release catalogs.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

@@ -9,8 +9,8 @@ Build from a checkout when testing changes not yet tagged.
 
 - **Stable** (`main`, immutable annotated `v*` tags): built by
   `.github/workflows/release.yml`, producing the Linux portable tarball, source
-  tarball, `.deb`, compiler AppImage, RPM, Arch package, legacy Windows offline
-  installer, and portable ZIP.
+  tarball, `.deb`, compiler AppImage, RPM, Arch package, and portable Windows
+  ZIP plus `.sha256`.
 - **Nightly** (`development`, rolling lightweight `nightly` tag): built by
   `.github/workflows/nightly.yml` on a daily schedule or manual dispatch. The
   prerelease is never marked latest, reuses the base `VERSION` in artifact and
@@ -25,15 +25,17 @@ Build from a checkout when testing changes not yet tagged.
 | Linux portable tarball and native packages | `python3 packaging/build_linux.py --format tarball,deb,rpm,appimage` |
 | Source archive and local Arch package | `python3 packaging/build_linux.py --format src,arch --update-aur-checksum` |
 | Nix package | `nix build .#nife` or `python3 packaging/build_linux.py --format nix --nix-build` |
-| Legacy offline Windows installer | `python3 packaging/windows/build_installer.py` |
-| Portable Windows ZIP (build the legacy installer first) | `python3 packaging/windows/build_portable.py` |
+| Portable Windows ZIP (direct from worktree) | `python3 packaging/windows/build_portable.py` |
+| Legacy offline Windows installer (local-only, not published) | `python3 packaging/windows/build_installer.py` |
 
 The Python builders write distribution files under `dist/`. The checksum
 option also updates the local Arch recipe and `.SRCINFO`; it does not publish
 to AUR. See the [Linux guide](linux/README.md) for prerequisites, paths and
-package checks, or the [Windows guide](windows/README.md) for the legacy picker
-and side-by-side installations. The Nife Installation Manager lives in its own
-repository ([DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager))
+package checks, or the [Windows guide](windows/README.md) for the portable ZIP
+and local legacy installer. Legacy `build_installer.py` remains local-only for
+reproducing and migrating old release catalogs; release and nightly workflows
+do not build or publish `NifeInstaller.exe`. The Nife Installation Manager
+lives in its own repository ([DauphinDM/nife-installation-manager](https://github.com/DauphinDM/nife-installation-manager))
 and is no longer built or packaged in Nife releases.
 
 Linux packages build and stage the real WebFrame helper
@@ -44,7 +46,7 @@ Linux packages build and stage the real WebFrame helper
 unsupported stub. The WebFrame helper and optional Neat embeds link the system
 WebKitGTK 4.1 and GTK 3 runtime declared by the Debian, RPM, Arch, and Nix
 recipes; Neat's own controls are native GTK 3, no WebKit/Chromium or Node
-engine is bundled. The Windows compiler component includes `bin\nifeweb-pack.exe`,
+engine is bundled. The portable Windows ZIP's compiler component includes `bin\nifeweb-pack.exe`,
 `share\nife\native\windows-x64\nifeweb.dll`, `neatui.dll` (Win32 native Neat),
 `WebView2Loader.dll`, and `WebView2-LICENSE.txt`; the installed Evergreen
 WebView2 runtime is a system prerequisite for WebFrame and optional embeds, and
@@ -53,9 +55,10 @@ legacy releases are unchanged.
 ## Choosing libraries
 
 Linux binary packages, a full CMake install and the Windows portable ZIP
-include all libraries. For a smaller install, use CMake components or the
-Windows installer. Both use `lib/catalog.json` to define `lib-<lowercase-name>`
-components and include their dependencies. For example, `lib-ppm` includes
+include all libraries. For a smaller install, use CMake components, Nife
+Installation Manager, or the local-only legacy Windows installer. Component
+selection uses `lib/catalog.json` to define `lib-<lowercase-name>` components
+and includes their dependencies. For example, `lib-ppm` includes
 `Graphics` and `lib-json` includes `Utf8`.
 
 Run `nifec --list-libs` with the installed 0.9.0 compiler to see available

@@ -195,22 +195,23 @@ python3 tests/webframe.py --nifec build/nifec --bench
 
 `tests/neat.py` and `tests/neat_runtime.py` cover the optional native Neat XML/CSS UI layer: GTK 3/Win32 helper staging, catalog independence from WebFrame, host commands, native lifecycle events, and optional embedded WebKitGTK/WebView2 views. `neat_runtime` is registered with a 180 s timeout and skip code `77` (it needs `xvfb-run` or `--allow-display`). See [plans/neat-native-ui.md](../plans/neat-native-ui.md).
 
-`nifeweb-pack` is built with the project and installed to `bin/nifeweb-pack` in the `compiler` component; the active helper installs to `share/nife/native/<target>/` and is staged next to `nifec` in the build tree for tests. `tests/library_driver.py` checks `--native-dir` discovery/staging and installed compiler payloads; `tests/windows_installer.py` expects the latest `compiler` payload to contain `bin/nifeweb-pack.exe`, `share/nife/native/windows-x64/nifeweb.dll`, and `neatui.dll`; `0.8.3` keeps its WebFrame/Neat helpers while earlier legacy releases remain without them.
+`nifeweb-pack` is built with the project and installed to `bin/nifeweb-pack` in the `compiler` component; the active helper installs to `share/nife/native/<target>/` and is staged next to `nifec` in the build tree for tests. `tests/library_driver.py` checks `--native-dir` discovery/staging and installed compiler payloads. The local legacy `tests/windows_installer.py` expects the latest `compiler` payload to contain `bin/nifeweb-pack.exe`, `share/nife/native/windows-x64/nifeweb.dll`, and `neatui.dll`; `0.8.3` keeps its WebFrame/Neat helpers while earlier legacy releases remain without them.
 
 ## Distribution and installer checks
 
-Linux package builds and the Windows offline installer have dedicated scripts; they are not part of the default CTest run because they use containers and cross-compilation tools.
+Linux package builds, the portable Windows ZIP, and the local legacy Windows offline installer have dedicated scripts; they are not part of the default CTest run because they use containers and cross-compilation tools.
 
 ```sh
 python3 packaging/build_linux.py --format all --update-aur-checksum
 python3 packaging/build_linux.py --format nix --nix-build
-python3 packaging/windows/build_installer.py
-python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe
+python3 packaging/windows/build_portable.py
 ```
 
 `packaging/build_linux.py` produces `dist/linux`, `dist/src`, `dist/arch`, `dist/deb`, `dist/rpm`, and `dist/appimage` artifacts. The source tarball checksum is synced into `packaging/aur/nife/{PKGBUILD,.SRCINFO}` with `--update-aur-checksum`; rebuild it after any source change outside `packaging/aur`. See [`packaging/README.md`](../packaging/README.md) and [`packaging/linux/README.md`](../packaging/linux/README.md).
 
-`tests/windows_installer.py` drives `NifeInstaller.exe` through Wine: it verifies the headless CLI lifecycle for ten releases (`0.8.4`, `0.8.3`, `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1`, `0.6.0`, `0.5.0`, and `0.4.0`), checks every catalog module and its dependencies, default selection and `<root>\bin\nifec.exe`, `--list-libs`, compiling with installed libraries, repair, partial modify/uninstall, PATH handling, and legacy payloads. When `Xvfb`, `xdotool`, and ImageMagick `import` are available it drives the real Win32 picker and legacy release UI on a fresh private display, captures screenshots, verifies group/individual selection, and checks that Escape closes the window. It never uses the caller's display. Requirements: MinGW-w64, Wine, Python 3, .NET 10 (already needed for the build), and optionally `xvfb`, `xauth`, `xdotool`, and ImageMagick. Pass `--no-gui` to run only the CLI checks or `--require-gui` to fail if GUI tools are unavailable.
+`packaging/windows/build_portable.py` stages compiler, WebFrame/Neat helpers, libraries, examples, engine, and docs directly from the worktree and writes the deterministic Windows ZIP plus `.sha256`. It verifies the staged payload with its own Wine checks: library contents and `nifec --list-libs`, `nifeweb-pack.exe` pack/inspect output, and the `nifeweb.dll` export/ABI surface. Release and nightly workflows call this builder directly; they no longer build `NifeInstaller.exe` or invoke `tests/windows_installer.py`.
+
+The local legacy `packaging/windows/build_installer.py` and `tests/windows_installer.py` remain for reproducing and migrating old release catalogs, but are not part of release assets or workflows. `tests/windows_installer.py` drives `NifeInstaller.exe` through Wine: it verifies the headless CLI lifecycle for ten releases (`0.8.4`, `0.8.3`, `0.8.1`, `0.8.0`, `0.7.0`, `0.6.2`, `0.6.1`, `0.6.0`, `0.5.0`, and `0.4.0`), checks every catalog module and its dependencies, default selection and `<root>\bin\nifec.exe`, `--list-libs`, compiling with installed libraries, repair, partial modify/uninstall, PATH handling, and legacy payloads. When `Xvfb`, `xdotool`, and ImageMagick `import` are available it drives the real Win32 picker and legacy release UI on a fresh private display, captures screenshots, verifies group/individual selection, and checks that Escape closes the window. It never uses the caller's display. Requirements: MinGW-w64, Wine, Python 3, .NET 10 (already needed for the build), and optionally `xvfb`, `xauth`, `xdotool`, and ImageMagick. Pass `--no-gui` to run only the CLI checks or `--require-gui` to fail if GUI tools are unavailable.
 
 ## SDL2 and OpenGL checks
 

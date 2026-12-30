@@ -16,7 +16,7 @@
 1. `linux`: builds portable Linux tarball, source tarball, `.deb`, and compiler AppImage; runs `tests/libraries.py` and WebFrame checks from the portable toolchain; verifies `packaging/aur` has no checksum diff; uploads the compiler AppImage and other Linux assets.
 2. `rpm`: builds the RPM from the source tarball and uploads `rpm-artifact`.
 3. `arch`: builds the Arch package from source with `makepkg` and verifies the AUR checksum diff is clean; uploads `arch-artifact`.
-4. `windows`: builds the legacy offline `NifeInstaller.exe`, runs its Wine CLI/GUI checks, builds the portable ZIP, and uploads the legacy installer and ZIP.
+4. `windows`: builds the portable Windows x64 ZIP (`nife-<VERSION>-windows-x64.zip`) and its `.sha256` directly from current build outputs with `packaging/windows/build_portable.py`, verifies the staged payload under Wine, and uploads the ZIP and checksum.
 5. `release`: downloads all artifacts, extracts the matching `CHANGELOG.md` section with `packaging/release_notes.py` (plus a compare link), and creates or updates the GitHub release notes and assets for the tag (`gh release create --notes-file` or `gh release edit --notes-file` + `gh release upload --clobber`).
 6. `aur-publish`: on tag-push events only, publishes `packaging/aur/nife` and `packaging/aur/nife-git` to AUR when `AUR_SSH_PRIVATE_KEY` is configured; otherwise it prints a skip message and exits successfully.
 
@@ -28,7 +28,7 @@ AUR publication is currently on hold. Do not configure `AUR_SSH_PRIVATE_KEY` or 
 2. `linux`: needs `prepare`, checks out that exact commit, builds the portable tarball, source tarball, `.deb`, and compiler AppImage with `python3 packaging/build_linux.py --format tarball,src,deb,appimage --no-containers`, runs `tests/libraries.py` and `tests/webframe.py --mode pack,abi,runtime --require-runtime` from the portable toolchain, and uploads the compiler AppImage and `linux-artifacts`. It does not update AUR metadata or verify an AUR checksum diff.
 3. `rpm`: needs `prepare` and `linux`, checks out the exact commit, builds the RPM from the source tarball, and uploads `rpm-artifact`.
 4. `arch`: needs `prepare`, checks out the exact commit in the Arch container, and builds the source and Arch package with `--update-aur-checksum` in the ephemeral workspace only (because the development tree can differ from the committed stable AUR checksum); it does not verify or publish the AUR diff and uploads `arch-artifact`.
-5. `windows`: needs `prepare`, checks out the exact commit, builds/tests legacy `NifeInstaller.exe` and its portable ZIP, and uploads those Windows assets.
+5. `windows`: needs `prepare`, checks out the exact commit, builds the portable Windows ZIP (`nife-<VERSION>-windows-x64.zip`) and `.sha256` directly with `packaging/windows/build_portable.py`, and uploads those assets. It does not build or publish `NifeInstaller.exe`.
 6. `publish`: needs `prepare`, `linux`, `rpm`, `arch`, and `windows`; checks out the exact commit, downloads all artifacts, and generates notes with the nightly channel warning, UTC date, base `VERSION`, full commit link, compare link to the last reachable stable `v*` tag, the `[Unreleased]` changelog section (with a fallback), and recent commits. Only `publish` gets `contents: write` (workflow default is `contents: read`; build/test checkouts disable persisted credentials). For an existing `nightly` release, it captures current remote asset names through a checked `gh release view`, uploads replacements with `--clobber` first, prunes only stale remote asset names not present in the new asset set, edits title/notes with `--prerelease --latest=false --verify-tag`, and force-updates the rolling lightweight `nightly` tag last (`git tag -f nightly <sha>` and `git push --force origin refs/tags/nightly`). For a missing release, it pushes the rolling tag first and creates the `nightly` prerelease with `--prerelease --latest=false --verify-tag`; if creation fails, it deletes the just-pushed remote tag best-effort and exits nonzero. There is no nightly AUR job.
 
 ## Nightly channel
@@ -45,7 +45,7 @@ Verify a nightly before claiming it exists:
 
 - Confirm the `Nightly` workflow run succeeded and its `prepare` job output has the exact `development` commit, UTC date, and base version.
 - Confirm `git ls-remote --tags origin refs/tags/nightly` points at that exact commit and that stable `v*` tags are unchanged.
-- Confirm `gh release view nightly --json tagName,isPrerelease,assets,url` reports `isPrerelease: true` and assets covering the Linux tarball, source tarball, `.deb`, compiler AppImage, RPM, Arch package, `NifeInstaller.exe`, and Windows portable ZIP plus `.sha256`.
+- Confirm `gh release view nightly --json tagName,isPrerelease,assets,url` reports `isPrerelease: true` and assets covering the Linux tarball, source tarball, `.deb`, compiler AppImage, RPM, Arch package, and Windows portable ZIP plus `.sha256`.
 - Confirm the latest non-prerelease release remains stable (`gh api repos/{owner}/{repo}/releases/latest --jq .tag_name` returns a `v*` tag), and confirm no AUR or package-index publication ran.
 
 ## Release procedure
@@ -56,9 +56,9 @@ Verify a nightly before claiming it exists:
    - Release build and non-GPU CTest (`ctest --test-dir build --output-on-failure -E '^(opengl|vulkan)$'`).
    - `python3 packaging/build_linux.py --format all --update-aur-checksum`.
    - `python3 packaging/build_linux.py --format nix --nix-build`.
-   - `python3 packaging/windows/build_installer.py`.
-   - `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY python3 packaging/windows/build_portable.py --installer dist/windows/NifeInstaller.exe`.
-   - `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY python3 tests/windows_installer.py --installer dist/windows/NifeInstaller.exe --require-gui`.
+   - `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY python3 packaging/windows/build_portable.py`.
+
+   `build_portable.py` runs standalone from the worktree, stages the payload and verifies it under Wine, and writes the deterministic ZIP and `.sha256`. Legacy `NifeInstaller.exe` is no longer published by releases or nightlies; `packaging/windows/build_installer.py`, `packaging/windows/installer.cpp`, and `tests/windows_installer.py` remain local-only legacy tooling. Use [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest) for component installs and updates.
 4. Confirm the intended version is not already tagged locally or remotely (`git rev-parse -q --verify refs/tags/v<VERSION>` and `git ls-remote --tags origin v<VERSION>`).
 5. Promote frozen `development` to `main` by fast-forward only and push `main`:
    - `git switch main`
@@ -75,7 +75,7 @@ Verify a nightly before claiming it exists:
    - `git ls-remote --tags origin v<VERSION>`
    - `gh release view v<VERSION>`
    - `gh release view v<VERSION> --json tagName,isPrerelease,assets,url`
-   Expected assets include the Linux tarball, source tarball, `.deb`, compiler AppImage, RPM, Arch package, `NifeInstaller.exe`, and Windows portable ZIP plus its `.sha256`.
+   Expected assets include the Linux tarball, source tarball, `.deb`, compiler AppImage, RPM, Arch package, and Windows portable ZIP plus its `.sha256`.
 9. After the release is verified, start the next development cycle at the exact released `main` commit with a fast-forward-only sync of `development`:
    - `git switch development`
    - `git merge --ff-only main`
