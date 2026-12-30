@@ -120,7 +120,10 @@ preserved.
   `Buf<1 > X + 1> b`) while preserving valid declarator/expression cases, and
   validates `<...>` contents against type/const-expression tokens (rejecting
   call/index/cast expression statements such as `a < Make() > c;`,
-  `a < arr[0] > c;`, and `a < 1 as i32 > c;`).
+  `a < arr[0] > c;`, and `a < 1 as i32 > c;`). Scanned-prefix fallback requires
+  an `=` after the candidate declaration name so overloaded comparison chains
+  (`a < 1 > b > c;`) remain expressions; no-initializer malformed locals are
+  already invalid declarations and follow expression/missing-`=` diagnostics.
 
 ## Limits and decisions
 
