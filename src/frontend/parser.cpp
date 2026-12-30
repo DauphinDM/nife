@@ -2563,6 +2563,7 @@ void Parser::parsePatternPayload(Pattern& pattern) {
             PatternBinding binding;
             binding.name = child->name;
             binding.loc = child->loc;
+            binding.isMutable = child->isMutable;
             binding.hasTypeAscription = child->hasTypeAscription;
             binding.ascriptionType = child->ascriptionType;
             binding.ascriptionLoc = child->ascriptionLoc;
@@ -2579,31 +2580,54 @@ void Parser::parsePatternStruct(Pattern& pattern) {
     advance();
     pattern.kind = Pattern::Kind::Struct;
     while (!at(TokenKind::RBrace)) {
-        if (!at(TokenKind::Identifier)) {
-            if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref))
+        bool fieldIsMutable = false;
+        Token modifierToken;
+        if (at(TokenKind::Mut)) {
+            modifierToken = advance();
+            if (!at(TokenKind::Identifier)) {
+                errorAt(modifierToken, "E0431", "unsupported modifier in match pattern");
+                recoverMalformedPattern();
+                while (match(TokenKind::Pipe)) recoverMalformedPattern();
+                if (!match(TokenKind::Comma)) break;
+                continue;
+            }
+            fieldIsMutable = true;
+        } else if (!at(TokenKind::Identifier)) {
+            if (at(TokenKind::In) || at(TokenKind::Ref))
                 errorHere("E0431", "unsupported modifier in match pattern");
             else
                 errorHere("E0440", "expected field name in struct pattern");
             recoverMalformedPattern();
-        } else {
-            PatternField field;
-            field.loc = peek().loc;
-            field.name = advance().text;
-            if (match(TokenKind::Colon)) {
-                field.pattern = std::make_unique<Pattern>(parsePattern());
-            } else {
-                field.shorthand = true;
-                field.pattern = std::make_unique<Pattern>();
-                field.pattern->kind = field.name == "_" ? Pattern::Kind::Wildcard : Pattern::Kind::Binding;
-                field.pattern->loc = field.loc;
-                field.pattern->name = field.name;
-                if (!at(TokenKind::Comma) && !at(TokenKind::RBrace)) {
-                    errorHere("E0440", "expected ':', ',' or '}' after field name");
-                    recoverMalformedPattern();
-                }
-            }
-            pattern.fields.push_back(std::move(field));
+            while (match(TokenKind::Pipe)) recoverMalformedPattern();
+            if (!match(TokenKind::Comma)) break;
+            continue;
         }
+        PatternField field;
+        field.loc = peek().loc;
+        field.name = advance().text;
+        if (fieldIsMutable && (field.name == "_" || at(TokenKind::Colon))) {
+            errorAt(modifierToken, "E0431", "unsupported modifier in match pattern");
+            if (at(TokenKind::Colon)) advance();
+            recoverMalformedPattern();
+            while (match(TokenKind::Pipe)) recoverMalformedPattern();
+            if (!match(TokenKind::Comma)) break;
+            continue;
+        }
+        if (match(TokenKind::Colon)) {
+            field.pattern = std::make_unique<Pattern>(parsePattern());
+        } else {
+            field.shorthand = true;
+            field.pattern = std::make_unique<Pattern>();
+            field.pattern->kind = field.name == "_" ? Pattern::Kind::Wildcard : Pattern::Kind::Binding;
+            field.pattern->loc = field.loc;
+            field.pattern->name = field.name;
+            field.pattern->isMutable = fieldIsMutable;
+            if (!at(TokenKind::Comma) && !at(TokenKind::RBrace)) {
+                errorHere("E0440", "expected ':', ',' or '}' after field name");
+                recoverMalformedPattern();
+            }
+        }
+        pattern.fields.push_back(std::move(field));
         while (match(TokenKind::Pipe)) recoverMalformedPattern();
         if (!match(TokenKind::Comma)) break;
     }
@@ -2728,8 +2752,40 @@ Pattern Parser::parsePatternPrimary() {
         pattern.malformed = diags_.errorCount() != errors;
         return pattern;
     }
+    if (at(TokenKind::Mut)) {
+        const Token mutToken = advance();
+        if (!at(TokenKind::Identifier)) {
+            errorAt(mutToken, "E0431", "unsupported modifier in match pattern");
+            recoverMalformedPattern();
+            pattern.malformed = diags_.errorCount() != errors;
+            return pattern;
+        }
+        const Token id = advance();
+        const bool simpleBinding =
+            id.text != "_" && !at(TokenKind::Dot) && !at(TokenKind::LParen) &&
+            !at(TokenKind::LBrace) && !at(TokenKind::Lt) && !atTurbofish() &&
+            !at(TokenKind::DotDot) && !at(TokenKind::DotDotEq);
+        if (!simpleBinding) {
+            errorAt(mutToken, "E0431", "unsupported modifier in match pattern");
+            recoverMalformedPattern();
+            pattern.malformed = diags_.errorCount() != errors;
+            return pattern;
+        }
+        pattern.kind = Pattern::Kind::Binding;
+        pattern.name = id.text;
+        pattern.isMutable = true;
+        if (at(TokenKind::Colon)) parsePatternTypeAscription(pattern);
+        if (!atPatternEnd()) {
+            errorHere("E0440", at(TokenKind::Colon)
+                ? "only bindings and wildcards accept type ascriptions"
+                : "unexpected token in match pattern");
+            recoverMalformedPattern();
+        }
+        pattern.malformed = diags_.errorCount() != errors;
+        return pattern;
+    }
     if (!at(TokenKind::Identifier)) {
-        if (at(TokenKind::Mut) || at(TokenKind::In) || at(TokenKind::Ref))
+        if (at(TokenKind::In) || at(TokenKind::Ref))
             errorHere("E0431", "unsupported modifier in match pattern");
         else
             errorHere("E0440", "expected match pattern");

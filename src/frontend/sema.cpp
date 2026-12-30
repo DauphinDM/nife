@@ -10737,12 +10737,18 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
         LocalInfo& info = it->second;
         if (inserted) {
             info.type = expected;
+            info.isMutable = pattern.isMutable;
             info.slot = allocateLocalSlots(valueSlots(expected), pattern.loc);
             info.kind = LocalKind::Binding;
-            ownerPlaces_[info.slot] = {expected, false, LocalKind::Binding, Mode::Value};
-        } else if (unique && info.type != expected) {
-            reportError(pattern.loc, "E0441", "match alternatives bind '" + pattern.name +
-                                                 "' with different types");
+            ownerPlaces_[info.slot] = {expected, pattern.isMutable, LocalKind::Binding, Mode::Value};
+        } else if (unique) {
+            if (info.type != expected) {
+                reportError(pattern.loc, "E0441", "match alternatives bind '" + pattern.name +
+                                                     "' with different types");
+            } else if (info.isMutable != pattern.isMutable) {
+                reportError(pattern.loc, "E0441", "match alternatives bind '" + pattern.name +
+                                                     "' with different mutability");
+            }
         }
         joinPatternOrigins(info.provenance, pattern.provenance);
         pattern.bindingSlot = info.slot;
@@ -10889,6 +10895,7 @@ void Sema::checkPattern(Pattern& pattern, const Type& expected, const BoundProve
             PatternBinding& binding = pattern.bindings[i];
             binding.type = child.resolvedType;
             binding.slot = child.bindingSlot;
+            binding.isMutable = child.isMutable;
             binding.provenance = child.provenance;
             binding.ascriptionType = child.ascriptionType;
         }
