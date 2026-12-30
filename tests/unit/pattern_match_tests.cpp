@@ -873,6 +873,40 @@ void testCoverage() {
     intMatch("private i32 F(IS s) => match (s) { "
              "IS { N: 0..=5 | _, B: true } => 1, "
              "IS { N: ..=5, B: false } => 2, IS { N: 6.., B: false } => 3 };");
+    // Open-start exclusive-empty ranges (`..0`, `..MIN`) are valid non-matching
+    // rows: ignored for coverage/partition, never contributing a partition cell.
+    intMatch("private i32 F(U32S s) => match (s) { "
+             "U32S { N: ..=5, B: true } => 1, U32S { N: 6.., B: true } => 2, "
+             "U32S { N: ..=5, B: false } => 3, U32S { N: 6.., B: false } => 4, "
+             "U32S { N: ..0, B: false } => 5 };");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..=5, B: true } => 1, IS { N: 6.., B: true } => 2, "
+             "IS { N: ..=5, B: false } => 3, IS { N: 6.., B: false } => 4, "
+             "IS { N: ..-2147483648, B: false } => 5 };");
+    intMatch("private i32 F(U32S s) => match (s) { "
+             "U32S { N: ..0, B: true } => 1, U32S { N: ..0, B: false } => 2 };",
+             "E0423");
+    intMatch("private i32 F(IS s) => match (s) { "
+             "IS { N: ..-2147483648, B: true } => 1, "
+             "IS { N: ..-2147483648, B: false } => 2 };",
+             "E0423");
+    intMatch("private i32 F(U32S s) => match (s) { "
+             "U32S { N: ..=5, B: true } => 1, U32S { N: 6.., B: true } => 2, "
+             "U32S { N: ..=5, B: false } => 3, U32S { N: ..0, B: false } => 4 };",
+             "E0423");
+    intMatch("private i32 F(U32S s) => match (s) { "
+             "U32S { N: ..0 | ..=5, B: true } => 1, U32S { N: 6.., B: true } => 2, "
+             "U32S { N: ..=5, B: false } => 3, U32S { N: 6.., B: false } => 4 };");
+    analyzeFiles(
+        {"namespace EmptyRangeTop; private i32 F(u32 x) => match (x) { ..0 => 1 }; "
+         "public i32 Main() => 0;"},
+        "E0423");
+    analyzeFiles(
+        {"namespace EmptyRangeTopU; private i32 F(u32 x) => match (x) { ..0 => 1, 0.. => 2 }; "
+         "public i32 Main() => 0;"});
+    analyzeFiles(
+        {"namespace EmptyRangeTopI; private i32 F(i32 x) => "
+         "match (x) { ..-2147483648 => 1, -2147483648.. => 2 }; public i32 Main() => 0;"});
     const std::string strMatrixPrefix =
         "namespace IntMatrixStr; public struct StrS { public str T; public bool B; } "
         "public i32 Main() => 0; ";
@@ -1665,6 +1699,19 @@ void testCoverageWitness() {
            public i32 Main() => 0;)",
         "E0423",
         "non-exhaustive match on struct 'S' (for example WitnessIntPartition.S { N: 6, B: false })");
+    expectDiagnostic(
+        "empty open-start range row does not fill missing partition cell",
+        R"(namespace WitnessEmptyRangeRow;
+           public struct S { public u32 N; public bool B; }
+           private i32 F(S s) => match (s) {
+               S { N: ..=5, B: true } => 1,
+               S { N: 6.., B: true } => 2,
+               S { N: ..=5, B: false } => 3,
+               S { N: ..0, B: false } => 4,
+           };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on struct 'S' (for example WitnessEmptyRangeRow.S { N: 6, B: false })");
     expectDiagnostic(
         "enum integer partition missing cell witness",
         R"(namespace WitnessIntEnum;

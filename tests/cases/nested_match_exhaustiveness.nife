@@ -89,6 +89,7 @@ private i32 IntPartScore(IntPart s) => match (s) {
     IntPart { N: 6.., B: true } => 2,
     IntPart { N: ..=5, B: false } => 3,
     IntPart { N: 6.., B: false } => 4,
+    IntPart { N: ..-2147483648, B: false } => 5,
 };
 
 private i32 IntChoiceScore(IntChoice c) => match (c) {
@@ -111,6 +112,7 @@ private i32 UIntPartScore(UIntPart s) => match (s) {
     UIntPart { N: 4294967295.., B: true } => 2,
     UIntPart { N: 0..=4294967294, B: false } => 3,
     UIntPart { N: 4294967295.., B: false } => 4,
+    UIntPart { N: ..0, B: false } => 5,
 };
 
 public i32 Main() {
