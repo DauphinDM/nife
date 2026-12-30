@@ -1,0 +1,9 @@
+// expect-error: E0422
+namespace Bad;
+public struct Boxed { public i32 N; public bool B; }
+private i32 Read(Boxed b) => match (b) {
+    Boxed { N: 1..=5, B: true } => 1,
+    Boxed { N: 2, B: true } => 2,
+    _ => 0,
+};
+public i32 Main() { return 0; }

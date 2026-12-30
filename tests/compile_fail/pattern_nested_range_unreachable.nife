@@ -1,0 +1,10 @@
+// expect-error: E0422
+namespace Bad;
+public enum E { A(i32), B }
+private i32 Read(E e) => match (e) {
+    E.A(1..=5) => 1,
+    E.A(2..=4) => 2,
+    E.B => 3,
+    else => 0,
+};
+public i32 Main() { return 0; }

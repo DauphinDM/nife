@@ -1003,6 +1003,278 @@ void testCoverage() {
                                     "H.V(4294967296) => 1, H.V(4294967296) => 2, H.N => 3 };"},
                  "E0422");
 
+    // Nested integer range reachability: partition nested integer columns over
+    // the union of earlier unguarded rows across all remaining columns.
+    const std::string nestedRangePrefix =
+        "namespace NestedRange; "
+        "public enum E { A(i32), B } "
+        "public struct S { public i32 N; public bool B; } "
+        "public struct Pair { public i32 X; public i32 Y; } "
+        "public struct S64 { public i64 N; } "
+        "public struct U32S { public u32 N; } "
+        "public struct U64S { public u64 N; } "
+        "public i32 Main() => 0; ";
+    const auto expectNestedRangeClean = [&](std::string_view label,
+                                            const std::string& body) {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix + body, diags);
+        if (!check(!diags.hasErrors(), label)) {
+            std::cerr << body << '\n';
+            for (const auto& diagnostic : diags.items()) {
+                std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+            }
+        }
+    };
+    const auto expectNestedRangeUnreachable = [&](std::string_view label,
+                                                  const std::string& body,
+                                                  int expectedCount,
+                                                  std::string_view expectedMessage) {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix + body, diags);
+        int count = 0;
+        bool messagesOk = true;
+        bool offsetsOrdered = true;
+        std::size_t previousOffset = 0;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code != "E0422") continue;
+            ++count;
+            if (diagnostic.message != expectedMessage) messagesOk = false;
+            if (count > 1 && diagnostic.loc.offset <= previousOffset) offsetsOrdered = false;
+            previousOffset = diagnostic.loc.offset;
+        }
+        const bool ok = count == expectedCount && messagesOk && offsetsOrdered &&
+                        diags.errorCount() == expectedCount;
+        if (!check(ok, label)) {
+            std::cerr << body << '\n';
+            for (const auto& diagnostic : diags.items()) {
+                std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+            }
+        }
+    };
+    expectNestedRangeUnreachable(
+        "nested covered literal after range",
+        "private i32 F(E e) => match (e) { E.A(1..=5) => 1, E.A(2) => 2, E.B => 3, else => 0 };",
+        1, "unreachable match pattern 'E.A'");
+    expectNestedRangeUnreachable(
+        "nested covered range after range",
+        "private i32 F(E e) => match (e) { E.A(1..=5) => 1, E.A(2..=4) => 2, E.B => 3, else => 0 };",
+        1, "unreachable match pattern 'E.A'");
+    expectNestedRangeUnreachable(
+        "nested covered range spans union of earlier rows",
+        "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
+        "S { N: 6..=10, B: true } => 2, S { N: 4..=7, B: true } => 3, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested covered range spans adjacent earlier rows",
+        "private i32 F(S s) => match (s) { S { N: 1..=2, B: true } => 1, "
+        "S { N: 3..=4, B: true } => 2, S { N: 2..=3, B: true } => 3, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeClean(
+        "nested partial overlap after literal stays reachable",
+        "private i32 F(S s) => match (s) { S { N: 2, B: true } => 1, "
+        "S { N: 1..=3, B: true } => 2, _ => 0 };");
+    expectNestedRangeClean(
+        "nested partial overlap between ranges stays reachable",
+        "private i32 F(S s) => match (s) { S { N: 1..=3, B: true } => 1, "
+        "S { N: 2..=5, B: true } => 2, _ => 0 };");
+    expectNestedRangeClean(
+        "nested open partial range overlap stays reachable",
+        "private i32 F(E e) => match (e) { E.A(..=5) => 1, E.A(3..) => 2, E.B => 3, else => 0 };");
+    expectNestedRangeClean(
+        "nested multi-column missing bool cell stays reachable",
+        "private i32 F(S s) => match (s) { S { N: 1..=5, B: true } => 1, "
+        "S { N: 2..=4, B: false } => 2, _ => 0 };");
+    expectNestedRangeUnreachable(
+        "nested multi-column covered bool cells make range unreachable",
+        "private i32 F(S s) => match (s) { S { N: 1..=5, B: true } => 1, "
+        "S { N: 1..=5, B: false } => 2, S { N: 2..=4, B: false } => 3, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested wildcard prior row covers integer range",
+        "private i32 F(S s) => match (s) { S { N: _, B: true } => 1, "
+        "S { N: 2..=4, B: true } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested binding prior row covers integer range",
+        "private i32 F(S s) => match (s) { S { N: x, B: true } => x, "
+        "S { N: 2..=4, B: true } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeClean(
+        "nested wildcard prior row does not cross bool cells",
+        "private i32 F(S s) => match (s) { S { N: _, B: true } => 1, "
+        "S { N: 2..=4, B: false } => 2, _ => 0 };");
+    expectNestedRangeUnreachable(
+        "nested multi-integer covered product",
+        "private i32 F(Pair p) => match (p) { Pair { X: 1..=5, Y: 1..=5 } => 1, "
+        "Pair { X: 2..=4, Y: 2..=4 } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeClean(
+        "nested multi-integer partial product stays reachable",
+        "private i32 F(Pair p) => match (p) { Pair { X: 1..=5, Y: 1..=5 } => 1, "
+        "Pair { X: 2..=4, Y: 6 } => 2, _ => 0 };");
+    expectNestedRangeUnreachable(
+        "nested multi-integer union product covers query",
+        "private i32 F(Pair p) => match (p) { Pair { X: 1..=2, Y: 1..=5 } => 1, "
+        "Pair { X: 3..=4, Y: 1..=5 } => 2, Pair { X: 2..=3, Y: 2..=4 } => 3, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested Or query covered by prior range",
+        "private i32 F(S s) => match (s) { S { N: 1..=9, B: true } => 1, "
+        "S { N: 1..=5 | 6..=9, B: true } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested Or alternative covered by prior range",
+        "private i32 F(E e) => match (e) { E.A(1..=5) => 1, E.A(1..=3 | 6..) => 2, "
+        "E.B => 3, else => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "prior Or alternatives union covers nested range",
+        "private i32 F(E e) => match (e) { E.A(1..=3 | 4..=5) => 1, E.A(2..=4) => 2, "
+        "E.B => 3, else => 0 };",
+        1, "unreachable match pattern 'E.A'");
+    expectNestedRangeClean(
+        "nested Or partial alternatives stay reachable",
+        "private i32 F(S s) => match (s) { S { N: 1..=3, B: true } => 1, "
+        "S { N: 2..=4 | 5..=6, B: true } => 2, _ => 0 };");
+    expectNestedRangeUnreachable(
+        "nested i32 min literal covered by open-start range",
+        "private i32 F(E e) => match (e) { E.A(..=-2147483648) => 1, "
+        "E.A(-2147483648) => 2, E.B => 3, else => 0 };",
+        1, "unreachable match pattern 'E.A'");
+    expectNestedRangeUnreachable(
+        "nested i32 max literal covered by open range",
+        "private i32 F(E e) => match (e) { E.A(-2147483648..) => 1, "
+        "E.A(2147483647) => 2, E.B => 3, else => 0 };",
+        1, "unreachable match pattern 'E.A'");
+    expectNestedRangeUnreachable(
+        "nested i64 min literal covered by open-start range",
+        "private i32 F(S64 s) => match (s) { S64 { N: ..=-9223372036854775808 } => 1, "
+        "S64 { N: -9223372036854775808 } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested u32 max literal covered by open range",
+        "private i32 F(U32S s) => match (s) { U32S { N: 4294967295.. } => 1, "
+        "U32S { N: 4294967295 } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested u64 max literal covered by open range",
+        "private i32 F(U64S s) => match (s) { U64S { N: 18446744073709551615.. } => 1, "
+        "U64S { N: 18446744073709551615 } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeUnreachable(
+        "nested exclusive range covers literal",
+        "private i32 F(S s) => match (s) { S { N: 0..5, B: true } => 1, "
+        "S { N: 4, B: true } => 2, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeClean(
+        "nested exclusive end literal stays reachable",
+        "private i32 F(S s) => match (s) { S { N: 0..5, B: true } => 1, "
+        "S { N: 5, B: true } => 2, _ => 0 };");
+    expectNestedRangeUnreachable(
+        "nested adjacent exclusive ranges cover query",
+        "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
+        "S { N: 6.., B: true } => 2, S { N: 3..=4, B: true } => 3, _ => 0 };",
+        1, "unreachable match pattern");
+    expectNestedRangeClean(
+        "nested empty open-start prior range adds no coverage",
+        "private i32 F(U32S s) => match (s) { U32S { N: ..0 } => 1, "
+        "U32S { N: 0 } => 2, _ => 0 };");
+    expectNestedRangeClean(
+        "nested empty open-start query stays conservative after full coverage",
+        "private i32 F(S s) => match (s) { S { N: ..=5, B: true } => 1, "
+        "S { N: 6.., B: true } => 2, S { N: ..=5, B: false } => 3, "
+        "S { N: 6.., B: false } => 4, S { N: ..-2147483648, B: false } => 5 };");
+    expectNestedRangeClean(
+        "nested guarded prior range does not cover",
+        "private bool Flag() => false; "
+        "private i32 F(E e) => match (e) { E.A(1..=5) if Flag() => 1, "
+        "E.A(2..=4) => 2, E.B => 3, else => 0 };");
+    expectNestedRangeClean(
+        "nested guarded multi-column row does not cover",
+        "private bool Flag() => false; "
+        "private i32 F(S s) => match (s) { S { N: 1..=5, B: true } if Flag() => 1, "
+        "S { N: 2..=4, B: true } => 2, _ => 0 };");
+    {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix +
+                          "private i32 F(E e) => match (e) { E.A(1..=5) => 1, "
+                          "E.A(2..=4, true) => 2, E.B => 3, else => 0 };",
+                      diags);
+        bool sawE0422 = false;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code == "E0422") sawE0422 = true;
+        }
+        check(diags.hasErrors() && !sawE0422,
+              "nested malformed pattern does not emit range E0422");
+    }
+    {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix +
+                          "private i32 F(S64 s) => match (s) { "
+                          "S64 { N: 0..=9223372036854775808 } => 1, _ => 0 };",
+                      diags);
+        bool sawE0422 = false;
+        bool sawOverflow = false;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code == "E0422") sawE0422 = true;
+            if (diagnostic.code == "E0302") sawOverflow = true;
+        }
+        check(sawOverflow && !sawE0422,
+              "nested overflowing range does not emit E0422");
+    }
+    {
+        std::string capBody = "private i32 F(S s) => match (s) {";
+        for (int i = 0; i < 300; ++i) {
+            capBody += "S { N: " + std::to_string(i) + ", B: true } => " +
+                       std::to_string(i) + ",";
+        }
+        capBody += "S { N: 0..=299, B: true } => 999, _ => 0 };";
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix + capBody, diags);
+        bool sawE0422 = false;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code == "E0422") sawE0422 = true;
+        }
+        check(!diags.hasErrors() && !sawE0422,
+              "nested range cell cap falls back to useful");
+    }
+    {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix +
+                          "private i32 F(E e) => match (e) { E.A(1..=5) => 1, "
+                          "E.A(2) => 2, E.A(2..=4) => 3, E.B => 4, else => 0 };",
+                      diags);
+        int count = 0;
+        bool messagesOk = true;
+        bool offsetsOrdered = true;
+        std::size_t previousOffset = 0;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code != "E0422") continue;
+            ++count;
+            if (diagnostic.message != "unreachable match pattern 'E.A'") messagesOk = false;
+            if (count > 1 && diagnostic.loc.offset <= previousOffset) offsetsOrdered = false;
+            previousOffset = diagnostic.loc.offset;
+        }
+        check(count == 2 && messagesOk && offsetsOrdered && diags.errorCount() == 2,
+              "nested range diagnostics preserve count, message, order, no duplicates");
+    }
+    {
+        Diagnostics diags;
+        analyzeSource(nestedRangePrefix +
+                          "private i32 F(E e) => match (e) { E.A(1..=9) => 1, "
+                          "E.A(1..=5 | 2) => 2, E.B => 3, else => 0 };",
+                      diags);
+        int count = 0;
+        bool messagesOk = true;
+        for (const auto& diagnostic : diags.items()) {
+            if (diagnostic.code != "E0422") continue;
+            ++count;
+            if (diagnostic.message != "unreachable match pattern 'E.A'") messagesOk = false;
+        }
+        check(count == 1 && messagesOk && diags.errorCount() == 1,
+              "unreachable nested Or query reports one root E0422 without cascade");
+    }
+
     // Or-pattern alternative reachability, including nested Or nodes.
     match("W.Some(S { Item: E.A(_) }) | W.Some(S { Item: E.A(_) }) => 1, "
           "W.Some(S { Item: E.B(_) }) => 2, W.Some(S { Item: E.C(_) }) => 3, W.None => 0",

@@ -115,6 +115,47 @@ private i32 UIntPartScore(UIntPart s) => match (s) {
     UIntPart { N: ..0, B: false } => 5,
 };
 
+private bool RangeGuardFlag() => false;
+
+private i32 IntPartPartial(IntPart s) => match (s) {
+    IntPart { N: 2, B: true } => 1,
+    IntPart { N: 1..=4, B: true } => 2,
+    IntPart { N: 3..=6, B: true } => 3,
+    IntPart { N: 5.., B: true } => 4,
+    IntPart { N: _, B: false } => 5,
+    _ => 0,
+};
+
+private i32 IntPartProduct(IntPart s) => match (s) {
+    IntPart { N: 1..=5, B: true } => 1,
+    IntPart { N: 2..=4, B: false } => 2,
+    IntPart { N: 6..=7, B: true } => 3,
+    _ => 0,
+};
+
+private i32 IntPartOrPartial(IntPart s) => match (s) {
+    IntPart { N: 1..=3, B: true } => 1,
+    IntPart { N: 2..=5 | 6, B: true } => 2,
+    IntPart { N: _, B: false } => 3,
+    _ => 0,
+};
+
+private i32 IntChoicePartial(IntChoice c) => match (c) {
+    IntChoice.A(..=5, true) => 1,
+    IntChoice.A(3.., true) => 2,
+    IntChoice.A(..=4, false) => 3,
+    IntChoice.A(5.., false) => 4,
+    IntChoice.B => 5,
+};
+
+private i32 GuardedIntChoice(IntChoice c) => match (c) {
+    IntChoice.A(1..=5, true) if RangeGuardFlag() => 1,
+    IntChoice.A(2..=4, true) => 2,
+    IntChoice.A(_, false) => 3,
+    IntChoice.B => 4,
+    else => 5,
+};
+
 public i32 Main() {
     if (PaintScore(Paint.Solid(Shade.Light)) != 1) { return 1; }
     if (PaintScore(Paint.Solid(Shade.Dark)) != 2) { return 2; }
@@ -145,5 +186,30 @@ public i32 Main() {
     if (IntGridScore(IntGrid(7, 8)) != 4) { return 27; }
     if (UIntPartScore(UIntPart(4294967295, false)) != 4) { return 28; }
     if (UIntPartScore(UIntPart(0, true)) != 1) { return 29; }
+    if (IntPartPartial(IntPart(2, true)) != 1) { return 30; }
+    if (IntPartPartial(IntPart(1, true)) != 2) { return 31; }
+    if (IntPartPartial(IntPart(4, true)) != 2) { return 32; }
+    if (IntPartPartial(IntPart(5, true)) != 3) { return 33; }
+    if (IntPartPartial(IntPart(7, true)) != 4) { return 34; }
+    if (IntPartPartial(IntPart(0, true)) != 0) { return 35; }
+    if (IntPartPartial(IntPart(5, false)) != 5) { return 36; }
+    if (IntPartProduct(IntPart(3, true)) != 1) { return 37; }
+    if (IntPartProduct(IntPart(3, false)) != 2) { return 38; }
+    if (IntPartProduct(IntPart(6, true)) != 3) { return 39; }
+    if (IntPartProduct(IntPart(7, false)) != 0) { return 40; }
+    if (IntPartOrPartial(IntPart(2, true)) != 1) { return 41; }
+    if (IntPartOrPartial(IntPart(4, true)) != 2) { return 42; }
+    if (IntPartOrPartial(IntPart(6, true)) != 2) { return 43; }
+    if (IntPartOrPartial(IntPart(7, true)) != 0) { return 44; }
+    if (IntPartOrPartial(IntPart(3, false)) != 3) { return 45; }
+    if (IntChoicePartial(IntChoice.A(4, true)) != 1) { return 46; }
+    if (IntChoicePartial(IntChoice.A(6, true)) != 2) { return 47; }
+    if (IntChoicePartial(IntChoice.A(4, false)) != 3) { return 48; }
+    if (IntChoicePartial(IntChoice.A(5, false)) != 4) { return 49; }
+    if (IntChoicePartial(IntChoice.B) != 5) { return 50; }
+    if (GuardedIntChoice(IntChoice.A(3, true)) != 2) { return 51; }
+    if (GuardedIntChoice(IntChoice.A(3, false)) != 3) { return 52; }
+    if (GuardedIntChoice(IntChoice.B) != 4) { return 53; }
+    if (GuardedIntChoice(IntChoice.A(9, true)) != 5) { return 54; }
     return 42;
 }
