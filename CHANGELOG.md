@@ -64,20 +64,26 @@ extracted by `packaging/release_notes.py`.
   comparison (`Buf<N>` matches `Buf<(M)>`; non-direct forms still mismatch
   `E0229`); concrete generic struct fields and enum payloads clear enclosing
   symbolic method type/const context so same-named global/namespace constants
-  resolve numerically; explicit raw-identifier const arguments honor visible
-  local constants (a local shadows a global, and a non-`i32` local shadow
-  reports `E0901`) while declaration-time template expressions keep
-  declaration-only lookup; and value bindings (parameters, locals/consts/views,
-  loop initializers, match bindings, closure parameters) lexically shadow an
-  own const parameter in cloned value expressions without leaking out of scope
-  while type positions still substitute it. `E0508` is retired with no emitters
-  or fixtures (`interface_const_methods.nife`, `interface_const_method_exprs.nife`,
-  27 new `interface_const_*` fixtures including
-  `interface_const_local_shadow_kind.nife` `E0901` and
+  resolve numerically; explicit raw-identifier const arguments resolve the
+  nearest visible lexical local binding (a `const i32` local shadows a global
+  and is used; a non-`i32` local `const` or a nonconstant local
+  variable/parameter/view reports `E0901` rather than falling back to a
+  global), while qualified names use global lookup and declaration-time
+  template expressions keep declaration-only lookup; nested local `const i32`
+  and qualified global names still resolve under a nonconstant shadow; and
+  value bindings (parameters, locals/consts/views, loop initializers, match
+  bindings, closure parameters) lexically shadow an own const parameter in
+  cloned value expressions without leaking out of scope while type positions
+  still substitute it. `E0508` is retired with no emitters or fixtures
+  (`interface_const_methods.nife`, `interface_const_method_exprs.nife`, 28 new
+  `interface_const_*` fixtures including
+  `interface_const_local_shadow_kind.nife` `E0901`,
+  `interface_const_local_nonconstant_shadow.nife` `E0901`, and
   `interface_const_parenthesized_contract_mismatch.nife` `E0229`, removal of
   `interface_generic_const_param.nife`/`impl_generic_const_param.nife`,
   extended `interface_unit`/`generic_method_unit`, docs/plan; review fixes
-  `42b6444` and regression tests `1983a27`).
+  `42b6444` and regression tests `1983a27`; final fixes `2b011d3` and
+  regression tests `719907c`).
 - Expanded inline const generic argument expressions: unary `!`, comparisons/
   equality (`== != < <= > >=`), short-circuit logical `&& ||`, right-associative
   ternary `cond ? a : b`, chained numeric `as` casts (`i32/i64/u32/u64/f32/

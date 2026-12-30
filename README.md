@@ -253,9 +253,11 @@ public i32 Main() {
   instantiation before layout/codegen; closed expressions resolve eagerly in the declaration namespace
   and usings. Direct `[T; N]`/`Buf<N>` interfaces infer `N`; non-invertible patterns require explicit
   arguments (`E0902`), and stored non-generic override bindings reject mismatches with `E0310`.
-  Explicit raw-identifier const args honor visible local constants (a local shadows a same-named
-  global; a non-`i32` local shadow reports `E0901`), while declaration-time template expressions still
-  use declaration globals only. Value bindings (parameters, locals/consts/views, loop initializers,
+  Explicit raw-identifier const args resolve against the nearest visible lexical local binding: a
+  local `const i32` shadows a same-named global and is used, while a non-`i32` local `const` or a
+  nonconstant local variable/parameter/view shadow reports `E0901` instead of falling back to the
+  global. Qualified names use global lookup, and declaration-time template expressions still use
+  declaration globals only. Value bindings (parameters, locals/consts/views, loop initializers,
   match bindings, and closure parameters) lexically shadow an own const parameter in cloned value
   expressions without leaking out of scope; type positions still substitute the const parameter.
 - Explicit const args take integer/negative literals, named or local `i32` constants, const parameters,
