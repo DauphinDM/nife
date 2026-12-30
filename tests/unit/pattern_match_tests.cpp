@@ -825,6 +825,23 @@ void testCoverage() {
     analyzeFiles({nestedBool + "private i32 F(S s) => match (s) { "
                                 "S { B: true } => 1, S { B: true } => 2, S { B: false } => 3 };"},
                  "E0422");
+    const std::string nestedWide =
+        "namespace NestedWide; public struct S { public i64 X; } "
+        "public struct U { public u64 X; } public i32 Main() => 0; ";
+    analyzeFiles({nestedWide + "private i32 F(S s) => match (s) { "
+                                "S { X: 4294967296 } => 1, S { X: 0 } => 2, S { X } => 3 };"});
+    analyzeFiles({nestedWide + "private i32 F(U u) => match (u) { "
+                                "U { X: 4294967296 } => 1, U { X: 0 } => 2, U { X } => 3 };"});
+    analyzeFiles({nestedWide + "private i32 F(S s) => match (s) { "
+                                "S { X: 4294967296 } => 1, S { X: 4294967296 } => 2, S { X } => 3 };"},
+                 "E0422");
+    const std::string nestedWideEnum =
+        "namespace NestedWideEnum; public enum H { V(i64), N } public i32 Main() => 0; ";
+    analyzeFiles({nestedWideEnum + "private i32 F(H h) => match (h) { "
+                                    "H.V(4294967296) => 1, H.V(0) => 2, H.V(_) => 3, H.N => 4 };"});
+    analyzeFiles({nestedWideEnum + "private i32 F(H h) => match (h) { "
+                                    "H.V(4294967296) => 1, H.V(4294967296) => 2, H.N => 3 };"},
+                 "E0422");
 }
 
 void testPrivacy() {
