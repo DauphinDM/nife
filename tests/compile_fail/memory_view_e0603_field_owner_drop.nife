@@ -1,0 +1,10 @@
+// expect-error: E0603
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct MoveHolder { public Point Inner; public buffer Data; }
+public i32 Main() {
+    MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    in Point pv = h.Inner;
+    drop h;
+    return pv.X;
+}

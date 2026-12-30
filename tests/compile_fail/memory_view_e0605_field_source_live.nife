@@ -1,0 +1,11 @@
+// expect-error: E0605
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Inner; }
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    ref Holder rh = h;
+    in Point pv = rh.Inner;
+    return rh.Inner.X + pv.X;
+}

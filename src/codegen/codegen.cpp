@@ -7132,7 +7132,10 @@ private:
                 break;
             }
             case Stmt::Kind::ViewDecl: {
-                if (s.declaredType == Type::Buffer) {
+                if (s.declaredType == Type::Buffer && s.expr->kind != Expr::Kind::Var) {
+                    emitLvalueAddress(*s.expr, x64::Reg::RAX);
+                    loadField(x64::Reg::RAX, x64::Reg::RAX, 0, Type::Buffer);
+                } else if (s.declaredType == Type::Buffer) {
                     loadSlot(x64::Reg::RAX, s.expr->symbol, Type::Buffer);
                 } else {
                     emitLvalueAddress(*s.expr, x64::Reg::RAX);

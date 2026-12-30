@@ -1,0 +1,8 @@
+// expect-error: E0373
+using std;
+public struct Cell { public i32 Tag; public buffer Data; }
+public void Main() {
+    Cell cell = Cell(1, Buffer.New(8));
+    drop cell;
+    in buffer view = cell.Data;
+}
