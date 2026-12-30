@@ -1,0 +1,88 @@
+// expect-exit: 42
+namespace InterfaceConstExprs;
+using std;
+
+public const i32 Base = 3;
+public const i32 Offset = 2;
+
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+    public i32 First() => Data[0];
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+public interface Shapes {
+    i32 ArrayDouble<const N: i32>(in [i32; N * 2] a);
+    i32 BufOdd<const N: i32>(Buf<N * 2 + 1> b);
+    i32 Ternary<const N: i32>(Buf<((N > 0) ? N + 1 : 0)> b);
+    i32 Imported<const N: i32>(in [i32; N + Base] a) => N + a[0] + Base;
+    i32 Qualified<const N: i32>(in [i32; InterfaceConstExprs.Offset + N] a) => N + a[0];
+    i32 TernaryDefault<const N: i32>(Buf<((N > 0) ? N + 1 : 0)> b) => N + b.Len();
+    i32 NestedBox<const N: i32>(Box<Buf<N>> b) => b.Value.Len() + N;
+    i32 MixedDefault<T, const N: i32>(Box<T> b, in [i32; N] a) => N + a[0];
+    Buf<N> MakeDefault<const N: i32>() => Buf::<N>([0; N]);
+    i32 NonInvert<const N: i32>(Buf<N * 2 + 1> b) => N + b.Len();
+    i32 MapArray<const N: i32>(in [i32; N] a) => N + a[0];
+    i32 MapNested<const N: i32>(Box<Buf<N>> b) => N + b.Value.Len();
+    i32 MapMixed<T, const N: i32>(Box<T> b, in [i32; N] a) => N + a[0];
+    Buf<N> MapReturn<const N: i32>() => Buf::<N>([0; N]);
+    mut i32 Bump<const N: i32>();
+}
+
+public struct Host {
+    public i32 x;
+}
+
+impl Shapes for Host {
+    i32 ArrayDouble<const M: i32>(in [i32; M * 2] a) => a[0] + a[M * 2 - 1] + M;
+    i32 BufOdd<const M: i32>(Buf<M * 2 + 1> b) => b.First() + b.Len() + M;
+    i32 Ternary<const M: i32>(Buf<((M > 0) ? M + 1 : 0)> b) => b.Len() + M;
+    i32 MapArray(in [i32; 2] a) => a[0] + a[1] + this.x;
+    i32 MapNested(Box<Buf<3>> b) => b.Value.First() + this.x;
+    i32 MapMixed(Box<i32> b, in [i32; 2] a) => b.Value + a[0] + this.x;
+    Buf<2> MapReturn() => Buf::<2>([4, 5]);
+    mut i32 Bump<const M: i32>() {
+        this.x += M;
+        return this.x;
+    }
+}
+
+public i32 Main() {
+    const i32 Base = 100;
+    const i32 Offset = 50;
+    mut Host h = Host(10);
+    [i32; 2] two = [3, 4];
+    [i32; 3] three = [1, 2, 3];
+    [i32; 4] four = [1, 2, 3, 4];
+    [i32; 5] five = [1, 2, 3, 4, 5];
+    [i32; 6] six = [1, 2, 3, 4, 5, 6];
+    Buf<3> b3 = Buf::<3>(three);
+    Buf<5> b5 = Buf::<5>(five);
+    Box<Buf<3>> box3 = Box::<Buf<3>>(b3);
+    Box<i32> bi = Box::<i32>(7);
+
+    if (Base != 100 || Offset != 50) { return 30; }
+    if (h.ArrayDouble::<2>(four) != 7) { return 1; }
+    if (h.BufOdd::<2>(b5) != 8) { return 2; }
+    if (h.Ternary::<2>(b3) != 5) { return 3; }
+    if (h.Imported::<3>(six) != 7) { return 4; }
+    if (h.Qualified::<2>(four) != 3) { return 5; }
+    if (h.TernaryDefault::<2>(b3) != 5) { return 6; }
+    if (h.NestedBox(box3) != 6 || h.NestedBox::<3>(box3) != 6) { return 7; }
+    if (h.MixedDefault(Box::<i32>(7), two) != 5 ||
+        h.MixedDefault::<i32, 2>(Box::<i32>(7), two) != 5) { return 8; }
+    Buf<3> made = h.MakeDefault::<3>();
+    if (made.Len() != 3 || made.Data[2] != 0 || made.Data[0] != 0) { return 9; }
+    if (h.NonInvert::<2>(b5) != 7) { return 10; }
+    if (h.MapArray(two) != 17 || h.MapArray::<2>(two) != 17) { return 11; }
+    if (h.MapNested(box3) != 11 || h.MapNested::<3>(box3) != 11) { return 12; }
+    if (h.MapMixed(bi, two) != 20 || h.MapMixed::<i32, 2>(bi, two) != 20) { return 13; }
+    Buf<2> rm = h.MapReturn::<2>();
+    if (rm.Len() != 2 || rm.Data[0] != 4 || rm.Data[1] != 5) { return 14; }
+    if (h.Bump::<2>() != 12 || h.x != 12) { return 15; }
+    return 42;
+}

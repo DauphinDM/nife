@@ -1,0 +1,11 @@
+// expect-error: E0903
+namespace Bad;
+public interface I { i32 F<const N: i32>(in [i32; N] a, in [i32; N] b) => N; }
+public struct S { public i32 x; }
+impl I for S {}
+public i32 Main() {
+    S s = S(0);
+    [i32; 2] a = [1, 2];
+    [i32; 3] b = [1, 2, 3];
+    return s.F(a, b);
+}

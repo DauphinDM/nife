@@ -691,16 +691,15 @@ public i32 Main() {
                 "namespace ScopeOk; public interface I { i32 F<U>(U x); } "
                 "public struct S { public i32 x; } impl I for S { i32 F<U>(U x) => 0; } "
                 "public i32 Main() => 0;");
-    expectCode("interface const own parameters report E0508",
-               "namespace ScopeBad; public interface I { i32 F<const N: i32>(); } "
-               "public i32 Main() => 0;",
-               "E0508");
-    expectCode("impl const own parameters report E0508",
+    expectClean("interface const own parameters accepted",
+                "namespace ScopeOk; public interface I { i32 F<const N: i32>(); } "
+                "public i32 Main() => 0;");
+    expectCode("impl const own parameters without generic interface method report E0229",
                "namespace ScopeBad; public interface I { i32 F(); } "
                "public struct S { public i32 x; } "
                "impl I for S { i32 F<const N: i32>() => 0; } "
                "public i32 Main() => 0;",
-               "E0508");
+               "E0229");
     expectCode("interface own parameter duplicate",
                "namespace ScopeBad; public interface I { i32 F<U, U>(U x); } "
                "public i32 Main() => 0;",
@@ -2599,6 +2598,375 @@ public i32 Main() {
     }
 }
 
+void testInterfaceConstGenericMethodEngine() {
+    auto methodNamed = [](const InterfaceDef* def, std::string_view name) -> const Function* {
+        if (!def) return nullptr;
+        for (const auto& method : def->methods) {
+            if (method && method->name == name) return method.get();
+        }
+        return nullptr;
+    };
+    const std::string source = R"(
+namespace ConstEngine;
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+}
+public struct Box<T> { public T Value; }
+public interface Calc {
+    i32 Arr<const N: i32>(in [i32; N] a) => N + a[0];
+    i32 Odd<const N: i32>(Buf<N * 2 + 1> b);
+    i32 Literal<const N: i32>(Buf<N * 2 + 1> b) => N + b.Len();
+    i32 Self<const N: i32>(in [i32; N] a) => this.Arr(a) + this.Unused::<N>(0);
+    i32 Rec<const N: i32>(i32 x) => x <= 0 ? N : this.Rec::<N>(x - 1) + 1;
+    i32 Build<const N: i32>(i32 seed) {
+        mut [i32; N] local = [seed; N];
+        local[0] += N;
+        Buf<N> b = Buf::<N>(local);
+        return b.Len() + local[0];
+    }
+    i32 Unused<const N: i32>(i32 x) => N + x;
+    i32 Never<const N: i32>() => N;
+    mut i32 Bump<const N: i32>();
+}
+public struct Host { public i32 x; }
+impl Calc for Host {
+    i32 Odd<const M: i32>(Buf<M * 2 + 1> b) => M;
+    mut i32 Bump<const M: i32>() {
+        this.x += M;
+        return this.x;
+    }
+}
+public i32 Main() {
+    mut Host h = Host(5);
+    [i32; 3] arr = [7, 8, 9];
+    [i32; 5] five = [1, 2, 3, 4, 5];
+    Buf<5> b5 = Buf::<5>(five);
+    i32 a = h.Arr(arr);
+    i32 b = h.Arr::<3>(arr);
+    i32 c = h.Odd::<2>(b5);
+    i32 d = h.Literal::<2>(b5);
+    i32 e = h.Self(arr);
+    i32 f = h.Rec::<3>(2);
+    i32 g = h.Build::<3>(4);
+    i32 u = h.Unused::<3>(1);
+    i32 m = h.Bump::<2>();
+    return a + b + c + d + e + f + g + u + m;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "const interface generic method engine source analyzes cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+    } else {
+        const InterfaceDef* calc = nullptr;
+        for (const auto& up : program.interfaces) {
+            if (up && up->name == "Calc") calc = up.get();
+        }
+        check(calc != nullptr, "const generic interface template registered");
+        if (calc) {
+            const Function* arr = methodNamed(calc, "Arr");
+            const Function* odd = methodNamed(calc, "Odd");
+            const Function* literal = methodNamed(calc, "Literal");
+            check(arr && arr->typeParams.size() == 1 && arr->typeParams[0].isConst &&
+                      arr->typeParams[0].name == "N" &&
+                      arr->typeParams[0].constType == Type::I32 &&
+                      arr->params.size() == 2 && arr->params[1].type.isArray() &&
+                      arr->params[1].type.arrayLength == 0 &&
+                      arr->params[1].type.arrayLengthExpr &&
+                      arr->params[1].type.arrayLengthHasConstParam,
+                  "interface Array<const N> template keeps deferred array signature");
+            check(odd && odd->typeParams.size() == 1 && odd->typeParams[0].isConst &&
+                      odd->params.size() == 2 && odd->params[1].type.typeArgs.size() == 1 &&
+                      odd->params[1].type.typeArgs[0].isConstExpr() &&
+                      odd->params[1].type.typeArgs[0].constArgHasConstParam,
+                  "interface Odd template keeps deferred ConstExpr signature");
+            check(literal && literal->typeParams.size() == 1 &&
+                      literal->params.size() == 2 &&
+                      literal->params[1].type.typeArgs.size() == 1 &&
+                      literal->params[1].type.typeArgs[0].isConstExpr() &&
+                      literal->params[1].type.typeArgs[0].constArgExpr &&
+                      literal->params[1].type.typeArgs[0].constArgExpr->kind ==
+                          Expr::Kind::Binary &&
+                      literal->params[1].type.typeArgs[0].constArgExpr->op == TokenKind::Plus,
+                  "interface Literal template retains expression shape");
+        }
+        const ImplDef* impl = nullptr;
+        for (const auto& up : program.impls) {
+            if (up && up->interfaceName == "Calc" && up->targetName == "Host") {
+                impl = up.get();
+                break;
+            }
+        }
+        check(impl != nullptr, "const generic interface impl template registered");
+        if (impl) {
+            const Function* implOdd = nullptr;
+            const Function* implBump = nullptr;
+            for (const auto& method : impl->methods) {
+                if (!method) continue;
+                if (method->name == "Odd") implOdd = method.get();
+                if (method->name == "Bump") implBump = method.get();
+            }
+            check(implOdd && implOdd->typeParams.size() == 1 &&
+                      implOdd->typeParams[0].isConst && implOdd->typeParams[0].name == "M" &&
+                      implOdd->params.size() == 2 &&
+                      implOdd->params[1].type.typeArgs.size() == 1 &&
+                      implOdd->params[1].type.typeArgs[0].isConstExpr() &&
+                      implOdd->params[1].type.typeArgs[0].constArgHasConstParam,
+                  "impl Odd template keeps renamed deferred ConstExpr signature");
+            if (implOdd && implOdd->params.size() == 2 &&
+                implOdd->params[1].type.typeArgs.size() == 1 &&
+                implOdd->params[1].type.typeArgs[0].constArgExpr) {
+                const Expr& expr = *implOdd->params[1].type.typeArgs[0].constArgExpr;
+                check(expr.kind == Expr::Kind::Binary && expr.op == TokenKind::Plus &&
+                          expr.a && expr.a->kind == Expr::Kind::Binary &&
+                          expr.a->op == TokenKind::Star && expr.a->a &&
+                          expr.a->a->kind == Expr::Kind::Var && expr.a->a->name == "M" &&
+                          expr.b && expr.b->kind == Expr::Kind::IntLit &&
+                          expr.b->intValue == 1,
+                      "impl Odd template expression uses renamed M");
+            }
+            check(implBump && implBump->mutatesReceiver && implBump->typeParams.size() == 1 &&
+                      implBump->typeParams[0].isConst,
+                  "impl Bump retains mut receiver and const parameter");
+        }
+        const StructDef* host = nullptr;
+        for (const auto& up : program.structs) {
+            if (up && up->name == "Host" && up->templateOrigin < 0) host = up.get();
+        }
+        check(host != nullptr, "const generic interface host present");
+        if (host) {
+            const Type hostType = concreteStructType(*host);
+            const StructDef* buf3 = concreteStruct(program, "Buf", {"3"});
+            const StructDef* buf5 = concreteStruct(program, "Buf", {"5"});
+            const Function* arrClone = methodClone(program, host->id, "Arr", {"3"});
+            const Function* oddClone = methodClone(program, host->id, "Odd", {"2"});
+            const Function* literalClone = methodClone(program, host->id, "Literal", {"2"});
+            const Function* selfClone = methodClone(program, host->id, "Self", {"3"});
+            const Function* recClone = methodClone(program, host->id, "Rec", {"3"});
+            const Function* buildClone = methodClone(program, host->id, "Build", {"3"});
+            const Function* unusedClone = methodClone(program, host->id, "Unused", {"3"});
+            const Function* bumpClone = methodClone(program, host->id, "Bump", {"2"});
+            const Function* neverClone = methodClone(program, host->id, "Never", {"2"});
+            const Function* arr4Clone = methodClone(program, host->id, "Arr", {"4"});
+            check(arrClone && oddClone && literalClone && selfClone && recClone && buildClone &&
+                      unusedClone && bumpClone && buf3 && buf5 && neverClone == nullptr &&
+                      arr4Clone == nullptr,
+                  "const generic interface specializations instantiated lazily");
+            const std::string arrLink = interfaceImplLinkName(
+                hostType, "ConstEngine.Calc", "Arr", {Type::constInt(3)}, program);
+            const std::string oddLink = interfaceImplLinkName(
+                hostType, "ConstEngine.Calc", "Odd", {Type::constInt(2)}, program);
+            check(arrLink ==
+                      interfaceImplLinkName(hostType, "ConstEngine.Calc", "Arr", program) +
+                          "$mg1$K3:" &&
+                      oddLink.ends_with("$mg1$K2:") &&
+                      methodTypeArgsMangle({Type::constInt(3)}, program) == "$mg1$K3:" &&
+                      methodTypeArgsMangle({Type::constInt(-2)}, program) == "$mg1$K4294967294:",
+                  "const generic method arguments use K link encoding");
+            if (arrClone) {
+                check(arrClone->linkName() == arrLink && arrClone->isMethod &&
+                          arrClone->methodKind == MethodKind::SynthesizedDefault &&
+                          arrClone->methodTypeArgs.size() == 1 &&
+                          arrClone->methodTypeArgs[0] == Type::constInt(3) &&
+                          arrClone->typeParams.empty() && arrClone->params.size() == 2 &&
+                          arrClone->params[0].type == hostType &&
+                          arrClone->params[1].type.isArray() &&
+                          arrClone->params[1].type.arrayLength == 3 &&
+                          !arrClone->params[1].type.arrayLengthExpr &&
+                          !arrClone->params[1].type.arrayLengthHasConstParam,
+                      "const default Arr clone keeps concrete signature and metadata");
+                const Expr* ret = returnedExpr(arrClone);
+                check(ret && ret->kind == Expr::Kind::Binary && ret->op == TokenKind::Plus &&
+                          ret->a && ret->a->kind == Expr::Kind::IntLit &&
+                          ret->a->intValue == 3 && ret->b && ret->b->kind == Expr::Kind::Index,
+                      "const default Arr clone body substitutes N literal");
+            }
+            checkEq(countMethodClones(program, host->id, "Arr", {"3"}), 1,
+                    "inferred and explicit Arr calls share cached clone");
+            if (oddClone) {
+                check(oddClone->linkName() == oddLink &&
+                          oddClone->methodKind == MethodKind::InterfaceImpl &&
+                          oddClone->methodTypeArgs.size() == 1 &&
+                          oddClone->methodTypeArgs[0] == Type::constInt(2) &&
+                          oddClone->params.size() == 2 && buf5 &&
+                          oddClone->params[1].type.structId == buf5->id &&
+                          oddClone->params[1].type.typeArgs.size() == 1 &&
+                          oddClone->params[1].type.typeArgs[0] == Type::constInt(5) &&
+                          !oddClone->params[1].type.typeArgs[0].constArgHasConstParam &&
+                          !oddClone->params[1].type.typeArgs[0].constArgExpr,
+                      "impl Odd clone substitutes concrete Buf<5> signature");
+                const Expr* ret = returnedExpr(oddClone);
+                check(ret && ret->kind == Expr::Kind::IntLit && ret->intValue == 2,
+                      "impl Odd clone body substitutes M literal");
+            }
+            if (literalClone) {
+                check(literalClone->methodKind == MethodKind::SynthesizedDefault &&
+                          literalClone->params.size() == 2 && buf5 &&
+                          literalClone->params[1].type.structId == buf5->id,
+                      "default Literal clone resolves Buf<N * 2 + 1> concrete signature");
+            }
+            if (selfClone) {
+                const std::vector<int> arrCalls = callSymbolsNamed(selfClone, "Arr");
+                const std::vector<int> unusedCalls = callSymbolsNamed(selfClone, "Unused");
+                check(arrCalls.size() == 1 && arrCalls[0] == functionIndex(program, arrClone),
+                      "default-self inferred const call reuses Arr<3> clone");
+                check(unusedCalls.size() == 1 && unusedCalls[0] == functionIndex(program, unusedClone),
+                      "default-self explicit const call reuses Unused<3> clone");
+                const std::vector<const Expr*> unusedExprs = callsNamed(selfClone, "Unused");
+                check(unusedExprs.size() == 1 && unusedExprs[0]->hasExplicitTypeArgs &&
+                          unusedExprs[0]->typeArgs.size() == 1 &&
+                          unusedExprs[0]->typeArgs[0] == Type::constInt(3),
+                      "default-self call carries substituted concrete const argument");
+            }
+            if (recClone) {
+                const std::vector<const Expr*> recCalls = callsNamed(recClone, "Rec");
+                check(recCalls.size() == 1 && recCalls[0]->symbol == functionIndex(program, recClone) &&
+                          recCalls[0]->hasExplicitTypeArgs && recCalls[0]->typeArgs.size() == 1 &&
+                          recCalls[0]->typeArgs[0] == Type::constInt(3) &&
+                          countMethodClones(program, host->id, "Rec", {"3"}) == 1,
+                      "same-value const recursion reuses cached clone");
+            }
+            if (buildClone && buildClone->body && buf3) {
+                const Stmt* localDecl = findDeclStmt(*buildClone->body, "local");
+                const Stmt* bufDecl = findDeclStmt(*buildClone->body, "b");
+                const Expr* bufConstruct = findConstructInStmt(*buildClone->body, "Buf");
+                check(localDecl && localDecl->declaredType.isArray() &&
+                          localDecl->declaredType.arrayLength == 3 &&
+                          !localDecl->declaredType.arrayLengthExpr &&
+                          !localDecl->declaredType.arrayLengthHasConstParam,
+                      "default body local array length resolves concrete");
+                check(bufDecl && bufDecl->declaredType.structId == buf3->id &&
+                          bufConstruct && bufConstruct->kind == Expr::Kind::Construct &&
+                          bufConstruct->symbol == buf3->id,
+                      "default body local Buf<N> constructor resolves concrete");
+            }
+            if (bumpClone) {
+                check(bumpClone->mutatesReceiver && bumpClone->params[0].mode == Mode::Ref &&
+                          bumpClone->linkName() ==
+                              interfaceImplLinkName(hostType, "ConstEngine.Calc", "Bump",
+                                                    {Type::constInt(2)}, program),
+                      "mut generic impl const clone keeps receiver metadata");
+            }
+            const std::string neverLink = interfaceImplLinkName(
+                hostType, "ConstEngine.Calc", "Never", {Type::constInt(2)}, program);
+            const std::string arrFourLink = interfaceImplLinkName(
+                hostType, "ConstEngine.Calc", "Arr", {Type::constInt(4)}, program);
+            check(functionByLinkName(program, neverLink) == nullptr &&
+                      functionByLinkName(program, arrFourLink) == nullptr,
+                  "unused const interface specializations remain absent");
+            for (const Target target : {Target::LinuxX64, Target::WindowsX64}) {
+                const std::string targetName = target == Target::LinuxX64 ? "linux" : "windows";
+                std::vector<std::string> exports;
+                const std::set<std::string> symbols = codegenSymbols(
+                    program, target, false, targetName + " const interface engine", &exports);
+                check(exports.empty(), targetName + " const interface executable exports nothing");
+                check(symbols.count("ConstEngine.Main") == 1,
+                      targetName + " const interface Main emitted");
+                check(arrClone && symbols.count(arrClone->linkName()) == 1 &&
+                          oddClone && symbols.count(oddClone->linkName()) == 1 &&
+                          literalClone && symbols.count(literalClone->linkName()) == 1 &&
+                          selfClone && symbols.count(selfClone->linkName()) == 1 &&
+                          recClone && symbols.count(recClone->linkName()) == 1 &&
+                          buildClone && symbols.count(buildClone->linkName()) == 1 &&
+                          unusedClone && symbols.count(unusedClone->linkName()) == 1 &&
+                          bumpClone && symbols.count(bumpClone->linkName()) == 1,
+                      targetName + " reachable const interface specializations emitted once");
+                check(symbols.count(neverLink) == 0 && symbols.count(arrFourLink) == 0,
+                      targetName + " unused const interface specializations absent");
+            }
+        }
+    }
+
+    expectClean("const interface impl contract alpha renamed expression",
+                "namespace Alpha; public struct Buf<const N: i32> { public [i32; N] D; } "
+                "public interface I { i32 F<const N: i32>(Buf<N * 2 + 1> b); } "
+                "public struct S { public i32 x; } "
+                "impl I for S { i32 F<const M: i32>(Buf<M * 2 + 1> b) => M; } "
+                "public i32 Main() => 0;");
+    expectCode("const interface contract expression shape mismatch",
+               "namespace Bad; public struct Buf<const N: i32> { public [i32; N] D; } "
+               "public interface I { i32 F<const N: i32>(Buf<N + 1> b); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F<const M: i32>(Buf<1 + M> b) => M; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("non-invertible const expression non-generic override",
+               "namespace Bad; public struct Buf<const N: i32> { public [i32; N] D; } "
+               "public interface I { i32 F<const N: i32>(Buf<N * 2> b) => N; } "
+               "public struct S { public i32 x; } impl I for S { i32 F(Buf<4> b) => 2; } "
+               "public i32 Main() => 0;",
+               "E0229");
+    expectCode("stored const binding explicit call mismatch",
+               "namespace Bad; public interface I { i32 F<const N: i32>(in [i32; N] a) => N; } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F(in [i32; 2] a) => 2; } "
+               "public i32 Main() { S s = S(0); [i32; 2] a = [1, 2]; return s.F::<3>(a); }",
+               "E0310");
+    expectCode("stored const binding inferred call mismatch",
+               "namespace Bad; public interface I { i32 F<const N: i32>(in [i32; N] a) => N; } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 F(in [i32; 2] a) => 2; } "
+               "public i32 Main() { S s = S(0); [i32; 3] a = [1, 2, 3]; return s.F(a); }",
+               "E0310");
+    expectCode("const generic interface explicit arity",
+               "namespace Bad; public interface I { i32 F<const N: i32>(in [i32; N] a) => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); [i32; 2] a = [1, 2]; return s.F::<2, 3>(a); }",
+               "E0502");
+    expectCode("const generic interface type argument for const position",
+               "namespace Bad; public interface I { i32 F<const N: i32>() => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.F::<i32>(); }",
+               "E0901");
+    expectCode("const generic interface const argument for type position",
+               "namespace Bad; public interface I { i32 Pick<U>(U x) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(1); return s.Pick::<3>(1); }",
+               "E0901");
+    expectCode("const generic interface boolean result argument",
+               "namespace Bad; public struct Buf<const N: i32> { public [i32; N] D; } "
+               "public interface I { i32 F<const N: i32>(Buf<(N > 0)> b) => 0; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); [i32; 1] a = [0]; Buf<1> b = Buf::<1>(a); "
+               "return s.F::<2>(b); }",
+               "E0901");
+    expectCode("const generic interface missing inference",
+               "namespace Bad; public interface I { i32 F<const N: i32>() => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); return s.F(); }",
+               "E0902");
+    expectCode("const generic interface non-invertible inference pattern",
+               "namespace Bad; public struct Buf<const N: i32> { public [i32; N] D; } "
+               "public interface I { i32 Half<const N: i32>(Buf<N * 2> b) => N; } "
+               "public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); [i32; 4] a = [1, 2, 3, 4]; "
+               "Buf<4> b = Buf::<4>(a); return s.Half(b); }",
+               "E0902");
+    expectCode("const generic interface conflicting inference",
+               "namespace Bad; public interface I { i32 F<const N: i32>(in [i32; N] a, "
+               "in [i32; N] b) => N; } public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); [i32; 2] a = [1, 2]; [i32; 3] b = [1, 2, 3]; "
+               "return s.F(a, b); }",
+               "E0903");
+    expectCode("const generic interface growing recursion default",
+               "namespace Bad; public interface I { i32 Loop<const N: i32>() => "
+               "this.Loop::<N + 1>(); } public struct S { public i32 x; } impl I for S {} "
+               "public i32 Main() { S s = S(0); return s.Loop::<1>(); }",
+               "E0506");
+    expectCode("const generic interface growing recursion impl override",
+               "namespace Bad; public interface I { i32 Loop<const N: i32>(); } "
+               "public struct S { public i32 x; } "
+               "impl I for S { i32 Loop<const N: i32>() => this.Loop::<N + 1>(); } "
+               "public i32 Main() { S s = S(0); return s.Loop::<1>(); }",
+               "E0506");
+    expectCode("const generic interface invalid parameter kind",
+               "namespace Bad; public interface I { i32 F<const N: i64>() => 0; } "
+               "public i32 Main() => 0;",
+               "E0900");
+}
+
 } // namespace
 
 int main() {
@@ -2611,6 +2979,7 @@ int main() {
     testManglingAndIdentityHelpers();
     testCodegenReachabilityAndAbi();
     testInterfaceGenericMethodEngine();
+    testInterfaceConstGenericMethodEngine();
     if (failures != 0) {
         std::cerr << failures << " generic method unit check(s) failed\n";
     }

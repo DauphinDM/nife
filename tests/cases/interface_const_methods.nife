@@ -1,0 +1,121 @@
+// expect-exit: 42
+namespace InterfaceConstMethods;
+using std;
+
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+    public i32 First() => Data[0];
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+public interface Ops {
+    i32 Unused<const N: i32>(i32 x);
+    i32 Sum<const N: i32>(in [i32; N] a);
+    i32 BufLen<const N: i32>(Buf<N> b);
+    i32 First<const N: i32>(in [i32; N] a) => a[0] + N;
+    i32 DefaultUnused<const N: i32>() => N;
+    i32 DefaultSelf<const N: i32>(i32 x) => this.DefaultUnused::<N>() + x;
+    i32 Build<const N: i32>(i32 seed) {
+        mut [i32; N] local = [seed; N];
+        local[0] += N;
+        Buf<N> b = Buf::<N>(local);
+        return b.First() + b.Len();
+    }
+    i32 Down<const N: i32>(i32 steps) => steps <= 0 ? N : this.Down::<N>(steps - 1) + 1;
+    i32 ArrayMap<const N: i32>(in [i32; N] a) => N + a[0];
+    i32 NestedMap<const N: i32>(Box<Buf<N>> b) => N + b.Value.First();
+    i32 MixedMap<T, const N: i32>(Box<T> b, in [i32; N] a) => N + a[0];
+    Buf<N> ReturnMap<const N: i32>() => Buf::<N>([0; N]);
+    i32 Doubled<const N: i32>(Buf<N * 2> b) => N + b.Len();
+    i32 PlainHelper(i32 v) => v + 2;
+    mut i32 BumpN<const N: i32>();
+}
+
+public struct Host {
+    public i32 x;
+    public i32 Value() => this.x + 1000;
+}
+
+impl Ops for Host {
+    i32 Unused<const M: i32>(i32 x) => this.x + M + x;
+    i32 Sum<const M: i32>(in [i32; M] a) {
+        mut i32 total = 0;
+        for (mut i32 i = 0; i < M; i += 1) { total += a[i]; }
+        return total + this.x;
+    }
+    i32 BufLen<const M: i32>(Buf<M> b) => b.Len() + this.x;
+    i32 ArrayMap(in [i32; 2] a) => a[0] + a[1] + this.x;
+    i32 NestedMap(Box<Buf<3>> b) => b.Value.First() + this.x;
+    i32 MixedMap(Box<i32> b, in [i32; 2] a) => b.Value + a[0] + a[1] + this.x;
+    Buf<2> ReturnMap() => Buf::<2>([5, 6]);
+    mut i32 BumpN<const M: i32>() {
+        this.x += M;
+        return this.x;
+    }
+}
+
+public interface Tag {
+    i32 TagBase();
+    i32 Tagged<const N: i32>(in [i32; N] a) => this.TagBase() + N + a[0];
+    i32 TagUnused<const N: i32>(i32 x) => this.TagBase() + N + x;
+}
+
+public enum Kind {
+    Red, Green,
+}
+
+impl Tag for Kind {
+    i32 TagBase() => 5;
+}
+
+public i32 UseBound<T: Ops>(in T t) {
+    [i32; 3] a = [1, 2, 3];
+    return t.Sum(a) + t.First(a);
+}
+
+public i32 Main() {
+    mut Host h = Host(20);
+    [i32; 3] arr = [1, 2, 3];
+    [i32; 2] two = [3, 4];
+    [i32; 4] four = [1, 2, 3, 4];
+    [i32; 5] five = [1, 2, 3, 4, 5];
+    Buf<3> b3 = Buf::<3>(arr);
+    Buf<4> b4 = Buf::<4>(four);
+    Buf<5> b5 = Buf::<5>(five);
+    Box<Buf<3>> nested = Box::<Buf<3>>(b3);
+    Kind k = Kind.Red;
+
+    if (h.Value() != 1020) { return 1; }
+    if (h.PlainHelper(5) != 7) { return 2; }
+    if (h.Unused::<2>(1) != 23) { return 3; }
+    if (Ops.Unused::<2>(h, 1) != 23) { return 4; }
+    if (h.Sum(arr) != 26) { return 5; }
+    if (h.Sum::<3>(arr) != 26) { return 6; }
+    if (Ops.Sum::<3>(h, arr) != 26 || Ops.Sum(h, arr) != 26) { return 7; }
+    if (h.BufLen(b3) != 23 || h.BufLen::<3>(b3) != 23) { return 8; }
+    if (h.First(arr) != 4 || h.First::<3>(arr) != 4) { return 9; }
+    if (h.DefaultUnused::<5>() != 5) { return 10; }
+    if (h.DefaultSelf::<4>(2) != 6) { return 11; }
+    if (h.Build::<3>(7) != 13) { return 12; }
+    if (h.Down::<4>(2) != 6) { return 13; }
+    if (h.ArrayMap(two) != 27 || h.ArrayMap::<2>(two) != 27) { return 14; }
+    if (h.NestedMap(nested) != 21 || h.NestedMap::<3>(nested) != 21) { return 15; }
+    if (h.MixedMap(Box::<i32>(7), two) != 34 ||
+        h.MixedMap::<i32, 2>(Box::<i32>(7), two) != 34) { return 16; }
+    Buf<2> made = h.ReturnMap::<2>();
+    if (made.Len() != 2 || made.Data[0] != 5 || made.Data[1] != 6) { return 17; }
+    if (h.Doubled::<2>(b4) != 6) { return 18; }
+    if (k.Tagged(arr) != 9 || Tag.Tagged::<3>(k, arr) != 9) { return 19; }
+    if (k.TagUnused::<2>(4) != 11) { return 20; }
+    if (UseBound(h) != 30) { return 21; }
+    if (h.BumpN::<2>() != 22) { return 22; }
+    if (h.x != 22) { return 23; }
+    if (h.BumpN::<3>() != 25) { return 24; }
+    if (h.x != 25) { return 25; }
+    if (h.Value() != 1025) { return 26; }
+    return 42;
+}
