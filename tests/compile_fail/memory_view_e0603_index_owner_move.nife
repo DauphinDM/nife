@@ -1,0 +1,9 @@
+// expect-error: E0603
+using std;
+private void Consume([buffer; 2] pair) {}
+public i32 Main() {
+    [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)];
+    in buffer view = pair[0];
+    Consume(pair);
+    return Buffer.Length(in view);
+}

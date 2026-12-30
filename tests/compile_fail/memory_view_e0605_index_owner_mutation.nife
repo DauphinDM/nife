@@ -1,0 +1,8 @@
+// expect-error: E0605
+using std;
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    grid[1][0] = 9;
+    return row[0];
+}

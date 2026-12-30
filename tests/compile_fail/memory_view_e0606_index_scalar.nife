@@ -1,0 +1,6 @@
+// expect-error: E0606
+using std;
+public void Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in i32 x = grid[0][1];
+}

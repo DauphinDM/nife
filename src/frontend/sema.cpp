@@ -647,17 +647,14 @@ struct ViewRootChainInfo {
 ViewRootChainInfo viewRootChain(const Expr& expr) {
     ViewRootChainInfo info;
     const Expr* current = &expr;
-    if (current->kind == Expr::Kind::Index) {
-        info.containsIndex = true;
-        return info;
-    }
-    while (current && current->kind == Expr::Kind::Member) {
-        info.member = true;
-        current = current->a.get();
-        if (current && current->kind == Expr::Kind::Index) {
+    while (current && (current->kind == Expr::Kind::Member ||
+                       current->kind == Expr::Kind::Index)) {
+        if (current->kind == Expr::Kind::Member) {
+            info.member = true;
+        } else {
             info.containsIndex = true;
-            return info;
         }
+        current = current->a.get();
     }
     if (current && current->kind == Expr::Kind::Var) info.rootVar = current;
     return info;
@@ -6118,48 +6115,43 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
     Expr* init = s.expr.get();
     const bool initWasVar = init && init->kind == Expr::Kind::Var;
     const ViewRootChainInfo preChain = init ? viewRootChain(*init) : ViewRootChainInfo{};
-    bool memberCaptureRoot = false;
-    if (initWasVar) {
-        const LocalInfo* captured = findLocal(init->name);
-        if (captured && captured->kind == LocalKind::Capture) {
-            reportError(init->loc, "E0712",
-                        "cannot borrow captured variable '" + init->name + "'");
-        }
-    } else if (preChain.member && preChain.rootVar) {
+    bool captureRoot = false;
+    if (preChain.rootVar) {
         const LocalInfo* captured = findLocal(preChain.rootVar->name);
         if (captured && captured->kind == LocalKind::Capture) {
             reportError(init->loc, "E0712",
                         "cannot borrow captured variable '" + preChain.rootVar->name + "'");
-            memberCaptureRoot = true;
+            captureRoot = true;
         }
     }
     if (init) checkExpr(*init, Type::Error);
     const bool initNowVar = init && init->kind == Expr::Kind::Var;
-    const bool initNowMember = init && init->kind == Expr::Kind::Member;
-    const ViewRootChainInfo postChain =
-        initNowMember ? viewRootChain(*init) : ViewRootChainInfo{};
-    const bool initHasIndex = preChain.containsIndex || postChain.containsIndex;
-    const Expr* memberRootExpr = nullptr;
-    if (initNowMember) {
-        if (postChain.rootVar) {
-            memberRootExpr = postChain.rootVar;
-        } else if (!initHasIndex && preChain.member && preChain.rootVar) {
-            memberRootExpr = preChain.rootVar;
-        }
-    }
-    const LocalInfo* memberRoot = memberRootExpr ? findLocal(memberRootExpr->name) : nullptr;
-    const bool memberRootIsPlace = memberRoot && memberRoot->kind != LocalKind::Const;
+    const ViewRootChainInfo postChain = init ? viewRootChain(*init) : ViewRootChainInfo{};
+    const bool initIsChain = postChain.member || postChain.containsIndex;
+    const bool initByteIndex = init && preChain.containsIndex &&
+                               init->kind == Expr::Kind::Call &&
+                               (init->builtin == "$Buffer.ReadByte" ||
+                                init->builtin == "$Str.ByteAt");
     const bool declaredStr = declaredType == Type::Str;
-    const LocalInfo* owner = initNowVar ? findLocal(init->name) : nullptr;
-    const bool deferred = initHasIndex || declaredStr;
+    const bool deferred = declaredStr || initByteIndex;
     const bool declaredError = declaredType == Type::Error && !declaredTypeParam;
     const bool declaredSupported = declaredType == Type::Buffer || declaredType.isArray() ||
                                    (declaredType.kind == Type::Kind::Struct &&
                                     declaredType.structId >= 0);
     const bool declaredUnsupported = declaredTypeParam || (!declaredSupported && !declaredError);
-    const LocalInfo* rootLocal = initNowVar ? owner : (initNowMember ? memberRoot : nullptr);
+    const Expr* chainRootExpr = postChain.rootVar;
+    if (!chainRootExpr && initIsChain && captureRoot) chainRootExpr = preChain.rootVar;
+    const LocalInfo* chainRoot = chainRootExpr ? findLocal(chainRootExpr->name) : nullptr;
+    const bool chainRootIsPlace = chainRoot && chainRoot->kind != LocalKind::Const;
+    const LocalInfo* owner = initNowVar ? findLocal(init->name) : nullptr;
+    const LocalInfo* rootLocal = nullptr;
+    if (initIsChain) {
+        rootLocal = chainRoot;
+    } else if (initNowVar) {
+        rootLocal = owner;
+    }
     const bool sourceIsView = rootLocal && rootLocal->kind == LocalKind::View &&
-                              (initNowVar || initNowMember);
+                              (initIsChain || initNowVar);
     bool sourceViewValid = false;
     int sourceOwnerSlot = -1;
     if (sourceIsView) {
@@ -6169,7 +6161,6 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
             sourceOwnerSlot = vit->second.ownerSlot;
         }
     }
-    const bool initTemporary = init && !initWasVar && !initNowMember && !initHasIndex;
     if (deferred) {
         reportError(s.loc, "E0609", "this view form is deferred");
         ok = false;
@@ -6184,40 +6175,44 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         ok = false;
     } else if (declaredError) {
         ok = false;
-    } else if (initNowMember) {
-        if (init->type == Type::Error) {
-            ok = false;
-        } else if (!memberRootIsPlace) {
-            reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
+    } else if (init && init->type == Type::Error) {
+        ok = false;
+    } else if (initIsChain) {
+        if (!chainRootIsPlace) {
+            if (!captureRoot) {
+                reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
+            }
             ok = false;
         } else {
-            if (memberCaptureRoot) ok = false;
+            if (captureRoot) ok = false;
             if (declaredType != init->type) {
                 reportError(init->loc, "E0310", std::string("type mismatch: expected '") +
                                                      typeName(declaredType) + "', found '" +
                                                      typeName(init->type) + "'");
                 ok = false;
-            } else if (viewMode == Mode::Ref && !memberRoot->isMutable) {
+            } else if (viewMode == Mode::Ref && !chainRoot->isMutable) {
                 reportError(s.loc, "E0362",
                             "cannot create a 'ref' view from immutable owner '" +
-                                memberRootExpr->name + "'");
+                                chainRootExpr->name + "'");
                 ok = false;
             }
         }
-    } else if (initTemporary) {
+    } else if (initNowVar) {
+        if (!owner) {
+            ok = false;
+        } else if (owner->type != declaredType) {
+            reportError(init->loc, "E0310", std::string("type mismatch: expected '") +
+                                                 typeName(declaredType) + "', found '" +
+                                                 typeName(owner->type) + "'");
+            ok = false;
+        } else if (viewMode == Mode::Ref && !owner->isMutable) {
+            reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
+            ok = false;
+        }
+    } else if (init && !initWasVar) {
         reportError(s.loc, "E0607", "a view must be initialized from a named owner place");
         ok = false;
-    } else if (!initNowVar) {
-        ok = false;
-    } else if (!owner) {
-        ok = false;
-    } else if (owner->type != declaredType) {
-        reportError(init->loc, "E0310", std::string("type mismatch: expected '") +
-                                             typeName(declaredType) + "', found '" +
-                                             typeName(owner->type) + "'");
-        ok = false;
-    } else if (viewMode == Mode::Ref && !owner->isMutable) {
-        reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
+    } else {
         ok = false;
     }
     if (sourceIsView && !sourceViewValid) ok = false;

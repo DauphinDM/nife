@@ -1,0 +1,7 @@
+// expect-error: E0604
+using std;
+private [i32; 2] Escape([[i32; 2]; 2] grid) {
+    in [i32; 2] row = grid[0];
+    return row;
+}
+public void Main() {}

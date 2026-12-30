@@ -95,6 +95,13 @@ const Expr* memberRootVar(const Expr* expr) {
     return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
 }
 
+const Expr* chainRootVar(const Expr* expr) {
+    while (expr && (expr->kind == Expr::Kind::Member || expr->kind == Expr::Kind::Index)) {
+        expr = expr->a.get();
+    }
+    return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
+}
+
 void collectStmts(const Stmt& s, std::vector<const Stmt*>& out) {
     out.push_back(&s);
     for (const auto& child : s.stmts) {
@@ -2183,12 +2190,11 @@ public i32 Main() {
     return a + w.Item.Value;
 }
 )");
-    expectOne("field view index chain",
-              head + "Point p = Point(1, 2); [Holder; 1] rows = [Holder(p)]; in Point pv = rows[0].Inner; }",
-              "E0609");
-    expectOne("array field index chain",
+    expectClean("field view index chain",
+                head + "Point p = Point(1, 2); [Holder; 1] rows = [Holder(p)]; in Point pv = rows[0].Inner; i32 x = pv.X; }");
+    expectOne("array field scalar index unsupported",
               "using std; public struct Row { public [i32; 2] Items; } public void Main() { Row row = Row([1, 2]); in i32 x = row.Items[0]; }",
-              "E0609");
+              "E0606");
     expectOne("str field view deferred",
               prelude + "public struct Named { public str Name; } public void Main() { Named n = Named(\"hi\"); in str sv = n.Name; }",
               "E0609");
@@ -2663,18 +2669,19 @@ public void Main() {
     ref Box<i32> v = w.Item;
 }
 )", "E0362");
-    expectOne("generic array index view deferred", head + R"(
-public void Main() {
+    expectClean("generic array index view", head + R"(
+public i32 Main() {
     [Box<i32>; 2] items = [Box::<i32>(1), Box::<i32>(2)];
     in Box<i32> v = items[0];
+    return v.Value;
 }
-)", "E0609");
-    expectOne("generic array field index view deferred", head + R"(
+)");
+    expectOne("generic array field scalar index unsupported", head + R"(
 public void Main() {
     GridBox<i32> g = GridBox::<i32>([1, 2]);
     in i32 v = g.Items[0];
 }
-)", "E0609");
+)", "E0606");
     expectOne("generic str field view deferred", head + R"(
 public struct NamedG<T> { public T Value; public str Name; }
 public void Main() {
@@ -2706,6 +2713,485 @@ public i32 Main() => 0;
 )", layoutDiags);
     check(hasCode(layoutDiags, "E0506") && !hasCode(layoutDiags, "E0609"),
           "recursive generic layout with view keeps E0506 and no E0609");
+}
+
+void testIndexViewSlots() {
+    const std::string source = R"(
+using std;
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+public struct Holder {
+    public Point Inner;
+}
+public void Main() {
+    mut i32 index = 0;
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    [Holder; 2] rows = [Holder(Point(1, 2)), Holder(Point(3, 4))];
+    in [i32; 2] row = grid[index];
+    in [i32; 2] rowAlias = row;
+    in [i32; 2] gridRow = grid[index];
+    in Point field = rows[0].Inner;
+    in [Holder; 2] rowArray = rows;
+    in Point fieldFromView = rowArray[1].Inner;
+}
+)";
+    Diagnostics diags;
+    analyzeInspect(source, diags, [&](Sema& sema, const Program& program) {
+        check(!diags.hasErrors(), "index view slot source analyzes cleanly");
+        if (diags.hasErrors()) {
+            for (const auto& d : diags.items()) {
+                std::cerr << "  " << d.code << ": " << d.message << '\n';
+            }
+        }
+        const Function* mainFn = findFree(program, "Main");
+        check(mainFn != nullptr, "index view slot Main present");
+        if (!mainFn) return;
+        const Stmt* row = findViewDecl(*mainFn, "row");
+        const Stmt* rowAlias = findViewDecl(*mainFn, "rowAlias");
+        const Stmt* gridRow = findViewDecl(*mainFn, "gridRow");
+        const Stmt* field = findViewDecl(*mainFn, "field");
+        const Stmt* rowArray = findViewDecl(*mainFn, "rowArray");
+        const Stmt* fieldFromView = findViewDecl(*mainFn, "fieldFromView");
+        const Expr* gridRoot = row ? chainRootVar(row->expr.get()) : nullptr;
+        const Expr* rowsRoot = field ? chainRootVar(field->expr.get()) : nullptr;
+        check(gridRoot && gridRoot->name == "grid" && rowsRoot && rowsRoot->name == "rows",
+              "index chain roots resolve to owner locals");
+        if (!gridRoot || !rowsRoot) return;
+        const int gridSlot = gridRoot->symbol;
+        const int rowsSlot = rowsRoot->symbol;
+        check(gridSlot >= 0 && rowsSlot >= 0 && gridSlot != rowsSlot,
+              "index chain owner locals have distinct slots");
+        auto checkIndexView = [&](const Stmt* decl, const char* name, int ownerSlot) {
+            check(decl != nullptr, std::string("index view '") + name + "' declaration present");
+            if (!decl) return;
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            check(it != sema.viewSlots_.end(),
+                  std::string("index view '") + name + "' has view table entry");
+            if (it == sema.viewSlots_.end()) return;
+            check(it->second.valid, std::string("index view '") + name + "' is valid");
+            check(it->second.slot == decl->localSlot,
+                  std::string("index view '") + name + "' keeps one slot");
+            check(it->second.ownerSlot == ownerSlot,
+                  std::string("index view '") + name + "' resolves canonical ownerSlot");
+            check(it->second.mode == Mode::In,
+                  std::string("index view '") + name + "' has expected mode");
+            check(decl->mode == Mode::In && !decl->isMut,
+                  std::string("index view '") + name + "' AST mode/isMutable matches");
+        };
+        checkIndexView(row, "row", gridSlot);
+        checkIndexView(rowAlias, "rowAlias", gridSlot);
+        checkIndexView(gridRow, "gridRow", gridSlot);
+        checkIndexView(field, "field", rowsSlot);
+        checkIndexView(rowArray, "rowArray", rowsSlot);
+        checkIndexView(fieldFromView, "fieldFromView", rowsSlot);
+        const Expr* sourceRoot = fieldFromView ? chainRootVar(fieldFromView->expr.get()) : nullptr;
+        check(sourceRoot && sourceRoot->name == "rowArray",
+              "field index chain keeps source view as initializer root");
+        check(sourceRoot && rowArray && sourceRoot->symbol == rowArray->localSlot &&
+                  sourceRoot->symbol != rowsSlot,
+              "field index source view slot differs from canonical owner");
+        check(row && row->expr && row->expr->kind == Expr::Kind::Index,
+              "index view AST keeps Index initializer");
+        check(field && field->expr && field->expr->kind == Expr::Kind::Member,
+              "index field view AST keeps Member initializer");
+        std::unordered_set<int> slots;
+        for (const Stmt* decl : {row, rowAlias, gridRow, field, rowArray, fieldFromView}) {
+            if (decl) slots.insert(decl->localSlot);
+        }
+        check(slots.size() == 6, "each index view allocates a distinct slot");
+        check(mainFn->localCount == 11, "each index view adds exactly one local slot");
+        check(sema.viewSlots_.size() == 6, "index views occupy one view table entry each");
+    });
+
+    Diagnostics badDiags;
+    const std::string badSource = R"(
+using std;
+public void Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    in [[i32; 2]; 2] bad = row;
+    in [i32; 2] fromBad = bad[0];
+}
+)";
+    analyzeInspect(badSource, badDiags, [&](Sema& sema, const Program& program) {
+        const Function* fn = findFree(program, "Main");
+        check(fn != nullptr, "invalid index source Main present");
+        if (!fn) return;
+        const Stmt* row = findViewDecl(*fn, "row");
+        const Stmt* bad = findViewDecl(*fn, "bad");
+        const Stmt* fromBad = findViewDecl(*fn, "fromBad");
+        auto infoFor = [&](const Stmt* decl) -> const Sema::ViewInfo* {
+            if (!decl) return nullptr;
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            return it == sema.viewSlots_.end() ? nullptr : &it->second;
+        };
+        const Sema::ViewInfo* rowInfo = infoFor(row);
+        const Sema::ViewInfo* badInfo = infoFor(bad);
+        const Sema::ViewInfo* fromBadInfo = infoFor(fromBad);
+        check(rowInfo && rowInfo->valid, "valid index source view stays valid");
+        check(badInfo && !badInfo->valid, "mismatched view source is marked invalid");
+        check(badInfo && rowInfo && badInfo->ownerSlot == rowInfo->ownerSlot,
+              "invalid view source keeps canonical ownerSlot");
+        check(fromBadInfo && !fromBadInfo->valid && fromBadInfo->ownerSlot == -1,
+              "index chain over invalid source is invalid with ownerSlot -1");
+        check(fromBadInfo && fromBad && fromBadInfo->slot == fromBad->localSlot,
+              "invalid derived index view keeps one slot");
+        check(sema.viewSlots_.size() == 3,
+              "invalid derived index view allocates one view entry");
+    });
+    check(badDiags.errorCount() == 1 && hasCode(badDiags, "E0310"),
+          "index chain over invalid source reports only the source E0310");
+}
+
+void testIndexViewAcceptance() {
+    expectClean("index view nested dynamic and ref mutation", R"(
+using std;
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    mut i32 index = 0;
+    in [i32; 2] row = grid[index];
+    i32 x = row[0];
+    index = 1;
+    i32 y = row[1];
+    ref [i32; 2] edit = grid[index];
+    edit[0] = 9;
+    i32 z = grid[1][0];
+    return x + y + z;
+}
+)");
+    expectClean("index element field and array-field views", R"(
+using std;
+public struct Pt { public i32 X; public i32 Y; }
+public struct Entry { public Pt Inner; public [[i32; 2]; 2] Items; }
+public i32 Main() {
+    mut [Entry; 2] entries = [Entry(Pt(1, 2), [[3, 4], [5, 6]]), Entry(Pt(7, 8), [[9, 10], [11, 12]])];
+    in Pt pv = entries[0].Inner;
+    i32 a = pv.X;
+    in [i32; 2] fieldElem = entries[1].Items[0];
+    in [i32; 2] fieldElemAlias = fieldElem;
+    i32 b = fieldElemAlias[1];
+    ref Pt pr = entries[1].Inner;
+    pr.Y = 80;
+    i32 c = pr.Y;
+    i32 d = entries[1].Inner.Y;
+    ref [i32; 2] re = entries[0].Items[1];
+    re[0] = 50;
+    i32 e = entries[0].Items[1][0];
+    return a + b + c + d + e;
+}
+)");
+    expectClean("this index chains in read and mut methods", prelude + R"(
+public struct IndexGridOwner {
+    public [[i32; 2]; 2] Grid;
+    public i32 ReadRow(i32 index) {
+        in [i32; 2] row = this.Grid[index];
+        return row[0] + row[1];
+    }
+    public mut void SetRow(i32 index, i32 value) {
+        ref [i32; 2] row = this.Grid[index];
+        row[1] = value;
+    }
+    public mut void SetCell(i32 rowIndex, i32 columnIndex, i32 value) {
+        ref [i32; 2] row = this.Grid[rowIndex];
+        row[columnIndex] = value;
+    }
+}
+public i32 Main() {
+    mut IndexGridOwner owner = IndexGridOwner([[1, 2], [3, 4]]);
+    owner.SetRow(1, 40);
+    owner.SetCell(0, 1, 20);
+    return owner.ReadRow(0) + owner.Grid[1][1];
+}
+)");
+    expectClean("index views through source views and aliases", R"(
+using std;
+public struct Pt { public i32 X; public i32 Y; }
+public struct Holder { public Pt Inner; }
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [[i32; 2]; 2] av = grid;
+    in [i32; 2] row = av[1];
+    i32 a = row[0];
+    in [i32; 2] alias = row;
+    i32 b = alias[1];
+    in [[i32; 2]; 2] avAlias = av;
+    in [i32; 2] nested = avAlias[0];
+    i32 c = nested[0];
+    ref [[i32; 2]; 2] rv = grid;
+    ref [i32; 2] rrow = rv[0];
+    rrow[1] = 9;
+    i32 d = grid[0][1];
+    mut [Holder; 2] rows = [Holder(Pt(5, 6)), Holder(Pt(7, 8))];
+    in [Holder; 2] rowView = rows;
+    in Pt pv = rowView[1].Inner;
+    i32 e = pv.X;
+    ref Holder rv2 = rows[1];
+    ref Pt rp = rv2.Inner;
+    rp.Y = 80;
+    i32 f = rows[1].Inner.Y;
+    return a + b + c + d + e + f;
+}
+)");
+    expectClean("generic array element views and aliases", R"(
+using std;
+public struct Box<T> { public T Value; }
+public struct GridBox<T> { public [T; 2] Items; }
+public i32 Main() {
+    mut [Box<i32>; 2] boxes = [Box::<i32>(1), Box::<i32>(2)];
+    in Box<i32> bv = boxes[1];
+    in Box<i32> ba = bv;
+    i32 a = ba.Value;
+    ref Box<i32> br = boxes[0];
+    br.Value = 5;
+    i32 b = boxes[0].Value;
+    ref [Box<i32>; 2] all = boxes;
+    in Box<i32> fromAll = all[1];
+    i32 c = fromAll.Value;
+    mut GridBox<Box<i32>> grid = GridBox::<Box<i32>>([Box::<i32>(3), Box::<i32>(4)]);
+    in Box<i32> gv = grid.Items[1];
+    in Box<i32> ga = gv;
+    i32 d = ga.Value;
+    ref Box<i32> gr = grid.Items[0];
+    gr.Value = 6;
+    i32 e = grid.Items[0].Value;
+    return a + b + c + d + e;
+}
+)");
+    expectClean("index view nll block and loop liveness", prelude + R"(
+private i32 LoopIndexView(mut [[i32; 2]; 2] grid, bool go) {
+    in [i32; 2] row = grid[0];
+    mut i32 sum = 0;
+    while (go) {
+        sum += row[0];
+    }
+    grid[1][0] = 9;
+    return sum + grid[1][0];
+}
+private i32 LoopIndexBody(mut [[i32; 2]; 2] grid, bool go) {
+    mut i32 sum = 0;
+    while (go) {
+        ref [i32; 2] row = grid[0];
+        row[1] = row[1] + 1;
+        sum += row[1];
+    }
+    grid[0][0] = 3;
+    return sum + grid[0][0];
+}
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    mut i32 x = 0;
+    {
+        x = row[0];
+    }
+    grid[1][0] = 4;
+    {
+        ref [i32; 2] inner = grid[1];
+        inner[0] = 5;
+    }
+    grid[1][1] = 6;
+    return x + grid[0][0] + grid[1][1] + LoopIndexView(grid, false) + LoopIndexBody(grid, false);
+}
+)");
+    expectClean("index view nll owner reassign after last use", R"(
+using std;
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    i32 x = row[0];
+    grid = [[5, 6], [7, 8]];
+    return x + grid[0][0];
+}
+)");
+    expectClean("buffer array element views", R"(
+using std;
+public i32 Main() {
+    mut [buffer; 2] pair = [Buffer.New(8), Buffer.New(4)];
+    in buffer first = pair[0];
+    i32 a = Buffer.Length(in first);
+    ref buffer second = pair[1];
+    second[0] = 9;
+    i32 b = Buffer.ReadByte(in pair[1], 0);
+    drop pair;
+    return a + b;
+}
+)");
+}
+
+void testIndexViewDiagnostics() {
+    const std::string gridHead = prelude + R"(
+private [[i32; 2]; 2] MakeGrid() => [[1, 2], [3, 4]];
+public delegate i32 IndexDelegate(i32 x);
+)";
+    const std::string head = gridHead + "public void Main() { ";
+    expectOne("index view scalar element unsupported",
+              head + "[i32; 2] data = [1, 2]; in i32 v = data[0]; }", "E0606");
+    expectOne("index view nested scalar element unsupported",
+              head + "[[i32; 2]; 2] grid = [[1, 2], [3, 4]]; in i32 v = grid[0][1]; }", "E0606");
+    expectOne("index view final type mismatch",
+              head + "[[i32; 2]; 2] grid = [[1, 2], [3, 4]]; in [i32; 3] v = grid[0]; }", "E0310");
+    expectOne("index field chain final type mismatch",
+              head + "[Holder; 1] rows = [Holder(Point(1, 2))]; in Point pv = rows[0]; }", "E0310");
+    expectOne("index view call root temporary",
+              head + "in [i32; 2] row = MakeGrid()[0]; }", "E0607");
+    expectOne("index view conditional root temporary",
+              head + "[[i32; 2]; 2] a = [[1, 2], [3, 4]]; [[i32; 2]; 2] b = [[5, 6], [7, 8]]; "
+                     "bool go = true; in [i32; 2] row = (go ? a : b)[0]; }",
+              "E0607");
+    expectOne("ref index view immutable local root",
+              head + "[[i32; 2]; 2] grid = [[1, 2], [3, 4]]; ref [i32; 2] row = grid[0]; }",
+              "E0362");
+    expectOne("ref index view immutable borrowed parameter",
+              gridHead + "private void Bad(in [[i32; 2]; 2] grid) { ref [i32; 2] row = grid[0]; } "
+                         "public void Main() {}",
+              "E0362");
+    expectOne("ref index view from shared source view",
+              head + "mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]]; in [[i32; 2]; 2] whole = grid; "
+                     "ref [i32; 2] row = whole[0]; }",
+              "E0362");
+    expectOne("ref index view read-only this", prelude + R"(
+public struct IndexThis {
+    public [[i32; 2]; 2] Grid;
+    public void Bad() { ref [i32; 2] row = this.Grid[0]; }
+}
+public void Main() {}
+)", "E0362");
+    expectOne("index view captured root", gridHead + R"(
+public i32 Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    IndexDelegate f = (i32 x) => { in [i32; 2] row = grid[0]; return row[0] + x; };
+    return f(1);
+}
+)", "E0712");
+    expectOne("field index view captured root", gridHead + R"(
+public i32 Main() {
+    [Holder; 1] rows = [Holder(Point(1, 2))];
+    IndexDelegate f = (i32 x) => { in Point pv = rows[0].Inner; return pv.X + x; };
+    return f(1);
+}
+)", "E0712");
+    expectOne("index view owner mutation conflict", prelude + R"(
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    grid[0][0] = 9;
+    return row[0];
+}
+)", "E0605");
+    expectOne("index view sibling element mutation conflict", prelude + R"(
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    grid[1][0] = 9;
+    return row[0];
+}
+)", "E0605");
+    expectOne("index field view sibling element conflict", prelude + R"(
+public i32 Main() {
+    mut [Holder; 2] rows = [Holder(Point(1, 2)), Holder(Point(3, 4))];
+    in Point pv = rows[0].Inner;
+    rows[1].Inner.X = 9;
+    return pv.X;
+}
+)", "E0605");
+    expectOne("index view call borrow conflict", prelude + R"(
+private void TouchGrid(ref [[i32; 2]; 2] grid) { grid[0][0] = 1; }
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    TouchGrid(ref grid);
+    return row[0];
+}
+)", "E0605");
+    expectOne("index view live source conflict", prelude + R"(
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    ref [[i32; 2]; 2] whole = grid;
+    in [i32; 2] row = whole[0];
+    return whole[0][0] + row[0];
+}
+)", "E0605");
+    expectOne("loop backedge index view owner mutation", prelude + R"(
+public i32 Main() {
+    mut [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    mut bool go = false;
+    while (go) {
+        i32 x = row[0];
+        grid[1][0] = x;
+    }
+    return row[0];
+}
+)", "E0605");
+    expectCode("index view owner drop conflict", prelude + R"(
+public i32 Main() {
+    [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)];
+    in buffer view = pair[0];
+    drop pair;
+    return Buffer.Length(in view);
+}
+)", "E0603");
+    expectCode("index view owner move conflict", prelude + R"(
+private void ConsumePair([buffer; 2] pair) {}
+public i32 Main() {
+    [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)];
+    in buffer view = pair[0];
+    ConsumePair(pair);
+    return Buffer.Length(in view);
+}
+)", "E0603");
+    expectOne("index view owner reassign conflict", prelude + R"(
+public i32 Main() {
+    mut [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)];
+    in buffer view = pair[0];
+    pair = [Buffer.New(4), Buffer.New(4)];
+    return Buffer.Length(in view);
+}
+)", "E0603");
+    expectOne("index view escape return", prelude + R"(
+private [i32; 2] Escape([[i32; 2]; 2] grid) {
+    in [i32; 2] row = grid[0];
+    return row;
+}
+public void Main() {}
+)", "E0604");
+    expectOne("index view owned array use", prelude + R"(
+private void ConsumeRow([i32; 2] row) {}
+public void Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 2] row = grid[0];
+    ConsumeRow(row);
+}
+)", "E0608");
+    expectOne("index view owned buffer use", head + "mut [buffer; 2] pair = [Buffer.New(8), Buffer.New(8)]; "
+                                                   "in buffer view = pair[0]; ConsumeBuffer(view); }",
+              "E0608");
+    expectOne("index field view owned struct use", prelude + R"(
+public void Main() {
+    Point p = Point(1, 2);
+    [Holder; 1] rows = [Holder(p)];
+    in Point pv = rows[0].Inner;
+    ConsumePoint(pv);
+}
+)", "E0608");
+    expectOne("generic index view type mismatch", R"(
+using std;
+public struct Box<T> { public T Value; }
+public void Main() {
+    [Box<i32>; 2] boxes = [Box::<i32>(1), Box::<i32>(2)];
+    in Box<i64> v = boxes[0];
+}
+)", "E0310");
+    expectOne("ref generic index view immutable root", R"(
+using std;
+public struct Box<T> { public T Value; }
+public void Main() {
+    [Box<i32>; 2] boxes = [Box::<i32>(1), Box::<i32>(2)];
+    ref Box<i32> v = boxes[0];
+}
+)", "E0362");
 }
 
 void testMiscClean() {
@@ -2752,6 +3238,9 @@ int main() {
     testFieldViewSlots();
     testFieldViewAcceptance();
     testFieldViewDiagnostics();
+    testIndexViewSlots();
+    testIndexViewAcceptance();
+    testIndexViewDiagnostics();
     testGenericViewAcceptance();
     testGenericViewDiagnostics();
     testSlotCountAndAst();

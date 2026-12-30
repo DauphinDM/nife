@@ -181,9 +181,11 @@ struct Sema::OwnershipFlow {
         popScope();
     }
 
-    static const Expr* memberRoot(const Expr* expr) {
-        if (!expr || expr->kind != Expr::Kind::Member) return nullptr;
-        while (expr && expr->kind == Expr::Kind::Member) expr = expr->a.get();
+    static const Expr* chainRoot(const Expr* expr) {
+        if (!expr || (expr->kind != Expr::Kind::Member && expr->kind != Expr::Kind::Index)) return nullptr;
+        while (expr && (expr->kind == Expr::Kind::Member || expr->kind == Expr::Kind::Index)) {
+            expr = expr->a.get();
+        }
         return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
     }
 
@@ -809,7 +811,8 @@ struct Sema::OwnershipFlow {
                         use.mode = src->second.mode;
                         use.name = init.name;
                         addEvent(std::move(use));
-                    } else if (const Expr* root = memberRoot(&init)) {
+                    } else if (const Expr* root = chainRoot(&init)) {
+                        visitIndices(init);
                         if (root->symbol >= 0) {
                             const auto rootView = views.find(root->symbol);
                             if (rootView != views.end() && rootView->second.valid &&
@@ -831,6 +834,7 @@ struct Sema::OwnershipFlow {
                                 access.expr = root;
                                 access.slot = root->symbol;
                                 access.name = root->name;
+                                access.take = false;
                                 addEvent(std::move(access));
                             }
                         }

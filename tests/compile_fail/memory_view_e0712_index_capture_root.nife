@@ -1,0 +1,8 @@
+// expect-error: E0712
+using std;
+public delegate i32 IndexDelegate(i32 x);
+public i32 Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    IndexDelegate f = (i32 x) => { in [i32; 2] row = grid[0]; return row[0] + x; };
+    return f(1);
+}

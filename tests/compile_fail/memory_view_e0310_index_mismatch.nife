@@ -1,0 +1,6 @@
+// expect-error: E0310
+using std;
+public void Main() {
+    [[i32; 2]; 2] grid = [[1, 2], [3, 4]];
+    in [i32; 3] row = grid[0];
+}

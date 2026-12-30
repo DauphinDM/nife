@@ -121,18 +121,27 @@ public i32 Main() {
 - Non-escaping local views (`in Type x = owner;` / `ref Type x = owner;`) alias buffers, whole fixed
   arrays, and concrete structs, including concrete generic-derived struct instances (`Box<i32>`,
   `Box<i64>`, non-generic wrappers containing generic instances, arrays of generic structs, and
-  const-generic instances with their array fields). Member-only field chains rooted at a named place
+  const-generic instances with their array fields). Field chains rooted at a named place
   (`in Point pv = holder.Inner;`, `in Point deep = holder.Inner.Deep;`, `ref Point rp = this.Inner;`,
-  `in Point v = holderView.Inner;`) work for concrete struct, fixed-array, and buffer fields, including
-  fields through concrete generic owners and generic fields, view aliases and field-of-alias chains,
-  generic function clones instantiated with concrete generic arguments, and `in`/`ref` `this` views in
-  concrete generic and const-generic struct method clones. A local view may alias another local view of
-  the same type (`in` from an `in` or `ref` view, `ref` only from a `ref` view); chained aliases and
-  field views share the canonical underlying owner and its flat, owner-scoped loan checks (mutating any
-  owner field or borrowing the owner while a field view is live conflicts). Existing view rules apply
-  unchanged, including for generic Move structs with `buffer` fields. Byte slices, returned
-  views/borrows, lifetime annotations, view fields declared in structs, and GC remain deferred; generic
-  enum views remain unsupported (`E0606`).
+  `in Point v = holderView.Inner;`) and fixed-array element or mixed member/index chains
+  (`in [i32; 2] row = rows[i];`, nested `grid[i]`, `in Point pv = rows[0].Inner;`,
+  `in [i32; 2] rv = row.Items[0];`, `in Point p = this.Grid[i];`, `in Point e = viewArray[i];`,
+  concrete generic elements such as `in Box<i32> gv = boxes[i];`, and `[buffer; N]` elements such as
+  `in buffer b = pair[i];`) are accepted. These work for concrete struct, fixed-array, and buffer
+  fields, including fields through concrete generic owners and generic fields, view aliases and
+  field-of-alias chains, generic function clones instantiated with concrete generic arguments, and
+  `in`/`ref` `this` views in concrete generic and const-generic struct method clones. Index views
+  evaluate the index once at declaration (with one bounds check; status `101` and
+  `array index out of bounds\n` on failure), do not retarget when an index variable later changes,
+  and reuse the canonical root-owner loan (mutating the owner or a sibling element, or borrowing the
+  owner, while the view is live conflicts). A local view may alias another local view of the same
+  type (`in` from an `in` or `ref` view, `ref` only from a `ref` view); chained aliases and
+  field/index views share the flat, owner-scoped loan checks. Existing view rules apply unchanged,
+  including for generic Move structs with `buffer` fields. Buffer/string byte
+  indexing (`data[0]`) and `str` views remain deferred (`E0609`); scalar array element views report
+  `E0606`, temporary/rvalue roots `E0607`, mismatches `E0310`, immutable `ref` roots `E0362`, and
+  captured roots `E0712`. Byte slices, returned views/borrows, lifetime annotations, view fields
+  declared in structs, and GC remain deferred; generic enum views remain unsupported (`E0606`).
 
 ### Control flow and matching
 

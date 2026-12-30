@@ -8,6 +8,41 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Index-level local views: non-escaping `in`/`ref` view declarations now
+  accept fixed-array element and mixed member/index chains rooted at named
+  places (`in [i32; 2] row = rows[i];`, nested `grid[i]`, `rows[0].Inner`,
+  `row.Items[0]`, `this.Grid[i]`, source-view bases `viewArray[i]`, concrete
+  generic element arrays, and `[buffer; N]` element views such as
+  `in buffer b = pair[i];`; buffer repetition literals remain `E0703`).
+  Views still borrow the canonical root owner with flat root-scoped loans, so
+  owner or sibling-element mutation and conflicting calls report `E0605`,
+  owner move/drop/reassign reports `E0603`, and existing NLL, source
+  reborrow, moved-state, escape, and owned-use rules apply unchanged. Sema
+  adds a member/index chain root helper and ownership a matching helper:
+  array elements and mixed chains are named-place lvalues with final-type `E0310`,
+  immediate-root `ref` mutability `E0362`, temporary/rvalue root `E0607`,
+  captured root `E0712`, and canonical source-view `ownerSlot`/invalid-source
+  propagation; scalar array element views report `E0606`; buffer/string byte
+  indexing (`data[0]`) and `str` views remain `E0609`; Move-array indexing
+  keeps `E0702`. Index operands are checked once and analyzed left-to-right
+  before the root `ViewUse`/`OwnerAccess` and `ViewDecl`; at declaration the
+  index is evaluated once and bounds-checked once with the existing array
+  oracle (status `101`, exact stderr `array index out of bounds\n`), and later
+  index changes do not retarget the view. No codegen, runtime, allocator, or
+  ABI change was required (the existing lvalue-index and non-`Var` buffer
+  handle paths were audited with no diff). Adds
+  `tests/cases/index_views.nife` (exit 42 on Linux and Wine), extends
+  view/array unit coverage, adds 11 `memory_view_*` fixtures, and deletes the
+  now-valid `array_view_element.nife` and
+  `memory_view_e0609_field_index.nife`; 82 `memory_view_*`, 4 `array_view_*`,
+  15 `owned_*`, and 177 positive cases current. Verified so far: build
+  succeeded, `view_unit`/`ownership_unit`/`array_unit`/`owned_field_unit`/
+  `generics_unit` passed, filters `index_views` 25/0, `memory_view` 199/0,
+  `array_view` 33/0, `ownership` 67/0, `field_views` 25/0, and
+  `generic_views` 25/0 all with `windows_runtime=yes`, direct Linux+Wine
+  positive exit 42, and the declaration-time out-of-range probe exited 101
+  with exact stderr `array index out of bounds\n` on both targets; full suite
+  pending and not claimed.
 - Concrete generic-derived local views: non-escaping `in`/`ref` views now
   accept concrete generic-derived struct instances and arrays under the
   existing view rules, including `Box<i32>`/`Box<i64>`, non-generic wrappers
@@ -24,15 +59,18 @@ extracted by `packaging/release_notes.py`.
   ownership, runtime, or ABI changes. Only the view-local
   `containsGenericDerived` gates were removed; the helper remains for C ABI
   `E0507`, which still rejects generic-derived export/extern/shared
-  signatures. Generic enum views remain `E0606` (not `E0609`), index/`str`
-  views remain `E0609`, and unresolved type parameters remain `E0606`.
+  signatures. Generic enum views remain `E0606` (not `E0609`), `str` views
+  remain `E0609`, scalar array element views remain `E0606`, and unresolved
+  type parameters remain `E0606`; array-element and mixed index chains are
+  now covered by the index-level local views entry above.
   Adds `tests/cases/generic_views.nife` (exit 42 on Linux and Wine), extends
   `view_unit`/`array_unit` coverage (including two `E0310` mismatch rewrites
   and a recursive layout `E0506` probe), and deletes the obsolete `E0609`
   fixtures `memory_view_e0609_generic_struct.nife`,
   `memory_view_e0609_field_generic_owner.nife`,
   `memory_view_e0609_field_generic_field.nife`, and `array_view_generic.nife`;
-  72 `memory_view_*`, 5 `array_view_*`, and 15 `owned_*` fixtures current.
+  72 `memory_view_*`, 5 `array_view_*`, and 15 `owned_*` fixtures current at
+  that milestone.
   Verified so far: build succeeded, `view_unit`/`array_unit`/`generics_unit`
   passed, filters `generic_views` 25/0, `memory_view` 179/0, and `array_view`
   35/0 all with `windows_runtime=yes`, and direct Linux+Wine positive exit 42;
@@ -51,17 +89,21 @@ extracted by `packaging/release_notes.py`.
   borrow while a field view is live reports `E0605`, owner move/drop/reassign
   reports `E0603`, and existing moved-state (`E0373`/`E0600`), same-call
   (`E0363`), escape (`E0604`), owned-use (`E0608`), immutable-binding
-  (`E0602`/`E0601`), and NLL/source-reborrow rules apply unchanged. Existing
-  diagnostics are reused (`E0609` for index/`str` forms,
-  `E0607` for temporary member roots, `E0606` for scalar/enum/void fields,
-  `E0310` for mismatches, `E0362` for immutable `ref` roots, `E0712` for
-  captured roots) with no runtime, allocator, ABI, parser, or diagnostic
-  changes. Adds `tests/cases/field_views.nife` (exit 42 on Linux and Wine),
-  extends view/array unit coverage, adds 18 `memory_view_*` fixtures, and
-  removes the old field-view rejection fixtures (`memory_view_e0609_field.nife`,
+  (`E0602`/`E0601`), and NLL/source-reborrow rules apply unchanged. At that
+  milestone existing diagnostics were reused (`E0607` for temporary member
+  roots, `E0606` for scalar/enum/void fields, `E0310` for mismatches,
+  `E0362` for immutable `ref` roots, `E0712` for captured roots; `E0609`
+  then covered `str` views and other still-unsupported forms). Array-element
+  and mixed index chains are now covered by the index-level local views entry
+  above, while buffer byte-index and `str` views remain `E0609` and scalar
+  array element views report `E0606`. There are no runtime, allocator, ABI,
+  parser, or diagnostic changes. Adds `tests/cases/field_views.nife` (exit 42
+  on Linux and Wine), extends
+  view/array unit coverage, adds 18 `memory_view_*` fixtures, and removes the
+  old field-view rejection fixtures (`memory_view_e0609_field.nife`,
   `owned_field_view.nife`, `array_view_field.nife`); 72 `memory_view_*`,
-  5 `array_view_*`, and 15 `owned_*` fixtures current after the generic-derived
-  view cleanup above. Verified at that milestone: build,
+  5 `array_view_*`, and 15 `owned_*` fixtures current at that milestone after
+  the generic-derived view cleanup above. Verified at that milestone: build,
   `view_unit`/`ownership_unit`/`array_unit`/`owned_field_unit` 4/4, filters
   `field_views` 25/0, `memory_view` 185/0, `array_view` 37/0, `owned_field`
   23/0, `ownership` 67/0, and `view_aliases` 25/0 all `windows_runtime=yes`,

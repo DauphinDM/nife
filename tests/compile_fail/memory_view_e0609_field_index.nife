@@ -1,8 +1,0 @@
-// expect-error: E0609
-using std;
-public struct Point { public i32 X; public i32 Y; }
-public struct Holder { public Point Inner; }
-public void Main() {
-    [Holder; 1] rows = [Holder(Point(1, 2))];
-    in Point pv = rows[0].Inner;
-}
