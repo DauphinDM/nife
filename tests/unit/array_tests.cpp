@@ -242,7 +242,8 @@ public i32 Main() {
     analyze(head + "a; }", "E0336");
     analyze(head + "in i32 v = a[0]; }", "E0609");
     analyze(head + "in [i32; 2] v = a; a = [1; 2]; i32 x = v[0]; }", "E0603");
-    analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; }", "E0606");
+    analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; i32 n = u[0]; }");
+    analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; a = [3, 4]; i32 n = u[0]; }", "E0603");
     analyze(head + "in [i32; 2] v = a; [i32; 2] b = v; }", "E0608");
     analyze("private [i32; 2] Bad([i32; 2] a) { in [i32; 2] v = a; return v; }" + main, "E0604");
 }

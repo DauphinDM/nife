@@ -1,7 +1,9 @@
-// expect-error: E0606
+// expect-error: E0602
 using std;
 public void Main() {
     mut buffer b = Buffer.New(8);
+    mut buffer c = Buffer.New(4);
     in buffer v = b;
     in buffer w = v;
+    w = c;
 }

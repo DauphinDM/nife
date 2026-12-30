@@ -1,0 +1,9 @@
+// expect-error: E0363
+using std;
+private void F(ref buffer a, in buffer b) {}
+public void Main() {
+    mut buffer b = Buffer.New(8);
+    ref buffer r = b;
+    ref buffer r2 = r;
+    F(ref r2, in b);
+}

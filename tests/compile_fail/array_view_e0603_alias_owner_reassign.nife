@@ -1,0 +1,8 @@
+// expect-error: E0603
+public i32 Main() {
+    mut [i32; 2] data = [1, 2];
+    in [i32; 2] view = data;
+    in [i32; 2] alias = view;
+    data = [3, 4];
+    return alias[0];
+}

@@ -119,7 +119,9 @@ public i32 Main() {
 - Borrows last for the call. Borrowed buffers cannot be returned or moved, and one variable cannot be
   passed twice if either argument is `ref`.
 - Non-escaping local views (`in Type x = owner;` / `ref Type x = owner;`) alias buffers, whole fixed
-  arrays, and non-generic concrete structs.
+  arrays, and non-generic concrete structs. A local view may alias another local view of the same type
+  (`in` from an `in` or `ref` view, `ref` only from a `ref` view); chained aliases share the canonical
+  underlying owner and its loan checks.
 
 ### Control flow and matching
 
