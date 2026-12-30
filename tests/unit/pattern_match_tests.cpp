@@ -1322,6 +1322,67 @@ void testCoverageWitness() {
             }
         }
     }
+    expectDiagnosticFiles(
+        "local namespace declaration shadows imported enum in witness",
+        {crossLib, R"(namespace B;
+            using A;
+            public enum Color { Yellow }
+            private i32 F(A.Paint p) => match (p) {
+                A.Paint.Solid(A.Color.Red) => 1,
+                A.Paint.Solid(A.Color.Green) => 2,
+                A.Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))");
+    expectDiagnosticFiles(
+        "ambiguous namespace imports qualify ambiguous enum in witness",
+        {crossLib, R"(namespace C;
+            public enum Color { Red, Green, Blue })",
+         R"(namespace B;
+            using A;
+            using C;
+            private i32 F(A.Paint p) => match (p) {
+                A.Paint.Solid(A.Color.Red) => 1,
+                A.Paint.Solid(A.Color.Green) => 2,
+                A.Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))");
+    expectDiagnosticFiles(
+        "generic type parameter shadows imported enum in witness",
+        {crossLib, R"(namespace B;
+            using A;
+            private i32 F<Color>(A.Paint p) => match (p) {
+                A.Paint.Solid(A.Color.Red) => 1,
+                A.Paint.Solid(A.Color.Green) => 2,
+                A.Paint.Clear => 0,
+            };
+            public i32 Main() => F::<i32>(A.Paint.Clear);)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue)) (in generic instantiation 'F<i32>')");
+
+    // Composite array type arguments and Or scalar wildcard alternatives format
+    // and resolve correctly in witnesses.
+    expectDiagnosticFiles(
+        "array type argument in generic enum witness qualifies element namespace",
+        {R"(namespace A;
+            public enum Color { Red, Green }
+            public enum Box<T> { Value(T), Empty })",
+         R"(namespace B;
+            private i32 F(A.Box<[A.Color; 2]> b) => match (b) { A.Box.Value(_) => 1 };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Box'; missing Empty (for example A.Box<[A.Color; 2]>.Empty)");
+    expectDiagnostic(
+        "scalar Or wildcard alternative restores total witness",
+        R"(namespace WitnessOrScalarWildcard;
+           public enum E { A(i32, bool), B }
+           private i32 F(E e) => match (e) { E.A(1 | _, true) => 1, E.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'E'; missing A (for example E.A(<i32>, false))");
 
     // Top-level scalar placeholders are not values/patterns and are omitted.
     expectDiagnostic(
