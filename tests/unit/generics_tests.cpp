@@ -3872,6 +3872,54 @@ public struct Buf<const N: i32> { public [i32; N] Data; }
 public struct S { public Buf<1 >> 2> b; }
 public i32 Main() => 0;
 )", "E0901");
+    expectCode("inline const unparenthesized local identifier RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() { Buf<1 > X> b = Buf::<1>([1]); return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized local identifier arithmetic RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() { Buf<1 > X + 1> b = Buf::<1>([1]); return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized for identifier RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() {
+    for (Buf<1 > X> b = Buf::<1>([1]); false; ) { }
+    return 0;
+}
+)", "E0901");
+    expectCode("inline const unparenthesized for identifier arithmetic RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() {
+    for (Buf<1 > X + 1> b = Buf::<1>([1]); false; ) { }
+    return 0;
+}
+)", "E0901");
+    expectClean("comparison expression statements with calls indexing casts", R"(
+namespace CG;
+public struct V { public i32 X; }
+public bool operator <(V a, V b) => a.X < b.X;
+public bool operator <(V a, i32 b) => a.X < b;
+public bool operator >(bool a, V b) => a ? b.X > 0 : false;
+private V Make() => V(1);
+public i32 Main() {
+    V a = V(2);
+    V c = V(3);
+    [i32; 1] arr = [1];
+    a < Make() > c;
+    a < arr[0] > c;
+    a < 1 as i32 > c;
+    a < (1 + 1) > c;
+    return 0;
+}
+)");
 
     Program program;
     const Type four = Type::constInt(4);

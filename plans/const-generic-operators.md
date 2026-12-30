@@ -85,7 +85,7 @@ preserved.
 - Extended `tests/unit/generics_tests.cpp`: clean sema forms, E0901/E0902/
   E0903/E0310 errors, AST shapes for Ternary/Cast/BoolLit/Unary/Binary,
   pending-param flags, and substitution inside ternary/cast nodes.
-- 35 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
+- 39 `tests/compile_fail/const_generic_op_*` fixtures for bool arithmetic,
   float logical/shift, divide-by-zero, overflow, invalid cast target/source,
   comparison result, unparenthesized compare/`>`/`>>`/cast/ternary,
   unparenthesized identifier/`<`/dotted/local declaration forms, invalid
@@ -115,6 +115,12 @@ preserved.
   parameter, return, and local declaration names; unparenthesized `>`/`>>` in
   field/parameter/return/local declaration types report `E0901` once, using the
   shared declaration-name follower set (`= ; , ) ( { } <`).
+- Malformed local/for-init fallback now still runs when the normal scan consumes
+  an early `>` before identifier-leading RHS content (`Buf<1 > X> b`,
+  `Buf<1 > X + 1> b`) while preserving valid declarator/expression cases, and
+  validates `<...>` contents against type/const-expression tokens (rejecting
+  call/index/cast expression statements such as `a < Make() > c;`,
+  `a < arr[0] > c;`, and `a < 1 as i32 > c;`).
 
 ## Limits and decisions
 

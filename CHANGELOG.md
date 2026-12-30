@@ -56,7 +56,7 @@ extracted by `packaging/release_notes.py`.
   substitute current const bindings before evaluation, and unparenthesized
   identifier/dotted/local/field/parameter/return forms report `E0901` while
   separated/nested generic closers stay valid (`const_generic_operators.nife`,
-  35 `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
+  39 `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
 
 ## [0.8.4] - 2026-12-30
 

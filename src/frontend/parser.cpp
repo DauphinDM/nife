@@ -310,36 +310,90 @@ bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
 bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::size_t ltPos) {
     int parens = 0;
     int brackets = 0;
+    bool sawCast = false;
+    TokenKind previous = TokenKind::End;
+    const auto endsValue = [](TokenKind kind) {
+        return kind == TokenKind::Identifier || kind == TokenKind::Integer ||
+               kind == TokenKind::FloatLiteral || kind == TokenKind::True ||
+               kind == TokenKind::False || kind == TokenKind::RParen ||
+               kind == TokenKind::RBracket;
+    };
     for (std::size_t i = ltPos + 1; i < tokens.size(); ++i) {
         const TokenKind kind = tokens[i].kind;
-        if (kind == TokenKind::End || kind == TokenKind::Semicolon ||
-            kind == TokenKind::LBrace || kind == TokenKind::RBrace ||
-            kind == TokenKind::Arrow || kind == TokenKind::Eq) {
-            return false;
+        if (kind == TokenKind::End) return false;
+        if (parens == 0 && brackets == 0) {
+            if (kind == TokenKind::Semicolon || kind == TokenKind::LBrace ||
+                kind == TokenKind::RBrace || kind == TokenKind::Arrow ||
+                kind == TokenKind::Eq) {
+                return false;
+            }
+            if ((kind == TokenKind::Gt || kind == TokenKind::GtGt) &&
+                i + 2 < tokens.size() && tokens[i + 1].kind == TokenKind::Identifier &&
+                isDeclarationNameFollower(tokens[i + 2].kind)) {
+                if (sawCast && tokens[i + 2].kind != TokenKind::Eq) return false;
+                return true;
+            }
+            if (kind == TokenKind::Comma) {
+                previous = kind;
+                continue;
+            }
         }
-        if (kind == TokenKind::LParen) {
-            ++parens;
-            continue;
+        switch (kind) {
+            case TokenKind::LParen:
+                if (endsValue(previous)) return false;
+                ++parens;
+                break;
+            case TokenKind::RParen:
+                if (parens == 0) return false;
+                --parens;
+                break;
+            case TokenKind::LBracket:
+                if (endsValue(previous)) return false;
+                ++brackets;
+                break;
+            case TokenKind::RBracket:
+                if (brackets == 0) return false;
+                --brackets;
+                break;
+            case TokenKind::Semicolon:
+                if (brackets == 0) return false;
+                break;
+            case TokenKind::Identifier:
+            case TokenKind::Integer:
+            case TokenKind::FloatLiteral:
+            case TokenKind::True:
+            case TokenKind::False:
+            case TokenKind::Dot:
+            case TokenKind::Plus:
+            case TokenKind::Minus:
+            case TokenKind::Star:
+            case TokenKind::Slash:
+            case TokenKind::Percent:
+            case TokenKind::Amp:
+            case TokenKind::Pipe:
+            case TokenKind::Caret:
+            case TokenKind::Tilde:
+            case TokenKind::Bang:
+            case TokenKind::AmpAmp:
+            case TokenKind::PipePipe:
+            case TokenKind::EqEq:
+            case TokenKind::BangEq:
+            case TokenKind::Lt:
+            case TokenKind::Le:
+            case TokenKind::Gt:
+            case TokenKind::Ge:
+            case TokenKind::LtLt:
+            case TokenKind::GtGt:
+            case TokenKind::Question:
+            case TokenKind::Colon:
+                break;
+            case TokenKind::As:
+                sawCast = true;
+                break;
+            default:
+                return false;
         }
-        if (kind == TokenKind::RParen) {
-            if (parens == 0) return false;
-            --parens;
-            continue;
-        }
-        if (kind == TokenKind::LBracket) {
-            ++brackets;
-            continue;
-        }
-        if (kind == TokenKind::RBracket) {
-            if (brackets > 0) --brackets;
-            continue;
-        }
-        if (parens == 0 && brackets == 0 &&
-            (kind == TokenKind::Gt || kind == TokenKind::GtGt) &&
-            i + 2 < tokens.size() && tokens[i + 1].kind == TokenKind::Identifier &&
-            isDeclarationNameFollower(tokens[i + 2].kind)) {
-            return true;
-        }
+        previous = kind;
     }
     return false;
 }
@@ -358,7 +412,8 @@ bool looksLikeGenericVarDecl(const std::vector<Token>& tokens, std::size_t start
         if (scanned && scan.at(TokenKind::Identifier)) {
             scan.advance();
             if (scan.at(TokenKind::Eq)) return true;
-            return false;
+            if (isDeclarationNameFollower(scan.kind())) return false;
+            return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
         }
         return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
     }

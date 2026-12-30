@@ -18,6 +18,13 @@ public struct Pair<T, const C: i32> {
     public [i32; C] Data;
 }
 
+public struct OpV { public i32 X; }
+
+public bool operator <(OpV a, OpV b) => a.X < b.X;
+public bool operator <(OpV a, i32 b) => a.X < b;
+public bool operator >(bool a, OpV b) => a ? b.X > 0 : false;
+private OpV MakeOp() => OpV(1);
+
 public struct Buf<const N: i32> {
     public [i32; N] Data;
     public i32 Len() => N;
@@ -146,5 +153,13 @@ public i32 Main() {
     if (MixShadow("x", Pair::<str, 3>("x", arr)) != 0) { return 40; }
     if (BoundShadow(arr, Pair::<str, 3>("x", arr)) != 3) { return 41; }
     if (TwiceLen(arr, six) != 3) { return 39; }
+
+    OpV oa = OpV(2);
+    OpV oc = OpV(3);
+    [i32; 1] indexArr = [1];
+    oa < MakeOp() > oc;
+    oa < indexArr[0] > oc;
+    oa < 1 as i32 > oc;
+    oa < (1 + 1) > oc;
     return 42;
 }
