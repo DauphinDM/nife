@@ -761,6 +761,19 @@ void testCoverage() {
     analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N: 2 } => 2 };"},
                  "E0423");
     analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N } => 2 };"});
+
+    // Deep nested wildcard payloads must short-circuit instead of walking the
+    // full 2^N constructor tree (regression for exponential matrix work).
+    std::string deep = "namespace Deep; public enum E0 { A, B } ";
+    for (int level = 1; level <= 24; ++level) {
+        const std::string prev = "E" + std::to_string(level - 1);
+        const std::string cur = "E" + std::to_string(level);
+        deep += "public enum " + cur + " { A(" + prev + "), B(" + prev + ") } ";
+    }
+    deep += "private i32 F(E24 e) => match (e) { "
+            "E24.A(E23.A(_) | E23.B(_)) | E24.B(E23.A(_) | E23.B(_)) => 1 }; "
+            "public i32 Main() => 0;";
+    analyzeFiles({deep});
 }
 
 void testPrivacy() {
