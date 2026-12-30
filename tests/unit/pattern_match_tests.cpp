@@ -77,6 +77,26 @@ Program analyzeSource(const std::string& source, Diagnostics& diags) {
     return program;
 }
 
+void analyzeSources(std::initializer_list<std::string> files, Diagnostics& diags) {
+    Program program;
+    for (const auto& source : files) {
+        auto part = parse(source, diags);
+        for (auto& def : part.structs) program.structs.push_back(std::move(def));
+        for (auto& def : part.enums) program.enums.push_back(std::move(def));
+        for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
+        for (auto& def : part.interfaces) program.interfaces.push_back(std::move(def));
+        for (auto& def : part.impls) program.impls.push_back(std::move(def));
+        for (auto& def : part.structTemplates) program.structTemplates.push_back(std::move(def));
+        for (auto& def : part.enumTemplates) program.enumTemplates.push_back(std::move(def));
+        for (auto& fn : part.functionTemplates) program.functionTemplates.push_back(std::move(fn));
+        for (auto& c : part.constants) program.constants.push_back(std::move(c));
+    }
+    if (!diags.hasErrors()) {
+        Sema sema(program, diags, false);
+        sema.analyze();
+    }
+}
+
 bool hasExactDiagnostic(const Diagnostics& diags, std::string_view code,
                         std::string_view message) {
     for (const auto& d : diags.items()) {
@@ -957,6 +977,18 @@ void testCoverageWitness() {
         analyzeSource(source, diags);
         check(hasExactDiagnostic(diags, code, message), label);
     };
+    const auto expectDiagnosticFiles = [&](std::string_view label,
+                                           std::initializer_list<std::string> files,
+                                           std::string_view code, std::string_view message) {
+        Diagnostics diags;
+        analyzeSources(files, diags);
+        check(hasExactDiagnostic(diags, code, message), label);
+    };
+    const auto expectNoErrors = [&](std::string_view label, const std::string& source) {
+        Diagnostics diags;
+        analyzeSource(source, diags);
+        check(!diags.hasErrors(), label);
+    };
 
     expectDiagnostic(
         "nested enum witness names missing nested variant",
@@ -1064,21 +1096,46 @@ void testCoverageWitness() {
         "E0423",
         "non-exhaustive match on enum 'Wrap'; missing Item (for example Wrap.Item(Spec { C: Color.Red, B: false }))");
     expectDiagnostic(
-        "nested scalar witness uses type placeholder",
-        R"(namespace WitnessScalar;
+        "non-exhaustive scalar literal witness omitted",
+        R"(namespace WitnessScalarLiteral;
            public enum E { A(i32), B }
            private i32 F(E e) => match (e) { E.A(1) => 1, E.A(2) => 2, E.B => 0 };
            public i32 Main() => 0;)",
         "E0423",
+        "non-exhaustive match on enum 'E'; missing A");
+    expectDiagnostic(
+        "missing variant scalar payload witness uses integer placeholder",
+        R"(namespace WitnessScalar;
+           public enum E { A(i32), B }
+           private i32 F(E e) => match (e) { E.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
         "non-exhaustive match on enum 'E'; missing A (for example E.A(<i32>))");
     expectDiagnostic(
-        "struct scalar field witness uses type placeholder",
-        R"(namespace WitnessStructScalar;
+        "missing variant str payload witness uses str placeholder",
+        R"(namespace WitnessStr;
+           public enum E { A(str), B }
+           private i32 F(E e) => match (e) { E.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'E'; missing A (for example E.A(<str>))");
+    expectDiagnostic(
+        "struct scalar literal field witness omitted",
+        R"(namespace WitnessStructScalarLiteral;
            public struct S { public i32 N; }
            private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N: 2 } => 2 };
            public i32 Main() => 0;)",
         "E0423",
-        "non-exhaustive match on struct 'S' (for example S { N: <i32> })");
+        "non-exhaustive match on struct 'S'");
+    expectDiagnostic(
+        "struct scalar field witness uses type placeholder",
+        R"(namespace WitnessStructScalar;
+           public struct S { public i32 N; }
+           public enum W { A(S), B }
+           private i32 F(W w) => match (w) { W.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'W'; missing A (for example W.A(S { N: <i32> }))");
     expectDiagnostic(
         "generic enum concrete payload witness",
         R"(namespace WitnessGenericEnum;
@@ -1100,6 +1157,196 @@ void testCoverageWitness() {
         "E0423",
         "non-exhaustive match on struct 'Box<Color>' (for example Box<Color> { Value: Color.Green })");
 
+    // Scalar range coverage: full-domain and union coverage is total, while
+    // partial range/literal matches omit the placeholder witness.
+    expectNoErrors(
+        "u32 open range payload exhaustive",
+        R"(namespace WitnessRangeOpen;
+           public enum E { A(u32) }
+           private i32 F(E e) => match (e) { E.A(0..) => 1 };
+           public i32 Main() => 0;)");
+    expectNoErrors(
+        "u32 union range payload exhaustive",
+        R"(namespace WitnessRangeUnion;
+           public enum E { A(u32) }
+           private i32 F(E e) => match (e) { E.A(0..=100) => 1, E.A(101..) => 2 };
+           public i32 Main() => 0;)");
+    expectNoErrors(
+        "u32 Or union range payload exhaustive",
+        R"(namespace WitnessRangeOr;
+           public enum E { A(u32) }
+           private i32 F(E e) => match (e) { E.A(0..=100 | 101..) => 1 };
+           public i32 Main() => 0;)");
+    expectNoErrors(
+        "top-level u32 union range exhaustive",
+        R"(namespace WitnessTopRangeUnion;
+           private i32 F(u32 x) => match (x) { 0..=100 => 1, 101.. => 2 };
+           public i32 Main() => 0;)");
+    expectNoErrors(
+        "top-level signed union range exhaustive",
+        R"(namespace WitnessTopSignedRange;
+           private i32 F(i32 x) => match (x) { ..=-1 => 1, 0.. => 2 };
+           public i32 Main() => 0;)");
+    expectDiagnostic(
+        "nested scalar range partial omits witness",
+        R"(namespace WitnessRangePartial;
+           public enum E { A(u32), B }
+           private i32 F(E e) => match (e) { E.A(0..=100) => 1, E.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'E'; missing A");
+    expectDiagnostic(
+        "top-level scalar range partial omits witness",
+        R"(namespace WitnessTopRangePartial;
+           private i32 F(u32 x) => match (x) { 0..=100 => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on 'u32'; add a wildcard, binding, or else arm");
+
+    // Unsupported/malformed columns reject witness formatting rather than
+    // emitting <error>, <void>, array, or delegate placeholders.
+    {
+        Diagnostics diags;
+        analyzeSource(R"(namespace WitnessBadError;
+            public enum Bad { A(Nope, bool), B }
+            private i32 F(Bad b) => match (b) { Bad.A(_, true) => 1, Bad.B => 0 };
+            public i32 Main() => 0;)", diags);
+        check(hasCode(diags, "E0205"), "error column still reports E0205");
+        check(hasExactDiagnostic(diags, "E0423",
+                                 "non-exhaustive match on enum 'Bad'; missing A"),
+              "error column omits witness");
+    }
+    {
+        Diagnostics diags;
+        analyzeSource(R"(namespace WitnessBadVoid;
+            public enum Bad { A(void, bool), B }
+            private i32 F(Bad b) => match (b) { Bad.A(_, true) => 1, Bad.B => 0 };
+            public i32 Main() => 0;)", diags);
+        check(hasCode(diags, "E0426"), "void column still reports E0426");
+        check(hasExactDiagnostic(diags, "E0423",
+                                 "non-exhaustive match on enum 'Bad'; missing A"),
+              "void column omits witness");
+    }
+    expectDiagnostic(
+        "array column omits witness",
+        R"(namespace WitnessBadArray;
+           public enum Bad { A([i32; 3], bool), B }
+           private i32 F(Bad b) => match (b) { Bad.A(_, true) => 1, Bad.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Bad'; missing A");
+    expectDiagnostic(
+        "missing array payload variant omits witness",
+        R"(namespace WitnessBadArrayVariant;
+           public enum Bad { A([i32; 3]), B }
+           private i32 F(Bad b) => match (b) { Bad.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Bad'; missing A");
+    expectDiagnostic(
+        "delegate column omits witness",
+        R"(namespace WitnessBadDelegate;
+           public delegate i32 D();
+           public struct S { public D P; public bool Flag; }
+           public enum Bad { A(S), B }
+           private i32 F(Bad b) => match (b) { Bad.A(S { P: _, Flag: true }) => 1, Bad.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Bad'; missing A");
+    expectDiagnostic(
+        "missing delegate payload variant omits witness",
+        R"(namespace WitnessBadDelegateVariant;
+           public delegate i32 D();
+           public struct S { public D P; }
+           public enum Bad { A(S), B }
+           private i32 F(Bad b) => match (b) { Bad.B => 0 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on enum 'Bad'; missing A");
+
+    // Cross-namespace witnesses qualify nominal names unless imported, and
+    // omit fields that are private at the match site.
+    const std::string crossLib = R"(namespace A;
+        public enum Color { Red, Green, Blue }
+        public enum Paint { Solid(Color), Clear }
+        public struct Spec { public Color C; private bool Secret; })";
+    expectDiagnosticFiles(
+        "cross-namespace witness qualifies enum names",
+        {crossLib, R"(namespace B;
+            private i32 F(A.Paint p) => match (p) {
+                A.Paint.Solid(A.Color.Red) => 1,
+                A.Paint.Solid(A.Color.Green) => 2,
+                A.Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))");
+    expectDiagnosticFiles(
+        "cross-namespace witness uses names imported by namespace using",
+        {crossLib, R"(namespace B;
+            using A;
+            private i32 F(Paint p) => match (p) {
+                Paint.Solid(Color.Red) => 1,
+                Paint.Solid(Color.Green) => 2,
+                Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+    expectDiagnosticFiles(
+        "cross-namespace witness uses names imported selectively",
+        {crossLib, R"(namespace B;
+            using A.Paint;
+            using A.Color;
+            private i32 F(Paint p) => match (p) {
+                Paint.Solid(Color.Red) => 1,
+                Paint.Solid(Color.Green) => 2,
+                Paint.Clear => 0,
+            };
+            public i32 Main() => 0;)"},
+        "E0423",
+        "non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))");
+    {
+        Diagnostics diags;
+        analyzeSources({crossLib, R"(namespace B;
+            private i32 G(A.Spec s) => match (s) { A.Spec { C: A.Color.Red } => 1 };
+            public i32 Main() => 0;)"}, diags);
+        check(hasExactDiagnostic(
+                  diags, "E0423",
+                  "non-exhaustive match on struct 'Spec' (for example A.Spec { C: A.Color.Green })"),
+              "cross-namespace struct witness omits private fields");
+        for (const auto& d : diags.items()) {
+            if (d.code == "E0423") {
+                check(d.message.find("Secret") == std::string::npos,
+                      "cross-namespace witness does not leak private field names");
+            }
+        }
+    }
+
+    // Top-level scalar placeholders are not values/patterns and are omitted.
+    expectDiagnostic(
+        "top-level scalar literal suffix omitted",
+        R"(namespace WitnessTopScalar;
+           private i32 F(i32 x) => match (x) { 1 => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on 'i32'; add a wildcard, binding, or else arm");
+    expectDiagnostic(
+        "top-level guarded scalar placeholder suffix omitted",
+        R"(namespace WitnessTopScalarGuard;
+           private bool Flag() => false;
+           private i32 F(i32 x) => match (x) { 1 if Flag() => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on 'i32'; add a wildcard, binding, or else arm");
+    expectDiagnostic(
+        "top-level bool witness still uses literal",
+        R"(namespace WitnessTopBool;
+           private i32 F(bool b) => match (b) { true => 1 };
+           public i32 Main() => 0;)",
+        "E0423",
+        "non-exhaustive match on 'bool'; add a wildcard, binding, or else arm (for example false)");
+
     // Depth-cap exhaustion returns Unknown, omitting the witness and keeping
     // the original diagnostic unchanged.
     std::string depthSource = "namespace WitnessDepth; public enum E0 { A, B } ";
@@ -1116,6 +1363,90 @@ void testCoverageWitness() {
                    " => 1 }; public i32 Main() => 0;";
     expectDiagnostic("depth cap omits witness and keeps old message", depthSource, "E0423",
                      "non-exhaustive match on enum 'E130'; missing A, B");
+
+    // Row-cap exhaustion: more initial rows than the matrix row limit.
+    std::string rowCapSource =
+        "namespace WitnessRowCap; private i32 F(str s) => match (s) { ";
+    for (int i = 0; i < 4097; ++i) {
+        if (i != 0) rowCapSource += ", ";
+        rowCapSource += "\"s" + std::to_string(i) + "\"";
+    }
+    rowCapSource += " => 1 }; public i32 Main() => 0;";
+    expectDiagnostic("row cap omits witness and keeps old message", rowCapSource, "E0423",
+                     "non-exhaustive match on 'str'; add a wildcard, binding, or else arm");
+
+    // Work-cap exhaustion: 18 bool columns branch over the product matrix
+    // until the global matrix work budget is exceeded.
+    std::string workFields;
+    std::string workWildcards;
+    for (int i = 0; i < 18; ++i) {
+        if (i != 0) {
+            workFields += ", ";
+            workWildcards += ", ";
+        }
+        workFields += "bool";
+        workWildcards += "_";
+    }
+    workFields += ", E0";
+    const std::string workSource =
+        "namespace WitnessWorkCap; public enum E0 { A, B } public enum E { Pair(" + workFields +
+        ") } private i32 F(E e) => match (e) { E.Pair(" + workWildcards +
+        ", E0.A), E.Pair(" + workWildcards + ", E0.B) => 1 }; public i32 Main() => 0;";
+    expectDiagnostic("work cap omits witness and keeps old message", workSource, "E0423",
+                     "non-exhaustive match on enum 'E'; missing Pair");
+
+    // Or-pass cap: manually nested Or alternatives beyond the matrix pass cap.
+    {
+        Diagnostics diags;
+        Program program = parse(R"(namespace WitnessPassCap;
+            private i32 F(bool b) { match (b) { true => { return 1; } } return 0; }
+            public i32 Main() => 0;)", diags);
+        if (check(!diags.hasErrors(), "parse Or-pass cap source")) {
+            Function* matchFn = nullptr;
+            for (auto& fn : program.functions) {
+                if (fn && fn->name == "F") {
+                    matchFn = fn.get();
+                    break;
+                }
+            }
+            Pattern* root = nullptr;
+            if (matchFn && matchFn->body && !matchFn->body->stmts.empty()) {
+                Stmt* matchStmt = matchFn->body->stmts.at(0).get();
+                if (matchStmt && matchStmt->kind == Stmt::Kind::Match &&
+                    !matchStmt->arms.empty() && !matchStmt->arms.at(0).patterns.empty()) {
+                    root = &matchStmt->arms.at(0).patterns.at(0);
+                }
+            }
+            if (check(root != nullptr, "locate Or-pass cap match pattern")) {
+                const SourceLoc loc = root->loc;
+                const auto makeTrueLiteral = [&]() {
+                    auto literal = std::make_unique<Pattern>();
+                    literal->kind = Pattern::Kind::Literal;
+                    literal->loc = loc;
+                    literal->literalIsBool = true;
+                    literal->literalValue = 1;
+                    literal->literalBits = 1;
+                    return literal;
+                };
+                std::unique_ptr<Pattern> chain = makeTrueLiteral();
+                for (int i = 0; i < 65; ++i) {
+                    auto orNode = std::make_unique<Pattern>();
+                    orNode->kind = Pattern::Kind::Or;
+                    orNode->loc = loc;
+                    orNode->alternatives.push_back(std::move(chain));
+                    orNode->alternatives.push_back(makeTrueLiteral());
+                    chain = std::move(orNode);
+                }
+                *root = std::move(*chain);
+                Sema sema(program, diags, false);
+                sema.analyze();
+                check(hasExactDiagnostic(
+                          diags, "E0423",
+                          "non-exhaustive match on 'bool'; add a wildcard, binding, or else arm"),
+                      "Or-pass cap omits witness and keeps old message");
+            }
+        }
+    }
 
     // Erroring patterns do not leak into the witness or crash the search.
     {
