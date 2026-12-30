@@ -8,6 +8,33 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Field-level local views: `in`/`ref` view declarations accept member-only
+  field chains rooted at named places (locals, owned/borrowed parameters and
+  `this`, match bindings, and source views), including nested chains
+  (`holder.Inner.Deep`), `this.Inner`, and `holderView.Inner`. Supported field
+  types are concrete non-generic structs, concrete fixed arrays, and `buffer`
+  fields; buffer field views load the existing non-owning 8-byte handle from
+  the field address and neither own nor extend the allocation, with mutation
+  visibility both ways through `ref` views and the owner. Field views resolve
+  to the canonical root owner slot (through source views) and use flat,
+  conservative root-scoped loans: mutating any owner field or conflicting call
+  borrow while a field view is live reports `E0605`, owner move/drop/reassign
+  reports `E0603`, and existing moved-state (`E0373`/`E0600`), same-call
+  (`E0363`), escape (`E0604`), owned-use (`E0608`), immutable-binding
+  (`E0602`/`E0601`), and NLL/source-reborrow rules apply unchanged. Existing
+  diagnostics are reused (`E0609` for index/`str`/generic-derived forms,
+  `E0607` for temporary member roots, `E0606` for scalar/enum/void fields,
+  `E0310` for mismatches, `E0362` for immutable `ref` roots, `E0712` for
+  captured roots) with no runtime, allocator, ABI, parser, or diagnostic
+  changes. Adds `tests/cases/field_views.nife` (exit 42 on Linux and Wine),
+  extends view/array unit coverage, adds 18 `memory_view_*` fixtures, and
+  removes the old field-view rejection fixtures (`memory_view_e0609_field.nife`,
+  `owned_field_view.nife`, `array_view_field.nife`); 75 `memory_view_*`,
+  6 `array_view_*`, and 15 `owned_*` fixtures current. Verified so far: build,
+  `view_unit`/`ownership_unit`/`array_unit`/`owned_field_unit` 4/4, filters
+  `field_views` 25/0, `memory_view` 185/0, `array_view` 37/0, `owned_field`
+  23/0, `ownership` 67/0, and `view_aliases` 25/0 all `windows_runtime=yes`,
+  and direct Linux+Wine positive exit 42; full suite pending and not claimed.
 - Copy delegate conditional expressions: `cond ? a : b` now selects between
   matching Copy delegate values (locals, top-level function references, and
   function literals), evaluating the condition once and only the selected

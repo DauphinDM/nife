@@ -2,7 +2,7 @@
 
 Status: implemented and verified on `dev/memory-views` (WP2.1 `067389c`, WP2.2a `04e282f`, WP2.2b `6859834`, docs `ae17ee1`, review fixes `5a72ea1`); full integrated CTest 22/22 and `memory_view --require-windows` 127/0 pass; ready for merge into `development`.
 
-> Historical supersession note: the local view-of-view `E0606` restriction and deferred-list entry below are superseded by [Local view aliases](view-aliases.md). Local view declarations may now alias another local view of the same type (`in` from `in`/`ref`; `ref` only from `ref`); `E0606` now covers only unsupported declared view types. The original Wave 2 design text below is preserved unchanged.
+> Historical supersession note: the local view-of-view `E0606` restriction and deferred-list entry below are superseded by [Local view aliases](view-aliases.md). Local view declarations may now alias another local view of the same type (`in` from `in`/`ref`; `ref` only from `ref`); `E0606` now covers only unsupported declared view types. Field-level views are also no longer deferred; they are implemented by [Field views](field-views.md) (member-only field chains rooted at named places for concrete non-generic struct, concrete fixed-array, and buffer fields, with flat root-owner loans). Generic-derived views, returned views, byte slices, lifetime annotations, and view field declarations in structs remain deferred. The original Wave 2 design text below is preserved unchanged.
 
 Scope: Wave 2 whole-object local views for `buffer` and value structs only. Byte slices (`slice`, range syntax, slice parameters/builtins, Gate 2B) are **not authorized** by this plan and must not be implemented from it.
 
