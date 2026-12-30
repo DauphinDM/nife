@@ -40,6 +40,23 @@ extracted by `packaging/release_notes.py`.
   extended `interface_unit`/`generic_method_unit`, 50 new
   `interface_generic_*`/`impl_generic_*` fixtures replacing the old
   own-param `E0508` fixtures with const-param fixtures, docs/plan).
+- Expanded inline const generic argument expressions: unary `!`, comparisons/
+  equality (`== != < <= > >=`), short-circuit logical `&& ||`, right-associative
+  ternary `cond ? a : b`, chained numeric `as` casts (`i32/i64/u32/u64/f32/
+  f64`), right shift `>>` (arithmetic signed/logical unsigned), and boolean/
+  float literals. Top-level expressions retain arithmetic/bitwise/left-shift/
+  unary syntax; extended operators and casts require parentheses in
+  generic-argument position (top-level `>>` remains nested-generic closing),
+  and unparenthesized extended forms report `E0901`. Parser lookahead, AST
+  cloning/substitution, declarations/fields/params/patterns, generic bodies,
+  struct/enum/method arguments, and nested generic closings are covered;
+  boolean intermediates work in conditions while const parameters and final
+  values remain `i32`. Declaration-time template field/signature expressions
+  resolve global constants without caller-local shadowing, pattern expressions
+  substitute current const bindings before evaluation, and unparenthesized
+  identifier/dotted/local/field/parameter/return forms report `E0901` while
+  separated/nested generic closers stay valid (`const_generic_operators.nife`,
+  39 `const_generic_op_*` fixtures, `generics_tests.cpp`, docs/plan).
 
 ## [0.8.4] - 2026-12-30
 

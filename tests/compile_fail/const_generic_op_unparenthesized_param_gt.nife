@@ -1,0 +1,5 @@
+// expect-error: E0901
+namespace Bad;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private i32 F(Buf<1 > 2> b) => 0;
+public i32 Main() => 0;

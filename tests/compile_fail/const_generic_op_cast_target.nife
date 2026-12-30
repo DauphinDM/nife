@@ -1,0 +1,4 @@
+// expect-error: E0901
+namespace Bad;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((1 as void))>();

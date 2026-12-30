@@ -3563,6 +3563,366 @@ public i32 Main() {
 }
 )", "E0310");
 
+    expectClean("inline const generic extended operators", R"(
+namespace CG;
+public const i32 X = 5;
+public const i32 N = 7;
+public const u32 U = 4000000000;
+public const f64 F = -3.9;
+public i32 Add<const N: i32>() => N;
+public struct Buf<const N: i32> {
+    public [i32; N] Data;
+    public i32 Len() => N;
+    public i32 Sum<const M: i32>() => N + M;
+}
+public struct Wrap<T> { public T Value; }
+public struct Holder { public Buf<((X > 2) ? N : 2)> Value; }
+public struct Selector<const N: i32> {
+    public Buf<((N > 2) ? N : 2)> Value;
+    public i32 Len() => Value.Len();
+}
+public enum Vec<const N: i32> {
+    Empty,
+    Data([i32; N]),
+    public i32 Len() => N;
+}
+private i32 Choose<const N: i32>() => Add::<((N > 2) ? N : 2)>();
+private i32 TakePattern(Buf<((2 > 1) ? 3 : 4)> b) => b.Len();
+private i32 TernPattern<const N: i32>(Buf<((N > 2) ? N : 2)> b) => N;
+private i32 MixPattern<const N: i32>(in [i32; N] a, Buf<((2 > 1) ? 3 : 4)> b) =>
+    N + b.Len();
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    [i32; 7] s = [1, 2, 3, 4, 5, 6, 7];
+    [i32; 2] two = [1, 2];
+    if (Add::<((X > 2) ? X + 1 : 0)>() != 6) { return 1; }
+    if (Add::<((N >> 1) + 1)>() != 4) { return 2; }
+    if (Add::<(X as i64 as i32)>() != 5) { return 3; }
+    if (Add::<((F as i32))>() != -3) { return 4; }
+    if (Add::<((U >> 1) as i32)>() != 2000000000) { return 5; }
+    if (Add::<((1 < 2 && 3 >= 3 && 4 != 5) ? 12 : 0)>() != 12) { return 6; }
+    if (Add::<((false && (1 / 0 == 1)) ? 0 : 1)>() != 1) { return 7; }
+    if (Add::<(true ? false ? 8 : 9 : 10)>() != 9) { return 8; }
+    if (Add::<(true ? 1 : false ? 2 : 3)>() != 1) { return 9; }
+    if (Add::<(false ? 9 : true ? 8 : false ? 7 : 6)>() != 8) { return 10; }
+    if (Add::<((!true) ? 0 : 1)>() != 1) { return 10; }
+    Buf<((X > 2) ? N : 2)> b = Buf::<7>(s);
+    if (b.Sum::<((X > 2) ? 1 : 2)>() != 8) { return 11; }
+    Holder h = Holder(Buf::<7>(s));
+    if (h.Value.Len() != 7) { return 12; }
+    Selector<1> sel = Selector::<1>(Buf::<2>(two));
+    if (sel.Len() != 2) { return 13; }
+    Vec<((X > 2) ? 2 : 1)> ev = Vec::<((X > 2) ? 2 : 1)>.Empty;
+    if (ev.Len() != 2) { return 14; }
+    Wrap<Buf<((1 < 2) ? 3 : 4)>> w = Wrap::<Buf<3>>(Buf::<3>(a));
+    if (w.Value.Len() != 3) { return 15; }
+    if (TakePattern(Buf::<3>(a)) != 3) { return 16; }
+    if (TernPattern::<1>(Buf::<2>(two)) != 1) { return 17; }
+    if (MixPattern(a, Buf::<3>(a)) != 6) { return 18; }
+    if (Choose::<3>() != 3) { return 19; }
+    if (Choose::<1>() != 2) { return 20; }
+    return 0;
+}
+)");
+    expectCode("inline const extended comparison result", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<(1 < 2)>();
+)", "E0901");
+    expectCode("inline const extended bool arithmetic", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((true + 1))>();
+)", "E0901");
+    expectCode("inline const extended float logical", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((1.5 && 2.0) ? 1 : 2)>();
+)", "E0901");
+    expectCode("inline const extended float shift", R"(
+namespace CG;
+public const f32 A = 1.5;
+public const f32 B = 1.0;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((A << B) as i32)>();
+)", "E0901");
+    expectCode("inline const extended divide by zero", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((1 < 2) ? (1 / 0) : 2)>();
+)", "E0901");
+    expectCode("inline const extended overflow", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((true ? 2147483648 : 1))>();
+)", "E0901");
+    expectCode("inline const extended invalid cast target", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((1 as void))>();
+)", "E0901");
+    expectCode("inline const extended invalid cast source", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<((true as i32))>();
+)", "E0901");
+    expectCode("inline const extended unparenthesized compare", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 < 2>();
+)", "E0901");
+    expectCode("inline const extended unparenthesized right shift", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 >> 1>();
+)", "E0901");
+    expectCode("inline const extended unparenthesized cast", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 as i32>();
+)", "E0901");
+    expectCode("inline const extended unparenthesized ternary", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<true ? 1 : 2>();
+)", "E0901");
+    expectCode("inline const extended uninferable pattern", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Peek<const N: i32>(Buf<((N > 2) ? N : 2)> b) => N;
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    Buf<3> b = Buf::<3>(a);
+    return Peek(b);
+}
+)", "E0902");
+    expectCode("inline const extended pattern mismatch", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Take(Buf<((2 > 1) ? 3 : 4)> b) => 0;
+public i32 Main() {
+    [i32; 4] a = [1, 2, 3, 4];
+    Buf<4> b = Buf::<4>(a);
+    return Take(b);
+}
+)", "E0310");
+    expectCode("inline const extended constant pattern conflict", R"(
+namespace CG;
+public struct Pair<T, const K: i32> { public T First; public [i32; K] Data; }
+private i32 Mix<T>(T x, Pair<T, ((2 > 1) ? 3 : 4)> p) => 0;
+public i32 Main() {
+    [i32; 4] a = [1, 2, 3, 4];
+    Pair<str, 4> p = Pair::<str, 4>("x", a);
+    return Mix("x", p);
+}
+)", "E0903");
+    expectClean("const generic declaration-time locals ignore caller shadowing", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Buf<const N: i32> { public [i32; N] Data; public i32 Len() => N; }
+public struct Holder<const M: i32> {
+    public Buf<((K > 0) ? K : 1)> Value;
+    public [i32; ((K > 0) ? K : 1)] Arr;
+}
+private i32 Get<const M: i32>(in [i32; M] a, Buf<((K > 0) ? K : 1)> b) => M;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 3] a = [1, 2, 3];
+    Holder<1> h = Holder::<1>(Buf::<3>(a), a);
+    if (h.Value.Len() != 3) { return 1; }
+    if (Get(a, Buf::<3>(a)) != 3) { return 2; }
+    return 0;
+}
+)");
+    expectClean("const generic pattern bindings and global constants", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Mix<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+private i32 Bound<const N: i32>(in [i32; N] a, Pair<str, ((N > 0) ? N : 1)> p) => N;
+private i32 Twice<const N: i32>(in [i32; N] a, in [i32; N * 2] b) => N;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 3] a = [1, 2, 3];
+    [i32; 6] six = [1, 2, 3, 4, 5, 6];
+    if (Mix("x", Pair::<str, 3>("x", a)) != 0) { return 1; }
+    if (Bound(a, Pair::<str, 3>("x", a)) != 3) { return 2; }
+    if (Twice(a, six) != 3) { return 3; }
+    return 0;
+}
+)");
+    expectCode("const generic pattern ignores caller local shadowing", R"(
+namespace CG;
+public const i32 K = 3;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Mix<T>(T x, Pair<T, ((K > 0) ? K : 1)> p) => 0;
+public i32 Main() {
+    const i32 K = 4;
+    [i32; 4] a = [1, 2, 3, 4];
+    return Mix("x", Pair::<str, 4>("x", a));
+}
+)", "E0903");
+    expectCode("const generic constant-only pattern invalid expression", R"(
+namespace CG;
+public struct Pair<T, const C: i32> { public T First; public [i32; C] Data; }
+private i32 Bad<T>(T x, Pair<T, ((1 / 0))> p) => 0;
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    return Bad("x", Pair::<str, 3>("x", a));
+}
+)", "E0901");
+    expectCode("const generic array pattern unbound expression", R"(
+namespace CG;
+private i32 Use<const N: i32>(in [i32; N * 2] a) => N;
+public i32 Main() {
+    [i32; 6] a = [1, 2, 3, 4, 5, 6];
+    return Use(a);
+}
+)", "E0902");
+    expectCode("inline const unparenthesized identifier comparison", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<X < 2>();
+)", "E0901");
+    expectCode("inline const unparenthesized dotted comparison", R"(
+namespace CG;
+public const i32 K = 3;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<Tests.K < 2>();
+)", "E0901");
+    expectCode("inline const unparenthesized unary greater-than", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 > -2>();
+)", "E0901");
+    expectCode("inline const unparenthesized parenthesized greater-than", R"(
+namespace CG;
+public i32 F<const N: i32>() => N;
+public i32 Main() => F::<1 > (2)>();
+)", "E0901");
+    expectCode("inline const unparenthesized local cast", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Main() { Buf<1 as i32> b = Buf::<1>([1]); return b.Data[0]; }
+)", "E0901");
+    expectClean("const generic separated and nested closing declarations", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; public i32 Len() => N; }
+public struct Wrap<T> { public T Value; }
+public struct NestedHolder { public Wrap< Buf<3> > Value; }
+public struct TripleHolder { public Wrap< Wrap< Buf<3> > > Value; }
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    Wrap< Buf<3> > w = Wrap::<Buf<3>>(Buf::<3>(a));
+    Wrap< Wrap< Buf<3> > > w2 = Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(a)));
+    NestedHolder nh = NestedHolder(Wrap::<Buf<3>>(Buf::<3>(a)));
+    TripleHolder th = TripleHolder(Wrap::<Wrap<Buf<3>>>(Wrap::<Buf<3>>(Buf::<3>(a))));
+    mut i32 loops = 0;
+    for (Wrap< Buf<3> > lw = Wrap::<Buf<3>>(Buf::<3>(a)); loops == 0; loops += 1) {
+        if (lw.Value.Len() != 3) { return 1; }
+    }
+    return w.Value.Len() + w2.Value.Value.Len() + nh.Value.Value.Len() +
+           th.Value.Value.Value.Len() + loops;
+}
+)");
+    expectCode("inline const unparenthesized field comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<X < 2> b; }
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized parameter comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private i32 F(Buf<X < 2> b) => 0;
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized return comparison", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private Buf<X < 2> F() => Buf::<1>([1]);
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized local comparison no init", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Main() { Buf<X < 2> b; return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized field greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<1 > 2> b; }
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized parameter greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private i32 F(Buf<1 > 2> b) => 0;
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized return greater-than", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+private Buf<1 > 2> F() => Buf::<1>([1]);
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized field right shift", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public struct S { public Buf<1 >> 2> b; }
+public i32 Main() => 0;
+)", "E0901");
+    expectCode("inline const unparenthesized local identifier RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() { Buf<1 > X> b = Buf::<1>([1]); return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized local identifier arithmetic RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() { Buf<1 > X + 1> b = Buf::<1>([1]); return 0; }
+)", "E0901");
+    expectCode("inline const unparenthesized for identifier RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() {
+    for (Buf<1 > X> b = Buf::<1>([1]); false; ) { }
+    return 0;
+}
+)", "E0901");
+    expectCode("inline const unparenthesized for identifier arithmetic RHS", R"(
+namespace CG;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public const i32 X = 2;
+public i32 Main() {
+    for (Buf<1 > X + 1> b = Buf::<1>([1]); false; ) { }
+    return 0;
+}
+)", "E0901");
+    expectClean("comparison expression statements with calls indexing casts", R"(
+namespace CG;
+public struct V { public i32 X; }
+public bool operator <(V a, V b) => a.X < b.X;
+public bool operator <(V a, i32 b) => a.X < b;
+public bool operator >(bool a, V b) => a ? b.X > 0 : false;
+private V Make() => V(1);
+public i32 Main() {
+    V a = V(2);
+    V b = V(3);
+    V c = V(4);
+    [i32; 1] arr = [1];
+    a < Make() > c;
+    a < arr[0] > c;
+    a < 1 as i32 > c;
+    a < (1 + 1) > c;
+    a < 1 > b > c;
+    return 0;
+}
+)");
+
     Program program;
     const Type four = Type::constInt(4);
     const Type five = Type::constInt(5);
@@ -3617,6 +3977,133 @@ public i32 Main() {
               substitutedExpr.constArgExpr->a->kind == Expr::Kind::IntLit &&
               substitutedExpr.constArgExpr->a->intValue == 4,
           "substitution replaces const parameter inside expression argument");
+
+    {
+        Diagnostics astDiags;
+        Lexer astLexer(R"(
+namespace CG;
+public i32 Add<const N: i32>() => N;
+public i32 Pick<const N: i32>() {
+    return Add::<((N > 2) ? N + 1 : 2)>();
+}
+public i32 Logic<const N: i32>() {
+    return Add::<((N > 2 && !(N == 3)) ? N : 2)>();
+}
+public i32 Casted<const N: i32>() {
+    return Add::<((N as i64 as i32))>();
+}
+public struct Box<T> { public T Value; }
+public struct Wrap { public Box<((true ? 3 : 4))> Value; }
+public struct Pat<const N: i32> { public Box<((N > 2) ? N : 2)> Value; }
+public struct CastPat<const N: i32> { public Box<((N as i64 as i32))> Value; }
+)", astDiags);
+        Parser astParser(astLexer.lex(), astDiags);
+        Program ast = astParser.parse();
+        check(!astDiags.hasErrors(), "extended const expression AST source parses cleanly");
+        const auto findFn = [&](const char* name) -> const Function* {
+            for (const auto& fn : ast.functionTemplates) {
+                if (fn && fn->name == name) return fn.get();
+            }
+            return nullptr;
+        };
+        const auto callTypeArg = [&](const Function* fn) -> const Type* {
+            if (!fn || !fn->body || fn->body->stmts.empty() || !fn->body->stmts[0] ||
+                !fn->body->stmts[0]->expr) {
+                return nullptr;
+            }
+            const Expr* call = fn->body->stmts[0]->expr.get();
+            if (call->kind != Expr::Kind::Call || !call->hasExplicitTypeArgs ||
+                call->typeArgs.size() != 1) {
+                return nullptr;
+            }
+            return &call->typeArgs[0];
+        };
+        const Type* pickArg = callTypeArg(findFn("Pick"));
+        check(pickArg && pickArg->isConstExpr() && pickArg->constArgHasConstParam &&
+                  pickArg->constArgExpr,
+              "ternary const argument is a pending ConstExpr");
+        if (pickArg && pickArg->constArgExpr) {
+            const Expr& tern = *pickArg->constArgExpr;
+            check(tern.kind == Expr::Kind::Ternary && tern.a && tern.b && tern.c &&
+                      tern.a->kind == Expr::Kind::Binary && tern.a->op == TokenKind::Gt &&
+                      tern.a->a && tern.a->a->kind == Expr::Kind::Var &&
+                      tern.a->a->name == "N" && tern.b && tern.b->kind == Expr::Kind::Binary &&
+                      tern.b->op == TokenKind::Plus && tern.c &&
+                      tern.c->kind == Expr::Kind::IntLit && tern.c->intValue == 2,
+                  "ternary const argument AST shape");
+        }
+        const Type* logicArg = callTypeArg(findFn("Logic"));
+        check(logicArg && logicArg->isConstExpr() && logicArg->constArgExpr &&
+                  logicArg->constArgExpr->kind == Expr::Kind::Ternary &&
+                  logicArg->constArgExpr->a &&
+                  logicArg->constArgExpr->a->kind == Expr::Kind::Binary &&
+                  logicArg->constArgExpr->a->op == TokenKind::AmpAmp &&
+                  logicArg->constArgExpr->a->b &&
+                  logicArg->constArgExpr->a->b->kind == Expr::Kind::Unary &&
+                  logicArg->constArgExpr->a->b->op == TokenKind::Bang &&
+                  logicArg->constArgExpr->a->b->a &&
+                  logicArg->constArgExpr->a->b->a->kind == Expr::Kind::Binary &&
+                  logicArg->constArgExpr->a->b->a->op == TokenKind::EqEq,
+              "logical and '!' const argument AST shape");
+        const Type* castArg = callTypeArg(findFn("Casted"));
+        check(castArg && castArg->isConstExpr() && castArg->constArgHasConstParam &&
+                  castArg->constArgExpr &&
+                  castArg->constArgExpr->kind == Expr::Kind::Cast &&
+                  castArg->constArgExpr->castType == Type::I32 &&
+                  castArg->constArgExpr->a &&
+                  castArg->constArgExpr->a->kind == Expr::Kind::Cast &&
+                  castArg->constArgExpr->a->castType == Type::I64 &&
+                  castArg->constArgExpr->a->a &&
+                  castArg->constArgExpr->a->a->kind == Expr::Kind::Var,
+              "chained cast const argument AST shape");
+        const StructDef* wrap = nullptr;
+        const StructDef* pat = nullptr;
+        for (const auto& def : ast.structs) {
+            if (def && def->name == "Wrap") wrap = def.get();
+        }
+        for (const auto& def : ast.structTemplates) {
+            if (def && def->name == "Pat") pat = def.get();
+        }
+        check(wrap && !wrap->fields.empty() && !wrap->fields[0].type.typeArgs.empty() &&
+                  wrap->fields[0].type.typeArgs[0].isConstExpr() &&
+                  wrap->fields[0].type.typeArgs[0].constArgExpr &&
+                  wrap->fields[0].type.typeArgs[0].constArgExpr->kind == Expr::Kind::Ternary &&
+                  wrap->fields[0].type.typeArgs[0].constArgExpr->a &&
+                  wrap->fields[0].type.typeArgs[0].constArgExpr->a->kind == Expr::Kind::BoolLit &&
+                  wrap->fields[0].type.typeArgs[0].constArgExpr->a->boolValue,
+              "boolean literal const argument AST shape");
+        check(pat && !pat->fields.empty() &&
+                  pat->fields[0].type.typeArgs.size() == 1 &&
+                  pat->fields[0].type.typeArgs[0].isConstExpr() &&
+                  pat->fields[0].type.typeArgs[0].constArgHasConstParam,
+              "generic field extended expression tracks pending const parameter");
+        if (pat && !pat->fields.empty() &&
+            pat->fields[0].type.typeArgs.size() == 1) {
+            Type patSub = substituteTypeParams(pat->fields[0].type, {{"N", Type::constInt(5)}});
+            const Type& subArg = patSub.typeArgs[0];
+            check(subArg.isConstExpr() && subArg.constArgExpr &&
+                      subArg.constArgExpr->kind == Expr::Kind::Ternary &&
+                      subArg.constArgExpr->a &&
+                      subArg.constArgExpr->a->kind == Expr::Kind::Binary &&
+                      subArg.constArgExpr->a->a &&
+                      subArg.constArgExpr->a->a->kind == Expr::Kind::IntLit &&
+                      subArg.constArgExpr->a->a->intValue == 5 &&
+                      subArg.constArgExpr->b &&
+                      subArg.constArgExpr->b->kind == Expr::Kind::IntLit &&
+                      subArg.constArgExpr->b->intValue == 5,
+                  "substitution replaces const parameter inside ternary expression argument");
+        }
+        if (wrap && !wrap->fields.empty() && !wrap->fields[0].type.typeArgs.empty()) {
+            Type wrapSub = substituteTypeParams(wrap->fields[0].type, {});
+            const Type& subArg = wrapSub.typeArgs[0];
+            check(subArg.isConstExpr() && subArg.constArgExpr &&
+                      subArg.constArgExpr->kind == Expr::Kind::Ternary &&
+                      subArg.constArgExpr->a &&
+                      subArg.constArgExpr->a->kind == Expr::Kind::BoolLit &&
+                      subArg.constArgExpr->a->boolValue,
+                  "cloning preserves boolean literals in const expression arguments");
+        }
+    }
 }
 
 int main() {

@@ -242,9 +242,15 @@ public i32 Main() {
 - Const generic parameters (`const N: i32`) work on generic functions, structs, enums, and methods,
   including in `[T; N]`, `[value; N]`, and `[T; N * 2 + 1]`.
 - Explicit const args take integer/negative literals, named or local `i32` constants, const parameters,
-  and parenthesized expressions using `+ - * / % & | ^ <<` or unary `+ - ~`.
+  and top-level expressions using `+ - * / % & | ^ <<` or unary `+ - ~`. Parenthesized expressions also
+  accept boolean/float literals, unary `!`, comparisons/equality (`== != < <= > >=`), short-circuit
+  logical `&& ||`, right-associative ternary `cond ? a : b`, right shift `>>` (arithmetic for signed,
+  logical for unsigned), and chained numeric `as` casts (`i32/i64/u32/u64/f32/f64`). Extended operators
+  and casts must be parenthesized in generic-argument position; top-level `>>` remains nested-generic
+  closing.
 - `[T; N]` parameter, field, and payload patterns infer `N` from concrete array lengths (`First(arr)`).
-  Const args reject comparisons, ternaries, and right shifts; only `i32` values exist.
+  Constant-expression arguments are evaluated with the constant evaluator; boolean intermediates are
+  allowed in conditions, but every const parameter and final argument is `i32`.
 - Invalid const kinds, arguments, inference, and conflicts are compile errors.
 - Generic type arguments and enum payloads must be Copy. Generic declarations cannot be `export` or
   `extern`.
@@ -427,8 +433,10 @@ More commands: [tests/README.md](tests/README.md).
 - Generic type arguments and enum payloads must be Copy. Constants are top-level or block-scoped
   numeric/`bool`/`str` values only.
 - Const generics accept only `i32` parameters with literal, negative, named/local constant,
-  const-parameter, and parenthesized inline-expression arguments, plus `[T; N]` inference for array
-  lengths, repeat counts, and patterns. Interface and impl methods accept non-const own type parameters
+  const-parameter, and inline-expression arguments (top-level arithmetic/bitwise/left shift/unary;
+  parenthesized comparisons, equality, short-circuit logical, ternary, right shift, numeric casts,
+  boolean/float literals, and `!`), plus `[T; N]` inference for array lengths, repeat counts, and
+  patterns. Interface and impl methods accept non-const own type parameters
   only; const own parameters on them report `E0508`, and generic declarations cannot be `export` or
   `extern`.
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
