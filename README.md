@@ -118,8 +118,8 @@ public i32 Main() {
   data)`).
 - Borrows last for the call. Borrowed buffers cannot be returned or moved, and one variable cannot be
   passed twice if either argument is `ref`.
-- Non-escaping local views (`in Type x = owner;` / `ref Type x = owner;`) alias buffers and non-generic
-  concrete structs.
+- Non-escaping local views (`in Type x = owner;` / `ref Type x = owner;`) alias buffers, whole fixed
+  arrays, and non-generic concrete structs.
 
 ### Control flow and matching
 
