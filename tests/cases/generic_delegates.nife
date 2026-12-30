@@ -1,0 +1,109 @@
+// expect-exit: 42
+using std;
+
+public struct Pair { public i32 A; public i32 B; }
+
+public delegate R Transform<T, R>(T value);
+public delegate void Visit<T>(T item);
+public delegate R Mix<A, B, R>(A first, B second);
+public delegate R Chain<T, R>(Transform<T, R> f, T value);
+public delegate Transform<i32, str> Factory();
+public delegate i32 Lift(Transform<i32, i32> f, i32 x);
+public delegate R Unused<T, R>(T value);
+public delegate void UnusedVisit<T>(T item);
+
+public struct Labeled {
+    public Transform<i32, str> Label;
+    public i32 Bias;
+    public str Sign(i32 x) => Label(x);
+    public str Named() => Label(Bias);
+}
+
+private i32 Inc(i32 x) => x + 1;
+private i32 Double(i32 x) => x * 2;
+private i32 Add(i32 a, i32 b) => a + b;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+private i32 PairScore(Pair p) => p.A + p.B;
+private i32 Tag(str s) => s == "ok" ? 1 : 0;
+private void SinkI32(i32 x) { i32 y = x + 1; }
+private str ChainTarget(Transform<i32, str> f, i32 value) => f(value + 1);
+private i32 LiftTarget(Transform<i32, i32> f, i32 x) => f(x + 1);
+private Transform<i32, str> MakeSign() => (i32 x) => x > 0 ? "pos" : "neg";
+private Transform<i32, i32> MakeInc() => Inc;
+private Transform<i32, str> PickSign(bool positive) => positive ? Render : (i32 x) => "neg";
+private i32 Apply(Transform<i32, i32> f, i32 x) => f(x);
+private i32 ApplyIn(in Transform<i32, i32> f, i32 x) => f(x);
+private i32 ForwardIn(in Transform<i32, i32> f, i32 x) => ApplyIn(in f, x);
+
+public i32 Main() {
+    Transform<i32, i32> inc = Inc;
+    if (inc(41) != 42) { return 1; }
+
+    Transform<i32, str> render = Render;
+    if (render(1) != "pos" || render(-1) != "neg") { return 2; }
+
+    Transform<i32, str> literal = (i32 x) => x > 0 ? "pos" : "neg";
+    if (literal(1) != "pos" || literal(0) != "neg") { return 3; }
+
+    Transform<str, i32> tag = Tag;
+    if (tag("ok") != 1 || tag("no") != 0) { return 4; }
+
+    Transform<Pair, i32> score = PairScore;
+    if (score(Pair(20, 22)) != 42) { return 5; }
+
+    Mix<i32, i32, i32> add = Add;
+    if (add(20, 22) != 42) { return 6; }
+    Mix<i32, i32, i32> mul = (i32 a, i32 b) => a * b;
+    if (mul(6, 7) != 42) { return 7; }
+
+    Visit<i32> sink = SinkI32;
+    sink(1);
+    Visit<i32> sinkLit = (i32 x) => { i32 y = x + 1; };
+    sinkLit(2);
+    Visit<str> visitText = (str s) => { bool ok = s == "x"; };
+    visitText("x");
+
+    Chain<i32, str> chain = ChainTarget;
+    if (chain(render, 41) != "pos") { return 8; }
+
+    Lift lift = LiftTarget;
+    if (lift(inc, 40) != 42) { return 9; }
+
+    Transform<i32, str> fromFunc = MakeSign();
+    if (fromFunc(1) != "pos" || fromFunc(-1) != "neg") { return 10; }
+    Factory factory = MakeSign;
+    Transform<i32, str> fromFactory = factory();
+    if (fromFactory(2) != "pos") { return 11; }
+    Transform<i32, i32> fromInc = MakeInc();
+    if (fromInc(41) != 42) { return 12; }
+
+    Transform<i32, str> pickedNeg = PickSign(false);
+    if (pickedNeg(1) != "neg") { return 13; }
+    Transform<i32, str> pickedPos = PickSign(true);
+    if (pickedPos(1) != "pos") { return 14; }
+
+    mut Transform<i32, i32> slot = Inc;
+    if (Apply(slot, 41) != 42) { return 15; }
+    if (ApplyIn(in slot, 41) != 42) { return 16; }
+    if (ForwardIn(in slot, 41) != 42) { return 17; }
+    slot = Double;
+    if (ApplyIn(in slot, 21) != 42) { return 18; }
+    slot = (i32 x) => x + 1;
+    if (Apply(slot, 41) != 42) { return 19; }
+
+    bool flag = true;
+    Transform<i32, i32> chosen = flag ? Inc : Double;
+    if (chosen(20) != 21) { return 20; }
+    Transform<i32, i32> other = !flag ? Inc : Double;
+    if (other(21) != 42) { return 21; }
+    Transform<i32, str> sign = flag ? Render : literal;
+    if (sign(1) != "pos") { return 22; }
+
+    mut Labeled item = Labeled(Render, 40);
+    if (item.Label(1) != "pos" || item.Sign(1) != "pos") { return 23; }
+    if (item.Named() != "pos") { return 24; }
+    item.Label = literal;
+    if (item.Label(0) != "neg" || item.Label(3) != "pos") { return 25; }
+
+    return 42;
+}

@@ -1,0 +1,4 @@
+// expect-error: E0700
+namespace Bad;
+public delegate R Transform<T, R>(ref T value);
+public i32 Main() => 0;

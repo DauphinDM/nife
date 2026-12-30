@@ -3322,6 +3322,204 @@ public i32 Main() {
 
 } // namespace
 
+void testGenericDelegateContracts() {
+    const std::string source = R"(
+namespace IGD;
+public delegate R Transform<T, R>(T value);
+public delegate R Other<T, R>(T value);
+public interface Invoker {
+    i32 Apply<A>(Transform<A, i32> f, A value);
+    str Text<A>(Transform<A, str> f, A value);
+    i32 Fixed(Transform<i32, i32> f, i32 value);
+    i32 Boost<A>(Transform<A, i32> f, A value) => this.Apply::<A>(f, value) + 1;
+}
+public interface Mapper {
+    i32 Map<A>(Transform<A, i32> f, A value) => f(value);
+}
+public struct Host { public i32 Base; }
+impl Invoker for Host {
+    i32 Apply<B>(Transform<B, i32> f, B value) => f(value) + this.Base;
+    str Text<B>(Transform<B, str> f, B value) => f(value);
+    i32 Fixed(Transform<i32, i32> f, i32 value) => f(value) + this.Base;
+}
+public struct FixedHost { public i32 Base; }
+impl Mapper for FixedHost {
+    i32 Map(Transform<i32, i32> f, i32 value) => f(value) + this.Base;
+}
+private i32 Inc(i32 x) => x + 1;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+public i32 Main() {
+    Host h = Host(1);
+    FixedHost f = FixedHost(1);
+    if (h.Apply::<i32>(Inc, 40) != 42) { return 1; }
+    if (h.Text::<i32>(Render, 41) != "pos") { return 2; }
+    if (h.Boost::<i32>(Inc, 40) != 43) { return 3; }
+    if (h.Fixed(Inc, 40) != 42) { return 4; }
+    if (f.Map(Inc, 40) != 42) { return 5; }
+    if (f.Map::<i32>(Inc, 40) != 42) { return 6; }
+    return 0;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic delegate interface source should analyze cleanly");
+    if (diags.hasErrors()) {
+        printErrors(diags);
+        return;
+    }
+    auto methodNamed = [](const InterfaceDef* def,
+                          std::string_view name) -> const Function* {
+        if (!def) return nullptr;
+        for (const auto& method : def->methods) {
+            if (method && method->name == name) return method.get();
+        }
+        return nullptr;
+    };
+    const InterfaceDef* invoker = interfaceNamed(program, "Invoker");
+    const Function* applyIface = methodNamed(invoker, "Apply");
+    check(applyIface != nullptr, "generic delegate interface method retained");
+    if (applyIface) {
+        check(applyIface->params.size() == 3 && applyIface->typeParams.size() == 1 &&
+                  applyIface->params[1].type.kind == Type::Kind::Delegate &&
+                  applyIface->params[1].type.delegateId < 0 &&
+                  applyIface->params[1].type.name == "IGD.Transform" &&
+                  applyIface->params[1].type.typeArgs.size() == 2 &&
+                  applyIface->params[1].type.typeArgs[0].isTypeParam() &&
+                  applyIface->params[1].type.typeArgs[0].name == "A" &&
+                  applyIface->params[1].type.typeArgs[1] == Type::I32 &&
+                  applyIface->params[2].type.isTypeParam() &&
+                  applyIface->params[2].type.name == "A",
+              "interface method stores symbolic generic delegate placeholder");
+    }
+    const Function* applyClone =
+        findImplMethod(program, "IGD.Invoker", "Host", "Apply", MethodKind::InterfaceImpl);
+    const Function* textClone =
+        findImplMethod(program, "IGD.Invoker", "Host", "Text", MethodKind::InterfaceImpl);
+    const Function* boostClone =
+        findImplMethod(program, "IGD.Invoker", "Host", "Boost", MethodKind::SynthesizedDefault);
+    const Function* fixedClone =
+        findImplMethod(program, "IGD.Invoker", "Host", "Fixed", MethodKind::InterfaceImpl);
+    const Function* mapOverride =
+        findImplMethod(program, "IGD.Mapper", "FixedHost", "Map", MethodKind::InterfaceImpl);
+    check(applyClone && textClone && boostClone && fixedClone && mapOverride,
+          "alpha-renamed generic delegate interface clones and override present");
+    if (applyClone) {
+        check(applyClone->methodTypeArgs.size() == 1 &&
+                  applyClone->methodTypeArgs[0] == Type::I32 &&
+                  applyClone->params.size() == 3 &&
+                  applyClone->params[1].type.kind == Type::Kind::Delegate &&
+                  applyClone->params[1].type.delegateId >= 0 &&
+                  applyClone->params[1].type.typeArgs.size() == 2 &&
+                  applyClone->params[1].type.typeArgs[0] == Type::I32 &&
+                  applyClone->params[1].type.typeArgs[1] == Type::I32 &&
+                  typeName(applyClone->params[1].type) == "Transform<i32, i32>" &&
+                  applyClone->params[2].type == Type::I32 &&
+                  applyClone->returnType == Type::I32,
+              "generic impl clone substitutes concrete generic delegate signature");
+    }
+    if (textClone) {
+        check(textClone->params.size() == 3 &&
+                  textClone->params[1].type.kind == Type::Kind::Delegate &&
+                  textClone->params[1].type.typeArgs.size() == 2 &&
+                  textClone->params[1].type.typeArgs[0] == Type::I32 &&
+                  textClone->params[1].type.typeArgs[1] == Type::Str &&
+                  textClone->returnType == Type::Str,
+              "generic impl Text clone keeps concrete generic delegate parameter");
+    }
+    if (boostClone) {
+        check(boostClone->params.size() == 3 &&
+                  boostClone->params[1].type.kind == Type::Kind::Delegate &&
+                  boostClone->params[1].type.typeArgs.size() == 2 &&
+                  boostClone->params[1].type.typeArgs[0] == Type::I32 &&
+                  boostClone->params[1].type.typeArgs[1] == Type::I32,
+              "interface default clone substitutes generic delegate parameter");
+    }
+    if (fixedClone) {
+        check(fixedClone->params.size() == 3 &&
+                  fixedClone->params[1].type.kind == Type::Kind::Delegate &&
+                  fixedClone->params[1].type.typeArgs.size() == 2 &&
+                  fixedClone->params[1].type.typeArgs[0] == Type::I32 &&
+                  fixedClone->params[1].type.typeArgs[1] == Type::I32,
+              "concrete generic delegate parameter in interface impl");
+    }
+    if (mapOverride) {
+        check(mapOverride->params.size() == 3 &&
+                  mapOverride->params[1].type.kind == Type::Kind::Delegate &&
+                  mapOverride->params[1].type.delegateId >= 0 &&
+                  mapOverride->params[1].type.typeArgs.size() == 2 &&
+                  mapOverride->params[1].type.typeArgs[0] == Type::I32 &&
+                  mapOverride->params[1].type.typeArgs[1] == Type::I32,
+              "non-generic override maps own param through delegate placeholder");
+        check(findImplMethod(program, "IGD.Mapper", "FixedHost", "Map",
+                             MethodKind::SynthesizedDefault) == nullptr,
+              "non-generic override suppresses generic default synthesis");
+    }
+
+    expectClean("alpha-renamed generic delegate impl contract", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Apply<A>(Transform<A, i32> f, A value); }
+public struct S { public i32 X; }
+impl I for S { i32 Apply<B>(Transform<B, i32> f, B value) => f(value) + this.X; }
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() { S s = S(1); return s.Apply::<i32>(Inc, 40); }
+)");
+    expectCode("generic delegate interface contract template mismatch reports E0229", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public delegate R Other<T, R>(T value);
+public interface I { i32 Apply<A>(Transform<A, i32> f, A value); }
+public struct S { public i32 X; }
+impl I for S { i32 Apply<B>(Other<B, i32> f, B value) => 0; }
+public i32 Main() => 0;
+)", "E0229");
+    expectCode("generic delegate interface contract argument mismatch reports E0229", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Apply<A>(Transform<A, i32> f, A value); }
+public struct S { public i32 X; }
+impl I for S { i32 Apply<B>(Transform<B, i64> f, B value) => 0; }
+public i32 Main() => 0;
+)", "E0229");
+    expectClean("non-generic override maps through delegate template placeholder", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Run<A>(Transform<A, i32> f, A value) => f(value); }
+public struct S { public i32 X; }
+impl I for S { i32 Run(Transform<i32, i32> f, i32 value) => f(value) + this.X; }
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() {
+    S s = S(1);
+    return s.Run(Inc, 40) + s.Run::<i32>(Inc, 40);
+}
+)");
+    expectCode("non-generic delegate override template mismatch reports E0229", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public delegate R Other<T, R>(T value);
+public interface I { i32 Run<A>(Transform<A, i32> f, A value) => f(value); }
+public struct S { public i32 X; }
+impl I for S { i32 Run(Other<i32, i32> f, i32 value) => 0; }
+public i32 Main() => 0;
+)", "E0229");
+    expectCode("non-generic delegate override concrete arg mismatch reports E0229", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Run<A>(Transform<A, i32> f, A value) => f(value); }
+public struct S { public i32 X; }
+impl I for S { i32 Run(Transform<i32, i64> f, i32 value) => 0; }
+public i32 Main() => 0;
+)", "E0229");
+    expectCode("non-generic delegate override single own param conflict reports E0229", R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+public interface I { i32 Run<A>(Transform<A, i32> f, A value) => f(value); }
+public struct S { public i32 X; }
+impl I for S { i32 Run(Transform<i32, i32> f, str value) => 0; }
+public i32 Main() => 0;
+)", "E0229");
+}
+
 int main() {
     testParserMetadataAndBounds();
     testNamesMapsAndCollisions();
@@ -3334,6 +3532,7 @@ int main() {
     testGenericInterfaceMethods();
     testInterfaceConstMethods();
     testInterfaceConstRegressions();
+    testGenericDelegateContracts();
     if (failures != 0) {
         std::cerr << failures << " interface unit check(s) failed\n";
         return 1;

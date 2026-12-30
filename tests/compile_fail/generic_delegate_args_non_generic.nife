@@ -1,0 +1,5 @@
+// expect-error: E0502
+namespace Bad;
+public delegate i32 Op(i32 x);
+private i32 Use(Op<i32> f) => 0;
+public i32 Main() => 0;

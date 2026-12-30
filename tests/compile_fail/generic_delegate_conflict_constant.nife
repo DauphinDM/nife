@@ -1,0 +1,5 @@
+// expect-error: E0700
+namespace Bad;
+public const i32 Limit = 1;
+public delegate R Limit<T, R>(T value);
+public i32 Main() => 0;

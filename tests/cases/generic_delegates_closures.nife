@@ -1,0 +1,48 @@
+// expect-exit: 42
+namespace GenericDelegateClosures;
+using std;
+
+public delegate R Transform<T, R>(T value);
+
+private i32 ApplyIn(in Transform<i32, i32> f, i32 x) => f(x);
+private i32 Forward(in Transform<i32, i32> f, i32 x) => ApplyIn(in f, x);
+private i32 RunClone<T>(T tag, i32 base) {
+    Transform<i32, i32> f = (i32 x) => x + base;
+    return f(1);
+}
+
+public struct Box<T> {
+    public T Value;
+    public i32 RunClone<U>(U tag, i32 base) {
+        Transform<i32, i32> f = (i32 x) => x + base;
+        return f(1);
+    }
+}
+
+public i32 Main() {
+    i32 base = 40;
+    Transform<i32, i32> add = (i32 x) => x + base;
+    if (add(2) != 42) { return 1; }
+    if (ApplyIn(in add, 2) != 42) { return 2; }
+    if (Forward(in add, 2) != 42) { return 3; }
+
+    i32 snapshot = 10;
+    Transform<i32, i32> snap = (i32 x) => x + snapshot;
+    snapshot = 100;
+    if (snap(32) != 42) { return 4; }
+
+    mut Transform<i32, i32> rec = (i32 n) => 0;
+    rec = (i32 n) => n <= 0 ? 1 : n * rec(n - 1);
+    if (rec(4) != 24) { return 5; }
+
+    mut Transform<i32, i32> slot = (i32 x) => x + base;
+    if (ApplyIn(in slot, 2) != 42) { return 6; }
+    slot = (i32 x) => x * 2;
+    if (ApplyIn(in slot, 21) != 42) { return 7; }
+
+    if (RunClone::<str>("tag", 41) != 42) { return 8; }
+    Box<i32> box = Box::<i32>(1);
+    if (box.RunClone::<str>("tag", 41) != 42) { return 9; }
+
+    return 42;
+}

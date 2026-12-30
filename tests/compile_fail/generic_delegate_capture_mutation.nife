@@ -1,0 +1,8 @@
+// expect-error: E0712
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+public i32 Main() {
+    mut i32 n = 1;
+    Transform<i32, i32> f = (i32 x) => { n = x; return n; };
+    return f(1);
+}

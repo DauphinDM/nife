@@ -14,6 +14,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -62,9 +63,12 @@ Program analyzeFiles(std::initializer_list<std::string_view> sources, Diagnostic
         for (auto& def : part.structs) program.structs.push_back(std::move(def));
         for (auto& def : part.enums) program.enums.push_back(std::move(def));
         for (auto& fn : part.functions) program.functions.push_back(std::move(fn));
+        for (auto& decl : part.constants) program.constants.push_back(std::move(decl));
+        for (auto& def : part.delegates) program.delegates.push_back(std::move(def));
         for (auto& def : part.structTemplates) program.structTemplates.push_back(std::move(def));
         for (auto& def : part.enumTemplates) program.enumTemplates.push_back(std::move(def));
         for (auto& fn : part.functionTemplates) program.functionTemplates.push_back(std::move(fn));
+        for (auto& def : part.delegateTemplates) program.delegateTemplates.push_back(std::move(def));
     }
     if (!diags.hasErrors()) {
         Sema sema(program, diags, false);
@@ -4106,6 +4110,261 @@ public struct CastPat<const N: i32> { public Box<((N as i64 as i32))> Value; }
     }
 }
 
+const DelegateDef* concreteDelegate(const Program& program, std::string_view name,
+                                    std::initializer_list<std::string_view> args,
+                                    std::string_view namespaceName = {}) {
+    for (const auto& up : program.delegates) {
+        if (!up || up->name != name || up->templateOrigin < 0 ||
+            up->typeArgs.size() != args.size() ||
+            (!namespaceName.empty() && up->namespaceName != namespaceName)) {
+            continue;
+        }
+        std::size_t i = 0;
+        bool match = true;
+        for (const std::string_view arg : args) {
+            if (typeName(up->typeArgs[i]) != arg) {
+                match = false;
+                break;
+            }
+            ++i;
+        }
+        if (match) return up.get();
+    }
+    return nullptr;
+}
+
+void testGenericDelegatePlaceholders() {
+    const std::string source = R"(
+namespace GenDel;
+public delegate R Transform<T, R>(T value);
+public struct Holder<T, R> {
+    public Transform<T, R> Fn;
+    public R Use(T value) => Fn(value);
+}
+public R ApplyTo<T, R>(Transform<T, R> f, T value) => f(value);
+public i32 Main() {
+    Transform<i32, str> f = (i32 x) => x > 0 ? "pos" : "neg";
+    Holder<i32, str> h = Holder::<i32, str>(f);
+    if (h.Use(1) != "pos") { return 1; }
+    if (ApplyTo::<i32, str>(f, -1) != "neg") { return 2; }
+    return 0;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic delegate placeholder source should analyze cleanly");
+    if (diags.hasErrors()) {
+        for (const auto& d : diags.items()) {
+            std::cerr << "  " << d.code << ": " << d.message << '\n';
+        }
+        return;
+    }
+    const DelegateDef* clone = concreteDelegate(program, "Transform", {"i32", "str"});
+    check(clone != nullptr, "generic delegate concrete clone present");
+    if (!clone) return;
+    check(clone->templateOrigin >= 0 && clone->typeParams.empty() && clone->id >= 0,
+          "generic delegate clone metadata");
+    check(clone->returnType == Type::Str && clone->params.size() == 1 &&
+              clone->params[0].type == Type::I32 && clone->params[0].mode == Mode::Value,
+          "generic delegate clone signature concrete");
+    const StructDef* holder = concreteStruct(program, "Holder", {"i32", "str"});
+    check(holder != nullptr, "generic struct with generic delegate field present");
+    if (!holder) return;
+    check(holder->fields.size() == 1 && holder->fields[0].name == "Fn" &&
+              holder->fields[0].offset == 0 && holder->size == 16 && holder->align == 8 &&
+              holder->ownedFields.empty(),
+          "generic struct delegate field layout");
+    if (!holder->fields.empty()) {
+        const Type& fieldType = holder->fields[0].type;
+        check(fieldType.kind == Type::Kind::Delegate && fieldType.delegateId == clone->id &&
+                  fieldType.typeArgs.size() == 2 && fieldType.typeArgs[0] == Type::I32 &&
+                  fieldType.typeArgs[1] == Type::Str &&
+                  typeName(fieldType) == "Transform<i32, str>",
+              "generic struct field resolved to concrete delegate type");
+    }
+    const Type holderType = concreteType(*holder);
+    check(abi::detail::valueSize(holderType, program) == 16,
+          "generic struct delegate field size 16");
+    const Function* use = methodClone(program, holder->id, "Use");
+    check(use != nullptr && use->returnType == Type::Str && use->params.size() == 2 &&
+              use->params[1].type == Type::I32,
+          "generic struct method clone substitutes delegate field signature");
+    const Function* applyTo = concreteFunction(program, "ApplyTo", {"i32", "str"});
+    check(applyTo != nullptr && applyTo->returnType == Type::Str &&
+              applyTo->params.size() == 2 &&
+              applyTo->params[0].type.kind == Type::Kind::Delegate &&
+              applyTo->params[0].type.delegateId == clone->id &&
+              applyTo->params[0].type.typeArgs.size() == 2 &&
+              applyTo->params[0].type.typeArgs[0] == Type::I32 &&
+              applyTo->params[0].type.typeArgs[1] == Type::Str &&
+              applyTo->params[1].type == Type::I32,
+          "generic function clone resolves placeholder delegate parameter");
+    check(concreteFunction(program, "ApplyTo", {"i32", "i32"}) == nullptr,
+          "unused generic function delegate placeholder instance not cloned");
+}
+
+void testGenericDelegateMangling() {
+    const std::string sourceA = R"(
+namespace M;
+public delegate R Transform<T, R>(T value);
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    Transform<str, i32> a = (str s) => 1;
+    Transform<i32, str> b = (i32 x) => "x";
+    Transform<Box<i32>, str> c = (Box<i32> box) => "nested";
+    return 0;
+}
+)";
+    const std::string sourceB = R"(
+namespace M;
+public delegate R Transform<T, R>(T value);
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    Transform<Box<i32>, str> c = (Box<i32> box) => "nested";
+    Transform<i32, str> b = (i32 x) => "x";
+    Transform<str, i32> a = (str s) => 1;
+    return 0;
+}
+)";
+    Diagnostics diagsA;
+    Diagnostics diagsB;
+    Program programA = analyze(sourceA, diagsA);
+    Program programB = analyze(sourceB, diagsB);
+    check(!diagsA.hasErrors() && !diagsB.hasErrors(),
+          "generic delegate mangle sources analyze cleanly");
+    if (diagsA.hasErrors() || diagsB.hasErrors()) return;
+    const DelegateDef* strI32A = concreteDelegate(programA, "Transform", {"str", "i32"});
+    const DelegateDef* i32StrA = concreteDelegate(programA, "Transform", {"i32", "str"});
+    const DelegateDef* nestedA = concreteDelegate(programA, "Transform", {"Box<i32>", "str"});
+    const DelegateDef* strI32B = concreteDelegate(programB, "Transform", {"str", "i32"});
+    const DelegateDef* i32StrB = concreteDelegate(programB, "Transform", {"i32", "str"});
+    const DelegateDef* nestedB = concreteDelegate(programB, "Transform", {"Box<i32>", "str"});
+    check(strI32A && i32StrA && nestedA && strI32B && i32StrB && nestedB,
+          "generic delegate mangle clones present");
+    if (!(strI32A && i32StrA && nestedA && strI32B && i32StrB && nestedB)) return;
+    auto typeFor = [](const DelegateDef& def) {
+        Type type = Type::delegateType(def.id, def.name);
+        type.typeArgs = def.typeArgs;
+        type.hasExplicitTypeArgs = false;
+        return type;
+    };
+    const std::string mA1 = encodeConcreteTypeMangle(typeFor(*strI32A), programA);
+    const std::string mAL = encodeConcreteTypeMangle(typeFor(*i32StrA), programA);
+    const std::string mAN = encodeConcreteTypeMangle(typeFor(*nestedA), programA);
+    const std::string mB1 = encodeConcreteTypeMangle(typeFor(*strI32B), programB);
+    const std::string mBL = encodeConcreteTypeMangle(typeFor(*i32StrB), programB);
+    const std::string mBN = encodeConcreteTypeMangle(typeFor(*nestedB), programB);
+    check(!mA1.empty() && mA1 == mB1 && mAL == mBL && mAN == mBN,
+          "generic delegate mangle stable across instantiation order");
+    check(mA1 != mAL && mAL != mAN && mA1 != mAN,
+          "generic delegate mangle distinguishes argument tuples and nesting");
+    Type placeholder = Type::delegateType(-1, "M.Transform");
+    placeholder.typeArgs = {Type::Str, Type::I32};
+    placeholder.hasExplicitTypeArgs = true;
+    const std::string placeholderMangle = encodeConcreteTypeMangle(placeholder, programA);
+    check(!placeholderMangle.empty() && placeholderMangle != mA1,
+          "placeholder delegate mangle does not collide with concrete instance");
+
+    const std::string alphaBeta = R"(
+namespace Alpha;
+public delegate R Transform<T, R>(T value);
+)";
+    const std::string betaBeta = R"(
+namespace Beta;
+public delegate R Transform<T, R>(T value);
+)";
+    const std::string app = R"(
+namespace App;
+public i32 Main() {
+    Alpha.Transform<i32, str> a = (i32 x) => "a";
+    Beta.Transform<i32, str> b = (i32 x) => "b";
+    return 0;
+}
+)";
+    Diagnostics multiDiags;
+    Program multi = analyzeFiles({alphaBeta, betaBeta, app}, multiDiags);
+    check(!multiDiags.hasErrors(), "cross-namespace generic delegate mangle source clean");
+    if (!multiDiags.hasErrors()) {
+        const DelegateDef* alpha = concreteDelegate(multi, "Transform", {"i32", "str"}, "Alpha");
+        const DelegateDef* beta = concreteDelegate(multi, "Transform", {"i32", "str"}, "Beta");
+        check(alpha && beta, "cross-namespace generic delegate clones present");
+        if (alpha && beta) {
+            const std::string alphaMangle =
+                encodeConcreteTypeMangle(typeFor(*alpha), multi);
+            const std::string betaMangle = encodeConcreteTypeMangle(typeFor(*beta), multi);
+            check(alphaMangle != betaMangle,
+                  "generic delegate mangle distinguishes template namespaces");
+        }
+    }
+
+    if (const DelegateDef* tmpl = programA.delegateTemplates.empty()
+                                      ? nullptr
+                                      : programA.delegateTemplates[0].get()) {
+        const std::unordered_map<std::string, Type> bindings{{"T", Type::Bool},
+                                                             {"R", Type::I32}};
+        auto clone = cloneDelegateTemplateForInstance(
+            *tmpl, bindings, 0, {Type::Bool, Type::I32});
+        check(clone != nullptr && clone->name == "Transform" &&
+                  clone->namespaceName == "M" && clone->templateOrigin == 0 &&
+                  clone->typeParams.empty() && clone->id == -1 &&
+                  clone->typeArgs.size() == 2 && clone->typeArgs[0] == Type::Bool &&
+                  clone->typeArgs[1] == Type::I32 && clone->returnType == Type::I32 &&
+                  clone->params.size() == 1 && clone->params[0].name == "value" &&
+                  clone->params[0].type == Type::Bool &&
+                  clone->params[0].mode == Mode::Value,
+              "cloneDelegateTemplateForInstance substitutes and resets metadata");
+    } else {
+        check(false, "generic delegate template available for clone helper check");
+    }
+}
+
+void testGenericDelegateAbiAndLayout() {
+    const std::string source = R"(
+namespace DelAbi;
+public delegate R Transform<T, R>(T value);
+public struct Holder<T, R> {
+    public Transform<T, R> Fn;
+    public i32 N;
+}
+public struct Box<T> { public T Value; }
+public i32 Main() {
+    Transform<i32, str> a = (i32 x) => "x";
+    Transform<str, i32> b = (str s) => 1;
+    Holder<i32, str> h = Holder::<i32, str>(a, 1);
+    Holder<str, i32> he = Holder::<str, i32>(b, 2);
+    return h.N + he.N;
+}
+)";
+    Diagnostics diags;
+    Program program = analyze(source, diags);
+    check(!diags.hasErrors(), "generic delegate ABI source analyzes cleanly");
+    if (diags.hasErrors()) return;
+    const StructDef* holder = concreteStruct(program, "Holder", {"i32", "str"});
+    check(holder != nullptr, "generic delegate field struct present");
+    if (!holder) return;
+    check(holder->size == 24 && holder->align == 8 && holder->fields.size() == 2 &&
+              holder->fields[0].offset == 0 && holder->fields[1].offset == 16,
+          "generic delegate field struct layout");
+    const Type holderType = concreteType(*holder);
+    check(abi::detail::valueSize(holderType, program) == 24,
+          "generic delegate field struct value size");
+    check(abi::classifySysV(holderType, program).inMemory() &&
+              !abi::classifyWindows(holderType, program).direct,
+          "generic delegate field struct memory-class ABI");
+    for (const auto& up : program.delegates) {
+        if (!up || up->templateOrigin < 0) continue;
+        Type type = Type::delegateType(up->id, up->name);
+        type.typeArgs = up->typeArgs;
+        check(abi::detail::valueSize(type, program) == 16,
+              "generic delegate instance 16-byte value size");
+        const auto sysv = abi::classifySysV(type, program);
+        const auto win = abi::classifyWindows(type, program);
+        check(sysv.inMemory() && sysv.size == 16 && !win.direct && win.byReference &&
+                  win.sret && win.size == 16,
+              "generic delegate instance memory-class ABI");
+    }
+}
+
 int main() {
     testLexerAndParser();
     testSubstitutionLayoutAndMethods();
@@ -4120,6 +4379,9 @@ int main() {
     testGenericEnumMethods();
     testMatchGuardClones();
     testConstGenerics();
+    testGenericDelegatePlaceholders();
+    testGenericDelegateMangling();
+    testGenericDelegateAbiAndLayout();
     if (failures != 0) {
         std::cerr << failures << " generics unit check(s) failed\n";
     }

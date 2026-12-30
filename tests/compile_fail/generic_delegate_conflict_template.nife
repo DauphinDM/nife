@@ -1,0 +1,5 @@
+// expect-error: E0700
+namespace Bad;
+public struct Box<U> { public U Value; }
+public delegate R Box<T, R>(T value);
+public i32 Main() => 0;

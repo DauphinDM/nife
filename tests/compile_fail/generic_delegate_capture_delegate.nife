@@ -1,0 +1,9 @@
+// expect-error: E0710
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+private i32 Inc(i32 x) => x + 1;
+public i32 Main() {
+    Transform<i32, i32> g = Inc;
+    Transform<i32, i32> f = (i32 x) => g(x);
+    return f(1);
+}

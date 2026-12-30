@@ -1,0 +1,76 @@
+// expect-exit: 42
+namespace GenericDelegateInterfaces;
+using std;
+
+public delegate R Transform<T, R>(T value);
+
+public interface Invoker {
+    i32 Apply<T>(Transform<T, i32> f, T value);
+    str ApplyText<T>(Transform<T, str> f, T value);
+    i32 Run(Transform<i32, i32> f, i32 value);
+    i32 Boost<T>(Transform<T, i32> f, T value) => this.Apply::<T>(f, value) + 1;
+}
+
+public interface Mapper {
+    i32 Map<T>(Transform<T, i32> f, T value) => f(value);
+}
+
+public struct Host {
+    public i32 Base;
+}
+
+impl Invoker for Host {
+    i32 Apply<U>(Transform<U, i32> f, U value) => f(value) + this.Base;
+    str ApplyText<U>(Transform<U, str> f, U value) => f(value);
+    i32 Run(Transform<i32, i32> f, i32 value) => f(value) + this.Base;
+}
+
+public struct Box<T> {
+    public T Value;
+}
+
+impl Invoker for Box<i32> {
+    i32 Apply<U>(Transform<U, i32> f, U value) => f(value) + this.Value;
+    str ApplyText<U>(Transform<U, str> f, U value) => f(value);
+    i32 Run(Transform<i32, i32> f, i32 value) => f(value) + this.Value;
+}
+
+public struct FixedHost {
+    public i32 Base;
+}
+
+impl Mapper for FixedHost {
+    i32 Map(Transform<i32, i32> f, i32 value) => f(value) + this.Base;
+}
+
+private i32 Inc(i32 x) => x + 1;
+private str Render(i32 x) => x > 0 ? "pos" : "neg";
+private i32 BoundApply<C: Invoker>(in C target, Transform<i32, i32> f, i32 value) =>
+    target.Apply::<i32>(f, value);
+
+public i32 Main() {
+    Host h = Host(1);
+    if (h.Apply::<i32>(Inc, 40) != 42) { return 1; }
+    if (Invoker.Apply::<i32>(h, Inc, 40) != 42) { return 2; }
+    if (h.ApplyText::<i32>(Render, 41) != "pos") { return 3; }
+    if (Invoker.ApplyText::<i32>(h, Render, 41) != "pos") { return 4; }
+    if (h.Run(Inc, 40) != 42) { return 5; }
+    if (Invoker.Run(h, Inc, 40) != 42) { return 6; }
+    if (h.Boost::<i32>(Inc, 40) != 43) { return 7; }
+
+    Box<i32> b = Box::<i32>(1);
+    if (b.Apply::<i32>(Inc, 40) != 42) { return 8; }
+    if (b.ApplyText::<i32>(Render, 41) != "pos") { return 9; }
+    if (b.Run(Inc, 40) != 42) { return 10; }
+    if (b.Boost::<i32>(Inc, 40) != 43) { return 11; }
+
+    if (BoundApply::<Host>(in h, Inc, 40) != 42) { return 12; }
+    if (BoundApply::<Box<i32>>(in b, Inc, 40) != 42) { return 13; }
+
+    FixedHost fh = FixedHost(1);
+    if (fh.Map(Inc, 40) != 42) { return 14; }
+    if (fh.Map::<i32>(Inc, 40) != 42) { return 15; }
+    if (Mapper.Map::<i32>(fh, Inc, 40) != 42) { return 16; }
+
+    return 42;
+}

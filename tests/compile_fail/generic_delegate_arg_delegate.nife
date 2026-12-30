@@ -1,0 +1,6 @@
+// expect-error: E0704
+namespace Bad;
+public delegate R Transform<T, R>(T value);
+public delegate T Holder<T>(T value);
+private i32 Use(Holder<Transform<i32, str>> h) => 0;
+public i32 Main() => 0;

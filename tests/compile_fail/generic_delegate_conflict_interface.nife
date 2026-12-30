@@ -1,0 +1,5 @@
+// expect-error: E0700
+namespace Bad;
+public interface Pick { i32 Value(); }
+public delegate R Pick<T, R>(T value);
+public i32 Main() => 0;
