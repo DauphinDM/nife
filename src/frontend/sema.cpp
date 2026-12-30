@@ -6122,13 +6122,19 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
                                    (declaredType.kind == Type::Kind::Struct &&
                                     declaredType.structId >= 0);
     const bool declaredUnsupported = declaredTypeParam || (!declaredSupported && !declaredError);
-    const bool viewOfView = initNowVar && owner && owner->kind == LocalKind::View;
+    const bool sourceIsView = initNowVar && owner && owner->kind == LocalKind::View;
+    bool sourceViewValid = false;
+    int sourceOwnerSlot = -1;
+    if (sourceIsView) {
+        auto vit = viewSlots_.find(owner->slot);
+        if (vit != viewSlots_.end() && vit->second.valid && vit->second.ownerSlot >= 0) {
+            sourceViewValid = true;
+            sourceOwnerSlot = vit->second.ownerSlot;
+        }
+    }
     const bool initTemporary = init && !initWasVar && !deferredInitializer;
     if (deferred) {
         reportError(s.loc, "E0609", "this view form is deferred");
-        ok = false;
-    } else if (viewOfView) {
-        reportError(s.loc, "E0606", "a view cannot be initialized from another view");
         ok = false;
     } else if (declaredType.kind == Type::Kind::Delegate ||
                (declaredType.kind == Type::Kind::Array &&
@@ -6157,9 +6163,15 @@ void Sema::checkViewDecl(Stmt& s, Function& fn) {
         reportError(s.loc, "E0362", "cannot create a 'ref' view from immutable owner '" + init->name + "'");
         ok = false;
     }
+    if (sourceIsView && !sourceViewValid) ok = false;
     const int slot = allocateLocalSlots(1, s.loc);
     s.localSlot = slot;
-    const int ownerSlot = (owner && owner->kind != LocalKind::View) ? owner->slot : -1;
+    int ownerSlot = -1;
+    if (sourceIsView) {
+        if (sourceViewValid) ownerSlot = sourceOwnerSlot;
+    } else if (owner) {
+        ownerSlot = owner->slot;
+    }
     LocalInfo info;
     info.type = declaredType;
     info.isMutable = viewMode == Mode::Ref;
