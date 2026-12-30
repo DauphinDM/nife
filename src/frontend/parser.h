@@ -27,11 +27,14 @@ private:
 
     Type parseType();
     void parseTypeArgumentList(std::vector<Type>& typeArgs);
-    int constArgPrecedence(TokenKind kind) const;
-    std::unique_ptr<Expr> parseConstArgExpression(int minPrec);
-    std::unique_ptr<Expr> parseConstArgExpressionFrom(std::unique_ptr<Expr> lhs, int minPrec);
-    std::unique_ptr<Expr> parseConstArgUnary();
-    std::unique_ptr<Expr> parseConstArgPrimary();
+    int constArgPrecedence(TokenKind kind, bool extended = false) const;
+    std::unique_ptr<Expr> parseConstArgExpression(int minPrec, bool extended = false);
+    std::unique_ptr<Expr> parseConstArgBinary(int minPrec, bool extended);
+    std::unique_ptr<Expr> parseConstArgExpressionFrom(std::unique_ptr<Expr> lhs, int minPrec,
+                                                      bool extended = false);
+    std::unique_ptr<Expr> parseConstArgUnary(bool extended = false);
+    std::unique_ptr<Expr> parseConstArgPrimary(bool extended = false);
+    Type parseConstArgCastType();
     std::unique_ptr<Expr> constArgExprFromType(const Type& type) const;
     Type constArgTypeFromExpr(std::unique_ptr<Expr> expr) const;
     bool atTypeClosingGt() const;

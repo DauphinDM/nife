@@ -1,0 +1,9 @@
+// expect-error: E0902
+namespace Bad;
+public struct Buf<const N: i32> { public [i32; N] Data; }
+public i32 Peek<const N: i32>(Buf<((N > 2) ? N : 2)> b) => N;
+public i32 Main() {
+    [i32; 3] a = [1, 2, 3];
+    Buf<3> b = Buf::<3>(a);
+    return Peek(b);
+}
