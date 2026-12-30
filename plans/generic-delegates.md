@@ -1,6 +1,6 @@
 # Generic delegate types implementation plan
 
-Status: implemented on `dev/generic-delegates`; focused verification complete, full suite and WP7 review pending (see the implementation and verification record at the end)
+Status: implemented on `dev/generic-delegates`; focused and full `run_tests.py` verification complete, integrated review clean (see the implementation and verification record at the end)
 Base: `dev/generic-delegates`, branched from development `5c0f0bc` (Nife 0.9.0)
 Scope: frontend monomorphization of generic delegate declarations; no runtime or ABI change
 
@@ -395,7 +395,7 @@ That follow-up must cover library namespace/import interactions, explicit `Map::
 
 ## Implementation and verification record
 
-Status at WP6 documentation: implementation and focused verification are complete; full-suite verification and WP7 review are pending and not claimed.
+Status after final verification: implementation, focused and full verification, and integrated review are complete.
 
 Implementation commits on `dev/generic-delegates` (base `5c0f0bc`, Nife 0.9.0):
 
@@ -420,10 +420,8 @@ Verified results so far:
 - Focused scratch checks were reported by the conductor.
 - Inventory verified from disk at WP6: 181 positive cases and 969 compile-fail fixtures, including 42 `generic_delegate_*`, 23 `delegate_*`, 160 `generic_*` (42 `generic_delegate_*`, 30 `generic_method_*`, 43 `generic_enum_*` including 16 `generic_enum_method_*`).
 
-Pending verification and conductor updates:
+Final verification and review:
 
-- Full `python3 tests/run_tests.py --nifec build/nifec --require-windows` has not been run/recorded for this change.
-- Full default `ctest --test-dir build --output-on-failure` has not been run/recorded for this change.
-- WP7 integrated review has not run.
-- Native Windows execution remains unverified; Windows checks run under Wine.
-- The conductor should append final full-suite counts, any skipped-check details, and the WP7 review outcome before merge; this record must not be read as claiming those checks passed.
+- `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2323/0 with `windows_runtime=yes` on the final branch tree.
+- Integrated review found one bug (`resolveInterfaceNonGenericOverrideCall` inferred arguments checked against unresolved placeholder patterns), fixed in `7bd6e88` with bare-callback/literal regressions in `86f7c5a`; focused follow-up review was clean.
+- Full default CTest was not run for this change; native Windows execution remains unverified beyond Wine.
