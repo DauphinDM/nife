@@ -734,6 +734,33 @@ void testCoverage() {
     analyzeFiles({prefix + "private i32 F(S s) { match (s) { S { N } => return N; } }"});
     analyzeFiles({prefix + "private void F(S s) { match (s) { S { N } => { N = 1; } } }"}, "E0320");
     analyzeFiles({prefix + "private i32 F(S s) => match (s) { S { N } if N > 0 => N };"}, "E0423");
+
+    // Precise nested exhaustiveness: finite enum/struct/bool constructor matrices.
+    match("W.Some(S { Item: E.A(_) }) => 1, W.Some(S { Item: E.B(_) }) => 2, "
+          "W.Some(S { Item: E.C(_) }) => 3, W.None => 0");
+    match("W.Some(S { Item: E.A(_) }) => 1, W.Some(S { Item: E.B(_) }) => 2, W.None => 0", "E0423");
+    match("W.Some(S { Item: E.C(true) | E.C(false) }) => 1, W.Some(S { Item: E.A(_) }) => 2, "
+          "W.Some(S { Item: E.B(_) }) => 3, W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.B(_) }) => 1, W.Some(S { Item: E.C(true) | E.C(false) }) => 2, "
+          "W.None => 0");
+    match("W.Some(S { Item: E.A(_) | E.B(_) | E.C(_) }) if true => 1, W.None => 0", "E0423");
+    analyzeFiles({prefix + "private i32 G(S s) => match (s) { S { Item: E.A(_) | E.B(_) | E.C(_) } => 1 };"});
+    analyzeFiles({prefix + "private i32 G(S s) => match (s) { S { Item: E.A(_) | E.B(_) } => 1 };"}, "E0423");
+    const std::string boolPrefix =
+        "namespace Product; public enum B { Pair(bool, bool), Idle } public i32 Main() => 0; ";
+    auto boolMatch = [&](const std::string& arms, std::string_view code = {}) {
+        analyzeFiles({boolPrefix + "private i32 F(B b) => match (b) { " + arms + " };"}, code);
+    };
+    boolMatch("B.Pair(true, _) => 1, B.Pair(false, true) => 2, B.Pair(false, false) => 3, B.Idle => 4");
+    boolMatch("B.Pair(true, true) => 1, B.Pair(true, false) => 2, B.Pair(false, _) => 3, B.Idle => 4");
+    boolMatch("B.Pair(true, _) => 1, B.Pair(false, true) => 2, B.Idle => 4", "E0423");
+    boolMatch("B.Pair(true, _) if true => 1, B.Pair(false, true) => 2, B.Pair(false, false) => 3, "
+              "B.Idle => 4", "E0423");
+    const std::string scalarPrefix =
+        "namespace NestedScalar; public struct S { public i32 N; } public i32 Main() => 0; ";
+    analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N: 2 } => 2 };"},
+                 "E0423");
+    analyzeFiles({scalarPrefix + "private i32 F(S s) => match (s) { S { N: 1 } => 1, S { N } => 2 };"});
 }
 
 void testPrivacy() {
