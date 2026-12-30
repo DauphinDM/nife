@@ -171,10 +171,19 @@ public i32 Main() {
   literal/named-constant/negated bounds, and or-ranges.
 - Patterns include or-patterns, guards, bindings, `_`, `else`, `true`/`false`, string literals, qualified
   constants, and nested struct/enum subpatterns. Bare identifiers bind.
+- Pattern bindings may be prefixed `mut` (`Variant(mut x)`, nested `Variant(Inner(mut x))`,
+  `Variant(mut x: i32)`, scalar `mut x`/`mut x: T`, struct shorthand `Point { mut X, Y }`, and
+  struct colon `Point { X: mut x }`). Bindings remain by-value arm-local copies, so mutations never
+  affect the scrutinee or original. Mutable bindings allow assignment, compound assignment, `ref`
+  borrows, and `ref` views via normal mutability rules; guards and bodies see mutations, and
+  bindings do not escape the arm. `in`/`ref` bindings, `mut _`, and `mut` before non-binding
+  paths/structs stay rejected (`E0431`); or-pattern alternatives must agree on binding names,
+  types, and mutability (`E0441`).
 - Float patterns, bool/string/open-ended ranges, empty ranges, and overlapping literals/ranges are
   rejected. `true` plus `false` covers `bool`.
 - `match` is exhaustive and evaluates the scrutinee once. Payload enums are tagged aggregates with
-  arm-local scopes; `Some(v)` copies immutable payload fields.
+  arm-local scopes; `Some(v)` copies payload fields into arm-local bindings, mutable only when
+  declared `mut`.
 - Payload-free enums are nominal 4-byte scalars with `i32` discriminants (explicit, incrementing, or
   negative) and same-type `==`, `!=`, and ternary.
 
@@ -516,6 +525,8 @@ More commands: [tests/README.md](tests/README.md).
   [lib/README.md](lib/README.md#option-and-result).
 - Fixed arrays support Copy elements; owning arrays are fixed-length values, not growable containers. The
   `Stack` library provides growable owned storage.
+- Match pattern bindings support local `mut` copies; `in`/`ref` pattern bindings, `mut _`, and `mut`
+  before non-binding paths or structs remain unsupported (`E0431`).
 - Native Windows execution is unverified; Windows tests compile both targets and run binaries through
   Wine.
 
