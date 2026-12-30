@@ -29,7 +29,7 @@ Existing test substrings and top-level missing-variant lists must remain intact.
   - struct: `Type { Field: value, ... }` in declaration order for fields visible at the match site; private fields from another namespace are omitted (omitted fields are wildcards), and a witness is skipped when no field is visible or a required value cannot be formatted;
   - bool: `true` or `false`;
   - scalar leaves: `<type>` placeholder only for integer and `str` leaves (for example `<i32>`, `<str>`);
-  - nominal names are qualified with their namespace unless the simple name actually resolves unambiguously to that definition at the match site (checking current-namespace declarations, namespace/selective imports, templates, interfaces, and active/original type parameters so local declarations, type parameters, and ambiguous imports force qualification); generic, array, and delegate type arguments are formatted recursively (including nominal array elements);
+  - nominal names are emitted unqualified only when the definition is in the current function namespace (or has no namespace); every foreign nominal type is fully namespace-qualified even when imported by namespace/selective `using`, shadowed by a local declaration/type parameter, or aliased (`using A as Color`), keeping witness patterns valid; generic, array, and delegate type arguments are formatted recursively (including nominal array elements);
   - untouched nested payload/rest branches use deterministic defaults (first enum variant, `false` bool, integer/str placeholder) within the witness length cap.
 - Integer scalar columns detect full-domain and union range coverage through ordered interval keys (`0..`, `..=max`, contiguous/overlapping ranges, parenthesized `Or` ranges, and binding/wildcard `Or` alternatives treated as the full domain), making those columns `Exhaustive` in both `patternTotal` and the matrix. A non-wildcard scalar column that is not proven fully covered returns `Unknown` instead of fabricating `<type>`, so witnesses never name covered values or malformed/unsupported columns.
 - Unsupported columns (`Error`, `Void`, arrays, delegates, type parameters, floats, etc.) are never rendered as `<type>`; formatting fails to `Unknown` and the suffix is omitted.
@@ -53,7 +53,7 @@ Existing test substrings and top-level missing-variant lists must remain intact.
   - full-domain and union integer range coverage (`0..`, `0..=100` + `101..`, `Or` union, top-level signed/unsigned unions, partial top-level/nested messages);
   - unsupported/malformed Error, Void, array, and delegate columns omitting the witness;
   - generic concrete enum and struct witnesses (`Box<bool>.Value(true)`, `Box<Color> { Value: Color.Green }`);
-  - cross-namespace witness qualification (direct, namespace `using`, selective `using`), shadowing by local declarations/ambiguous imports/generic type parameters, array type-argument element qualification (`A.Box<[A.Color; 2]>.Empty`), and public struct/private field omission without leaking the private name;
+  - cross-namespace witness qualification (direct, namespace/selective `using`, namespace alias, local/ambiguous/type-parameter shadowing, and generic/impl/interface method templates), array type-argument element qualification (`A.Box<[A.Color; 2]>.Empty`), and public struct/private field omission without leaking the private name;
   - top-level scalar suffix suppression (including guarded scalar placeholder fallback) and retained top-level bool witness;
   - depth, row, global-work, and Or-pass cap exhaustion keeping the old message with no witness;
   - malformed/unknown variant and arity-error safety (existing gates unchanged).
@@ -67,7 +67,7 @@ Existing test substrings and top-level missing-variant lists must remain intact.
 - Focused Linux filters with `--no-windows`: `pattern` 139/0, `payload` 110/0, `match_guard` 53/0.
 - Sample diagnostics:
   - `non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(Color.Blue))`
-  - `non-exhaustive match on enum 'Paint'; missing Solid (for example Paint.Solid(A.Color.Blue))` (shadowed/ambiguous imported `Color`)
+  - `non-exhaustive match on enum 'Paint'; missing Solid (for example A.Paint.Solid(A.Color.Blue))` (foreign/imported nominal types always fully qualified)
   - `non-exhaustive match on enum 'Box'; missing Empty (for example A.Box<[A.Color; 2]>.Empty)`
   - `non-exhaustive match on struct 'Spec' (for example Spec { C: Color.Green, B: true })`
   - `non-exhaustive match on struct 'Spec' (for example A.Spec { C: A.Color.Green })` (private `Secret` omitted)

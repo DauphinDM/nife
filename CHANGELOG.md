@@ -44,12 +44,13 @@ extracted by `packaging/release_notes.py`.
   ` (for example <witness>)` to `E0423` diagnostics while preserving the
   existing enum `missing ...` variant list and all message prefixes/substrings.
   Witnesses use resolved enum/struct names with nested payload/field patterns
-  (`Paint.Solid(Color.Blue)`, `Spec { C: Color.Green, B: true }`), qualifying
-  nominal names with their namespace unless the simple name actually resolves
-  to that definition at the match site (shadowing by local declarations,
-  ambiguous imports, interfaces, or type parameters forces qualification),
-  recursively formatting generic/array/delegate type arguments (including
-  nominal array elements), omitting cross-namespace private struct fields,
+  (`Paint.Solid(Color.Blue)`, `Spec { C: Color.Green, B: true }`), emitting
+  nominal names unqualified only when the definition is in the current
+  function namespace (or has no namespace) and fully namespace-qualifying all
+  foreign nominal types even when imported, aliased, shadowed, or referenced
+  from generic/impl/interface method templates, recursively formatting
+  generic/array/delegate type arguments (including nominal array elements),
+  omitting cross-namespace private struct fields,
   rendering bool literals and unit variants without parentheses, and using
   `<type>` placeholders only for integer/`str` scalar leaves. Full-domain and
   union integer range columns (including binding/wildcard `Or` alternatives) are
@@ -62,8 +63,9 @@ extracted by `packaging/release_notes.py`.
   parser/AST/codegen/ownership/layout/ABI changes are made. Adds exact-message
   witness coverage to `pattern_match_unit` (nested enum/Or/struct/bool/scalar/
   generic/unit cases, scalar range full/union/partial cases, unsupported
-  columns, cross-namespace qualification/private-field omission, local/import/
-  type-parameter shadowing, array type-argument names, scalar `Or` wildcard
+  columns, cross-namespace qualification/private-field omission, imported/
+  alias/local/type-parameter shadowing, struct/enum/impl/interface generic
+  method templates, array type-argument names, scalar `Or` wildcard
   alternatives, top-level scalar suppression, guarded exclusion, depth/row/
   work/Or-pass cap fallbacks, malformed safety) with no new cases/fixtures. Verified: build succeeded;
   `pattern_match_unit`/`payload_enum_unit`/`enum_match_unit`/
