@@ -15,8 +15,11 @@ extracted by `packaging/release_notes.py`.
   top-level alternatives, duplicate nested payload/field alternatives, and
   alternatives subsumed by preceding unguarded rows or earlier outer
   alternatives are diagnosed as `E0422` (using `Pattern::resolvedType` for
-  nested alternatives); exact-location dedupe lets independent nested
-  diagnostics survive a shallow-reported sibling. Alternatives under a guarded
+  nested alternatives); query totality collapse is skipped while context
+  overrides are active so total enclosing patterns cannot hide nested choices;
+  exact-location dedupe lets independent nested diagnostics survive a
+  shallow-reported sibling, and unreachable enclosing patterns do not cascade.
+  Alternatives under a guarded
   prior arm remain reachable; ranges/budget conservatism and malformed-pattern
   gates are unchanged; no codegen/ownership/layout/ABI/`E0423` changes. Adds
   three `E0422` fixtures (`pattern_or_duplicate_alternative.nife`,

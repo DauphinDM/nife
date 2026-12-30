@@ -39,8 +39,8 @@ match (p) {
   - Top-level `Or` alternatives are checked in order against preceding unguarded match rows plus earlier top-level alternatives; when recursing into a chosen root alternative it becomes the query root for that branch.
   - Nested `Or` alternatives are checked both (a) with the enclosing full pattern context using `isPatternUsefulWithOverrides` (override map selects ancestor and current `Or` choices, so preceding match rows and earlier outer alternatives that subsume the nested alternative are seen), and (b) against earlier sibling alternatives of the same `Or` via `isPatternUseful(localEarlier, alt, resolvedType)`.
   - Report `E0422` via the deduplicating `reportUnreachable` message when an alternative adds no value; skip recursion into that redundant alternative to avoid cascading diagnostics.
-  - Recursively visit `subpatterns` and struct field patterns to find nested `Or` nodes; `isPatternUsefulWithOverrides` applies override entries whenever the `Or` node pointer reaches the query front during matrix traversal.
-- Safety gates: require no `seenElse` and no `checkPattern` errors for the pattern; if shallow coverage was clean, report a wholly redundant pattern once, otherwise still walk `Or` alternatives with `reportUnreachable` deduplicating exact locations so shallow-reported siblings do not suppress independent nested diagnostics. Still never emits a false unreachable diagnostic for ranges/budget exhaustion (the usefulness matrix stays conservative).
+  - Recursively visit `subpatterns` and struct field patterns to find nested `Or` nodes; `isPatternUsefulWithOverrides` applies override entries whenever the `Or` node pointer reaches the query front during matrix traversal, and query totality collapse is skipped while overrides are active so a total enclosing pattern cannot hide an overridden nested `Or` choice.
+- Safety gates: require no `seenElse` and no `checkPattern` errors for the pattern; whole-pattern usefulness is checked even if shallow coverage reported an error, `reportUnreachable` deduplicates exact locations, and nested traversal is skipped when the enclosing non-`Or` pattern is already reported unreachable (preventing cascaded diagnostics) while top-level `Or` alternatives still walk independent nested patterns. Still never emits a false unreachable diagnostic for ranges/budget exhaustion (the usefulness matrix stays conservative).
 
 Existing message text/locations for shallow `E0422` diagnostics are unchanged. Tests/positives remain compatible; no existing positive required edits.
 
@@ -55,7 +55,7 @@ Existing message text/locations for shallow `E0422` diagnostics are unchanged. T
   - clean distinct top-level/nested `Or` alternatives and clean nested enum coverage;
   - nested duplicate `Or` inside struct field payloads;
   - guarded prior arm does not subsume a later unguarded `Or` alternative; guarded current-arm duplicate is still rejected;
-  - comma-separated arm alternatives, nested bool/scalar/string `Or` duplicates, generic-enum clone `Or` duplicate, and malformed pattern fallback gate (exact `E0422` count checks: 1, 2, 0).
+  - comma-separated arm alternatives, nested bool/scalar/string `Or` duplicates, generic-enum clone `Or` duplicate, malformed pattern fallback gate, total enclosing struct pattern hiding nested overrides, and no cascades after enclosing/root unreachability (exact `E0422` count checks: 1, 2, 0, plus enclosing-total and shallow-sibling-plus-nested cases).
 
 ## Verification plan
 
