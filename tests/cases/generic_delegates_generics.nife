@@ -15,7 +15,7 @@ public struct Pipeline<T, R> {
 
 public struct Wrapped<T, R> {
     public Step<T, R> Fn;
-    public R Run(T value) => Fn(value);
+    public R Run(Transform<T, R> f, T value) => Fn(f, value);
 }
 
 public struct Scaled<const N: i32> {
@@ -39,7 +39,7 @@ private str StepTarget(Transform<i32, str> f, i32 value) => f(value + 1);
 private str ComposeTarget(Transform<i32, i32> first, Transform<i32, str> second, i32 value) =>
     second(first(value));
 private R Run2<T, R>(Transform<T, R> f, T value) => f(value);
-private R RunStep<T, R>(Step<T, R> step, T value) => step(value);
+private R RunStep<T, R>(Step<T, R> step, Transform<T, R> f, T value) => step(f, value);
 private R ComposeFn<T, U, R>(Transform<T, U> first, Transform<U, R> second, T value) =>
     second(first(value));
 private i32 Weighted<T, const N: i32>(Transform<T, i32> f, T value) => f(value) + N;
@@ -57,8 +57,8 @@ public i32 Main() {
     Step<i32, str> step = StepTarget;
     if (step(render, 41) != "pos") { return 4; }
     Wrapped<i32, str> wrapped = Wrapped::<i32, str>(step);
-    if (wrapped.Run(41) != "pos") { return 5; }
-    if (RunStep::<i32, str>(step, 41) != "pos") { return 6; }
+    if (wrapped.Run(render, 41) != "pos") { return 5; }
+    if (RunStep::<i32, str>(step, render, 41) != "pos") { return 6; }
 
     Compose22<i32, i32, str> compose = ComposeTarget;
     if (compose(Inc, render, 41) != "pos") { return 7; }

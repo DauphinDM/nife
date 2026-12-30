@@ -50,6 +50,7 @@ private i32 BoundApply<C: Invoker>(in C target, Transform<i32, i32> f, i32 value
 
 public i32 Main() {
     Host h = Host(1);
+    Transform<i32, i32> inc = Inc;
     if (h.Apply::<i32>(Inc, 40) != 42) { return 1; }
     if (Invoker.Apply::<i32>(h, Inc, 40) != 42) { return 2; }
     if (h.ApplyText::<i32>(Render, 41) != "pos") { return 3; }
@@ -68,7 +69,7 @@ public i32 Main() {
     if (BoundApply::<Box<i32>>(in b, Inc, 40) != 42) { return 13; }
 
     FixedHost fh = FixedHost(1);
-    if (fh.Map(Inc, 40) != 42) { return 14; }
+    if (fh.Map(inc, 40) != 42) { return 14; }
     if (fh.Map::<i32>(Inc, 40) != 42) { return 15; }
     if (Mapper.Map::<i32>(fh, Inc, 40) != 42) { return 16; }
 

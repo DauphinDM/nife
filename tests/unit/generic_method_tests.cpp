@@ -3218,7 +3218,7 @@ public delegate R Other<T, R>(T value);
 public struct Box<T> {
     public T Value;
     public R Apply<U, R>(Transform<U, R> f, U value) => f(value);
-    public R Run<U>(Transform<T, U> f) => f(Value);
+    public U Run<U>(Transform<T, U> f) => f(Value);
     public i32 Weighted<const N: i32>(Transform<i32, i32> f, i32 value) => f(value) + N;
 }
 public enum Maybe<T> {
@@ -3230,7 +3230,7 @@ public enum Maybe<T> {
 }
 private i32 Inc(i32 x) => x + 1;
 private str Render(i32 x) => x > 0 ? "pos" : "neg";
-private R FreeApply<A, B>(Transform<A, B> f, A value) => f(value);
+private B FreeApply<A, B>(Transform<A, B> f, A value) => f(value);
 public i32 Main() {
     Box<i32> box = Box::<i32>(40);
     Transform<i32, i32> inc = Inc;
@@ -3306,7 +3306,7 @@ public i32 Main() {
                   mapClone->returnType.isEnum(),
               "generic enum method Map return type present");
         check(mapClone->returnType.enumId == maybeS->id &&
-                  mapClone->params.size() == 3 &&
+                  mapClone->params.size() == 2 &&
                   mapClone->params[1].type.kind == Type::Kind::Delegate &&
                   mapClone->params[1].type.delegateId == transformIS->id,
               "generic enum method inference from concrete generic delegate argument");

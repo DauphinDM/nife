@@ -26,7 +26,7 @@ public i32 Main() {
     if (ApplyIn(in add, 2) != 42) { return 2; }
     if (Forward(in add, 2) != 42) { return 3; }
 
-    i32 snapshot = 10;
+    mut i32 snapshot = 10;
     Transform<i32, i32> snap = (i32 x) => x + snapshot;
     snapshot = 100;
     if (snap(32) != 42) { return 4; }

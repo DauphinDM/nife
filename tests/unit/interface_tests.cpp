@@ -3351,11 +3351,12 @@ private str Render(i32 x) => x > 0 ? "pos" : "neg";
 public i32 Main() {
     Host h = Host(1);
     FixedHost f = FixedHost(1);
+    Transform<i32, i32> inc = Inc;
     if (h.Apply::<i32>(Inc, 40) != 42) { return 1; }
     if (h.Text::<i32>(Render, 41) != "pos") { return 2; }
     if (h.Boost::<i32>(Inc, 40) != 43) { return 3; }
     if (h.Fixed(Inc, 40) != 42) { return 4; }
-    if (f.Map(Inc, 40) != 42) { return 5; }
+    if (f.Map(inc, 40) != 42) { return 5; }
     if (f.Map::<i32>(Inc, 40) != 42) { return 6; }
     return 0;
 }
@@ -3490,7 +3491,8 @@ impl I for S { i32 Run(Transform<i32, i32> f, i32 value) => f(value) + this.X; }
 private i32 Inc(i32 x) => x + 1;
 public i32 Main() {
     S s = S(1);
-    return s.Run(Inc, 40) + s.Run::<i32>(Inc, 40);
+    Transform<i32, i32> inc = Inc;
+    return s.Run(inc, 40) + s.Run::<i32>(Inc, 40);
 }
 )");
     expectCode("non-generic delegate override template mismatch reports E0229", R"(
