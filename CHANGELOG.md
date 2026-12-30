@@ -14,7 +14,8 @@ extracted by `packaging/release_notes.py`.
   Nested duplicate enum payloads, nested `Or` rows subsuming later rows,
   total struct patterns subsuming narrower rows, catch-alls after exhaustive
   nested coverage, and nested bool/integer/string literal duplicates are
-  diagnosed. Only unguarded arms commit prior rows for later arms; guarded
+  diagnosed (nested integer literal comparison uses the nested column width,
+  so `i64`/`u64` values sharing low 32 bits do not collide). Only unguarded arms commit prior rows for later arms; guarded
   arms still check duplicates within themselves/against prior unguarded rows
   without covering later patterns. Scalar ranges and budget/depth/row-cap
   exhaustion stay conservative (never emit a false `E0422`), and malformed
@@ -25,7 +26,12 @@ extracted by `packaging/release_notes.py`.
   reachability coverage, and removes now-unreachable redundant `_`/total arms
   from `pattern_generics.nife`, `pattern_option_result.nife`,
   `pattern_or_alternatives.nife`, and `pattern_struct_patterns.nife` (all still
-  exit 42). Inventory: 183 positive cases and 974 compile-fail fixtures.
+  exit 42). Verified: build succeeded; `pattern_match_unit` passed; focused
+  Linux filters `pattern` 133/0, `payload` 110/0, `enum_pattern` 33/0, and
+  `match_guard` 53/0; full `run_tests.py --require-windows` passed 2337/0 with
+  `windows_runtime=yes`; integrated re-review clean. Inventory: 183 positive
+  cases and 974 compile-fail fixtures. Full default CTest was not run and
+  native Windows execution remains unverified beyond Wine.
 - Precise nested match exhaustiveness: `checkMatchArms` adds a conservative
   constructor-matrix fallback after the shallow coverage pass, proving nested
   enum, struct, and `bool` patterns (including payload columns, omitted struct

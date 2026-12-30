@@ -38,7 +38,7 @@ The nested exhaustiveness matrix from PR #67 proves coverage of all remaining va
   - If a prior row is total over all remaining columns, the query is covered (not useful).
   - Wildcard query over bool/enum/struct checks every constructor; over a scalar column it reduces to the default (wildcard-head) rows.
   - Constructor queries specialize prior rows and recurse over payload/field columns plus remaining sibling columns; query subpatterns come from the same resolved pattern metadata.
-  - Bool/integer/string literal queries compare exact literal values; integer/string ranges and unexpected/malformed forms return "useful" conservatively. Budget, depth, or row-cap exhaustion also returns "useful" (never emits a false unreachable diagnostic).
+  - Bool/integer/string literal queries compare exact literal values at the nested column width (`i64`/`u64` keep all 64 bits; no outer-match 32-bit mask); integer/string ranges and unexpected/malformed forms return "useful" conservatively. Budget, depth, or row-cap exhaustion also returns "useful" (never emits a false unreachable diagnostic).
 - Maintain `priorRows` across arms: only unguarded arms commit their patterns. Inside an arm each pattern is checked against `priorRows` plus earlier patterns in that arm; guarded arms still diagnose duplicates within themselves/against prior unguarded arms but are not committed for later arms.
 - Only run the matrix fallback when the pattern's `checkPattern` and shallow coverage checks emitted no diagnostics (`diags_.errorCount()` unchanged), so existing error priorities and malformed-pattern behavior remain intact. Shallow `E0422` diagnostics keep their exact messages; the fallback uses `reportUnreachable` (`unreachable match pattern 'Path'` or generic message).
 
@@ -66,7 +66,8 @@ Behavior/output of all positive executables is unchanged (exit 42).
   - nested `Or` subsumption; catch-all `_` after nested exhaustive coverage;
   - guarded prior arm does not subsume later unguarded duplicate;
   - struct field subsumption and clean non-subsumed counterpart;
-  - nested scalar/string/bool literal duplicates and string non-duplicate clean case.
+  - nested scalar/string/bool literal duplicates and string non-duplicate clean case;
+  - nested `i64`/`u64` literals sharing low 32 bits (struct and enum payload) remain reachable while equal wide literals still report `E0422`.
 
 ## Verification plan
 
@@ -81,3 +82,12 @@ Behavior/output of all positive executables is unchanged (exit 42).
 - Usefulness is conservative for nested scalar ranges (returns useful rather than risking false `E0422`).
 - Work budget exhaustion returns useful (may miss an unreachable diagnostic on pathological patterns but never hangs or rejects a value).
 - Deeper nested `Or` alternative duplicates within a single top-level pattern remain governed by existing reachability checks unless the whole pattern is covered.
+
+## Verification results
+
+- Build succeeded; `pattern_match_unit` passed, including nested duplicate/`Or`/struct/bool/scalar/string reachability cases, guard exclusion, and wide `i64`/`u64` literal width regressions.
+- Linux focused filters (`--no-windows`): `pattern` 133/0, `payload` 110/0, `enum_pattern` 33/0, `match_guard` 53/0.
+- Updated positives `pattern_generics.nife`, `pattern_option_result.nife`, `pattern_or_alternatives.nife`, and `pattern_struct_patterns.nife` still exit 42; the three new `E0422` fixtures fail with expected code on both compile targets.
+- Integrated review found the nested literal width mask bug; fixed in `ecf5453` with `3140c28` regressions and re-review clean.
+- Full `python3 tests/run_tests.py --nifec build/nifec --require-windows` passed 2337/0 with `windows_runtime=yes` after the fix.
+- Final inventory: 183 positive cases, 974 compile-fail fixtures. Full default CTest was not run, and native Windows execution remains unverified beyond Wine.
