@@ -1,6 +1,6 @@
 # Maintainer: DauphinDM
 pkgname=nife
-pkgver=0.8.4
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Compiler for the Nife programming language"
 arch=('x86_64')

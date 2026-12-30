@@ -6,6 +6,8 @@ extracted by `packaging/release_notes.py`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
 
 - Index-level local views: non-escaping `in`/`ref` view declarations now
@@ -41,8 +43,7 @@ extracted by `packaging/release_notes.py`.
   `array_view` 33/0, `ownership` 67/0, `field_views` 25/0, and
   `generic_views` 25/0 all with `windows_runtime=yes`, direct Linux+Wine
   positive exit 42, and the declaration-time out-of-range probe exited 101
-  with exact stderr `array index out of bounds\n` on both targets; full suite
-  pending and not claimed.
+  with exact stderr `array index out of bounds\n` on both targets.
 - Concrete generic-derived local views: non-escaping `in`/`ref` views now
   accept concrete generic-derived struct instances and arrays under the
   existing view rules, including `Box<i32>`/`Box<i64>`, non-generic wrappers
@@ -73,8 +74,7 @@ extracted by `packaging/release_notes.py`.
   that milestone.
   Verified so far: build succeeded, `view_unit`/`array_unit`/`generics_unit`
   passed, filters `generic_views` 25/0, `memory_view` 179/0, and `array_view`
-  35/0 all with `windows_runtime=yes`, and direct Linux+Wine positive exit 42;
-  full suite pending and not claimed.
+  35/0 all with `windows_runtime=yes`, and direct Linux+Wine positive exit 42.
 - Field-level local views: `in`/`ref` view declarations accept member-only
   field chains rooted at named places (locals, owned/borrowed parameters and
   `this`, match bindings, and source views), including nested chains
@@ -107,7 +107,7 @@ extracted by `packaging/release_notes.py`.
   `view_unit`/`ownership_unit`/`array_unit`/`owned_field_unit` 4/4, filters
   `field_views` 25/0, `memory_view` 185/0, `array_view` 37/0, `owned_field`
   23/0, `ownership` 67/0, and `view_aliases` 25/0 all `windows_runtime=yes`,
-  and direct Linux+Wine positive exit 42; full suite pending and not claimed.
+  and direct Linux+Wine positive exit 42.
 - Copy delegate conditional expressions: `cond ? a : b` now selects between
   matching Copy delegate values (locals, top-level function references, and
   function literals), evaluating the condition once and only the selected
@@ -1261,7 +1261,8 @@ extracted by `packaging/release_notes.py`.
 - Windows runtime checks are performed under Wine in CI/local tests; AUR
   publication is on hold.
 
-[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/DauphinDM/nife/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/DauphinDM/nife/compare/v0.8.4...v0.9.0
 [0.8.4]: https://github.com/DauphinDM/nife/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/DauphinDM/nife/compare/v0.8.1...v0.8.3
 [0.8.1]: https://github.com/DauphinDM/nife/compare/v0.8.0...v0.8.1

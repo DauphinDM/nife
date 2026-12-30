@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/compiler-C%2B%2020-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="Compiler: C++20">
 </p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#why-nife">Why Nife?</a> · <a href="#language">Language</a> · <a href="#libraries">Libraries</a> · <a href="#examples">Examples</a> · <a href="#performance">Performance</a> · <a href="#documentation">Docs</a> · <a href="https://github.com/DauphinDM/nife/releases/tag/v0.8.4">Release v0.8.4</a></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#why-nife">Why Nife?</a> · <a href="#language">Language</a> · <a href="#libraries">Libraries</a> · <a href="#examples">Examples</a> · <a href="#performance">Performance</a> · <a href="#documentation">Docs</a> · <a href="https://github.com/DauphinDM/nife/releases/tag/v0.9.0">Release v0.9.0</a></p>
 
 | <a href="examples/README.md#landscape"><img src="assets/screenshots/landscape.png" width="190" alt="Software rasterizer"></a> | <a href="examples/README.md#preview"><img src="assets/screenshots/orbit.png" width="190" alt="SDL2 window"></a> | <a href="examples/README.md#crystal"><img src="assets/screenshots/prism.png" width="190" alt="OpenGL"></a> | <a href="examples/README.md#vulkan"><img src="assets/screenshots/vulkan.png" width="190" alt="Vulkan 1.0"></a> |
 |:---:|:---:|:---:|:---:|
@@ -26,7 +26,7 @@
 
 I built Nife as a small systems language and a native x86-64 compiler that emits everything itself. `nifec` compiles `.nife` source directly to Linux ELF64 and Windows PE32+ executables or C-ABI shared libraries. The compiler is written in C++20 and generates machine code straight from the typed AST, with no LLVM, no external linker, and no bundled runtime.
 
-Linux programs that do not use native imports are static, syscall-only ELF64 binaries. Programs with native imports link against system glibc and the named libraries. Version **0.8.4** is the current stable release and includes the `.nife` libraries, examples, and a C# engine plugin host.
+Linux programs that do not use native imports are static, syscall-only ELF64 binaries. Programs with native imports link against system glibc and the named libraries. Version **0.9.0** is the current stable release and includes the `.nife` libraries, examples, and a C# engine plugin host.
 
 ## Why Nife?
 
@@ -41,13 +41,13 @@ Linux programs that do not use native imports are static, syscall-only ELF64 bin
 
 ## Install
 
-Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/releases/tag/v0.8.4). Full installs include all `.nife` libraries. Windows binaries are not code-signed. Prefer a desktop app? [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest) installs, updates, repairs, and removes Nife toolchains and components.
+Release files are on [GitHub Releases](https://github.com/DauphinDM/nife/releases/tag/v0.9.0). Full installs include all `.nife` libraries. Windows binaries are not code-signed. Prefer a desktop app? [Nife Installation Manager](https://github.com/DauphinDM/nife-installation-manager/releases/latest) installs, updates, repairs, and removes Nife toolchains and components.
 
 | Platform | Downloads |
 |---|---|
-| Linux x64 | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife-0.8.4-linux-x64.tar.gz), [AppImage](https://github.com/DauphinDM/nife/releases/download/v0.8.4/Nife-0.8.4-x86_64.AppImage), [`.deb`](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife_0.8.4-1_amd64.deb), [`.rpm`](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife-0.8.4-1.x86_64.rpm), [Arch package](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife-0.8.4-1-x86_64.pkg.tar.zst) |
-| Windows x64 | [ZIP](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife-0.8.4-windows-x64.zip), [installer](https://github.com/DauphinDM/nife/releases/download/v0.8.4/NifeInstaller.exe) |
-| Source | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.8.4/nife-0.8.4.tar.gz) |
+| Linux x64 | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-linux-x64.tar.gz), [AppImage](https://github.com/DauphinDM/nife/releases/download/v0.9.0/Nife-0.9.0-x86_64.AppImage), [`.deb`](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife_0.9.0-1_amd64.deb), [`.rpm`](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-1.x86_64.rpm), [Arch package](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-1-x86_64.pkg.tar.zst) |
+| Windows x64 | [ZIP](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0-windows-x64.zip), [installer](https://github.com/DauphinDM/nife/releases/download/v0.9.0/NifeInstaller.exe) |
+| Source | [tarball](https://github.com/DauphinDM/nife/releases/download/v0.9.0/nife-0.9.0.tar.gz) |
 
 Signed APT, DNF, and pacman repositories: [nife-packages](https://dauphindm.github.io/nife-packages/) (public key `nife-packages.asc`, fingerprint `6956B753A5C1751DA32C42AB6CB270459AF64E01`).
 
