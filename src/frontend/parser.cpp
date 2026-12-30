@@ -307,7 +307,8 @@ bool scanTypeArgumentListLookahead(TypeLookaheadState& scan) {
     return scan.consumeClosingGt();
 }
 
-bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::size_t ltPos) {
+bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::size_t ltPos,
+                                      bool requireInit) {
     int parens = 0;
     int brackets = 0;
     bool sawCast = false;
@@ -330,7 +331,9 @@ bool looksLikeMalformedGenericVarDecl(const std::vector<Token>& tokens, std::siz
             if ((kind == TokenKind::Gt || kind == TokenKind::GtGt) &&
                 i + 2 < tokens.size() && tokens[i + 1].kind == TokenKind::Identifier &&
                 isDeclarationNameFollower(tokens[i + 2].kind)) {
-                if (sawCast && tokens[i + 2].kind != TokenKind::Eq) return false;
+                const TokenKind follower = tokens[i + 2].kind;
+                if (requireInit && follower != TokenKind::Eq) return false;
+                if (sawCast && follower != TokenKind::Eq) return false;
                 return true;
             }
             if (kind == TokenKind::Comma) {
@@ -413,9 +416,9 @@ bool looksLikeGenericVarDecl(const std::vector<Token>& tokens, std::size_t start
             scan.advance();
             if (scan.at(TokenKind::Eq)) return true;
             if (isDeclarationNameFollower(scan.kind())) return false;
-            return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
+            return looksLikeMalformedGenericVarDecl(tokens, pathEnd, true);
         }
-        return looksLikeMalformedGenericVarDecl(tokens, pathEnd);
+        return looksLikeMalformedGenericVarDecl(tokens, pathEnd, false);
     }
     return tokens[pathEnd].kind == TokenKind::Identifier;
 }

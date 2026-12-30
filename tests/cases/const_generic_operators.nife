@@ -155,11 +155,13 @@ public i32 Main() {
     if (TwiceLen(arr, six) != 3) { return 39; }
 
     OpV oa = OpV(2);
+    OpV ob = OpV(4);
     OpV oc = OpV(3);
     [i32; 1] indexArr = [1];
     oa < MakeOp() > oc;
     oa < indexArr[0] > oc;
     oa < 1 as i32 > oc;
     oa < (1 + 1) > oc;
+    oa < 1 > ob > oc;
     return 42;
 }

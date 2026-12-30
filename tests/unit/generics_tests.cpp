@@ -3911,12 +3911,14 @@ public bool operator >(bool a, V b) => a ? b.X > 0 : false;
 private V Make() => V(1);
 public i32 Main() {
     V a = V(2);
-    V c = V(3);
+    V b = V(3);
+    V c = V(4);
     [i32; 1] arr = [1];
     a < Make() > c;
     a < arr[0] > c;
     a < 1 as i32 > c;
     a < (1 + 1) > c;
+    a < 1 > b > c;
     return 0;
 }
 )");
