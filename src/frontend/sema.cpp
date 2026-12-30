@@ -11726,40 +11726,50 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         const auto scalarPlaceholder = [](const Type& scalarType) {
             return "<" + typeName(scalarType) + ">";
         };
-        const auto witnessNominalName = [&](const std::string& namespaceName,
-                                            const std::string& simpleName) {
-            if (namespaceName.empty() ||
-                (currentFunction_ && currentFunction_->namespaceName == namespaceName)) {
-                return simpleName;
-            }
+        const auto witnessNominalName = [](const std::string& namespaceName,
+                                           const std::string& simpleName) {
+            if (namespaceName.empty()) return simpleName;
             return qualifyName(namespaceName, simpleName);
         };
-        std::function<std::string(const Type&, int)> witnessTypeDisplay;
-        witnessTypeDisplay = [&](const Type& namedType, int depth) -> std::string {
-            if (depth > 64) return typeName(namedType);
-            const auto appendTypeArgs = [&](std::string base) {
-                if (namedType.typeArgs.empty()) return base;
+        std::function<bool(const Type&, int, std::string&)> witnessTypeDisplay;
+        witnessTypeDisplay = [&](const Type& namedType, int depth, std::string& out) -> bool {
+            if (depth > 64) return false;
+            const auto appendTypeArgs = [&](std::string base, std::string& result) -> bool {
+                if (namedType.typeArgs.empty()) {
+                    if (base.size() > kWitnessLimit) return false;
+                    result = std::move(base);
+                    return true;
+                }
                 base += "<";
                 for (std::size_t i = 0; i < namedType.typeArgs.size(); ++i) {
                     if (i != 0) base += ", ";
-                    base += witnessTypeDisplay(namedType.typeArgs[i], depth + 1);
+                    std::string arg;
+                    if (!witnessTypeDisplay(namedType.typeArgs[i], depth + 1, arg)) return false;
+                    if (base.size() + arg.size() + 2 > kWitnessLimit) return false;
+                    base += arg;
                 }
                 base += ">";
-                return base;
+                if (base.size() > kWitnessLimit) return false;
+                result = std::move(base);
+                return true;
             };
             if (namedType.kind == Type::Kind::Array) {
+                std::string element;
+                if (!witnessTypeDisplay(namedType.arrayElement(), depth + 1, element)) return false;
                 const std::string length =
                     namedType.arrayLengthExpr && namedType.arrayLength == 0
                         ? "..."
                         : std::to_string(namedType.arrayLength);
-                return "[" + witnessTypeDisplay(namedType.arrayElement(), depth + 1) +
-                       "; " + length + "]";
+                std::string value = "[" + element + "; " + length + "]";
+                if (value.size() > kWitnessLimit) return false;
+                out = std::move(value);
+                return true;
             }
             if (namedType.kind == Type::Kind::Struct && namedType.structId >= 0 &&
                 static_cast<std::size_t>(namedType.structId) < program_.structs.size()) {
                 const StructDef& def =
                     *program_.structs[static_cast<std::size_t>(namedType.structId)];
-                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
+                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
             }
             if ((namedType.kind == Type::Kind::Enum ||
                  namedType.kind == Type::Kind::PayloadEnum) &&
@@ -11767,18 +11777,19 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 static_cast<std::size_t>(namedType.enumId) < program_.enums.size()) {
                 const EnumDef& def =
                     *program_.enums[static_cast<std::size_t>(namedType.enumId)];
-                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
+                return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
             }
             if (namedType.kind == Type::Kind::Delegate) {
                 if (namedType.delegateId >= 0 &&
                     static_cast<std::size_t>(namedType.delegateId) < program_.delegates.size()) {
                     const DelegateDef& def =
                         *program_.delegates[static_cast<std::size_t>(namedType.delegateId)];
-                    return appendTypeArgs(witnessNominalName(def.namespaceName, def.name));
+                    return appendTypeArgs(witnessNominalName(def.namespaceName, def.name), out);
                 }
-                return appendTypeArgs(typeName(namedType));
+                return appendTypeArgs(typeName(namedType), out);
             }
-            return typeName(namedType);
+            out = typeName(namedType);
+            return out.size() <= kWitnessLimit;
         };
         const auto structFieldVisible = [&](const StructDef& def,
                                             const StructField& field) -> bool {
@@ -11798,7 +11809,9 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 const EnumDef& enumDef = *program_.enums[static_cast<std::size_t>(expected.enumId)];
                 if (enumDef.variants.empty()) return false;
                 const EnumVariant& variant = enumDef.variants.front();
-                std::string value = witnessTypeDisplay(expected, depth) + "." + variant.name;
+                std::string display;
+                if (!witnessTypeDisplay(expected, depth, display)) return false;
+                std::string value = display + "." + variant.name;
                 if (!variant.payloadTypes.empty()) {
                     value += "(";
                     for (std::size_t i = 0; i < variant.payloadTypes.size(); ++i) {
@@ -11817,7 +11830,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if (expected.kind == Type::Kind::Struct && expected.structId >= 0 &&
                 static_cast<std::size_t>(expected.structId) < program_.structs.size()) {
                 const StructDef& structDef = *program_.structs[static_cast<std::size_t>(expected.structId)];
-                std::string value = witnessTypeDisplay(expected, depth);
+                std::string value;
+                if (!witnessTypeDisplay(expected, depth, value)) return false;
                 std::size_t visibleCount = 0;
                 for (const auto& field : structDef.fields) {
                     if (structFieldVisible(structDef, field)) ++visibleCount;
@@ -11953,7 +11967,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if ((head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) && head.enumId >= 0 &&
                 static_cast<std::size_t>(head.enumId) < program_.enums.size()) {
                 const EnumDef& def = *program_.enums[static_cast<std::size_t>(head.enumId)];
-                const std::string enumName = witnessTypeDisplay(head, 0);
+                std::string enumName;
+                if (!witnessTypeDisplay(head, 0, enumName)) return makeUnknown();
                 for (std::size_t variant = 0; variant < def.variants.size(); ++variant) {
                     const auto& payloadTypes = def.variants[variant].payloadTypes;
                     std::vector<std::vector<const Pattern*>> fieldRows;
@@ -12045,7 +12060,8 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 if (child.kind == SolveKind::Unknown) return makeUnknown();
                 if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
                 if (child.values.size() != fieldTypes.size() + restColumns.size()) return makeUnknown();
-                std::string structValue = witnessTypeDisplay(head, 0);
+                std::string structValue;
+                if (!witnessTypeDisplay(head, 0, structValue)) return makeUnknown();
                 if (fieldTypes.empty()) {
                     structValue += " {}";
                 } else {
