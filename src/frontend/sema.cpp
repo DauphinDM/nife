@@ -11079,7 +11079,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                 }
             }
-            if (!q.empty() && q.front() && !isWild(q.front()) &&
+            if (!q.empty() && q.front() && !isWild(q.front()) && overrides.empty() &&
                 patternTotal(q.front(), head, 0)) {
                 q.front() = nullptr;
             }
@@ -11449,14 +11449,18 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                 }
             };
-            const auto reportUnreachable = [&](const Pattern& pattern) {
+            const auto hasUnreachableAt = [&](const SourceLoc& loc) {
                 for (const auto& diagnostic : diags_.items()) {
                     if (diagnostic.code == "E0422" &&
-                        diagnostic.loc.fileIndex == pattern.loc.fileIndex &&
-                        diagnostic.loc.offset == pattern.loc.offset) {
-                        return;
+                        diagnostic.loc.fileIndex == loc.fileIndex &&
+                        diagnostic.loc.offset == loc.offset) {
+                        return true;
                     }
                 }
+                return false;
+            };
+            const auto reportUnreachable = [&](const Pattern& pattern) {
+                if (hasUnreachableAt(pattern.loc)) return;
                 if (pattern.kind == Pattern::Kind::Path && !pattern.path.empty()) {
                     reportError(pattern.loc, "E0422",
                                 "unreachable match pattern '" + pattern.path + "'");
@@ -11558,12 +11562,11 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 } else {
                     cover(pattern);
                 }
-                const int errorsAfterCover = diags_.errorCount();
                 if (!seenElse && errorsAfterCheck == errorsBefore) {
-                    const bool shallowClean = errorsAfterCover == errorsBefore;
-                    if (shallowClean && !isPatternUseful(armPriorRows, pattern, type)) {
+                    if (!isPatternUseful(armPriorRows, pattern, type)) {
                         reportUnreachable(pattern);
-                    } else {
+                    } else if (pattern.kind == Pattern::Kind::Or ||
+                               !hasUnreachableAt(pattern.loc)) {
                         checkOrAlternativeReachability(checkOrAlternativeReachability, pattern,
                                                        &pattern, type, armPriorRows,
                                                        noPatternOverrides);
