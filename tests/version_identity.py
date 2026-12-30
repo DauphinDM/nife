@@ -145,10 +145,20 @@ def arch_vercmp(a: str, b: str) -> int:
     return 0
 
 
-def next_nightly_date(date: str) -> str:
+def next_nightly_date(date: str) -> str | None:
     parsed = datetime.datetime.strptime(date, "%Y%m%d")
+    if parsed.date() == datetime.date.max:
+        return None
     following = parsed + datetime.timedelta(days=1)
     return f"{following.year:04d}{following.month:02d}{following.day:02d}"
+
+
+def previous_nightly_date(date: str) -> str | None:
+    parsed = datetime.datetime.strptime(date, "%Y%m%d")
+    if parsed.date() == datetime.date.min:
+        return None
+    previous = parsed - datetime.timedelta(days=1)
+    return f"{previous.year:04d}{previous.month:02d}{previous.day:02d}"
 
 
 def resolve_display_date(base: str, explicit: str | None, expected_version: str) -> str:
@@ -189,15 +199,35 @@ def check_nightly_date_rollovers(base: str) -> None:
           "future nightly does not sort as prerelease below stable")
     check(arch_vercmp(future.arch_version, f"{base}nightly.20991230") > 0,
           "future nightly ordering does not advance by date")
+    check(next_nightly_date("99991231") is None,
+          "date.max should skip next-day assertion")
+    check(previous_nightly_date("99991231") == "99991230",
+          "date.max prior date mismatch")
+    check(previous_nightly_date("20270101") == "20261231",
+          "year-boundary prior date mismatch")
+    check(previous_nightly_date("20240301") == "20240229",
+          "leap-day prior date mismatch")
+    max_nightly = vi.make_identity(base, vi.nightly_version(base, "99991231"))
+    prior_max = vi.make_identity(base, vi.nightly_version(base, "99991230"))
+    check(max_nightly.is_nightly and max_nightly.nightly_date == "99991231",
+          "date.max nightly identity not accepted")
+    check(arch_vercmp(f"{max_nightly.arch_version}-1", f"{base}-1") < 0,
+          "date.max nightly does not sort below stable")
+    check(arch_vercmp(max_nightly.arch_version, prior_max.arch_version) > 0,
+          "date.max nightly does not sort after prior date")
+    check(arch_vercmp(f"{max_nightly.arch_version}-1", f"{prior_max.arch_version}-1") > 0,
+          "date.max full version does not sort after prior date")
     check(resolve_display_date(base, None, f"{base}-nightly.20261231") == "20261231",
           "expected nightly version did not select its display date")
     check(resolve_display_date(base, None, f"{base}-nightly.20991231") == "20991231",
           "future expected nightly version did not select its display date")
+    check(resolve_display_date(base, None, f"{base}-nightly.99991231") == "99991231",
+          "date.max expected nightly version did not select its display date")
     check(resolve_display_date(base, None, base) == "20261230",
           "stable expected version did not keep default display date")
     check(resolve_display_date(base, "20270101", f"{base}-nightly.20991231") == "20270101",
           "explicit display date did not win over expected version")
-    ok("nightly next-day rollover, future-date ordering, and display-date selection")
+    ok("nightly next-day rollover, date.max boundary, future ordering, and display-date selection")
 
 
 def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdentity, vi.BuildIdentity]:
@@ -240,17 +270,28 @@ def check_identity_helpers(base: str, display_date: str) -> tuple[vi.BuildIdenti
     check(vi.identity_from_env(ROOT, {"NIFE_BUILD_VERSION": display}) == nightly,
           "NIFE_BUILD_VERSION did not derive nightly identity")
 
-    later = vi.make_identity(base, f"{base}-nightly.{next_nightly_date(display_date)}")
+    later_date = next_nightly_date(display_date)
+    prior_date = previous_nightly_date(display_date)
     major, minor, patch = (int(part) for part in base.split("."))
     next_stable = f"{major}.{minor}.{patch + 1}"
-    ordering_pairs = (
+    ordering_pairs = [
         (nightly.arch_version, base, -1),
         (f"{nightly.arch_version}-1", f"{base}-1", -1),
-        (later.arch_version, nightly.arch_version, 1),
-        (f"{later.arch_version}-1", f"{nightly.arch_version}-1", 1),
         (nightly.arch_version, next_stable, -1),
         (f"{nightly.arch_version}-1", f"{next_stable}-1", -1),
-    )
+    ]
+    if prior_date is not None:
+        prior = vi.make_identity(base, f"{base}-nightly.{prior_date}")
+        ordering_pairs.extend((
+            (nightly.arch_version, prior.arch_version, 1),
+            (f"{nightly.arch_version}-1", f"{prior.arch_version}-1", 1),
+        ))
+    if later_date is not None:
+        later = vi.make_identity(base, f"{base}-nightly.{later_date}")
+        ordering_pairs.extend((
+            (later.arch_version, nightly.arch_version, 1),
+            (f"{later.arch_version}-1", f"{nightly.arch_version}-1", 1),
+        ))
     for left, right, expected_sign in ordering_pairs:
         result = arch_vercmp(left, right)
         actual_sign = 1 if result > 0 else (-1 if result < 0 else 0)
@@ -774,6 +815,7 @@ def check_cmake_date_validation(base: str, cmake: Path | None, display_date: str
         f"{base}-nightly.20240229",
         f"{base}-nightly.20261231",
         f"{base}-nightly.20991231",
+        f"{base}-nightly.99991231",
     )))
     invalid_versions = (
         f"{base}-nightly.20261340",

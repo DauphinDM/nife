@@ -105,7 +105,9 @@ extracted by `packaging/release_notes.py`.
   cache-only nightly builds and conflicting `NIFE_BUILD_VERSION` environment
   values cannot change expected binary versions; tests cover a pure-Python
   pacman `vercmp` oracle with next-day calendar rollover/future-date ordering
-  derived from `--display-date` or nightly `--expected-version`, mocked-run
+  derived from `--display-date` or nightly `--expected-version` (valid
+  `99991231` boundary accepted, skipping later-day assertion while retaining
+  prior-date/stable ordering checks), mocked-run
   Windows `verify_staging --version` assertions, and nightly Arch
   `--update-aur-checksum` no-mutation snapshots with skip logging. Adds `packaging/version_identity.py`,
   `tests/version_identity.py` (CTest `version_identity`), and docs. Verified:

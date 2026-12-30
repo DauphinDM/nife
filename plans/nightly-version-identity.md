@@ -67,7 +67,9 @@ without changing stable builds, stable tags, root `VERSION`, or
 - `tests/version_identity.py` checks stable/nightly identity derivation,
   Arch `vercmp` oracle ordering with next-day calendar arithmetic (including
   month/year rollover and future dates such as `20261231 -> 20270101` and
-  `20991231 -> 21000101`; display date follows `--display-date` or nightly
+  `20991231 -> 21000101`; valid `99991231` is accepted and skips the
+  later-day assertion while still checking ordering against `99991230` and
+  stable; display date follows `--display-date` or nightly
   `--expected-version`), ephemeral metadata rendering without source file
   mutation (including nightly `--update-aur-checksum` skip log and
   PKGBUILD/.SRCINFO snapshots), isolated stable/nightly Linux builder
