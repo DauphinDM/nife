@@ -1,0 +1,194 @@
+// expect-exit: 42
+namespace TestsMutablePatternBindings;
+using std;
+
+public enum Inner { One(i32), Two(i32) }
+public enum Wrap { A(Inner), B(i32), C(i32), Empty }
+public enum Result { Ok(i32, str), Err(i32), None }
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+public enum BoxPoint { P(Point), Empty }
+
+private i32 Bump(ref i32 x) {
+    x += 1;
+    return x;
+}
+
+private i32 PayloadPositional(Result r) {
+    match (r) {
+        Result.Ok(mut x, s) => {
+            x += 1;
+            x = x * 2;
+            return x + Str.Length(s);
+        }
+        Result.Err(mut x) => {
+            x -= 3;
+            return x;
+        }
+        Result.None => { return -1; }
+    }
+    return 0;
+}
+
+private i32 NestedPattern(Wrap w) {
+    match (w) {
+        Wrap.A(Inner.One(mut x)) => { x += 10; return x; }
+        Wrap.A(Inner.Two(mut x)) => { x += 20; return x; }
+        Wrap.B(mut x) | Wrap.C(mut x) => { x += 30; return x; }
+        else => { return -1; }
+    }
+    return 0;
+}
+
+private i64 TypedPattern(Result r) {
+    match (r) {
+        Result.Ok(mut x: i32, s) => {
+            x += Str.Length(s);
+            return x as i64;
+        }
+        Result.Err(mut x: i32) => {
+            x = x - 1;
+            return x as i64;
+        }
+        Result.None => { return -1; }
+    }
+    return 0;
+}
+
+private i32 ScalarPattern(i32 n) {
+    match (n) {
+        mut x => {
+            x += 5;
+            return x;
+        }
+    }
+    return 0;
+}
+
+private i32 StructShorthand(Point p) {
+    match (p) {
+        Point { mut X, Y } => {
+            X += Y;
+            return X;
+        }
+    }
+    return 0;
+}
+
+private i32 StructColon(Point p) {
+    match (p) {
+        Point { X: mut x, Y: y } => {
+            x = x + y;
+            return x;
+        }
+    }
+    return 0;
+}
+
+private i32 MatchExpression(Result r) => match (r) {
+    Result.Ok(mut x, s) => Bump(ref x) + Str.Length(s),
+    Result.Err(mut x) => Bump(ref x),
+    Result.None => -1,
+};
+
+private i32 GuardMutation(Result r) => match (r) {
+    Result.Ok(mut x, s) if (x += Str.Length(s)) > 2 => x * 10,
+    Result.Ok(mut x, s) => x + 100,
+    Result.Err(mut x) if Bump(ref x) > 3 => x * 2,
+    Result.Err(mut x) => x,
+    Result.None => -1,
+};
+
+private i32 RefBorrow(Result r) {
+    match (r) {
+        Result.Ok(mut x, s) => { Bump(ref x); return Bump(ref x) + Str.Length(s) + x; }
+        Result.Err(mut x) => { return Bump(ref x); }
+        Result.None => { return -1; }
+    }
+    return 0;
+}
+
+private i32 StructView(BoxPoint box) {
+    match (box) {
+        BoxPoint.P(mut b) => {
+            ref Point pv = b;
+            pv.X = pv.X + 10;
+            pv.Y += 1;
+            i32 viewed = pv.X + pv.Y;
+            b.X += 100;
+            return viewed + b.X + b.Y;
+        }
+        BoxPoint.Empty => { return -1; }
+    }
+    return 0;
+}
+
+private T PickMut<T>(T value, T replacement) {
+    match (value) {
+        mut x => {
+            x = replacement;
+            return x;
+        }
+    }
+    return value;
+}
+
+private i32 Shadow(i32 x, Result r) {
+    mut i32 outer = 7;
+    mut i32 result = 0;
+    match (r) {
+        Result.Ok(mut x, s) => {
+            x += Str.Length(s);
+            outer += 1;
+            result = x;
+        }
+        Result.Err(mut x) => {
+            x += outer;
+            result = x;
+        }
+        Result.None => { result = 0; }
+    }
+    return result + x + outer;
+}
+
+public i32 Main() {
+    Result r = Result.Ok(5, "ab");
+    if (PayloadPositional(r) != 14) { return 1; }
+    if (PayloadPositional(Result.Err(10)) != 7) { return 2; }
+    if (PayloadPositional(Result.None) != -1) { return 3; }
+    if (r != Result.Ok(5, "ab")) { return 4; }
+
+    if (NestedPattern(Wrap.A(Inner.One(4))) != 14) { return 5; }
+    if (NestedPattern(Wrap.A(Inner.Two(5))) != 25) { return 6; }
+    if (NestedPattern(Wrap.B(1)) != 31) { return 7; }
+    if (NestedPattern(Wrap.C(2)) != 32) { return 8; }
+    if (NestedPattern(Wrap.Empty) != -1) { return 9; }
+
+    if (TypedPattern(Result.Ok(3, "abcd")) != 7) { return 10; }
+    if (TypedPattern(Result.Err(10)) != 9) { return 11; }
+    if (ScalarPattern(10) != 15) { return 12; }
+
+    Point p = Point(2, 3);
+    if (StructShorthand(p) != 5 || p.X != 2 || p.Y != 3) { return 13; }
+    if (StructColon(p) != 5 || p.X != 2 || p.Y != 3) { return 14; }
+
+    if (MatchExpression(Result.Ok(4, "abc")) != 8) { return 15; }
+    if (MatchExpression(Result.Err(5)) != 6) { return 16; }
+    if (MatchExpression(Result.None) != -1) { return 17; }
+
+    if (GuardMutation(Result.Ok(1, "ab")) != 30) { return 18; }
+    if (GuardMutation(Result.Ok(0, "ab")) != 100) { return 19; }
+    if (GuardMutation(Result.Err(3)) != 8) { return 20; }
+
+    if (RefBorrow(Result.Ok(1, "ab")) != 8) { return 21; }
+    if (RefBorrow(Result.Err(5)) != 6) { return 22; }
+
+    if (StructView(BoxPoint.P(Point(2, 3))) != 132) { return 23; }
+    if (StructView(BoxPoint.Empty) != -1) { return 24; }
+
+    if (PickMut::<i32>(7, 9) != 9) { return 25; }
+    if (Shadow(100, Result.Ok(5, "ab")) != 115) { return 26; }
+    return 42;
+}

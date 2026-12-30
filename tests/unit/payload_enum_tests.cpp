@@ -1277,11 +1277,11 @@ public i32 Main() => 0;
                    "private i32 F(Result r) { match (r) { Result.Ok(_, s) => return 1; "
                    "Result.Err(e) => return e; Result.None => return 0; } } "
                    "public i32 Main() => 0;");
-    expectCode("mut binding",
-               prelude + colorResult +
-                   "private i32 F(Result r) { match (r) { Result.Ok(mut a, s) => return a; "
-                   "Result.Err(e) => return e; Result.None => return 0; } } "
-                   "public i32 Main() => 0;", "E0431");
+    expectClean("mut binding",
+                prelude + colorResult +
+                    "private i32 F(Result r) { match (r) { Result.Ok(mut a, s) => { a += 1; return a; } "
+                    "Result.Err(e) => return e; Result.None => return 0; } } "
+                    "public i32 Main() => 0;");
     expectCode("in binding",
                prelude + colorResult +
                    "private i32 F(Result r) { match (r) { Result.Ok(in a, s) => return a; "
