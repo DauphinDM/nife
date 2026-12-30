@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
-PREVIOUS_RELEASES = {"0.8.3": "1488d38", "0.8.1": "5e6571b", "0.8.0": "31d4d92", "0.7.0": "799991c", "0.6.2": "3d6ce3b", "0.6.1": "8464a5c", "0.6.0": "3308ec1", "0.5.0": "569af62", "0.4.0": "8f69ed1"}
+PREVIOUS_RELEASES = {"0.8.4": "4c7ecce", "0.8.3": "1488d38", "0.8.1": "5e6571b", "0.8.0": "31d4d92", "0.7.0": "799991c", "0.6.2": "3d6ce3b", "0.6.1": "8464a5c", "0.6.0": "3308ec1", "0.5.0": "569af62", "0.4.0": "8f69ed1"}
 PAYLOAD_MAGIC = b"NIFEPAY1"
 
 REQUIRED_TOOLS = (
@@ -140,7 +140,7 @@ def has_webframe(tree: Path) -> bool:
 
 
 def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
-                dest: Path) -> tuple[Path, dict[str, Path]]:
+                dest: Path, with_webview2: bool = False) -> tuple[Path, dict[str, Path]]:
     log(args, f"==> cross-building nifec.exe from {tree}")
     configure = [
         "cmake", "-S", str(tree), "-B", str(build_dir),
@@ -222,7 +222,7 @@ def build_nifec(args: argparse.Namespace, tree: Path, build_dir: Path,
             if symbol not in neat_bytes:
                 raise BuildError(f"neatui.dll is missing exported symbol {symbol.decode()}")
         extras = {"nifeweb-pack": pack_dest, "nifeweb": helper_dest, "neatui": neat_dest}
-        if tree == REPO:
+        if with_webview2:
             for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
                 extras[name] = build_dir / name
     return dest, extras
@@ -586,8 +586,9 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
              "description": "Graphics, OpenGL, Vulkan, and Window modules plus their sources.",
              "files": component_libraries(tree)}]
         stage = temp_root / version
+        with_webview2 = current or version == "0.8.4"
         nifec, webframe_tools = build_nifec(
-            args, tree, stage / "build", stage / "nifec.exe")
+            args, tree, stage / "build", stage / "nifec.exe", with_webview2)
         compiler_files = [("bin/nifec.exe", nifec.read_bytes())]
         compiler_description = (
             "nifec.exe - compiles .nife into native Windows x64 executables and DLLs.")
@@ -601,7 +602,7 @@ def build_catalog(args: argparse.Namespace, temp_root: Path, latest: str, winepr
                  webframe_tools["neatui"].read_bytes()),
             ])
             compiler_description = "nifec.exe, nifeweb-pack.exe, and the WebFrame and Neat native helpers."
-            if current:
+            if with_webview2:
                 for name in ("WebView2Loader.dll", "WebView2-LICENSE.txt"):
                     compiler_files.append((f"share/nife/native/windows-x64/{name}",
                                            webframe_tools[name].read_bytes()))

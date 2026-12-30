@@ -49,6 +49,10 @@ def _catalog_at(ref: str) -> list[dict]:
 CATALOG = json.loads((REPO / "lib/catalog.json").read_text(encoding="utf-8"))
 LIBRARIES = {entry["name"]: "lib-" + entry["name"].lower() for entry in CATALOG}
 LATEST_COMPONENTS = ["compiler", *LIBRARIES.values(), "examples", "engine", "docs"]
+REF_084 = "4c7ecce"
+CATALOG_084 = _catalog_at(REF_084)
+LIBRARIES_084 = {entry["name"]: "lib-" + entry["name"].lower() for entry in CATALOG_084}
+EXPECTED_084_COMPONENTS = ["compiler", *LIBRARIES_084.values(), "examples", "engine", "docs"]
 REF_083 = "1488d38"
 CATALOG_083 = _catalog_at(REF_083)
 LIBRARIES_083 = {entry["name"]: "lib-" + entry["name"].lower() for entry in CATALOG_083}
@@ -94,6 +98,7 @@ EXPECTED_081_EXAMPLES = EXPECTED_06_EXAMPLES
 EXPECTED_083_EXAMPLES = ["bmp.nife", "codec.nife", "crystal.nife", "generics.nife",
                          "landscape.nife", "preview.nife", "stats.nife", "terrain.nife",
                          "tone.nife", "vulkan_scene.nife", "wc.nife"]
+EXPECTED_084_EXAMPLES = EXPECTED_083_EXAMPLES
 EXPECTED_080_EXAMPLES = EXPECTED_06_EXAMPLES
 
 GUI_TOOL_BASE = Path("/tmp/opencode/tgr-verify")
@@ -379,6 +384,9 @@ def verify_selection(root: Path, names: list[str], extras: tuple[str, ...] = (),
     if version == LATEST_VERSION:
         libraries = LIBRARIES
         source_ref = None
+    elif version == "0.8.4":
+        libraries = LIBRARIES_084
+        source_ref = REF_084
     elif version == "0.8.3":
         libraries = LIBRARIES_083
         source_ref = REF_083
@@ -418,7 +426,7 @@ def verify_selection(root: Path, names: list[str], extras: tuple[str, ...] = (),
 def verify_compiler_native_payload(version_dir: Path, latest: bool, version: str) -> None:
     tool = version_dir / "bin" / "nifeweb-pack.exe"
     helper = version_dir / "share" / "nife" / "native" / "windows-x64" / "nifeweb.dll"
-    if latest or version == "0.8.3":
+    if latest or version in ("0.8.4", "0.8.3"):
         label = "latest" if latest else version
         check_mz(tool, f"{label} nifeweb-pack.exe")
         check_mz(helper, f"{label} nifeweb.dll")
@@ -430,10 +438,10 @@ def verify_compiler_native_payload(version_dir: Path, latest: bool, version: str
         check_mz(neatui, f"{label} neatui.dll")
         check(neatui.stat().st_size > 1_024,
               f"{label} neatui.dll unexpectedly small: {neatui.stat().st_size}")
-        if latest:
-            check_mz(helper.parent / "WebView2Loader.dll", "WebView2 loader")
+        if latest or version == "0.8.4":
+            check_mz(helper.parent / "WebView2Loader.dll", f"{label} WebView2 loader")
             check((helper.parent / "WebView2-LICENSE.txt").is_file(),
-                  "missing WebView2 license")
+                  f"missing {label} WebView2 license")
     else:
         check(not tool.exists(), f"{version} unexpectedly includes nifeweb-pack.exe")
         check(not helper.exists(), f"{version} unexpectedly includes nifeweb.dll")
@@ -447,6 +455,10 @@ def verify_full(root: Path, version: str = "0.5.0") -> None:
     if latest:
         verify_selection(root, list(LIBRARIES), ("examples", "engine", "docs"))
         source_ref = None
+    elif version == "0.8.4":
+        verify_selection(root, list(LIBRARIES_084), ("examples", "engine", "docs"),
+                         version)
+        source_ref = REF_084
     elif version == "0.8.3":
         verify_selection(root, list(LIBRARIES_083), ("examples", "engine", "docs"),
                          version)
@@ -488,6 +500,8 @@ def verify_full(root: Path, version: str = "0.5.0") -> None:
 
     if latest:
         examples = sorted(p.name for p in (REPO / "examples").glob("*.nife"))
+    elif version == "0.8.4":
+        examples = EXPECTED_084_EXAMPLES
     elif version == "0.8.3":
         examples = EXPECTED_083_EXAMPLES
     elif version == "0.8.1":
@@ -505,7 +519,7 @@ def verify_full(root: Path, version: str = "0.5.0") -> None:
     else:
         examples = EXPECTED_05_EXAMPLES
     payload = {"examples": examples, "shaders": ["vulkan.frag", "vulkan.vert"]}
-    if not latest and version not in ("0.8.3", "0.8.1", "0.8.0", "0.7.0", "0.6.2", "0.6.1", "0.6.0"):
+    if not latest and version not in ("0.8.4", "0.8.3", "0.8.1", "0.8.0", "0.7.0", "0.6.2", "0.6.1", "0.6.0"):
         payload["lib"] = EXPECTED_04_LIBS
     for folder, names in payload.items():
         directory = version_dir / "share" / "nife" / folder
@@ -725,17 +739,18 @@ def verify_catalog_builder() -> None:
 
 def verify_catalog(listing: str) -> None:
     lines = [line.strip() for line in listing.splitlines() if line.strip()]
-    headers = [f"{LATEST_VERSION} (Latest)", "0.8.3", "0.8.1", "0.8.0", "0.7.0", "0.6.2",
-               "0.6.1", "0.6.0", "0.5.0", "0.4.0"]
+    headers = [f"{LATEST_VERSION} (Latest)", "0.8.4", "0.8.3", "0.8.1", "0.8.0", "0.7.0",
+               "0.6.2", "0.6.1", "0.6.0", "0.5.0", "0.4.0"]
     check(all(header in lines for header in headers), f"missing release in --list:\n{listing}")
     positions = [lines.index(header) for header in headers]
     rows = [lines[positions[i] + 1:positions[i + 1]] for i in range(len(headers) - 1)]
     rows.append(lines[positions[-1] + 1:])
-    expected_components = [LATEST_COMPONENTS, EXPECTED_083_COMPONENTS,
-                           EXPECTED_081_COMPONENTS, EXPECTED_080_COMPONENTS,
-                           EXPECTED_070_COMPONENTS, EXPECTED_062_COMPONENTS,
-                           EXPECTED_061_COMPONENTS, EXPECTED_06_COMPONENTS,
-                           EXPECTED_05_COMPONENTS, EXPECTED_04_COMPONENTS]
+    expected_components = [LATEST_COMPONENTS, EXPECTED_084_COMPONENTS,
+                           EXPECTED_083_COMPONENTS, EXPECTED_081_COMPONENTS,
+                           EXPECTED_080_COMPONENTS, EXPECTED_070_COMPONENTS,
+                           EXPECTED_062_COMPONENTS, EXPECTED_061_COMPONENTS,
+                           EXPECTED_06_COMPONENTS, EXPECTED_05_COMPONENTS,
+                           EXPECTED_04_COMPONENTS]
     for version_rows, expected in zip(rows, expected_components):
         check([row.split()[0] for row in version_rows] == expected,
               f"wrong components: {version_rows}")
@@ -743,13 +758,14 @@ def verify_catalog(listing: str) -> None:
           "catalog does not match library sources")
     for catalog, version_rows, libraries in (
         (CATALOG, rows[0], LIBRARIES),
-        (CATALOG_083, rows[1], LIBRARIES_083),
-        (CATALOG_081, rows[2], LIBRARIES_081),
-        (CATALOG_080, rows[3], LIBRARIES_080),
-        (CATALOG_070, rows[4], LIBRARIES_070),
-        (CATALOG_062, rows[5], LIBRARIES_062),
-        (CATALOG_061, rows[6], LIBRARIES_061),
-        (CATALOG_06, rows[7], LIBRARIES_06),
+        (CATALOG_084, rows[1], LIBRARIES_084),
+        (CATALOG_083, rows[2], LIBRARIES_083),
+        (CATALOG_081, rows[3], LIBRARIES_081),
+        (CATALOG_080, rows[4], LIBRARIES_080),
+        (CATALOG_070, rows[5], LIBRARIES_070),
+        (CATALOG_062, rows[6], LIBRARIES_062),
+        (CATALOG_061, rows[7], LIBRARIES_061),
+        (CATALOG_06, rows[8], LIBRARIES_06),
     ):
         check(len(version_rows) == len(catalog) + 4,
               f"unexpected component count: {len(version_rows)}")
@@ -799,10 +815,12 @@ def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: s
                installed_070: list[str] | None = None,
                installed_080: list[str] | None = None,
                installed_081: list[str] | None = None,
-               installed_083: list[str] | None = None) -> None:
+               installed_083: list[str] | None = None,
+               installed_084: list[str] | None = None) -> None:
         proc = harness.cli_ok(installer, "--status", root_win)
         verify_status(root_win, proc.stdout, default, {
             LATEST_VERSION: components,
+            "0.8.4": installed_084 or [],
             "0.8.3": installed_083 or [],
             "0.8.1": installed_081 or [],
             "0.8.0": installed_080 or [],
@@ -855,6 +873,18 @@ def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: s
     verify_full(root)
     verify_040_libraries(root / PREVIOUS_VERSION)
     harness.cli_ok(installer, "--default", root_win, "0.5.0")
+
+    # Legacy 0.8.4 also keeps individual library components and its WebView2/WebFrame helpers.
+    harness.cli_ok(installer, "--install", root_win, "0.8.4", "all")
+    verify_full(root, "0.8.4")
+    verify_nifec_version(harness, root / "0.8.4" / "bin" / "nifec.exe", "0.8.4")
+    check(read_default(root) == "0.5.0",
+          f"installing 0.8.4 changed default to {read_default(root)!r}")
+    status([], "0.5.0", installed_084=EXPECTED_084_COMPONENTS)
+    harness.cli_ok(installer, "--uninstall", root_win, "0.8.4")
+    check(not (root / "0.8.4").exists(),
+          "0.8.4 uninstall left its version directory behind")
+    status([], "0.5.0")
 
     # Legacy 0.8.3 also keeps individual library components and its WebFrame/Neat helpers.
     harness.cli_ok(installer, "--install", root_win, "0.8.3", "all")
@@ -946,7 +976,7 @@ def run_catalog_tests(harness: Harness, installer: Path, root: Path, root_win: s
           "0.6.0 uninstall left its version directory behind")
     status([], "0.5.0")
     harness.cli_ok(installer, "--default", root_win, "0.5.0")
-    ok("catalog selection, dependencies, installed compilers, repair, alias, legacy 0.8.3/0.8.1/0.8.0/0.7.0/0.6.2/0.6.1/0.6.0 and removal")
+    ok("catalog selection, dependencies, installed compilers, repair, alias, legacy 0.8.4/0.8.3/0.8.1/0.8.0/0.7.0/0.6.2/0.6.1/0.6.0 and removal")
 
 
 def run_cli_tests(harness: Harness, installer: Path) -> None:
@@ -972,7 +1002,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     # Empty status.
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "", {
-        LATEST_VERSION: [], "0.8.3": [], "0.8.1": [], "0.8.0": [], "0.7.0": [],
+        LATEST_VERSION: [], "0.8.4": [], "0.8.3": [], "0.8.1": [], "0.8.0": [], "0.7.0": [],
         "0.6.2": [], "0.6.1": [], "0.6.0": [], "0.5.0": [], "0.4.0": [],
     })
     ok("--status reports an empty root")
@@ -1050,6 +1080,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     # Status with both versions.
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "0.5.0", {
+        "0.8.4": [],
         "0.8.3": [],
         "0.8.1": [],
         "0.8.0": [],
@@ -1073,6 +1104,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
     verify_nifec_help(harness, default_copy)
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "0.4.0", {
+        "0.8.4": [],
         "0.8.3": [],
         "0.8.1": [],
         "0.8.0": [],
@@ -1106,6 +1138,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
           "modify removed unrelated libraries")
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "0.5.0", {
+        "0.8.4": [],
         "0.8.3": [],
         "0.8.1": [],
         "0.8.0": [],
@@ -1150,6 +1183,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
           "default nifec.exe copy should be removed when compiler is removed")
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "", {
+        "0.8.4": [],
         "0.8.3": [],
         "0.8.1": [],
         "0.8.0": [],
@@ -1208,6 +1242,7 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
           "uninstalling 0.5.0 removed 0.4.0 files")
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "", {
+        "0.8.4": [],
         "0.8.3": [],
         "0.8.1": [],
         "0.8.0": [],
@@ -1230,8 +1265,8 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
           "default compiler copy still exists after uninstalling 0.4.0")
     proc = harness.cli_ok(installer, "--status", root_win)
     verify_status(root_win, proc.stdout, "", {
-        "0.8.3": [], "0.8.1": [], "0.8.0": [], "0.7.0": [], "0.6.2": [], "0.6.1": [],
-        "0.6.0": [], "0.5.0": [], "0.4.0": [],
+        "0.8.4": [], "0.8.3": [], "0.8.1": [], "0.8.0": [], "0.7.0": [], "0.6.2": [],
+        "0.6.1": [], "0.6.0": [], "0.5.0": [], "0.4.0": [],
     })
     verify_path_absent(harness, root_win)
     ok("--uninstall removes version files, markers and the default compiler copy")
@@ -1244,8 +1279,9 @@ def run_cli_tests(harness: Harness, installer: Path) -> None:
                              "unknown version")
     harness.expect_cli_error(installer, ("--install", err_win, "0.5.0", "compiler,nope"),
                              "unknown component")
-    for version, component in ((LATEST_VERSION, "lib-nope"), ("0.8.3", "lib-nope"),
-                               ("0.8.1", "lib-nope"), ("0.8.0", "lib-nope"),
+    for version, component in ((LATEST_VERSION, "lib-nope"), ("0.8.4", "lib-nope"),
+                               ("0.8.3", "lib-nope"), ("0.8.1", "lib-nope"),
+                               ("0.8.0", "lib-nope"),
                                ("0.7.0", "lib-nope"), ("0.6.2", "lib-nope"),
                                ("0.5.0", "lib-base64"), ("0.4.0", "lib-window")):
         harness.expect_cli_error(installer, ("--install", err_win, version, component),
@@ -1714,9 +1750,9 @@ def run_gui_tests(
             xdo("key", "--delay", "100", *sequence)
             time.sleep(0.35)
 
-        # Ten release rows precede the component rows; the twelfth Tab lands
-        # on the Standard libraries row so Right opens the picker.
-        keys(*(["Tab"] * 12), "Right")
+        # Eleven release rows precede the component rows; the thirteenth Tab
+        # lands on the Standard libraries row so Right opens the picker.
+        keys(*(["Tab"] * 13), "Right")
         click_client(950, 124)
         category("Math")
         click_client(815, 124)
@@ -1749,10 +1785,12 @@ def run_gui_tests(
                    "GUI overview restore all libraries")
         verify_full(default_root, LATEST_VERSION)
 
-        # Select 0.4.0 in the sidebar (tenth row uses the ultra-dense 48px pitch
-        # and 44px height: 144 + 9*48 + 22 = 598), untick Examples and shaders,
-        # click Install.
+        # Select 0.4.0 in the sidebar: 0.5.0 is the tenth visible row (ultra-dense
+        # 48px pitch, 44px height: 144 + 9*48 + 22 = 598). Down moves focus to
+        # the hidden eleventh row (0.4.0), scrolling the sidebar, and Space
+        # selects it. Then untick Examples and shaders and click Install.
         click_client(126, 598)
+        keys("Down", "space")
         time.sleep(0.3)
         screenshot("release-040")
         click_client(600, 298)
