@@ -367,6 +367,30 @@ extracted by `packaging/release_notes.py`.
 
 ### Fixed
 
+- Compound assignment on non-numeric struct, payload-enum, and scalar-enum
+  fields without a matching user operator now reports `E0323` instead of
+  silently skipping codegen for aggregates or performing integer arithmetic on
+  scalar-enum fields, and does so consistently whether or not unrelated user
+  operators are declared. `tryUserCompoundAssign` now always performs
+  Copy/pure-field-path validation and exact operator lookup before the field
+  fallback diagnosis, preserving `E0481` for Move values/impure field chains
+  and `E0310` for result mismatches while keeping valid numeric compound
+  assignment and matching Copy user operators on locals/fields unchanged;
+  defensive codegen guards reject unreachable aggregate/non-numeric compound
+  places. Adds `compound_field_struct.nife`, `compound_field_enum.nife`,
+  `compound_field_payload.nife`, and `compound_field_unrelated_operator.nife`
+  (`E0323`), extends `operator_compound.nife` (exit 42) with scalar-enum and
+  payload-enum field operator cases, and extends `operator_unit`/`array_unit`;
+  updates `lib/README.md`, `README.md`, `tests/README.md`,
+  `plans/compound-field-diagnostics.md`, and `plans/README.md`. Inventory:
+  183 positive cases and 983 compile-fail fixtures. Verified:
+  `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 8`
+  succeeded; `ctest --test-dir build --output-on-failure -R '^(operator_unit|array_unit)$'`
+  passed 2/2; `python3 tests/run_tests.py --nifec build/nifec --filter operator --require-windows`
+  passed 117/0 (`windows_runtime=yes`), `--filter array --require-windows`
+  passed 121/0 (`windows_runtime=yes`), and `--filter compound --require-windows`
+  passed 61/0 (`windows_runtime=yes`). Full suite/default CTest left to the
+  conductor; native Windows execution remains unverified beyond Wine.
 - Nested integer literal/range/`Or` patterns in payload enum fields, struct
   fields, multi-column payloads/fields, and remaining columns now use bounded
   interval-union product coverage in the nested reachability usefulness matrix.

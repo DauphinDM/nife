@@ -345,7 +345,8 @@ public i32 Main() {
 - `!=` derives from `==` unless an explicit `!=` exists. Structural equality invokes matching operators
   element-wise at every nominal level, using explicit `!=` for `!=` and otherwise `==`.
 - User-defined `+=`/`-=`/etc. work on Copy nominal locals and pure field chains with one operator call and
-  one assignment; compound buffer indexing is rejected.
+  one assignment; built-in compound operators remain numeric-only, and non-numeric struct, payload-enum,
+  and scalar-enum places without a matching operator report `E0323`; compound buffer indexing is rejected.
 - Conversions are explicit: built-in numeric `as` casts come first, then exact `(source, target)` lookup.
   There are no implicit or chained conversions.
 - Operator calls clone with generics, participate in normal reachability/inlining, and may use buffers,
