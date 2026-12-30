@@ -241,6 +241,24 @@ public i32 Main() {
     analyze("public void Main() { mut buffer b = Buffer.New(4); b[0] += 1; }", "E0325");
     analyze(head + "a; }", "E0336");
     analyze(head + "in i32 v = a[0]; }", "E0609");
+    analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
+            "public void Main() { mut Row row = Row(1, [1, 2]); "
+            "in [i32; 2] rv = row.Items; i32 n = rv[0] + rv[1]; "
+            "ref [i32; 2] re = row.Items; re[0] = 5; "
+            "i32 x = n + row.Items[0]; }");
+    analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
+            "public void Main() { mut Row row = Row(1, [1, 2]); "
+            "in Row rrow = row; in [i32; 2] rv = rrow.Items; i32 x = rv[1]; }");
+    analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
+            "public void Main() { Row row = Row(1, [1, 2]); in [i32; 3] v = row.Items; }",
+            "E0310");
+    analyze("public struct Box<T> { public T Value; } "
+            "public struct Wrap { public [Box<i32>; 2] Items; } "
+            "public void Main() { Box<i32> b = Box::<i32>(1); Wrap w = Wrap([b, b]); "
+            "in [i32; 2] v = w.Items; }", "E0609");
+    analyze("public struct Row { public i32 Tag; public [i32; 2] Items; } "
+            "public void Main() { mut Row row = Row(1, [1, 2]); "
+            "in [i32; 2] v = row.Items; row = Row(2, [3, 4]); i32 x = v[0]; }", "E0603");
     analyze(head + "in [i32; 2] v = a; a = [1; 2]; i32 x = v[0]; }", "E0603");
     analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; i32 n = u[0]; }");
     analyze(head + "in [i32; 2] v = a; in [i32; 2] u = v; a = [3, 4]; i32 n = u[0]; }", "E0603");

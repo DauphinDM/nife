@@ -1,0 +1,8 @@
+// expect-error: E0609
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Named { public Point Inner; public str Name; }
+public void Main() {
+    Named n = Named(Point(1, 2), "hi");
+    in str sv = n.Name;
+}

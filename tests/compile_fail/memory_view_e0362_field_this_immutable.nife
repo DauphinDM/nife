@@ -1,0 +1,10 @@
+// expect-error: E0362
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder {
+    public Point Inner;
+    public void Bad() {
+        ref Point pv = this.Inner;
+    }
+}
+public void Main() {}

@@ -1,0 +1,9 @@
+// expect-error: E0604
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Inner; }
+private Point Escape(Holder h) {
+    in Point pv = h.Inner;
+    return pv;
+}
+public void Main() {}

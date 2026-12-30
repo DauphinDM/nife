@@ -1,0 +1,9 @@
+// expect-error: E0603
+using std;
+public struct Cell { public i32 Tag; public buffer Data; }
+public i32 Main() {
+    mut Cell cell = Cell(1, Buffer.New(8));
+    in buffer view = cell.Data;
+    cell.Data = Buffer.New(4);
+    return Buffer.Length(in view);
+}

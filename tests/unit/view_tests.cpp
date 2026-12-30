@@ -83,6 +83,18 @@ const Function* findFree(const Program& program, std::string_view name) {
     return nullptr;
 }
 
+const Function* findMethod(const Program& program, std::string_view owner, std::string_view name) {
+    for (const auto& fn : program.functions) {
+        if (fn && fn->isMethod && fn->ownerName == owner && fn->name == name) return fn.get();
+    }
+    return nullptr;
+}
+
+const Expr* memberRootVar(const Expr* expr) {
+    while (expr && expr->kind == Expr::Kind::Member) expr = expr->a.get();
+    return expr && expr->kind == Expr::Kind::Var ? expr : nullptr;
+}
+
 void collectStmts(const Stmt& s, std::vector<const Stmt*>& out) {
     out.push_back(&s);
     for (const auto& child : s.stmts) {
@@ -158,6 +170,21 @@ public struct Point {
 public struct Holder {
     public Point Inner;
 }
+public struct Deep {
+    public i32 Value;
+}
+public struct Nest {
+    public Holder H;
+    public Deep D;
+}
+public struct Cell {
+    public i32 Tag;
+    public buffer Data;
+}
+public struct MoveHolder {
+    public Point Inner;
+    public buffer Data;
+}
 public enum Maybe {
     Some(Point),
     None
@@ -165,6 +192,10 @@ public enum Maybe {
 public enum Side {
     Left,
     Right
+}
+public struct Flagged {
+    public bool On;
+    public Side Kind;
 }
 private void Sink(buffer b) {}
 private i32 Peek(in buffer b) => Buffer.Length(b);
@@ -579,10 +610,10 @@ public void Main() { Bad::<i32>(1); }
               head + "Side s = Side.Left; Point p = Point(1, 2); "
                      "in Point pv = match (s) { Side.Left => p, else => p }; }",
               "E0607");
-    expectOne("deferred field initializer",
-              head + "Point p = Point(1, 2); Holder h = Holder(p); in Point pv = h.Inner; }", "E0609");
-    expectOne("deferred field initializer precedes unsupported type",
-              head + "Point p = Point(1, 2); in i32 x = p.X; }", "E0609");
+    expectClean("field initializer accepted",
+                head + "Point p = Point(1, 2); Holder h = Holder(p); in Point pv = h.Inner; i32 x = pv.X; }");
+    expectOne("scalar field initializer reports unsupported declared type",
+              head + "Point p = Point(1, 2); in i32 x = p.X; }", "E0606");
     expectOne("deferred index initializer",
               head + "buffer data = Buffer.New(8); in i32 x = data[0]; }", "E0609");
     expectOne("deferred buffer index initializer",
@@ -1754,6 +1785,584 @@ public i32 Main() {
     }
 }
 
+void testFieldViewSlots() {
+    const std::string source = R"(
+using std;
+public struct Deep {
+    public i32 Value;
+}
+public struct Inner {
+    public Deep Deep;
+}
+public struct Holder {
+    public Inner Inner;
+}
+public i32 Main() {
+    mut Holder h = Holder(Inner(Deep(5)));
+    ref Deep rd = h.Inner.Deep;
+    rd.Value = 7;
+    ref Deep rda = rd;
+    rda.Value = 8;
+    in Inner iv = h.Inner;
+    in Deep dv = h.Inner.Deep;
+    in Holder hv = h;
+    in Inner hvi = hv.Inner;
+    in Holder ha = h;
+    in Inner hvi2 = ha.Inner;
+    return iv.Deep.Value + dv.Value + hvi.Deep.Value + hvi2.Deep.Value;
+}
+)";
+    Diagnostics diags;
+    analyzeInspect(source, diags, [&](Sema& sema, const Program& program) {
+        check(!diags.hasErrors(), "field view slot source analyzes cleanly");
+        if (diags.hasErrors()) {
+            for (const auto& d : diags.items()) {
+                std::cerr << "  " << d.code << ": " << d.message << '\n';
+            }
+        }
+        const Function* mainFn = findFree(program, "Main");
+        check(mainFn != nullptr, "field view slot Main present");
+        if (!mainFn) return;
+        const Stmt* rd = findViewDecl(*mainFn, "rd");
+        const Stmt* rda = findViewDecl(*mainFn, "rda");
+        const Stmt* iv = findViewDecl(*mainFn, "iv");
+        const Stmt* dv = findViewDecl(*mainFn, "dv");
+        const Stmt* hv = findViewDecl(*mainFn, "hv");
+        const Stmt* hvi = findViewDecl(*mainFn, "hvi");
+        const Stmt* ha = findViewDecl(*mainFn, "ha");
+        const Stmt* hvi2 = findViewDecl(*mainFn, "hvi2");
+        check(rd && rda && iv && dv && hv && hvi && ha && hvi2,
+              "field view declarations present");
+        const Expr* hRoot = iv ? memberRootVar(iv->expr.get()) : nullptr;
+        check(hRoot != nullptr && hRoot->symbol == 0, "h.Inner roots at owner local slot 0");
+        if (!hRoot) return;
+        const int hSlot = hRoot->symbol;
+        auto checkFieldView = [&](const Stmt* decl, const char* name, Mode mode) {
+            check(decl != nullptr, std::string("field view '") + name + "' declaration present");
+            if (!decl) return;
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            check(it != sema.viewSlots_.end(),
+                  std::string("field view '") + name + "' has view table entry");
+            if (it == sema.viewSlots_.end()) return;
+            check(it->second.valid, std::string("field view '") + name + "' is valid");
+            check(it->second.slot == decl->localSlot,
+                  std::string("field view '") + name + "' keeps one slot");
+            check(it->second.ownerSlot == hSlot,
+                  std::string("field view '") + name + "' resolves canonical ownerSlot");
+            check(it->second.mode == mode,
+                  std::string("field view '") + name + "' has expected mode");
+            check(decl->mode == mode && decl->isMut == (mode == Mode::Ref),
+                  std::string("field view '") + name + "' AST mode/isMutable matches");
+        };
+        checkFieldView(rd, "rd", Mode::Ref);
+        checkFieldView(rda, "rda", Mode::Ref);
+        checkFieldView(iv, "iv", Mode::In);
+        checkFieldView(dv, "dv", Mode::In);
+        checkFieldView(hv, "hv", Mode::In);
+        checkFieldView(hvi, "hvi", Mode::In);
+        checkFieldView(ha, "ha", Mode::In);
+        checkFieldView(hvi2, "hvi2", Mode::In);
+        if (hvi) {
+            const Expr* sourceRoot = memberRootVar(hvi->expr.get());
+            check(sourceRoot && sourceRoot->name == "hv",
+                  "hv.Inner keeps source view as initializer root");
+            check(sourceRoot && sourceRoot->symbol != hSlot,
+                  "hv.Inner canonical owner differs from source view slot");
+        }
+        if (hvi2) {
+            const Expr* sourceRoot = memberRootVar(hvi2->expr.get());
+            check(sourceRoot && sourceRoot->name == "ha",
+                  "field-of-alias keeps alias as initializer root");
+        }
+        if (rd && rda && iv && dv && hv && hvi && ha && hvi2) {
+            std::unordered_set<int> slots;
+            for (const Stmt* decl : {rd, rda, iv, dv, hv, hvi, ha, hvi2}) {
+                slots.insert(decl->localSlot);
+            }
+            check(slots.size() == 8, "each Main field view allocates a distinct slot");
+            check(mainFn->localCount == 9, "each field view adds exactly one local slot");
+            check(sema.viewSlots_.size() == 8, "field views occupy one view table entry each");
+        }
+    });
+
+    const std::string thisSource = R"(
+using std;
+public void Main() {}
+public struct Point {
+    public i32 X;
+    public i32 Y;
+}
+public struct Holder {
+    public Point Inner;
+    public i32 Read() {
+        in Point rv = this.Inner;
+        return rv.X;
+    }
+    public mut void Both() {
+        in Point iv = Inner;
+        i32 x = iv.X;
+        ref Point rv = this.Inner;
+        rv.X = x;
+    }
+}
+)";
+    Diagnostics thisDiags;
+    analyzeInspect(thisSource, thisDiags, [&](Sema& sema, const Program& program) {
+        check(!thisDiags.hasErrors(), "this field view source analyzes cleanly");
+        if (thisDiags.hasErrors()) {
+            for (const auto& d : thisDiags.items()) {
+                std::cerr << "  " << d.code << ": " << d.message << '\n';
+            }
+        }
+        const Function* readFn = findMethod(program, "Holder", "Read");
+        const Function* bothFn = findMethod(program, "Holder", "Both");
+        check(readFn != nullptr && bothFn != nullptr, "this field view methods present");
+        if (readFn) {
+            const Stmt* rv = findViewDecl(*readFn, "rv");
+            check(rv != nullptr, "read-only this.Inner view present");
+            const Expr* root = rv ? memberRootVar(rv->expr.get()) : nullptr;
+            check(root && root->name == "this", "read-only this.Inner roots at this");
+        }
+        if (!bothFn) return;
+        const Stmt* iv = findViewDecl(*bothFn, "iv");
+        const Stmt* rv = findViewDecl(*bothFn, "rv");
+        check(iv && rv, "mut this.Inner views present");
+        if (!iv || !rv) return;
+        const Expr* ivRoot = memberRootVar(iv->expr.get());
+        const Expr* rvRoot = memberRootVar(rv->expr.get());
+        check(iv->expr && iv->expr->kind == Expr::Kind::Member && ivRoot &&
+                  ivRoot->name == "this",
+              "implicit this field view rewrites to this.Inner");
+        check(rv->expr && rv->expr->kind == Expr::Kind::Member && rvRoot &&
+                  rvRoot->name == "this",
+              "explicit this field view keeps this root");
+        check(ivRoot && rvRoot && ivRoot->symbol == rvRoot->symbol,
+              "both this field views root at the same receiver slot");
+        auto checkThisView = [&](const Stmt* decl, const char* name, Mode mode,
+                                 const Expr* root) {
+            auto it = sema.viewSlots_.find(decl->localSlot);
+            check(it != sema.viewSlots_.end(),
+                  std::string("this field view '") + name + "' has view table entry");
+            if (it == sema.viewSlots_.end()) return;
+            check(it->second.valid, std::string("this field view '") + name + "' is valid");
+            check(it->second.slot == decl->localSlot,
+                  std::string("this field view '") + name + "' keeps one slot");
+            check(root && it->second.ownerSlot == root->symbol,
+                  std::string("this field view '") + name + "' roots at this slot");
+            check(it->second.mode == mode,
+                  std::string("this field view '") + name + "' has expected mode");
+        };
+        checkThisView(iv, "iv", Mode::In, ivRoot);
+        checkThisView(rv, "rv", Mode::Ref, rvRoot);
+        check(iv->localSlot != rv->localSlot, "this field views allocate distinct slots");
+        check(bothFn->localCount == 4,
+              "each this field view allocates exactly one local slot");
+        check(sema.viewSlots_.size() == 2,
+              "this field views occupy one view table entry each");
+    });
+}
+
+void testFieldViewAcceptance() {
+    expectClean("struct field view read write and nll owner mutation", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Point pv = h.Inner;
+    i32 a = pv.X + pv.Y;
+    ref Point pr = h.Inner;
+    pr.X = 9;
+    i32 b = pr.X;
+    h.Inner.X = 12;
+    return a + b + h.Inner.X;
+}
+)");
+    expectClean("nested field views", prelude + R"(
+public i32 Main() {
+    mut Nest n = Nest(Holder(Point(1, 2)), Deep(5));
+    in Point pv = n.H.Inner;
+    i32 a = pv.X;
+    in Deep dv = n.D;
+    i32 b = dv.Value;
+    ref Point rp = n.H.Inner;
+    rp.Y = 7;
+    i32 c = rp.Y;
+    ref Deep rd = n.D;
+    rd.Value = 8;
+    i32 d = rd.Value;
+    return a + b + c + d;
+}
+)");
+    expectClean("this field views in read-only and mut methods", prelude + R"(
+public struct FieldMethods {
+    public Point Inner;
+    public i32 Read() {
+        in Point pv = this.Inner;
+        return pv.X + pv.Y;
+    }
+    public i32 ReadImplicit() {
+        in Point pv = Inner;
+        return pv.X;
+    }
+    public mut void Bump() {
+        ref Point pv = this.Inner;
+        pv.X = pv.X + 1;
+    }
+    public mut void BumpImplicit() {
+        ref Point pv = Inner;
+        pv.Y = pv.Y + 1;
+    }
+}
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut FieldMethods fm = FieldMethods(p);
+    fm.Bump();
+    fm.BumpImplicit();
+    return fm.Read() + fm.ReadImplicit();
+}
+)");
+    expectClean("field views through source views and aliases", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Holder hv = h;
+    in Point hvInner = hv.Inner;
+    i32 a = hvInner.X;
+    ref Holder rh = h;
+    ref Point rhInner = rh.Inner;
+    rhInner.X = 5;
+    i32 b = rhInner.X;
+    ref Holder rh2 = h;
+    in Point inFromRef = rh2.Inner;
+    i32 c = inFromRef.X;
+    in Holder ha = h;
+    in Point fieldOfAlias = ha.Inner;
+    in Point aliasOfField = fieldOfAlias;
+    i32 d = aliasOfField.X;
+    return a + b + c + d;
+}
+)");
+    expectClean("buffer field views through owner and immutable parameter", prelude + R"(
+private i32 ReadCellData(in Cell cell) {
+    in buffer v = cell.Data;
+    return Buffer.Length(in v) + v[0];
+}
+public i32 Main() {
+    mut Cell cell = Cell(1, Buffer.New(8));
+    cell.Data[0] = 3;
+    u64 ptr = Buffer.Pointer(in cell.Data);
+    in buffer bv = cell.Data;
+    if (Buffer.Pointer(in bv) != ptr) { return 1; }
+    i32 n = ReadCellData(in cell);
+    i32 len = Buffer.Length(in bv);
+    ref buffer rv = cell.Data;
+    rv[1] = 9;
+    i32 m = cell.Data[1];
+    return n + len + m;
+}
+)");
+    expectClean("field view nll block and loop liveness", prelude + R"(
+private i32 LoopFieldView(mut Holder h, bool go) {
+    in Point pv = h.Inner;
+    mut i32 sum = 0;
+    while (go) {
+        sum += pv.X;
+    }
+    h.Inner.X = 9;
+    return sum + h.Inner.X;
+}
+private i32 LoopFieldBody(mut Holder h, bool go) {
+    mut i32 sum = 0;
+    while (go) {
+        ref Point pv = h.Inner;
+        pv.X = pv.X + 1;
+        sum += pv.X;
+    }
+    h.Inner.X = 3;
+    return sum + h.Inner.X;
+}
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Point pv = h.Inner;
+    mut i32 x = 0;
+    {
+        x = pv.X;
+    }
+    h.Inner.X = 4;
+    {
+        ref Point inner = h.Inner;
+        inner.X = 5;
+    }
+    h.Inner.X = 6;
+    return x + h.Inner.X + LoopFieldView(h, false) + LoopFieldBody(h, false);
+}
+)");
+}
+
+void testFieldViewDiagnostics() {
+    const std::string head = prelude + "public void Main() { ";
+    expectOne("field view mismatch against field type",
+              head + "Point p = Point(1, 2); Holder h = Holder(p); in Holder hv = h.Inner; }",
+              "E0310");
+    expectOne("nested field view mismatch uses final field type",
+              head + "Point p = Point(1, 2); Nest n = Nest(Holder(p), Deep(3)); in Deep dv = n.H.Inner; }",
+              "E0310");
+    expectOne("nested leaf field view mismatch uses final field type",
+              head + "Point p = Point(1, 2); Nest n = Nest(Holder(p), Deep(3)); in Point pv = n.D; }",
+              "E0310");
+    expectOne("scalar field view unsupported", head + "Point p = Point(1, 2); in i32 x = p.X; }", "E0606");
+    expectOne("bool field view unsupported",
+              head + "Flagged f = Flagged(false, Side.Left); in bool b = f.On; }", "E0606");
+    expectOne("enum field view unsupported",
+              head + "Flagged f = Flagged(false, Side.Left); in Side s = f.Kind; }", "E0606");
+    expectOne("ref field view immutable local",
+              head + "Point p = Point(1, 2); Holder h = Holder(p); ref Point pv = h.Inner; }", "E0362");
+    expectOne("ref field view immutable borrowed parameter",
+              prelude + "private void Bad(in Holder h) { ref Point pv = h.Inner; } public void Main() {}",
+              "E0362");
+    expectOne("ref field view from in view",
+              head + "Point p = Point(1, 2); mut Holder h = Holder(p); in Holder hv = h; ref Point pv = hv.Inner; }",
+              "E0362");
+    expectOne("ref field view read-only this",
+              prelude + "public struct BadThis { public Point Inner; public void Bad() { ref Point pv = this.Inner; } } public void Main() {}",
+              "E0362");
+    expectOne("field view call member root",
+              prelude + "private Holder MakeHolder(Point p) => Holder(p); public void Main() { Point p = Point(1, 2); in Point pv = MakeHolder(p).Inner; }",
+              "E0607");
+    expectOne("field view constructor member root",
+              head + "in Point pv = Holder(Point(1, 2)).Inner; }", "E0607");
+    expectOne("field view conditional member root",
+              head + "bool go = true; Point p = Point(1, 2); Holder a = Holder(p); Holder b = Holder(p); in Point pv = (go ? a : b).Inner; }",
+              "E0607");
+    expectOne("field view generic owner root",
+              prelude + R"(
+public struct GenericBox<T> { public Point Inner; }
+public void Main() {
+    GenericBox<i32> box = GenericBox::<i32>(Point(1, 2));
+    in Point pv = box.Inner;
+}
+)",
+              "E0609");
+    expectOne("field view generic field type",
+              prelude + R"(
+public struct GenBox<T> { public T Value; }
+public struct WrapGen { public GenBox<i32> Item; }
+public void Main() {
+    GenBox<i32> b = GenBox::<i32>(1);
+    WrapGen w = WrapGen(b);
+    in Point pv = w.Item;
+}
+)",
+              "E0609");
+    expectOne("field view index chain",
+              head + "Point p = Point(1, 2); [Holder; 1] rows = [Holder(p)]; in Point pv = rows[0].Inner; }",
+              "E0609");
+    expectOne("array field index chain",
+              "using std; public struct Row { public [i32; 2] Items; } public void Main() { Row row = Row([1, 2]); in i32 x = row.Items[0]; }",
+              "E0609");
+    expectOne("str field view deferred",
+              prelude + "public struct Named { public str Name; } public void Main() { Named n = Named(\"hi\"); in str sv = n.Name; }",
+              "E0609");
+    expectOne("field view captured root", prelude + R"(
+public delegate i32 FieldDelegate(i32 x);
+public i32 Main() {
+    Point p = Point(1, 2);
+    Holder h = Holder(p);
+    FieldDelegate f = (i32 x) => { in Point pv = h.Inner; return pv.X + x; };
+    return f(1);
+}
+)",
+              "E0712");
+    expectOne("owner field mutation conflicts with field view", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Point pv = h.Inner;
+    h.Inner.X = 3;
+    return pv.X;
+}
+)",
+              "E0605");
+    expectOne("sibling field mutation conflicts with field view", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Nest n = Nest(Holder(p), Deep(3));
+    in Point pv = n.H.Inner;
+    n.D.Value = 4;
+    return pv.X + n.D.Value;
+}
+)",
+              "E0605");
+    expectOne("call conflict with field view", prelude + R"(
+private void TouchHolder(ref Holder h) { h.Inner.X = h.Inner.X + 1; }
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Point pv = h.Inner;
+    TouchHolder(ref h);
+    return pv.X;
+}
+)",
+              "E0605");
+    expectOne("live ref source conflicts with field view", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    ref Holder rh = h;
+    in Point pv = rh.Inner;
+    return rh.Inner.X + pv.X;
+}
+)",
+              "E0605");
+    expectCode("owner drop conflicts with struct field view", prelude + R"(
+public void Main() {
+    mut MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    in Point pv = h.Inner;
+    drop h;
+    i32 x = pv.X;
+}
+)",
+               "E0603");
+    expectCode("owner drop conflicts with buffer field view", prelude + R"(
+public void Main() {
+    Cell cell = Cell(1, Buffer.New(8));
+    in buffer v = cell.Data;
+    drop cell;
+    i32 n = Buffer.Length(in v);
+}
+)",
+               "E0603");
+    expectCode("owner move conflicts with struct field view", prelude + R"(
+private void ConsumeMoveHolder(MoveHolder h) {}
+public void Main() {
+    MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    in Point pv = h.Inner;
+    ConsumeMoveHolder(h);
+    i32 x = pv.X;
+}
+)",
+               "E0603");
+    expectCode("owner move conflicts with buffer field view", prelude + R"(
+private void ConsumeCell(Cell c) {}
+public void Main() {
+    Cell cell = Cell(1, Buffer.New(8));
+    in buffer v = cell.Data;
+    ConsumeCell(cell);
+    i32 n = Buffer.Length(in v);
+}
+)",
+               "E0603");
+    expectOne("owner reassignment conflicts with struct field view", prelude + R"(
+public void Main() {
+    mut MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    in Point pv = h.Inner;
+    h = MoveHolder(Point(5, 6), Buffer.New(4));
+    i32 x = pv.X;
+}
+)",
+              "E0603");
+    expectOne("buffer field reassignment conflicts with buffer field view", prelude + R"(
+public void Main() {
+    mut Cell cell = Cell(1, Buffer.New(8));
+    in buffer v = cell.Data;
+    cell.Data = Buffer.New(4);
+    i32 n = Buffer.Length(in v);
+}
+)",
+              "E0603");
+    expectOne("field view declaration on definitely moved owner", prelude + R"(
+public void Main() {
+    Cell cell = Cell(1, Buffer.New(8));
+    drop cell;
+    in buffer v = cell.Data;
+}
+)",
+              "E0373");
+    expectOne("struct field view declaration on definitely moved owner", prelude + R"(
+public void Main() {
+    MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    drop h;
+    in Point pv = h.Inner;
+}
+)",
+              "E0373");
+    expectOne("field view declaration on maybe moved owner", prelude + R"(
+public void Main() {
+    mut Cell cell = Cell(1, Buffer.New(8));
+    bool go = false;
+    if (go) { drop cell; }
+    in buffer v = cell.Data;
+}
+)",
+              "E0600");
+    expectOne("struct field view declaration on maybe moved owner", prelude + R"(
+public void Main() {
+    mut MoveHolder h = MoveHolder(Point(3, 4), Buffer.New(8));
+    bool go = false;
+    if (go) { drop h; }
+    in Point pv = h.Inner;
+}
+)",
+              "E0600");
+    expectOne("struct field view escape return", prelude + R"(
+private Point EscapeField(Holder h) {
+    in Point pv = h.Inner;
+    return pv;
+}
+public void Main() {}
+)",
+              "E0604");
+    expectOne("buffer field view escape return", prelude + R"(
+private buffer EscapeBuffer(Cell cell) {
+    in buffer v = cell.Data;
+    return v;
+}
+public void Main() {}
+)",
+              "E0604");
+    expectOne("field view owned struct use", prelude + R"(
+public void Main() {
+    Point p = Point(1, 2);
+    Holder h = Holder(p);
+    in Point pv = h.Inner;
+    ConsumePoint(pv);
+}
+)",
+              "E0608");
+    expectOne("field view owned buffer use", prelude + R"(
+public void Main() {
+    Cell cell = Cell(1, Buffer.New(8));
+    in buffer v = cell.Data;
+    ConsumeBuffer(v);
+}
+)",
+              "E0608");
+    expectOne("alias of field view owned use", prelude + R"(
+public void Main() {
+    Point p = Point(1, 2);
+    Holder h = Holder(p);
+    in Point pv = h.Inner;
+    in Point pa = pv;
+    ConsumePoint(pa);
+}
+)",
+              "E0608");
+    expectOne("loop backedge keeps field view live at owner mutation", prelude + R"(
+public i32 Main() {
+    mut Point p = Point(1, 2);
+    mut Holder h = Holder(p);
+    in Point pv = h.Inner;
+    mut bool go = false;
+    while (go) {
+        i32 x = pv.X;
+        h.Inner.X = 3;
+    }
+    return pv.X;
+}
+)",
+              "E0605");
+}
+
 void testMiscClean() {
     const std::string source = R"(
 using std;
@@ -1795,6 +2404,9 @@ int main() {
     testViewAliases();
     testViewAliasDiagnostics();
     testViewAliasLiveness();
+    testFieldViewSlots();
+    testFieldViewAcceptance();
+    testFieldViewDiagnostics();
     testSlotCountAndAst();
     testMiscClean();
     if (failures != 0) {

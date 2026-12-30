@@ -1,0 +1,9 @@
+// expect-error: E0607
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Holder { public Point Inner; }
+private Holder MakeHolder(Point p) => Holder(p);
+public void Main() {
+    Point p = Point(1, 2);
+    in Point pv = MakeHolder(p).Inner;
+}

@@ -1,0 +1,8 @@
+// expect-error: E0609
+using std;
+public struct Point { public i32 X; public i32 Y; }
+public struct Box<T> { public Point Inner; }
+public void Main() {
+    Box<i32> box = Box::<i32>(Point(1, 2));
+    in Point pv = box.Inner;
+}
