@@ -1,0 +1,10 @@
+// expect-error: E0422
+namespace Bad;
+public enum Color { Red, Green }
+public enum Paint { Solid(Color), Clear }
+private i32 Read(Paint p) => match (p) {
+    Paint.Solid(Color.Red) => 1,
+    Paint.Solid(Color.Red) | Paint.Solid(Color.Green) => 2,
+    Paint.Clear => 3,
+};
+public i32 Main() { return 0; }

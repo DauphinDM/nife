@@ -8,6 +8,29 @@ extracted by `packaging/release_notes.py`.
 
 ### Added
 
+- Or-pattern alternative reachability: `isPatternUseful` now takes an explicit
+  matched type and a recursive alternative walk checks `Or` alternatives at
+  the top level and inside nested enum/struct patterns with enclosing context
+  overrides (`isPatternUsefulWithOverrides`) plus sibling checks. Duplicate
+  top-level alternatives, duplicate nested payload/field alternatives, and
+  alternatives subsumed by preceding unguarded rows or earlier outer
+  alternatives are diagnosed as `E0422` (using `Pattern::resolvedType` for
+  nested alternatives); query totality collapse is skipped while context
+  overrides are active so total enclosing patterns cannot hide nested choices;
+  exact-location dedupe lets independent nested diagnostics survive a
+  shallow-reported sibling, and unreachable enclosing patterns do not cascade.
+  Alternatives under a guarded
+  prior arm remain reachable; ranges/budget conservatism and malformed-pattern
+  gates are unchanged; no codegen/ownership/layout/ABI/`E0423` changes. Adds
+  three `E0422` fixtures (`pattern_or_duplicate_alternative.nife`,
+  `pattern_or_nested_duplicate.nife`, `pattern_or_prior_subsumed.nife`) and
+  extends `pattern_match_unit`. Verified: build succeeded; `pattern_match_unit`
+  passed; focused Linux filters `pattern` 139/0, `payload` 110/0,
+  `enum_pattern` 33/0, `match_guard` 53/0; full `run_tests.py --require-windows`
+  passed 2343/0 with `windows_runtime=yes`; integrated re-review clean.
+  Inventory: 183 positive cases and 977 compile-fail fixtures. Full default
+  CTest was not run and native Windows execution remains unverified beyond
+  Wine.
 - Nested match pattern reachability: `checkMatchArms` now runs a conservative
   usefulness-matrix fallback for `E0422` in addition to the shallow coverage
   pass, using the same type-aware totality rules as nested exhaustiveness.
@@ -132,7 +155,7 @@ extracted by `packaging/release_notes.py`.
   2323/0 with `windows_runtime=yes`; the integrated review bug was fixed in
   `7bd6e88` with focused follow-up review clean. Full default CTest was not run,
   and native Windows execution remains unverified. Current inventory: 183
-  positive cases and 974 compile-fail fixtures (42 `generic_delegate_*`).
+  positive cases and 977 compile-fail fixtures (42 `generic_delegate_*`).
 - `Option` and `Result` callback methods: `lib/Option.nife` and `lib/Result.nife`
   export public generic delegate templates `Option.Mapper<T, U>` and
   `Result.Mapper<T, U>` (`public delegate U Mapper<T, U>(T value);`).
