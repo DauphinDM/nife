@@ -11045,8 +11045,9 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
 
     std::vector<const Pattern*> priorRows;
     const auto isPatternUseful = [&](const std::vector<const Pattern*>& prior,
-                                     const Pattern& queryPattern) -> bool {
-        if (type == Type::Error) return true;
+                                     const Pattern& queryPattern,
+                                     const Type& matchedType) -> bool {
+        if (matchedType == Type::Error) return true;
         if (prior.size() > 4096) return true;
         std::size_t work = 0;
         constexpr std::size_t kUsefulWorkLimit = 200000;
@@ -11340,7 +11341,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         std::vector<std::vector<const Pattern*>> rows;
         rows.reserve(prior.size());
         for (const Pattern* pattern : prior) rows.push_back({pattern});
-        return useful({type}, rows, {&queryPattern}, 0);
+        return useful({matchedType}, rows, {&queryPattern}, 0);
     };
 
     const FrameEnvState preMatch = snapshotFrameEnv();
@@ -11464,6 +11465,32 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     if (field.pattern) self(self, *field.pattern, true);
                 }
             };
+            const std::vector<const Pattern*> emptyEarlier;
+            const auto checkOrAlternativeReachability = [&](auto&& self, const Pattern& node,
+                                                            const std::vector<const Pattern*>& earlier)
+                -> void {
+                if (node.kind == Pattern::Kind::Or) {
+                    if (node.resolvedType == Type::Error) return;
+                    std::vector<const Pattern*> localEarlier = earlier;
+                    for (const auto& alt : node.alternatives) {
+                        if (!alt) continue;
+                        if (!isPatternUseful(localEarlier, *alt, node.resolvedType)) {
+                            reportUnreachable(*alt);
+                            localEarlier.push_back(alt.get());
+                            continue;
+                        }
+                        localEarlier.push_back(alt.get());
+                        self(self, *alt, emptyEarlier);
+                    }
+                    return;
+                }
+                for (const auto& child : node.subpatterns) {
+                    if (child) self(self, *child, emptyEarlier);
+                }
+                for (const auto& field : node.fields) {
+                    if (field.pattern) self(self, *field.pattern, emptyEarlier);
+                }
+            };
             PatternNames first;
             for (auto& pattern : arm.patterns) {
                 const int errorsBefore = diags_.errorCount();
@@ -11485,9 +11512,16 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     cover(pattern);
                 }
                 const int errorsAfterCover = diags_.errorCount();
-                if (!seenElse && errorsAfterCover == errorsBefore &&
-                    !isPatternUseful(armPriorRows, pattern)) {
-                    reportUnreachable(pattern);
+                if (!seenElse && errorsAfterCover == errorsBefore) {
+                    if (!isPatternUseful(armPriorRows, pattern, type)) {
+                        reportUnreachable(pattern);
+                    } else if (pattern.kind == Pattern::Kind::Or) {
+                        checkOrAlternativeReachability(checkOrAlternativeReachability, pattern,
+                                                       armPriorRows);
+                    } else {
+                        checkOrAlternativeReachability(checkOrAlternativeReachability, pattern,
+                                                       emptyEarlier);
+                    }
                 }
                 if (errorsAfterCheck == errorsBefore) armPriorRows.push_back(&pattern);
             }
