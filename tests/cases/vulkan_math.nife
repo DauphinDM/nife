@@ -1,0 +1,54 @@
+// expect-exit: 42
+using std;
+using Vulkan;
+
+private bool Near(f32 actual, f32 expected) {
+    f64 difference = F64.Abs((actual as f64) - (expected as f64));
+    f64 magnitude = F64.Abs(expected as f64);
+    return difference <= 1.0e-5 * magnitude || difference <= 1.0e-30;
+}
+
+private bool IsNaN(f32 x) => x != x;
+
+public i32 Main() {
+    f32 tiny = 1.0e-12;
+    f32 smaller = 1.0e-30;
+    f32 positiveInfinity = F32.FromBits(0x7F800000);
+    f32 negativeInfinity = F32.FromBits(0xFF800000);
+    f32 notANumber = F32.FromBits(0x7FC00000);
+    if (!Near(Vulkan.Sqrt(tiny), 1.0e-6)) { return 1; }
+    if (!Near(Vulkan.Sqrt(smaller), 1.0e-15)) { return 2; }
+    if (F32.Bits(Vulkan.Sqrt(positiveInfinity)) != 0x7F800000) { return 3; }
+    if (!IsNaN(Vulkan.Sqrt(-1.0))) { return 4; }
+    if (!IsNaN(Vulkan.Sqrt(negativeInfinity))) { return 5; }
+    if (F32.Bits(Vulkan.Sqrt(0.0)) != 0) { return 6; }
+    if (!Near(Vulkan.Sqrt(2.0), 1.4142135)) { return 7; }
+    if (Vulkan.Sqrt(4.0) != 2.0) { return 8; }
+    if (!IsNaN(Vulkan.Sqrt(notANumber))) { return 9; }
+
+    if (Vulkan.Sin(0.0) != 0.0 || Vulkan.Cos(0.0) != 1.0) { return 10; }
+    f32 sixth = 0.5235987755982988;
+    if (!Near(Vulkan.Sin(sixth), 0.5)) { return 11; }
+    if (!Near(Vulkan.Cos(sixth), 0.8660254)) { return 12; }
+    if (!Near(Vulkan.Sin(-sixth), -0.5)) { return 13; }
+    if (!Near(Vulkan.Cos(-sixth), 0.8660254)) { return 14; }
+    f32 halfPi = 1.5707963267948966;
+    if (!Near(Vulkan.Sin(halfPi), 1.0)) { return 15; }
+    if (F64.Abs(Vulkan.Cos(halfPi) as f64) >= 1.0e-6) { return 16; }
+
+    f32 huge = 1.0e9;
+    if (F32.Bits(Vulkan.Sin(huge)) != 0x3F0BBC65) { return 17; }
+    if (F32.Bits(Vulkan.Cos(huge)) != 0x3F567FC6) { return 18; }
+    if (F32.Bits(Vulkan.Sin(-huge)) != 0xBF0BBC65) { return 19; }
+    if (F32.Bits(Vulkan.Cos(-huge)) != 0x3F567FC6) { return 20; }
+    f32 largest = F32.FromBits(0x7F7FFFFF);
+    if (F32.Bits(Vulkan.Sin(largest)) != 0xBF0599B3) { return 21; }
+    if (F32.Bits(Vulkan.Cos(largest)) != 0x3F5A5F96) { return 22; }
+
+    if (!IsNaN(Vulkan.Sin(positiveInfinity)) || !IsNaN(Vulkan.Sin(negativeInfinity)) ||
+        !IsNaN(Vulkan.Sin(notANumber))) { return 23; }
+    if (!IsNaN(Vulkan.Cos(positiveInfinity)) || !IsNaN(Vulkan.Cos(negativeInfinity)) ||
+        !IsNaN(Vulkan.Cos(notANumber))) { return 24; }
+    if (!Near(Vulkan.Radians(180.0), 3.1415927)) { return 25; }
+    return 42;
+}
