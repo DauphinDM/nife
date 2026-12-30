@@ -11608,23 +11608,130 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
     // exhaustive nested matches without weakening any existing diagnostic.
     std::size_t nestedWork = 0;
     constexpr std::size_t kNestedWorkLimit = 200000;
+    std::string nestedMissingWitness;
     const auto nestedPatternsExhaustive = [&]() -> bool {
         if (type == Type::Error) return false;
+        enum class SolveKind { Exhaustive, Missing, Unknown };
+        struct SolveResult {
+            SolveKind kind = SolveKind::Unknown;
+            std::vector<std::string> values;
+        };
+        constexpr std::size_t kWitnessLimit = 4096;
+        const auto makeExhaustive = []() -> SolveResult {
+            SolveResult result;
+            result.kind = SolveKind::Exhaustive;
+            return result;
+        };
+        const auto makeUnknown = []() -> SolveResult {
+            SolveResult result;
+            result.kind = SolveKind::Unknown;
+            return result;
+        };
+        const auto makeMissing = [](std::vector<std::string> values) -> SolveResult {
+            SolveResult result;
+            result.kind = SolveKind::Missing;
+            result.values = std::move(values);
+            return result;
+        };
+        const auto scalarPlaceholder = [](const Type& scalarType) {
+            return "<" + typeName(scalarType) + ">";
+        };
+        std::function<bool(const Type&, int, std::string&)> defaultWitness;
+        defaultWitness = [&](const Type& expected, int depth, std::string& out) -> bool {
+            if (depth > 128) return false;
+            if (expected == Type::Bool) {
+                out = "false";
+                return true;
+            }
+            if ((expected.kind == Type::Kind::Enum || expected.kind == Type::Kind::PayloadEnum) &&
+                expected.enumId >= 0 &&
+                static_cast<std::size_t>(expected.enumId) < program_.enums.size()) {
+                const EnumDef& enumDef = *program_.enums[static_cast<std::size_t>(expected.enumId)];
+                if (enumDef.variants.empty()) return false;
+                const EnumVariant& variant = enumDef.variants.front();
+                std::string value = typeName(expected) + "." + variant.name;
+                if (!variant.payloadTypes.empty()) {
+                    value += "(";
+                    for (std::size_t i = 0; i < variant.payloadTypes.size(); ++i) {
+                        if (i != 0) value += ", ";
+                        std::string child;
+                        if (!defaultWitness(variant.payloadTypes[i], depth + 1, child)) return false;
+                        if (value.size() + child.size() + 1 > kWitnessLimit) return false;
+                        value += child;
+                    }
+                    value += ")";
+                }
+                if (value.size() > kWitnessLimit) return false;
+                out = std::move(value);
+                return true;
+            }
+            if (expected.kind == Type::Kind::Struct && expected.structId >= 0 &&
+                static_cast<std::size_t>(expected.structId) < program_.structs.size()) {
+                const StructDef& structDef = *program_.structs[static_cast<std::size_t>(expected.structId)];
+                std::string value = typeName(expected);
+                if (structDef.fields.empty()) {
+                    value += " {}";
+                } else {
+                    value += " { ";
+                    for (std::size_t i = 0; i < structDef.fields.size(); ++i) {
+                        if (i != 0) value += ", ";
+                        value += structDef.fields[i].name;
+                        value += ": ";
+                        std::string child;
+                        if (!defaultWitness(structDef.fields[i].type, depth + 1, child)) return false;
+                        if (value.size() + child.size() + 2 > kWitnessLimit) return false;
+                        value += child;
+                    }
+                    value += " }";
+                }
+                if (value.size() > kWitnessLimit) return false;
+                out = std::move(value);
+                return true;
+            }
+            if (expected == Type::Error || expected == Type::Void) return false;
+            out = scalarPlaceholder(expected);
+            return out.size() <= kWitnessLimit;
+        };
+        const auto defaultValues = [&](const std::vector<Type>& columns, int depth,
+                                       std::vector<std::string>& out) -> bool {
+            out.clear();
+            out.reserve(columns.size());
+            for (const auto& column : columns) {
+                std::string value;
+                if (!defaultWitness(column, depth, value)) return false;
+                out.push_back(std::move(value));
+            }
+            return true;
+        };
         std::vector<std::vector<const Pattern*>> initialRows;
         for (const auto& arm : arms) {
             if (arm.isElse || arm.guard) continue;
             for (const auto& pattern : arm.patterns) initialRows.push_back({&pattern});
         }
-        if (initialRows.empty()) return false;
+        if (initialRows.empty()) {
+            std::vector<std::string> values;
+            if (defaultValues({type}, 0, values) && values.size() == 1) {
+                nestedMissingWitness = std::move(values.front());
+            }
+            return false;
+        }
 
-        std::function<bool(const std::vector<Type>&, const std::vector<std::vector<const Pattern*>>&,
-                           int)> complete;
-        complete = [&](const std::vector<Type>& columns,
-                       const std::vector<std::vector<const Pattern*>>& rows, int depth) -> bool {
-            if (columns.empty()) return !rows.empty();
-            if (depth > 128 || rows.empty() || rows.size() > 4096) return false;
+        std::function<SolveResult(const std::vector<Type>&,
+                                  const std::vector<std::vector<const Pattern*>>&, int)> solve;
+        solve = [&](const std::vector<Type>& columns,
+                    const std::vector<std::vector<const Pattern*>>& rows, int depth) -> SolveResult {
+            if (columns.empty()) {
+                if (!rows.empty()) return makeExhaustive();
+                return makeMissing({});
+            }
+            if (depth > 128 || rows.size() > 4096) return makeUnknown();
+            if (rows.empty()) {
+                std::vector<std::string> values;
+                if (!defaultValues(columns, depth, values)) return makeUnknown();
+                return makeMissing(std::move(values));
+            }
             nestedWork += rows.size() + 1;
-            if (nestedWork > kNestedWorkLimit) return false;
+            if (nestedWork > kNestedWorkLimit) return makeUnknown();
             const Type head = columns.front();
             std::vector<std::vector<const Pattern*>> expanded = rows;
             for (int pass = 0; pass < 64; ++pass) {
@@ -11634,7 +11741,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 for (const auto& row : expanded) {
                     if (row.empty()) continue;
                     nestedWork += 1;
-                    if (nestedWork > kNestedWorkLimit) return false;
+                    if (nestedWork > kNestedWorkLimit) return makeUnknown();
                     const Pattern* pattern = row.front();
                     if (pattern && pattern->kind != Pattern::Kind::Binding &&
                         pattern->kind != Pattern::Kind::Wildcard && patternTotal(pattern, head, 0)) {
@@ -11648,7 +11755,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             auto copy = row;
                             copy.front() = alt.get();
                             next.push_back(std::move(copy));
-                            if (next.size() > 4096) return false;
+                            if (next.size() > 4096) return makeUnknown();
                         }
                     } else {
                         next.push_back(row);
@@ -11656,9 +11763,13 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 }
                 expanded = std::move(next);
                 if (!any) break;
-                if (pass == 63) return false;
+                if (pass == 63) return makeUnknown();
             }
-            if (expanded.empty()) return false;
+            if (expanded.empty()) {
+                std::vector<std::string> values;
+                if (!defaultValues(columns, depth, values)) return makeUnknown();
+                return makeMissing(std::move(values));
+            }
             for (const auto& row : expanded) {
                 bool allTotal = row.size() == columns.size();
                 if (allTotal) {
@@ -11669,7 +11780,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         }
                     }
                 }
-                if (allTotal) return true;
+                if (allTotal) return makeExhaustive();
             }
             const auto isWildcard = [](const Pattern* pattern) {
                 return pattern == nullptr || pattern->kind == Pattern::Kind::Binding ||
@@ -11681,15 +11792,10 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                 fields.insert(fields.end(), row.begin() + 1, row.end());
                 return fields;
             };
-            const auto runColumns = [&](const std::vector<Type>& fieldTypes,
-                                        std::vector<std::vector<const Pattern*>> fieldRows) -> bool {
-                std::vector<Type> nextColumns = fieldTypes;
-                nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
-                return complete(nextColumns, fieldRows, depth + 1);
-            };
             if ((head.kind == Type::Kind::Enum || head.kind == Type::Kind::PayloadEnum) && head.enumId >= 0 &&
                 static_cast<std::size_t>(head.enumId) < program_.enums.size()) {
                 const EnumDef& def = *program_.enums[static_cast<std::size_t>(head.enumId)];
+                const std::string enumName = typeName(head);
                 for (std::size_t variant = 0; variant < def.variants.size(); ++variant) {
                     const auto& payloadTypes = def.variants[variant].payloadTypes;
                     std::vector<std::vector<const Pattern*>> fieldRows;
@@ -11711,9 +11817,39 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                         }
                         fieldRows.push_back(makeRow(std::move(fields), row));
                     }
-                    if (fieldRows.empty() || !runColumns(payloadTypes, std::move(fieldRows))) return false;
+                    std::vector<Type> nextColumns = payloadTypes;
+                    nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                    SolveResult child;
+                    if (fieldRows.empty()) {
+                        std::vector<std::string> values;
+                        if (!defaultValues(nextColumns, depth + 1, values)) return makeUnknown();
+                        child = makeMissing(std::move(values));
+                    } else {
+                        child = solve(nextColumns, fieldRows, depth + 1);
+                    }
+                    if (child.kind == SolveKind::Unknown) return makeUnknown();
+                    if (child.kind == SolveKind::Exhaustive) continue;
+                    if (child.values.size() != payloadTypes.size() + restColumns.size()) return makeUnknown();
+                    std::string enumValue = enumName + "." + def.variants[variant].name;
+                    if (!payloadTypes.empty()) {
+                        enumValue += "(";
+                        for (std::size_t i = 0; i < payloadTypes.size(); ++i) {
+                            if (i != 0) enumValue += ", ";
+                            if (enumValue.size() + child.values[i].size() + 1 > kWitnessLimit) return makeUnknown();
+                            enumValue += child.values[i];
+                        }
+                        enumValue += ")";
+                    }
+                    if (enumValue.size() > kWitnessLimit) return makeUnknown();
+                    std::vector<std::string> values;
+                    values.reserve(1 + restColumns.size());
+                    values.push_back(std::move(enumValue));
+                    for (std::size_t i = payloadTypes.size(); i < child.values.size(); ++i) {
+                        values.push_back(std::move(child.values[i]));
+                    }
+                    return makeMissing(std::move(values));
                 }
-                return true;
+                return makeExhaustive();
             }
             if (head.kind == Type::Kind::Struct && head.structId >= 0 &&
                 static_cast<std::size_t>(head.structId) < program_.structs.size()) {
@@ -11738,8 +11874,41 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                     }
                     fieldRows.push_back(makeRow(std::move(fields), row));
                 }
-                if (fieldRows.empty()) return false;
-                return runColumns(fieldTypes, std::move(fieldRows));
+                std::vector<Type> nextColumns = fieldTypes;
+                nextColumns.insert(nextColumns.end(), restColumns.begin(), restColumns.end());
+                SolveResult child;
+                if (fieldRows.empty()) {
+                    std::vector<std::string> values;
+                    if (!defaultValues(nextColumns, depth + 1, values)) return makeUnknown();
+                    child = makeMissing(std::move(values));
+                } else {
+                    child = solve(nextColumns, fieldRows, depth + 1);
+                }
+                if (child.kind == SolveKind::Unknown) return makeUnknown();
+                if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
+                if (child.values.size() != fieldTypes.size() + restColumns.size()) return makeUnknown();
+                std::string structValue = typeName(head);
+                if (fieldTypes.empty()) {
+                    structValue += " {}";
+                } else {
+                    structValue += " { ";
+                    for (std::size_t i = 0; i < fieldTypes.size(); ++i) {
+                        if (i != 0) structValue += ", ";
+                        structValue += def.fields[i].name;
+                        structValue += ": ";
+                        if (structValue.size() + child.values[i].size() + 3 > kWitnessLimit) return makeUnknown();
+                        structValue += child.values[i];
+                    }
+                    structValue += " }";
+                }
+                if (structValue.size() > kWitnessLimit) return makeUnknown();
+                std::vector<std::string> values;
+                values.reserve(1 + restColumns.size());
+                values.push_back(std::move(structValue));
+                for (std::size_t i = fieldTypes.size(); i < child.values.size(); ++i) {
+                    values.push_back(std::move(child.values[i]));
+                }
+                return makeMissing(std::move(values));
             }
             if (head == Type::Bool) {
                 for (bool value : {false, true}) {
@@ -11753,25 +11922,62 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
                             fieldRows.push_back(makeRow({}, row));
                         }
                     }
-                    if (fieldRows.empty() || !runColumns({}, std::move(fieldRows))) return false;
+                    const std::string literal = value ? "true" : "false";
+                    SolveResult child;
+                    if (fieldRows.empty()) {
+                        std::vector<std::string> values;
+                        if (!defaultValues(restColumns, depth + 1, values)) return makeUnknown();
+                        child = makeMissing(std::move(values));
+                    } else {
+                        child = solve(restColumns, fieldRows, depth + 1);
+                    }
+                    if (child.kind == SolveKind::Unknown) return makeUnknown();
+                    if (child.kind == SolveKind::Exhaustive) continue;
+                    if (child.values.size() != restColumns.size()) return makeUnknown();
+                    std::vector<std::string> values;
+                    values.reserve(1 + child.values.size());
+                    values.push_back(literal);
+                    for (auto& rest : child.values) values.push_back(std::move(rest));
+                    return makeMissing(std::move(values));
                 }
-                return true;
+                return makeExhaustive();
             }
             // Scalar columns (integers and str) need a wildcard/binding row to
             // prove completeness; literal/range coverage stays with the shallow
-            // top-level coverage pass.
+            // top-level coverage pass. The witness uses a <type> placeholder.
             std::vector<std::vector<const Pattern*>> wildcardRows;
             for (const auto& row : expanded) {
                 if (isWildcard(row.front())) {
                     wildcardRows.push_back(std::vector<const Pattern*>(row.begin() + 1, row.end()));
                 }
             }
-            if (wildcardRows.empty()) return false;
-            return complete(restColumns, wildcardRows, depth + 1);
+            std::vector<std::string> values;
+            values.push_back(scalarPlaceholder(head));
+            if (wildcardRows.empty()) {
+                std::vector<std::string> restValues;
+                if (!defaultValues(restColumns, depth + 1, restValues)) return makeUnknown();
+                for (auto& rest : restValues) values.push_back(std::move(rest));
+                return makeMissing(std::move(values));
+            }
+            SolveResult child = solve(restColumns, wildcardRows, depth + 1);
+            if (child.kind == SolveKind::Unknown) return makeUnknown();
+            if (child.kind == SolveKind::Exhaustive) return makeExhaustive();
+            if (child.values.size() != restColumns.size()) return makeUnknown();
+            for (auto& rest : child.values) values.push_back(std::move(rest));
+            return makeMissing(std::move(values));
         };
-        return complete({type}, initialRows, 0);
+        SolveResult result = solve({type}, initialRows, 0);
+        if (result.kind == SolveKind::Exhaustive) return true;
+        if (result.kind == SolveKind::Missing && result.values.size() == 1) {
+            nestedMissingWitness = std::move(result.values.front());
+        }
+        return false;
     };
     if (nestedPatternsExhaustive()) return true;
+    const auto witnessSuffix = [&]() {
+        return nestedMissingWitness.empty() ? std::string()
+                                            : " (for example " + nestedMissingWitness + ")";
+    };
 
     if (def) {
         std::string missing;
@@ -11780,12 +11986,14 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
             if (!missing.empty()) missing += ", ";
             missing += def->variants[i].name;
         }
-        reportError(loc, "E0423", "non-exhaustive match on enum '" + def->name + "'; missing " + missing);
+        reportError(loc, "E0423", "non-exhaustive match on enum '" + def->name + "'; missing " + missing +
+                                      witnessSuffix());
     } else if (type.kind == Type::Kind::Struct) {
-        reportError(loc, "E0423", "non-exhaustive match on struct '" + typeName(type) + "'");
+        reportError(loc, "E0423", "non-exhaustive match on struct '" + typeName(type) + "'" +
+                                      witnessSuffix());
     } else {
         reportError(loc, "E0423", "non-exhaustive match on '" + typeName(type) +
-                                      "'; add a wildcard, binding, or else arm");
+                                      "'; add a wildcard, binding, or else arm" + witnessSuffix());
     }
     return false;
 }
