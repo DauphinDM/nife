@@ -1,6 +1,6 @@
 # Interface and impl const generic method parameters
 
-Status: implemented on `feat/interface-const-method-params` from `development` `73bb978` (v0.8.4 plus interface generic methods, delegate ternaries, and expanded const generic expressions): frontend `a0b4a69`, tests `1cd685f`, multi-file unit helper fix `8cba117`, review fixes `42b6444`, regression tests `1983a27`, final fixes `2b011d3`, regression tests `719907c`, and documentation sync on the branch. Targeted verification is recorded below; the full suite and CTest were not yet run for this change.
+Status: implemented on `feat/interface-const-method-params` from `development` `73bb978` (v0.8.4 plus interface generic methods, delegate ternaries, and expanded const generic expressions): frontend `a0b4a69`, tests `1cd685f`, multi-file unit helper fix `8cba117`, review fixes `42b6444`, regression tests `1983a27`, final fixes `2b011d3`, regression tests `719907c`, and documentation sync on the branch. Targeted verification and the full `run_tests.py --require-windows` suite are recorded below; full default CTest was not run.
 
 ## Goal
 
@@ -142,7 +142,8 @@ Observed on `feat/interface-const-method-params` after review fixes `42b6444`, r
 - `python3 tests/run_tests.py --nifec build/nifec --filter interface_const --require-windows`: 83 passed, 0 failed, `windows_runtime=yes`.
 - Direct runs of `tests/cases/interface_const_methods.nife` and `tests/cases/interface_const_method_exprs.nife` exited 42 on Linux and Wine.
 - Positive cases were extended (including nested local const/qualified globals under nonconstant shadow), and 28 new `interface_const_*` compile-fail fixtures were added in total (including `interface_const_local_shadow_kind.nife`, `interface_const_local_nonconstant_shadow.nife`, and `interface_const_parenthesized_contract_mismatch.nife`); old `interface_generic_const_param.nife` and `impl_generic_const_param.nife` were removed; current fixtures total 143 `interface_*` and 21 `impl_*`.
-- Full default CTest and the full test suite were not run after these fixes; native Windows execution remains unverified beyond Wine.
+- `python3 tests/run_tests.py --nifec build/nifec --require-windows` (full suite on the final branch tree, including direct positive runs and Windows/Wine checks): 2163 passed, 0 failures, `windows_runtime=yes`.
+- Full default CTest was not run after these fixes; native Windows execution remains unverified beyond Wine.
 
 ## Acceptance criteria
 
