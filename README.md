@@ -500,11 +500,11 @@ python3 tests/rust_parity.py --nifec build/nifec --runs 11 --warmup 2
 ## Command line
 
 ```text
-usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir DIR] [--lib Name ...] <input.nife> [other.nife ...]
+usage: nifec --target <linux-x64|windows-x64> -o <output> [--shared] [--lib-dir DIR] [--native-dir DIR] [--lib Name ...] <input.nife> [other.nife ...]
        nifec --list-libs [--lib-dir DIR]
 ```
 
-`--target` and `-o` are required. `--shared` emits a C-ABI shared library. `--lib` loads explicitly; `--lib-dir` overrides the library directory; `--list-libs`, `--version`, and `--help` inspect the toolchain.
+`--target` and `-o` are required. `--shared` emits a C-ABI shared library. `--lib` loads explicitly; `--lib-dir` overrides the library directory; `--native-dir` overrides the native helper directory (which is otherwise discovered next to `nifec`); `--list-libs`, `--version`, and `--help` inspect the toolchain.
 
 `Args` built-ins are unavailable in shared mode; methods cannot be exported or extern. Output never overwrites an input file, including through symlink or hardlink. Exit codes are 0 for success, 1 for compile/emission/write errors, and 2 for invalid command lines. Diagnostics include `path:line:column`, severity, and a message.
 
