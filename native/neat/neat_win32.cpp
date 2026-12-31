@@ -647,7 +647,8 @@ void drawNode(WinHost &host, HDC dc, Node *node, const Rect &r) {
     if (node->tag == "progress") {
         const auto [value, max] = rangeOf(node);
         const COLORREF track = s.bg.empty() ? mix(colors.fg(s), colors.behind, 15) : bg;
-        const COLORREF fill = colors.accent(s);
+        const COLORREF accent = colors.accent(s);
+        const COLORREF fill = node->boolAttr("disabled", false) ? mix(accent, bg, 55) : accent;
         const int inset = s.border_width;
         const Rect bar{r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2};
         if (s.bg.empty()) drawBox(dc, bar, s.radius, &track, nullptr, 0);
