@@ -73,6 +73,7 @@ def main():
         assert 'disabled="disabled"' in progress_html
         app_css = (out / "web" / "app.css").read_text(encoding="utf-8")
         assert "--neat-bg" in app_css and CSS.strip() in app_css and ".neat-webview-frame" in app_css
+        assert ".neat-input:disabled" in app_css and ".neat-check:has(input:disabled)" in app_css
         assert "[hidden]" in app_css
         app_js = (out / "web" / "app.js").read_text(encoding="utf-8")
         assert "data-neat-event" in app_js and "window.nife.send" in app_js and "data-neat-webview-reload" in app_js
