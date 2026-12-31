@@ -33,6 +33,10 @@
   };
   const init = () => {
     const root = document.getElementById("neat-root") || document.body;
+    root.querySelectorAll("[data-neat-label-width]").forEach((node) => {
+      const width = Number.parseInt(node.getAttribute("data-neat-label-width") || "", 10);
+      if (Number.isFinite(width) && width > 0) node.style.minWidth = `${width}px`;
+    });
     root.addEventListener("click", (event) => {
       const target = event.target && event.target.closest ? event.target.closest("[data-neat-event]") : null;
       if (!target || !root.contains(target)) return;

@@ -75,6 +75,7 @@ def main():
         assert "[hidden]" in app_css
         app_js = (out / "web" / "app.js").read_text(encoding="utf-8")
         assert "data-neat-event" in app_js and "window.nife.send" in app_js and "data-neat-webview-reload" in app_js
+        assert "data-neat-label-width" in app_js and "minWidth" in app_js
         assert "neat: \"webview\"" in app_js and "querySelector(\"iframe\")" in app_js
         assert (out / "web" / "neat-frames.json").read_text(encoding="utf-8") == '{"frames":true}\n'
         assert (out / "web" / "assets" / "logo.svg").read_bytes() == (assets / "logo.svg").read_bytes()
@@ -120,7 +121,7 @@ def main():
     <button id="go" action="run.now" kind="danger" disabled="yes" aria-label="Go">Go</button>
     <input name="n" events="change" required="on" readonly="1" />
     <textarea name="notes" value="prefilled">ignored</textarea>
-    <checkbox id="ok" name="ok" checked="yes" value="1">Yes</checkbox>
+    <checkbox id="ok" name="ok" checked="yes" value="1" label-width="160" detail="Secondary">Yes</checkbox>
     <select name="mode"><option value="a" selected="1">Alpha</option></select>
     <slider name="level" min="2" max="8" step="2" value="4" disabled="true" />
     <webview id="docs" src="https://example.com/docs" title="Docs" toolbar="false" />
@@ -133,7 +134,7 @@ def main():
         for needle in ('class="neat-root neat-theme-light root-extra"', 'neat-heading-3',
                        'aria-label="Title"', 'class="neat-text neat-muted"', 'neat-button-danger',
                        'data-neat-action="run.now"', 'disabled="disabled"', 'data-neat-event="change"',
-                       'id="ok"', 'checked="checked"', '<option value="a" selected>Alpha</option>',
+                       'id="ok"', 'checked="checked"', 'data-neat-label-width="160"', 'neat-detail', '<option value="a" selected>Alpha</option>',
                        'class="neat-slider neat-range"', 'id="docs" class="neat-webview"',
                        'id="plain" class="neat-webview"', '>prefilled</textarea>'):
             assert needle in strict_html, f"missing {needle!r} in strict HTML"
@@ -160,6 +161,7 @@ def main():
             "bad_bool": '<ui><checkbox checked="maybe">x</checkbox></ui>',
             "bad_progress_disabled": '<ui><progress disabled="maybe" /></ui>',
             "bad_slider_disabled": '<ui><slider disabled="maybe" /></ui>',
+            "bad_label_width": '<ui><checkbox label-width="-1">x</checkbox></ui>',
             "bad_theme": '<ui theme="neon" />',
             "bad_grid": '<ui><grid cols="9" /></ui>',
         }

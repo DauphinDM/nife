@@ -295,6 +295,8 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                 raise NeatError("<checkbox> cannot contain child elements")
             events = " ".join(INTERACTIVE["checkbox"])
             label = (el.text or "").strip()
+            label_width = parse_int(el.attrib.get("label-width"), "label-width", 0, 2147483647, 0)
+            label_attr = f' data-neat-label-width="{label_width}"' if label_width > 0 else ""
             more = {
                 "id": id_value, "type": "checkbox", "name": el.attrib.get("name"), "value": el.attrib.get("value", "on"),
                 "checked": "checked" if bool_attr(el.attrib.get("checked"), "checked") else None,
@@ -306,7 +308,7 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
             allowed = {"id","class","name","value","checked","disabled","events","aria-label","detail","label-width"}
             unknown = set(el.attrib) - allowed
             if unknown: raise NeatError(f"unsupported <checkbox> attribute(s): {', '.join(sorted(unknown))}")
-            return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span>{esc(label)}</span>{detail_span(el)}</label>'
+            return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span{label_attr}>{esc(label)}</span>{detail_span(el)}</label>'
         if tag == "select":
             events = " ".join(INTERACTIVE["select"])
             options = []
