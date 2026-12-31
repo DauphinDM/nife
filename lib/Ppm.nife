@@ -33,6 +33,7 @@ private i32 Header(in buffer data, i32 end, ref i32 width, ref i32 height) {
     height = Number(in data, ref pos, end);
     if (height <= 0 || width <= 0 || width > (64 * 1024 * 1024 - 8) / 4 / height ||
         Number(in data, ref pos, end) != 255) { return 0; }
+    if (pos > 0 && pos < end && data[pos - 1] == 13 && data[pos] == 10) { pos += 1; }
     return pos;
 }
 

@@ -159,6 +159,39 @@ public i32 Main() {
     if (Graphics.GetPixel(in decodedLong, 2, 1) != 0xABCDEF) { return 28; }
     buffer missingPpm = Ppm.Load("absent-picture.ppm");
     if (Graphics.Width(in missingPpm) != 0) { return 29; }
+    mut buffer crlfPpm = Buffer.New(17);
+    crlfPpm[0] = 80; crlfPpm[1] = 54; crlfPpm[2] = 13; crlfPpm[3] = 10;
+    crlfPpm[4] = 49; crlfPpm[5] = 32; crlfPpm[6] = 49; crlfPpm[7] = 13;
+    crlfPpm[8] = 10; crlfPpm[9] = 50; crlfPpm[10] = 53; crlfPpm[11] = 53;
+    crlfPpm[12] = 13; crlfPpm[13] = 10;
+    crlfPpm[14] = 1; crlfPpm[15] = 2; crlfPpm[16] = 3;
+    buffer crlfDecoded = Ppm.Decode(in crlfPpm);
+    if (Graphics.Width(in crlfDecoded) != 1 || Graphics.Height(in crlfDecoded) != 1 ||
+        Graphics.GetPixel(in crlfDecoded, 0, 0) != 0x010203) { return 52; }
+    if (!File.Write("crlf-header.ppm", in crlfPpm, Buffer.Length(in crlfPpm))) { return 53; }
+    buffer crlfLoaded = Ppm.Load("crlf-header.ppm");
+    if (Graphics.Width(in crlfLoaded) != 1 || Graphics.Height(in crlfLoaded) != 1 ||
+        Graphics.GetPixel(in crlfLoaded, 0, 0) != 0x010203) { return 54; }
+    mut buffer crlfCommentPpm = Buffer.New(23);
+    crlfCommentPpm[0] = 80; crlfCommentPpm[1] = 54; crlfCommentPpm[2] = 13; crlfCommentPpm[3] = 10;
+    crlfCommentPpm[4] = 35; crlfCommentPpm[5] = 32; crlfCommentPpm[6] = 104; crlfCommentPpm[7] = 105;
+    crlfCommentPpm[8] = 13; crlfCommentPpm[9] = 10;
+    crlfCommentPpm[10] = 49; crlfCommentPpm[11] = 32; crlfCommentPpm[12] = 49; crlfCommentPpm[13] = 13;
+    crlfCommentPpm[14] = 10; crlfCommentPpm[15] = 50; crlfCommentPpm[16] = 53; crlfCommentPpm[17] = 53;
+    crlfCommentPpm[18] = 13; crlfCommentPpm[19] = 10;
+    crlfCommentPpm[20] = 1; crlfCommentPpm[21] = 2; crlfCommentPpm[22] = 3;
+    buffer crlfCommentDecoded = Ppm.Decode(in crlfCommentPpm);
+    if (Graphics.Width(in crlfCommentDecoded) != 1 || Graphics.Height(in crlfCommentDecoded) != 1 ||
+        Graphics.GetPixel(in crlfCommentDecoded, 0, 0) != 0x010203) { return 55; }
+    mut buffer crlfRasterPpm = Buffer.New(15);
+    crlfRasterPpm[0] = 80; crlfRasterPpm[1] = 54; crlfRasterPpm[2] = 10;
+    crlfRasterPpm[3] = 49; crlfRasterPpm[4] = 32; crlfRasterPpm[5] = 49; crlfRasterPpm[6] = 10;
+    crlfRasterPpm[7] = 50; crlfRasterPpm[8] = 53; crlfRasterPpm[9] = 53;
+    crlfRasterPpm[10] = 13; crlfRasterPpm[11] = 10;
+    crlfRasterPpm[12] = 10; crlfRasterPpm[13] = 13; crlfRasterPpm[14] = 32;
+    buffer crlfRasterDecoded = Ppm.Decode(in crlfRasterPpm);
+    if (Graphics.Width(in crlfRasterDecoded) != 1 || Graphics.Height(in crlfRasterDecoded) != 1 ||
+        Graphics.GetPixel(in crlfRasterDecoded, 0, 0) != 0x0A0D20) { return 56; }
 
     mut buffer singleCanvas = Graphics.Create(1, 1);
     Graphics.SetPixel(ref singleCanvas, 0, 0, 0xA1B2C3);
