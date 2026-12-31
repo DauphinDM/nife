@@ -68,7 +68,24 @@
       if (!message || typeof message !== "object") return;
       const node = byId(message.id);
       if (message.neat === "update") {
-        if (node) node.textContent = message.text == null ? "" : String(message.text);
+        if (node) {
+          const label = node.querySelector ? node.querySelector(".neat-label-text") : null;
+          if (label) label.textContent = message.text == null ? "" : String(message.text);
+          else node.textContent = message.text == null ? "" : String(message.text);
+          if (Object.prototype.hasOwnProperty.call(message, "detail")) {
+            const detailText = message.detail == null ? "" : String(message.detail);
+            let detail = node.querySelector ? node.querySelector(".neat-detail") : null;
+            if (!detail && detailText && node.appendChild) {
+              detail = document.createElement("small");
+              detail.className = "neat-detail";
+              node.appendChild(detail);
+            }
+            if (detail) {
+              detail.textContent = detailText;
+              detail.hidden = !detailText;
+            }
+          }
+        }
       } else if (message.neat === "value") {
         if (node) {
           if (typeof message.checked === "boolean" && "checked" in node) node.checked = message.checked;

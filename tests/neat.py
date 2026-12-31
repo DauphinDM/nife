@@ -60,7 +60,7 @@ def main():
         assert manifest == {"name": "Neat Demo", "entry": "index.html", "width": 900, "height": 600}, manifest
         html = (out / "web" / "index.html").read_text(encoding="utf-8")
         for needle in ("Hello &amp; welcome", 'id="go"', 'data-neat-action="run"',
-                       'data-neat-id="docs"', 'data-neat-id="mail"', '<iframe', 'neat-webview-bar',
+                       'neat-label-text', 'data-neat-id="docs"', 'data-neat-id="mail"', '<iframe', 'neat-webview-bar',
                        'sandbox="allow-scripts allow-forms allow-same-origin allow-popups"',
                        'id="neat-root"', 'class="neat-root neat-theme-dark"'):
             assert needle in html, f"missing {needle!r} in generated HTML"
@@ -76,6 +76,7 @@ def main():
         app_js = (out / "web" / "app.js").read_text(encoding="utf-8")
         assert "data-neat-event" in app_js and "window.nife.send" in app_js and "data-neat-webview-reload" in app_js
         assert "data-neat-label-width" in app_js and "minWidth" in app_js
+        assert "neat-label-text" in app_js and "neat-detail" in app_js
         assert "neat: \"webview\"" in app_js and "querySelector(\"iframe\")" in app_js
         assert (out / "web" / "neat-frames.json").read_text(encoding="utf-8") == '{"frames":true}\n'
         assert (out / "web" / "assets" / "logo.svg").read_bytes() == (assets / "logo.svg").read_bytes()
@@ -134,7 +135,7 @@ def main():
         for needle in ('class="neat-root neat-theme-light root-extra"', 'neat-heading-3',
                        'aria-label="Title"', 'class="neat-text neat-muted"', 'neat-button-danger',
                        'data-neat-action="run.now"', 'disabled="disabled"', 'data-neat-event="change"',
-                       'id="ok"', 'checked="checked"', 'data-neat-label-width="160"', 'neat-detail', '<option value="a" selected>Alpha</option>',
+                       'id="ok"', 'checked="checked"', 'class="neat-label-text"', 'data-neat-label-width="160"', 'neat-detail', '<option value="a" selected>Alpha</option>',
                        'class="neat-slider neat-range"', 'id="docs" class="neat-webview"',
                        'id="plain" class="neat-webview"', '>prefilled</textarea>'):
             assert needle in strict_html, f"missing {needle!r} in strict HTML"
