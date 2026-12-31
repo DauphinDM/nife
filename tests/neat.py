@@ -127,7 +127,7 @@ def main():
     <button id="go" action="run.now" kind="danger" disabled="yes" aria-label="Go">Go</button>
     <input name="n" events="change" required="on" readonly="1" />
     <textarea name="notes" value="prefilled">ignored</textarea>
-    <checkbox id="ok" name="ok" checked="yes" value="1" label-width="160" detail="Secondary">Yes</checkbox>
+    <checkbox id="ok" name="ok" class="check-extra" checked="yes" value="1" label-width="160" detail="Secondary">Yes</checkbox>
     <select name="mode"><option value="a" selected="1">Alpha</option></select>
     <slider name="level" min="2" max="8" step="2" value="4" disabled="true" />
     <webview id="docs" src="https://example.com/docs" title="Docs" toolbar="false" />
@@ -140,10 +140,11 @@ def main():
         for needle in ('class="neat-root neat-theme-light root-extra"', 'neat-heading-3',
                        'aria-label="Title"', 'class="neat-text neat-muted"', 'neat-button-danger',
                        'data-neat-action="run.now"', 'disabled="disabled"', 'data-neat-event="change"',
-                       'id="ok"', 'checked="checked"', 'class="neat-label-text"', 'data-neat-label-width="160"', 'neat-detail', '<option value="a" selected>Alpha</option>',
+                       'id="ok"', 'checked="checked"', 'class="neat-check check-extra"', 'class="neat-input"', 'class="neat-label-text"', 'data-neat-label-width="160"', 'neat-detail', '<option value="a" selected>Alpha</option>',
                        'class="neat-slider neat-range"', 'id="docs" class="neat-webview"',
                        'id="plain" class="neat-webview"', '>prefilled</textarea>'):
             assert needle in strict_html, f"missing {needle!r} in strict HTML"
+        assert '<label class="neat-check check-extra"><input data-neat-id="ok" class="neat-input" id="ok"' in strict_html, "checkbox user class must stay on wrapper, not input"
         slider_html = strict_html[strict_html.index('class="neat-slider neat-range"'):].split(">", 1)[0]
         assert 'disabled="disabled"' in slider_html, "disabled slider must render disabled"
         plain_slice = strict_html[strict_html.index('data-neat-id="plain"'):]
@@ -192,6 +193,7 @@ def main():
             "bad_progress_disabled": '<ui><progress disabled="maybe" /></ui>',
             "bad_slider_disabled": '<ui><slider disabled="maybe" /></ui>',
             "bad_label_width": '<ui><checkbox label-width="-1">x</checkbox></ui>',
+            "bad_check_class": '<ui><checkbox class="bad@class">x</checkbox></ui>',
             "bad_theme": '<ui theme="neon" />',
             "bad_grid": '<ui><grid cols="9" /></ui>',
         }

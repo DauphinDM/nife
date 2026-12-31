@@ -308,7 +308,7 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
             allowed = {"id","class","name","value","checked","disabled","events","aria-label","detail","label-width"}
             unknown = set(el.attrib) - allowed
             if unknown: raise NeatError(f"unsupported <checkbox> attribute(s): {', '.join(sorted(unknown))}")
-            return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span class="neat-label-text"{label_attr}>{esc(label)}</span>{detail_span(el)}</label>'
+            return f'<label class="{esc(classes_for(el, "check"))}"><input {attrs(event_id, "neat-input", more)}><span class="neat-label-text"{label_attr}>{esc(label)}</span>{detail_span(el)}</label>'
         if tag == "select":
             events = " ".join(INTERACTIVE["select"])
             entries = []
