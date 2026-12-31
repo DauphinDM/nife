@@ -112,6 +112,11 @@ checkboxLabelSpan.attrs["data-neat-label-width"] = "160";
 checkbox.children = [checkboxInput, checkboxLabelSpan, checkboxDetail];
 for (const child of checkbox.children) child.parentNode = checkbox;
 const plain = makeNode("span", "plain", "neat-text", "Initial");
+const batchPlain = makeNode("span", "batch-plain", "neat-text", "Batch plain");
+const batchCheckInput = makeNode("input", "batch-check", "neat-input");
+const batchCheck = makeNode("label", "", "neat-check");
+batchCheck.children = [batchCheckInput];
+batchCheckInput.parentNode = batchCheck;
 const plainButton = makeNode("button", "plain-button", "neat-button");
 plainButton.children = [makeNode("span", "", "neat-label-text", "Add detail")];
 const progress = makeNode("progress", "progress", "neat-progress", "");
@@ -125,7 +130,7 @@ const selectTextOnly = makeNode("option", "", "", "Text Only");
 const select = makeNode("select", "select", "neat-select");
 select.options = [selectFirst, selectSecond, selectTextOnly];
 select.value = "second";
-const all = [button, checkbox, checkboxInput, checkboxLabelSpan, plain, plainButton, progress, select];
+const all = [button, checkbox, checkboxInput, checkboxLabelSpan, plain, batchPlain, batchCheck, batchCheckInput, plainButton, progress, select];
 const sent = [];
 
 const document = {
@@ -265,4 +270,38 @@ receive({ neat: "value", id: "select", disabled: false });
 assert.equal(select.value, "Text Only", "disabled-only update must preserve select selection");
 assert.equal(select.disabled, false, "disabled false must still apply to select");
 
-console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress checks passed");
+receive({ neat: "visible", visible: false, ids: ["batch-plain", "batch-check", "1bad", "", "bad id", 7, null, "batch-plain", "missing-node"] });
+assert.equal(batchPlain.hidden, true, "batched visible:false must hide plain target and ignore invalid ids");
+assert.equal(batchCheck.hidden, true, "batched visible:false must hide checkbox wrapper");
+assert.equal(batchCheckInput.hasAttribute("hidden"), false, "batched visible:false must not hide checkbox input");
+receive({ neat: "visible", visible: true, ids: ["batch-plain", "batch-check"] });
+assert.equal(batchPlain.hidden, false, "batched visible:true must show plain target");
+assert.equal(batchCheck.hidden, false, "batched visible:true must show checkbox wrapper");
+
+receive({ neat: "visible", visible: false, id: "batch-plain", ids: ["batch-plain", "batch-check", "batch-plain"] });
+assert.equal(batchPlain.hidden, true, "combined id and ids must hide plain target");
+assert.equal(batchCheck.hidden, true, "combined id and ids must hide checkbox wrapper");
+assert.equal(batchCheckInput.hasAttribute("hidden"), false, "combined id and ids must keep checkbox wrapper semantics");
+receive({ neat: "visible", visible: true, ids: ["batch-plain", "batch-check"] });
+
+receive({ neat: "class", ids: ["batch-plain", "batch-check"], add: ["is-batch"] });
+assert.equal(batchPlain.className, "neat-text is-batch", "batched class add must target plain node");
+assert.equal(batchCheck.className, "neat-check is-batch", "batched class add must target checkbox wrapper");
+assert.equal(batchCheckInput.className, "neat-input", "batched class add must not target checkbox input");
+receive({ neat: "class", id: "batch-plain", ids: ["batch-plain", "batch-check", "batch-plain"], remove: ["is-batch"], add: ["is-batch", "is-new"] });
+assert.equal(batchPlain.className, "neat-text is-batch is-new", "remove-then-add must leave shared class present on plain target");
+assert.equal(batchCheck.className, "neat-check is-batch is-new", "remove-then-add must leave shared class present on checkbox wrapper");
+assert.equal(batchCheckInput.className, "neat-input", "batched class remove must not target checkbox input");
+receive({ neat: "class", id: "batch-plain", remove: ["is-batch", "is-new"] });
+assert.equal(batchPlain.className, "neat-text", "batched class remove must restore plain target");
+receive({ neat: "class", ids: ["batch-check"], remove: ["is-batch", "is-new"] });
+assert.equal(batchCheck.className, "neat-check", "batched class remove must restore checkbox wrapper");
+
+receive({ neat: "visible", visible: false, ids: ["1bad", "", "bad id", 7, null, "-bad"] });
+receive({ neat: "class", ids: ["1bad", "", "bad id", 7, null, "-bad"], add: ["should-not-apply"], remove: ["neat-text"] });
+assert.equal(batchPlain.hidden, false, "invalid batched visible ids must leave plain target visible");
+assert.equal(batchCheck.hidden, false, "invalid batched visible ids must leave checkbox wrapper visible");
+assert.equal(batchPlain.className, "neat-text", "invalid batched class ids must leave plain target unchanged");
+assert.equal(batchCheck.className, "neat-check", "invalid batched class ids must leave checkbox wrapper unchanged");
+
+console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress/batched-id checks passed");

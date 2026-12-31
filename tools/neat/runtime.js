@@ -15,6 +15,22 @@
     return null;
   };
   const hostOf = (node) => (node && node.closest ? node.closest(".neat-check") || node : node);
+  const validId = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+  const validClass = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+  const targetsOf = (message) => {
+    const requested = [];
+    if (typeof message.id === "string") requested.push(message.id);
+    if (Array.isArray(message.ids)) for (const id of message.ids) requested.push(id);
+    const seen = new Set();
+    const nodes = [];
+    for (const id of requested) {
+      if (typeof id !== "string" || !validId.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const node = byId(id);
+      if (node && !nodes.includes(node)) nodes.push(node);
+    }
+    return nodes;
+  };
   const valueOf = (node) => {
     if (!node) return "";
     if (node.type === "checkbox") return Boolean(node.checked);
@@ -121,19 +137,19 @@
           }
         }
       } else if (message.neat === "class") {
-        const host = node ? hostOf(node) : null;
-        if (host && host.classList) {
-          const valid = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-          for (const name of Array.isArray(message.add) ? message.add : []) {
-            if (valid.test(String(name))) host.classList.add(String(name));
-          }
+        for (const target of targetsOf(message)) {
+          const host = hostOf(target);
+          if (!host || !host.classList) continue;
           for (const name of Array.isArray(message.remove) ? message.remove : []) {
-            if (valid.test(String(name))) host.classList.remove(String(name));
+            if (validClass.test(String(name))) host.classList.remove(String(name));
+          }
+          for (const name of Array.isArray(message.add) ? message.add : []) {
+            if (validClass.test(String(name))) host.classList.add(String(name));
           }
         }
       } else if (message.neat === "visible") {
-        if (node) {
-          const host = hostOf(node);
+        for (const target of targetsOf(message)) {
+          const host = hostOf(target);
           if (message.visible === false) host.setAttribute("hidden", "");
           else host.removeAttribute("hidden");
         }
