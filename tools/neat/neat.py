@@ -37,7 +37,7 @@ ALLOWED_ATTRS = {
     "select": {"id", "class", "aria-label", "name", "disabled", "events"},
     "option": {"value", "selected"},
     "slider": {"id", "class", "aria-label", "name", "min", "max", "step", "value", "events"},
-    "progress": {"id", "class", "aria-label", "value", "max"},
+    "progress": {"id", "class", "aria-label", "value", "max", "disabled"},
     "image": {"id", "class", "aria-label", "src", "alt"},
     "webview": {"id", "class", "aria-label", "src", "title", "toolbar", "sandbox"},
     "webframe": {"id", "class", "aria-label", "src", "title", "toolbar", "sandbox"},
@@ -358,7 +358,8 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
         if tag == "progress":
             if list(el) or (el.text or "").strip():
                 raise NeatError("<progress> cannot have content")
-            more = {"value": el.attrib.get("value", "0"), "max": el.attrib.get("max", "100")}
+            disabled = "disabled" if bool_attr(el.attrib.get("disabled"), "disabled") else None
+            more = {"value": el.attrib.get("value", "0"), "max": el.attrib.get("max", "100"), "disabled": disabled}
             return f'<progress {common((), more)}></progress>'
         if tag == "image":
             if list(el): raise NeatError("<image> cannot contain child elements")

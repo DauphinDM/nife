@@ -23,7 +23,7 @@ SAMPLE = """<ui title="Neat Demo" width="900" height="600" theme="dark">
       <checkbox checked="true">Enable feature</checkbox>
       <select name="mode"><option value="a">Alpha</option><option value="b" selected="true">Beta</option></select>
       <slider min="0" max="10" value="4" />
-      <progress value="3" max="10" />
+      <progress value="3" max="10" disabled="true" />
       <image src="assets/logo.svg" alt="Logo" />
       <webframe id="docs" src="https://example.com/docs" title="Docs" toolbar="true" />
       <webview id="mail" src="https://example.com/mail" />
@@ -68,6 +68,8 @@ def main():
         assert 'src="https://example.com/docs"' in html and 'src="https://example.com/mail"' in html
         assert "<script>" not in html and "<style>" not in html and " style=" not in html
         assert "selected" in html and 'checked' in html
+        progress_html = html[html.index("<progress"):].split("</progress>", 1)[0]
+        assert 'disabled="disabled"' in progress_html
         app_css = (out / "web" / "app.css").read_text(encoding="utf-8")
         assert "--neat-bg" in app_css and CSS.strip() in app_css and ".neat-webview-frame" in app_css
         assert "[hidden]" in app_css
@@ -154,6 +156,7 @@ def main():
             "bad_action": '<ui><button action="bad action">x</button></ui>',
             "bad_select": "<ui><select><button>x</button></select></ui>",
             "bad_bool": '<ui><checkbox checked="maybe">x</checkbox></ui>',
+            "bad_progress_disabled": '<ui><progress disabled="maybe" /></ui>',
             "bad_theme": '<ui theme="neon" />',
             "bad_grid": '<ui><grid cols="9" /></ui>',
         }

@@ -68,7 +68,14 @@
       } else if (message.neat === "value") {
         if (node) {
           if (typeof message.checked === "boolean" && "checked" in node) node.checked = message.checked;
-          if (typeof message.disabled === "boolean") node.disabled = message.disabled;
+          if (typeof message.disabled === "boolean") {
+            if (node.tagName === "PROGRESS") {
+              if (message.disabled) node.setAttribute("disabled", "");
+              else node.removeAttribute("disabled");
+            } else {
+              node.disabled = message.disabled;
+            }
+          }
           if (message.value !== undefined) node.value = String(message.value);
         }
       } else if (message.neat === "class") {
