@@ -1,0 +1,11 @@
+// expect-error: E0107
+public i32 Main() {
+    i32 trailing = 1_;
+    i32 doubled = 1__2;
+    i32 hexLeading = 0x_F;
+    i32 hexTrailing = 0x1_;
+    i32 binaryLeading = 0b_1;
+    i32 hexValid = 0x1_F;
+    i32 binaryValid = 0b1_0;
+    return 0;
+}

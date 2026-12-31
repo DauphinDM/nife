@@ -155,6 +155,22 @@ Token Lexer::lexNumber() {
             }
         }
     } else {
+        if (anyDigit) {
+            auto validDigit = [base](char c) {
+                if (c >= '0' && c <= '9') return c - '0' < base;
+                if (base == 16 && c >= 'a' && c <= 'f') return true;
+                if (base == 16 && c >= 'A' && c <= 'F') return true;
+                return false;
+            };
+            for (std::size_t i = start; i < pos_; ++i) {
+                if (source_[i] != '_') continue;
+                if (i == start || i + 1 == pos_ || !validDigit(source_[i - 1]) ||
+                    !validDigit(source_[i + 1])) {
+                    diags_.error(t.loc, "E0107", "'_' must separate digits in integer literals");
+                    break;
+                }
+            }
+        }
         t.kind = TokenKind::Integer;
         t.text = std::string(source_.substr(start, pos_ - start));
         t.intValue = value;
