@@ -34,7 +34,7 @@ ALLOWED_ATTRS = {
     "input": {"id", "class", "aria-label", "type", "name", "value", "placeholder", "min", "max", "step", "disabled", "readonly", "required", "events"},
     "textarea": {"id", "class", "aria-label", "name", "placeholder", "rows", "cols", "value", "disabled", "readonly", "events"},
     "checkbox": {"id", "class", "aria-label", "name", "value", "checked", "disabled", "events", "detail", "label-width"},
-    "select": {"id", "class", "aria-label", "name", "disabled", "events"},
+    "select": {"id", "class", "aria-label", "name", "value", "disabled", "events"},
     "option": {"value", "selected"},
     "slider": {"id", "class", "aria-label", "name", "min", "max", "step", "value", "disabled", "events"},
     "progress": {"id", "class", "aria-label", "value", "max", "disabled"},
@@ -311,7 +311,7 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
             return f'<label class="neat-check"><input {attrs(event_id, "neat-input", more)}><span class="neat-label-text"{label_attr}>{esc(label)}</span>{detail_span(el)}</label>'
         if tag == "select":
             events = " ".join(INTERACTIVE["select"])
-            options = []
+            entries = []
             for child in list(el):
                 if child.tag != "option":
                     raise NeatError("<select> only accepts <option> children")
@@ -326,8 +326,18 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                     raise NeatError("<select> cannot contain loose text")
                 text = (child.text or "").strip()
                 value = child.attrib.get("value", text)
-                selected = bool_attr(child.attrib.get("selected"), "selected")
-                options.append(f'<option value="{esc(value)}"{" selected" if selected else ""}>{esc(text)}</option>')
+                entries.append((value, text, bool_attr(child.attrib.get("selected"), "selected")))
+            want = el.attrib.get("value")
+            active = -1
+            for index, (value, _, selected) in enumerate(entries):
+                if selected or (want and value == want):
+                    active = index
+            if active < 0 and entries:
+                active = 0
+            options = [
+                f'<option value="{esc(value)}"{" selected" if index == active else ""}>{esc(text)}</option>'
+                for index, (value, text, _) in enumerate(entries)
+            ]
             text = (el.text or "").strip()
             if text: raise NeatError("<select> cannot contain loose text")
             more = {
@@ -337,7 +347,7 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                 "data-neat-name": el.attrib.get("name"),
                 "aria-label": el.attrib.get("aria-label"),
             }
-            allowed = {"id","class","name","disabled","events","aria-label"}
+            allowed = {"id","class","name","value","disabled","events","aria-label"}
             unknown = set(el.attrib) - allowed
             if unknown: raise NeatError(f"unsupported <select> attribute(s): {', '.join(sorted(unknown))}")
             return f'<select {common(("neat-select",), more)}>{"".join(options)}</select>'

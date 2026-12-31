@@ -151,6 +151,30 @@ def main():
         docs_slice = strict_html[strict_html.index('data-neat-id="docs"'):strict_html.index('data-neat-id="plain"')]
         assert "neat-webview-bar" in docs_slice, "title should show webview bar"
 
+        selects = work / "selects.ui.xml"
+        selects.write_text('''<ui title="Selects">
+  <col>
+    <select id="s1" name="s1" value="b"><option value="a">Alpha</option><option value="b">Beta</option></select>
+    <select id="s2" name="s2" value="missing"><option value="a">Alpha</option><option value="b">Beta</option></select>
+    <select id="s3" name="s3" value="a"><option value="a">Alpha</option><option value="b" selected="1">Beta</option></select>
+    <select id="s4" name="s4" value="b"><option value="a" selected="1">Alpha</option><option value="b">Beta</option></select>
+    <select id="s5" name="s5" value="dup"><option value="dup">First</option><option value="dup">Second</option></select>
+    <select id="s6" name="s6" value="x&quot;y"><option value="x&quot;y">A &amp; B</option></select>
+  </col>
+</ui>''', encoding="utf-8")
+        selects_out = work / "selects"
+        run([sys.executable, str(NEAT), "build", str(selects), "-o", str(selects_out)])
+        select_html = (selects_out / "web" / "index.html").read_text(encoding="utf-8")
+        def select_fragment(select_id):
+            start = select_html.index(f'data-neat-id="{select_id}"')
+            return select_html[start:select_html.index("</select>", start)]
+        assert '<option value="a">Alpha</option><option value="b" selected>Beta</option>' in select_fragment("s1")
+        assert '<option value="a" selected>Alpha</option><option value="b">Beta</option>' in select_fragment("s2")
+        assert '<option value="a">Alpha</option><option value="b" selected>Beta</option>' in select_fragment("s3")
+        assert '<option value="a">Alpha</option><option value="b" selected>Beta</option>' in select_fragment("s4")
+        assert '<option value="dup">First</option><option value="dup" selected>Second</option>' in select_fragment("s5")
+        assert '<option value="x&quot;y" selected>A &amp; B</option>' in select_fragment("s6")
+
         bad_cases = {
             "unknown_tag": "<ui><marquee>nope</marquee></ui>",
             "bad_scheme": '<ui><webview src="javascript:alert(1)" /></ui>',
