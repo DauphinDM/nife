@@ -6,7 +6,9 @@ public f64 Pi() => 3.141592653589793;
 public f64 Abs(f64 x) => F64.Abs(x);
 
 public f64 Clamp(f64 x, f64 low, f64 high) {
-    if (!(low <= high)) { return 0.0 / 0.0; }
+    if (!(low <= high) ||
+        (F64.Bits(low) & 0x7FF0000000000000) == 0x7FF0000000000000 ||
+        (F64.Bits(high) & 0x7FF0000000000000) == 0x7FF0000000000000) { return 0.0 / 0.0; }
     return x < low ? low : (x > high ? high : x);
 }
 
