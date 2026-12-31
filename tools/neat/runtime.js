@@ -69,9 +69,11 @@
       const node = byId(message.id);
       if (message.neat === "update") {
         if (node) {
-          const label = node.querySelector ? node.querySelector(".neat-label-text") : null;
-          if (label) label.textContent = message.text == null ? "" : String(message.text);
-          else node.textContent = message.text == null ? "" : String(message.text);
+          if (Object.prototype.hasOwnProperty.call(message, "text")) {
+            const label = node.querySelector ? node.querySelector(".neat-label-text") : null;
+            if (label) label.textContent = message.text == null ? "" : String(message.text);
+            else node.textContent = message.text == null ? "" : String(message.text);
+          }
           if (Object.prototype.hasOwnProperty.call(message, "detail")) {
             const detailText = message.detail == null ? "" : String(message.detail);
             let detail = node.querySelector ? node.querySelector(".neat-detail") : null;

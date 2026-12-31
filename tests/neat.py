@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,9 @@ def main():
         assert "data-neat-event" in app_js and "window.nife.send" in app_js and "data-neat-webview-reload" in app_js
         assert "data-neat-label-width" in app_js and "minWidth" in app_js
         assert "neat-label-text" in app_js and "neat-detail" in app_js
+        node = shutil.which("node")
+        if node:
+            run([node, str(ROOT / "tests" / "neat_preview_runtime_test.js"), str(ROOT / "tools" / "neat" / "runtime.js")])
         assert "neat: \"webview\"" in app_js and "querySelector(\"iframe\")" in app_js
         assert (out / "web" / "neat-frames.json").read_text(encoding="utf-8") == '{"frames":true}\n'
         assert (out / "web" / "assets" / "logo.svg").read_bytes() == (assets / "logo.svg").read_bytes()
