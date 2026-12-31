@@ -117,7 +117,15 @@ plainButton.children = [makeNode("span", "", "neat-label-text", "Add detail")];
 const progress = makeNode("progress", "progress", "neat-progress", "");
 progress.attrs.value = "0";
 progress.attrs.max = "100";
-const all = [button, checkbox, checkboxInput, checkboxLabelSpan, plain, plainButton, progress];
+const selectFirst = makeNode("option", "", "", "First");
+selectFirst.attrs.value = "first";
+const selectSecond = makeNode("option", "", "", "Second");
+selectSecond.attrs.value = "second";
+const selectTextOnly = makeNode("option", "", "", "Text Only");
+const select = makeNode("select", "select", "neat-select");
+select.options = [selectFirst, selectSecond, selectTextOnly];
+select.value = "second";
+const all = [button, checkbox, checkboxInput, checkboxLabelSpan, plain, plainButton, progress, select];
 const sent = [];
 
 const document = {
@@ -243,5 +251,18 @@ assert.equal(progress.value, "42");
 assert.equal(progress.getAttribute("disabled"), "");
 receive({ neat: "value", id: "progress", disabled: false });
 assert.equal(progress.hasAttribute("disabled"), false);
+
+receive({ neat: "value", id: "select", value: "first" });
+assert.equal(select.value, "first", "matching option value must update select");
+receive({ neat: "value", id: "select", value: "missing" });
+assert.equal(select.value, "first", "unmatched option value must leave select selection unchanged");
+receive({ neat: "value", id: "select", value: "Text Only" });
+assert.equal(select.value, "Text Only", "option text must act as fallback value");
+receive({ neat: "value", id: "select", value: "missing", disabled: true });
+assert.equal(select.value, "Text Only", "unmatched value must not clear select selection when disabling");
+assert.equal(select.disabled, true, "disabled update must still apply to select");
+receive({ neat: "value", id: "select", disabled: false });
+assert.equal(select.value, "Text Only", "disabled-only update must preserve select selection");
+assert.equal(select.disabled, false, "disabled false must still apply to select");
 
 console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress checks passed");

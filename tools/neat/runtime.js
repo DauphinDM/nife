@@ -21,6 +21,20 @@
     if (node.tagName === "SELECT" || node.tagName === "INPUT" || node.tagName === "TEXTAREA") return String(node.value);
     return String(node.textContent || "");
   };
+  const optionValue = (option) => {
+    const attr = option.getAttribute ? option.getAttribute("value") : null;
+    if (attr !== null && attr !== undefined) return String(attr);
+    if (option.value !== undefined && option.value !== null) return String(option.value);
+    return String(option.textContent || "");
+  };
+  const applySelectValue = (node, wanted) => {
+    const options = node.options || (node.querySelectorAll ? node.querySelectorAll("option") : []);
+    for (let index = 0; index < options.length; index++) {
+      if (optionValue(options[index]) !== wanted) continue;
+      node.value = wanted;
+      return;
+    }
+  };
   const emit = (node, event) => {
     if (!node) return;
     send({
@@ -101,7 +115,10 @@
               node.disabled = message.disabled;
             }
           }
-          if (message.value !== undefined) node.value = String(message.value);
+          if (message.value !== undefined) {
+            if (node.tagName === "SELECT") applySelectValue(node, String(message.value));
+            else node.value = String(message.value);
+          }
         }
       } else if (message.neat === "class") {
         const host = node ? hostOf(node) : null;
