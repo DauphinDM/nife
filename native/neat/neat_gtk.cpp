@@ -566,6 +566,7 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         GtkAdjustment *adj = gtk_adjustment_new(value, min, max, step, step * 10.0, 0.0);
         root = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, adj);
         gtk_scale_set_draw_value(GTK_SCALE(root), FALSE);
+        gtk_widget_set_sensitive(root, !node->boolAttr("disabled", false));
         g_signal_connect(root, "value-changed", G_CALLBACK(onScaleChanged), &host);
         host.inputs[node] = root;
         host.nodeForWidget[root] = node;
@@ -575,6 +576,7 @@ GtkWidget *makeLeafWidget(GtkHost &host, Node *node) {
         try { value = std::stod(node->getAttr("value", "0")); } catch (...) { value = 0.0; }
         root = gtk_progress_bar_new();
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(root), std::clamp(value / max, 0.0, 1.0));
+        gtk_widget_set_sensitive(root, !node->boolAttr("disabled", false));
         host.nodeForWidget[root] = node;
     } else if (tag == "image") {
         root = gtk_event_box_new();

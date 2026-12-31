@@ -122,7 +122,7 @@ def main():
     <textarea name="notes" value="prefilled">ignored</textarea>
     <checkbox id="ok" name="ok" checked="yes" value="1">Yes</checkbox>
     <select name="mode"><option value="a" selected="1">Alpha</option></select>
-    <slider name="level" min="2" max="8" step="2" value="4" />
+    <slider name="level" min="2" max="8" step="2" value="4" disabled="true" />
     <webview id="docs" src="https://example.com/docs" title="Docs" toolbar="false" />
     <webview id="plain" src="https://example.com/plain" toolbar="false" />
   </col>
@@ -137,6 +137,8 @@ def main():
                        'class="neat-slider neat-range"', 'id="docs" class="neat-webview"',
                        'id="plain" class="neat-webview"', '>prefilled</textarea>'):
             assert needle in strict_html, f"missing {needle!r} in strict HTML"
+        slider_html = strict_html[strict_html.index('class="neat-slider neat-range"'):].split(">", 1)[0]
+        assert 'disabled="disabled"' in slider_html, "disabled slider must render disabled"
         plain_slice = strict_html[strict_html.index('data-neat-id="plain"'):]
         assert "neat-webview-bar" not in plain_slice, "toolbar=false without title should omit bar"
         docs_slice = strict_html[strict_html.index('data-neat-id="docs"'):strict_html.index('data-neat-id="plain"')]
@@ -157,6 +159,7 @@ def main():
             "bad_select": "<ui><select><button>x</button></select></ui>",
             "bad_bool": '<ui><checkbox checked="maybe">x</checkbox></ui>',
             "bad_progress_disabled": '<ui><progress disabled="maybe" /></ui>',
+            "bad_slider_disabled": '<ui><slider disabled="maybe" /></ui>',
             "bad_theme": '<ui theme="neon" />',
             "bad_grid": '<ui><grid cols="9" /></ui>',
         }

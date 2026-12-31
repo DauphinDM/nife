@@ -36,7 +36,7 @@ ALLOWED_ATTRS = {
     "checkbox": {"id", "class", "aria-label", "name", "value", "checked", "disabled", "events", "detail", "label-width"},
     "select": {"id", "class", "aria-label", "name", "disabled", "events"},
     "option": {"value", "selected"},
-    "slider": {"id", "class", "aria-label", "name", "min", "max", "step", "value", "events"},
+    "slider": {"id", "class", "aria-label", "name", "min", "max", "step", "value", "disabled", "events"},
     "progress": {"id", "class", "aria-label", "value", "max", "disabled"},
     "image": {"id", "class", "aria-label", "src", "alt"},
     "webview": {"id", "class", "aria-label", "src", "title", "toolbar", "sandbox"},
@@ -350,8 +350,9 @@ def compile_xml(xml_text, css_text="", *, title=None, width=None, height=None, n
                 "data-neat-event": (el.attrib.get("events") or events),
                 "data-neat-name": el.attrib.get("name"),
                 "aria-label": el.attrib.get("aria-label"),
+                "disabled": "disabled" if bool_attr(el.attrib.get("disabled"), "disabled") else None,
             }
-            allowed = {"id","class","name","min","max","step","value","events","aria-label"}
+            allowed = {"id","class","name","min","max","step","value","disabled","events","aria-label"}
             unknown = set(el.attrib) - allowed
             if unknown: raise NeatError(f"unsupported <slider> attribute(s): {', '.join(sorted(unknown))}")
             return f'<input {common(("neat-range",), more)}>'
