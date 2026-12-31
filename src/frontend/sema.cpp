@@ -10930,7 +10930,7 @@ bool Sema::checkMatchArms(Expr* scrutinee, SourceLoc loc, std::vector<Arm>& arms
         reportError(scrutinee->loc, "E0703", "matching requires a Copy value");
     } else if (!valid && type != Type::Error) {
         reportError(scrutinee->loc, "E0420",
-                    "match scrutinee must be an enum, struct, integer, or bool type");
+                    "match scrutinee must be an enum, struct, integer, bool, or str type");
     }
     const EnumDef* def = valid && type.isEnum() ? program_.enums[static_cast<std::size_t>(type.enumId)].get()
                                                 : nullptr;
