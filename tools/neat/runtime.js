@@ -69,14 +69,17 @@
       if (Number.isFinite(width) && width > 0) node.style.minWidth = `${width}px`;
     });
     root.addEventListener("click", (event) => {
-      const target = event.target && event.target.closest ? event.target.closest("[data-neat-event]") : null;
-      if (!target || !root.contains(target)) return;
-      if (target.hasAttribute("disabled")) return;
-      if (target.getAttribute("data-neat-webview-reload") !== null) {
-        const frame = target.closest(".neat-webview")?.querySelector("iframe");
+      const origin = event.target;
+      const reload = origin && origin.closest ? origin.closest("[data-neat-webview-reload]") : null;
+      if (reload && root.contains(reload)) {
+        if (reload.hasAttribute("disabled")) return;
+        const frame = reload.closest(".neat-webview")?.querySelector("iframe");
         if (frame) { const src = frame.getAttribute("src") || "about:blank"; frame.setAttribute("src", src); }
         return;
       }
+      const target = origin && origin.closest ? origin.closest("[data-neat-event]") : null;
+      if (!target || !root.contains(target)) return;
+      if (target.hasAttribute("disabled")) return;
       if ((target.getAttribute("data-neat-event") || "").split(/\s+/).includes("click")) {
         emit(target, "click");
         if (target.getAttribute("data-neat-action") === "close") {

@@ -64,14 +64,18 @@ class FakeNode {
     this.children.push(child);
     return child;
   }
-  addEventListener() {}
+  addEventListener(type, listener) {
+    if (!this._listeners[type]) this._listeners[type] = [];
+    this._listeners[type].push(listener);
+  }
   contains(node) {
     if (node === this) return true;
     return this.children.some((child) => child.contains && child.contains(node));
   }
   matches(selector) {
-    if (!selector.startsWith(".")) return false;
-    return String(this.className || "").split(/\s+/).includes(selector.slice(1));
+    if (selector.startsWith(".")) return String(this.className || "").split(/\s+/).includes(selector.slice(1));
+    if (selector.startsWith("[") && selector.endsWith("]")) return this.hasAttribute(selector.slice(1, -1));
+    return this.tagName === selector.toUpperCase();
   }
   closest(selector) {
     let current = this;
@@ -82,10 +86,8 @@ class FakeNode {
     return null;
   }
   querySelector(selector) {
-    if (!selector.startsWith(".")) return null;
-    const className = selector.slice(1);
     for (const child of this.children) {
-      if (String(child.className || "").split(/\s+/).includes(className)) return child;
+      if (child.matches && child.matches(selector)) return child;
       const nested = child.querySelector ? child.querySelector(selector) : null;
       if (nested) return nested;
     }
@@ -158,7 +160,9 @@ root.querySelectorAll = function (selector) {
   if (selector === ".neat-webview-frame") return [];
   return [];
 };
-root.addEventListener = function () {};
+function click(node) {
+  for (const listener of root._listeners.click || []) listener({ target: node });
+}
 
 const window = {
   nife: {
@@ -304,4 +308,48 @@ assert.equal(batchCheck.hidden, false, "invalid batched visible ids must leave c
 assert.equal(batchPlain.className, "neat-text", "invalid batched class ids must leave plain target unchanged");
 assert.equal(batchCheck.className, "neat-check", "invalid batched class ids must leave checkbox wrapper unchanged");
 
-console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress/batched-id checks passed");
+const webview = makeNode("div", "", "neat-webview");
+const reloadButton = makeNode("button", "", "neat-webview-reload");
+reloadButton.attrs["data-neat-webview-reload"] = "";
+reloadButton._text = "Reload";
+const webviewFrame = makeNode("iframe", "", "neat-webview-frame");
+webviewFrame.attrs.src = "https://example.com/";
+webview.children = [reloadButton, webviewFrame];
+reloadButton.parentNode = webview;
+webviewFrame.parentNode = webview;
+webview.parentNode = root;
+const clickButton = makeNode("button", "click-button", "neat-button");
+clickButton.attrs["data-neat-event"] = "click";
+clickButton.parentNode = root;
+const disabledButton = makeNode("button", "disabled-button", "neat-button");
+disabledButton.attrs["data-neat-event"] = "click";
+disabledButton.attrs.disabled = "";
+disabledButton.parentNode = root;
+root.children.push(webview, clickButton, disabledButton);
+
+const frameSrcWrites = [];
+const setFrameAttribute = webviewFrame.setAttribute.bind(webviewFrame);
+webviewFrame.setAttribute = (name, value) => {
+  if (name === "src") frameSrcWrites.push(String(value));
+  setFrameAttribute(name, value);
+};
+
+const eventsBeforeReload = sent.filter((message) => message.neat === "event").length;
+click(reloadButton);
+assert.deepEqual(frameSrcWrites, ["https://example.com/"], "reload must reset iframe src to its current attribute");
+assert.equal(webviewFrame.getAttribute("src"), "https://example.com/");
+assert.equal(sent.filter((message) => message.neat === "event").length, eventsBeforeReload, "reload must not emit click event");
+reloadButton.attrs["data-neat-event"] = "click";
+click(reloadButton);
+assert.deepEqual(frameSrcWrites, ["https://example.com/", "https://example.com/"], "reload must win over data-neat-event");
+assert.equal(sent.filter((message) => message.neat === "event").length, eventsBeforeReload, "reload with data-neat-event must not emit click event");
+
+click(clickButton);
+const clickEvents = sent.filter((message) => message.neat === "event" && message.event === "click" && message.id === "click-button");
+assert.equal(clickEvents.length, 1, "ordinary data-neat-event button must emit click event");
+
+const sentBeforeDisabled = sent.length;
+click(disabledButton);
+assert.equal(sent.length, sentBeforeDisabled, "disabled click must not emit event");
+
+console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress/batched-id/webview-reload checks passed");
