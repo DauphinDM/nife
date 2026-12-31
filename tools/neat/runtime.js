@@ -69,18 +69,19 @@
       const node = byId(message.id);
       if (message.neat === "update") {
         if (node) {
+          const host = node.closest ? (node.closest(".neat-check") || node) : node;
           if (Object.prototype.hasOwnProperty.call(message, "text")) {
-            const label = node.querySelector ? node.querySelector(".neat-label-text") : null;
+            const label = host.querySelector ? host.querySelector(".neat-label-text") : null;
             if (label) label.textContent = message.text == null ? "" : String(message.text);
-            else node.textContent = message.text == null ? "" : String(message.text);
+            else host.textContent = message.text == null ? "" : String(message.text);
           }
           if (Object.prototype.hasOwnProperty.call(message, "detail")) {
             const detailText = message.detail == null ? "" : String(message.detail);
-            let detail = node.querySelector ? node.querySelector(".neat-detail") : null;
-            if (!detail && detailText && node.appendChild) {
+            let detail = host.querySelector ? host.querySelector(".neat-detail") : null;
+            if (!detail && detailText && host.appendChild) {
               detail = document.createElement("small");
               detail.className = "neat-detail";
-              node.appendChild(detail);
+              host.appendChild(detail);
             }
             if (detail) {
               detail.textContent = detailText;

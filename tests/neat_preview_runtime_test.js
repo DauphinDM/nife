@@ -46,6 +46,18 @@ class FakeNode {
     if (node === this) return true;
     return this.children.some((child) => child.contains && child.contains(node));
   }
+  matches(selector) {
+    if (!selector.startsWith(".")) return false;
+    return String(this.className || "").split(/\s+/).includes(selector.slice(1));
+  }
+  closest(selector) {
+    let current = this;
+    while (current) {
+      if (current.matches && current.matches(selector)) return current;
+      current = current.parentNode || null;
+    }
+    return null;
+  }
   querySelector(selector) {
     if (!selector.startsWith(".")) return null;
     const className = selector.slice(1);
@@ -69,19 +81,20 @@ const buttonLabel = makeNode("span", "", "neat-label-text", "Run");
 const buttonDetail = makeNode("small", "", "neat-detail", "Primary");
 const button = makeNode("button", "btn", "neat-button");
 button.children = [buttonLabel, buttonDetail];
-const checkboxInput = makeNode("input", "", "neat-input");
+const checkboxInput = makeNode("input", "check", "neat-input");
 const checkboxLabelSpan = makeNode("span", "", "neat-label-text", "Enabled");
 const checkboxDetail = makeNode("small", "", "neat-detail", "Setting");
-const checkbox = makeNode("label", "check", "neat-check");
+const checkbox = makeNode("label", "", "neat-check");
 checkboxLabelSpan.attrs["data-neat-label-width"] = "160";
 checkbox.children = [checkboxInput, checkboxLabelSpan, checkboxDetail];
+for (const child of checkbox.children) child.parentNode = checkbox;
 const plain = makeNode("span", "plain", "neat-text", "Initial");
 const plainButton = makeNode("button", "plain-button", "neat-button");
 plainButton.children = [makeNode("span", "", "neat-label-text", "Add detail")];
 const progress = makeNode("progress", "progress", "neat-progress", "");
 progress.attrs.value = "0";
 progress.attrs.max = "100";
-const all = [button, checkbox, checkboxLabelSpan, plain, plainButton, progress];
+const all = [button, checkbox, checkboxInput, checkboxLabelSpan, plain, plainButton, progress];
 const sent = [];
 
 const document = {
