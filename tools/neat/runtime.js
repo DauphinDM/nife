@@ -14,6 +14,7 @@
     for (const node of all) if (node.getAttribute("data-neat-id") === id) return node;
     return null;
   };
+  const hostOf = (node) => (node && node.closest ? node.closest(".neat-check") || node : node);
   const valueOf = (node) => {
     if (!node) return "";
     if (node.type === "checkbox") return Boolean(node.checked);
@@ -69,7 +70,7 @@
       const node = byId(message.id);
       if (message.neat === "update") {
         if (node) {
-          const host = node.closest ? (node.closest(".neat-check") || node) : node;
+          const host = hostOf(node);
           if (Object.prototype.hasOwnProperty.call(message, "text")) {
             const label = host.querySelector ? host.querySelector(".neat-label-text") : null;
             if (label) label.textContent = message.text == null ? "" : String(message.text);
@@ -103,17 +104,22 @@
           if (message.value !== undefined) node.value = String(message.value);
         }
       } else if (message.neat === "class") {
-        if (node && node.classList) {
+        const host = node ? hostOf(node) : null;
+        if (host && host.classList) {
           const valid = /^[A-Za-z_][A-Za-z0-9_-]*$/;
           for (const name of Array.isArray(message.add) ? message.add : []) {
-            if (valid.test(String(name))) node.classList.add(String(name));
+            if (valid.test(String(name))) host.classList.add(String(name));
           }
           for (const name of Array.isArray(message.remove) ? message.remove : []) {
-            if (valid.test(String(name))) node.classList.remove(String(name));
+            if (valid.test(String(name))) host.classList.remove(String(name));
           }
         }
       } else if (message.neat === "visible") {
-        if (node) { if (message.visible === false) node.setAttribute("hidden", ""); else node.removeAttribute("hidden"); }
+        if (node) {
+          const host = hostOf(node);
+          if (message.visible === false) host.setAttribute("hidden", "");
+          else host.removeAttribute("hidden");
+        }
       } else if (message.neat === "navigate") {
         const target = node && node.tagName === "IFRAME"
           ? node

@@ -13,10 +13,33 @@ class FakeNode {
     this.children = [];
     this.className = className || "";
     this.style = {};
-    this.hidden = false;
     this._text = "";
     this._listeners = {};
     if (id) this.attrs["data-neat-id"] = id;
+  }
+  get hidden() {
+    return this.hasAttribute("hidden");
+  }
+  set hidden(value) {
+    if (value) this.setAttribute("hidden", "");
+    else this.removeAttribute("hidden");
+  }
+  get classList() {
+    const node = this;
+    const parts = () => String(node.className || "").split(/\s+/).filter(Boolean);
+    return {
+      add(name) {
+        const list = parts();
+        if (!list.includes(name)) list.push(name);
+        node.className = list.join(" ");
+      },
+      remove(name) {
+        node.className = parts().filter((item) => item !== name).join(" ");
+      },
+      contains(name) {
+        return parts().includes(name);
+      },
+    };
   }
   get textContent() {
     return this._text + this.children.map((child) => child.textContent).join("");
@@ -176,6 +199,35 @@ assert.equal(checkboxLabelSpan.textContent, "Disabled");
 assert.equal(checkboxDetail.textContent, "New detail");
 assert.equal(checkboxDetail.hidden, false);
 
+receive({ neat: "visible", id: "check", visible: false });
+assert.equal(checkbox.hidden, true, "checkbox visible:false must hide wrapper");
+assert.equal(checkbox.getAttribute("hidden"), "", "checkbox wrapper must carry hidden attribute");
+assert.equal(checkboxInput.hasAttribute("hidden"), false, "checkbox visible:false must not hide input");
+assert.equal(checkbox.children.length, 3, "checkbox visible:false must preserve children");
+assert.equal(checkbox.children[0], checkboxInput, "checkbox input must survive hide");
+receive({ neat: "visible", id: "check", visible: true });
+assert.equal(checkbox.hidden, false, "checkbox visible:true must clear wrapper hidden");
+assert.equal(checkbox.hasAttribute("hidden"), false);
+assert.equal(checkboxInput.hasAttribute("hidden"), false);
+
+receive({ neat: "class", id: "check", add: ["is-active"] });
+assert.equal(checkbox.className, "neat-check is-active", "checkbox class add must target wrapper");
+assert.equal(checkboxInput.className, "neat-input", "checkbox class add must not target input");
+receive({ neat: "class", id: "check", remove: ["is-active"] });
+assert.equal(checkbox.className, "neat-check", "checkbox class remove must target wrapper");
+assert.equal(checkboxInput.className, "neat-input", "checkbox class remove must not target input");
+
+checkboxInput.checked = false;
+checkboxInput.disabled = false;
+checkboxInput.value = "on";
+receive({ neat: "value", id: "check", checked: true, disabled: true, value: "custom" });
+assert.equal(checkboxInput.checked, true, "checkbox checked must target input");
+assert.equal(checkboxInput.disabled, true, "checkbox disabled must target input");
+assert.equal(checkboxInput.value, "custom", "checkbox value must target input");
+assert.equal(checkbox.hidden, false, "checkbox value must not alter wrapper visibility");
+assert.equal(checkbox.hasAttribute("disabled"), false, "checkbox value must not disable wrapper");
+assert.equal(checkbox.className, "neat-check", "checkbox value must not alter wrapper class");
+
 receive({ neat: "update", id: "plain-button", text: "Hello", detail: "Created detail" });
 assert.equal(plainButton.children.length, 2, "update must create detail node when absent");
 assert.equal(plainButton.children[0].textContent, "Hello");
@@ -192,4 +244,4 @@ assert.equal(progress.getAttribute("disabled"), "");
 receive({ neat: "value", id: "progress", disabled: false });
 assert.equal(progress.hasAttribute("disabled"), false);
 
-console.log("neat preview runtime: update/detail/label-width/progress checks passed");
+console.log("neat preview runtime: update/detail/label-width/visible/class/value/progress checks passed");
